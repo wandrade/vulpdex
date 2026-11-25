@@ -49,9 +49,26 @@ api:
   encryption:
     key: !secret api_encryption_key
   on_client_connected:
+    # Home Assistant is the client that matters. A tool or script connecting
+    # must not hide the "connecting to Home Assistant" OLED screen.
+    - lambda: |-
+        if (client_info.find("Home Assistant") != std::string::npos) {
+          if (!id(ha_connected)) {
+            ESP_LOGW("jukeslot.link", "Home Assistant connected (%s)", client_info.c_str());
+          }
+          id(ha_connected) = true;
+        }
     # Replay the captured boot logs (including the VersionReg probe) after the
     # client has had time to subscribe to logs.
     - script.execute: replay_boot_logs
+  on_client_disconnected:
+    - lambda: |-
+        if (client_info.find("Home Assistant") != std::string::npos) {
+          if (id(ha_connected)) {
+            ESP_LOGW("jukeslot.link", "Home Assistant disconnected (%s)", client_info.c_str());
+          }
+          id(ha_connected) = false;
+        }
 
 script:
   - id: replay_boot_logs
@@ -349,6 +366,12 @@ globals:
   - id: wifi_provisioned
     type: bool
     restore_value: true
+    initial_value: "false"
+  # True while a Home Assistant API client is connected. Drives the OLED
+  # "connecting to Home Assistant" screen. False at boot.
+  - id: ha_connected
+    type: bool
+    restore_value: false
     initial_value: "false"
   # Shared with the optional direct-button and RGB packages. Kept in core so
   # the OLED volume screen compiles when either optional package is disabled.

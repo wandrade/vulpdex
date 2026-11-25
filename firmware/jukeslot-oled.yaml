@@ -27,6 +27,11 @@ font:
       - "\U000F049E"  # shuffle-disabled
       - "\U000F0068"  # auto-fix (Smart Shuffle / Random Enhanced)
       - "\U000F0A55"  # hand-pointing-up (manual control)
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: font_logo
+    size: 36
+    glyphs:
+      - "\U000F07D0"  # home-assistant (verified in the bundled font)
 
 display:
   - platform: ssd1306_i2c
@@ -77,6 +82,26 @@ display:
         char pct[8];
         snprintf(pct, sizeof(pct), "%d%%", (int) (level * 100.0f + 0.5f));
         it.print(64, 51, id(font_small), display::TextAlign::TOP_CENTER, pct);
+      } else if (!id(ha_connected)) {
+        // Wi-Fi is up but no Home Assistant API client is connected. The
+        // Wi-Fi and volume screens above keep priority. One revolution per
+        // second, driven by millis(), with no blocking delay.
+        it.print(32, 8, id(font_logo), display::TextAlign::TOP_CENTER,
+                 "\U000F07D0");  // mdi:home-assistant
+        const int cx = 96;
+        const int cy = 26;
+        const int radius = 16;
+        const int phase = (int) (millis() / 125) % 8;
+        for (int k = 0; k < 8; k++) {
+          const int idx = (phase - k + 8) % 8;
+          const int dot = (k == 0) ? 3 : (k <= 2 ? 2 : 1);
+          const float angle = (float) idx * 0.7853982f;  // 2*pi/8
+          const int x = cx + (int) (radius * std::cos(angle));
+          const int y = cy + (int) (radius * std::sin(angle));
+          it.filled_circle(x, y, dot);
+        }
+        it.print(64, 50, id(font_tiny), display::TextAlign::TOP_CENTER,
+                 "Connecting to Home Assistant");
       } else {
         std::string title = App.get_name();
         title += ".local";

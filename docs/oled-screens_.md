@@ -1,6 +1,6 @@
 # Jukeslot OLED Screens
 
-128×64 SSD1306, monochrome. Fonts: `font_small` 10 px, `font_tiny` 8 px, `font_icons` 20 px Material Design Icons.
+128×64 SSD1306, monochrome. Fonts: `font_small` 10 px, `font_tiny` 8 px, `font_icons` 20 px Material Design Icons, `font_logo` 36 px Material Design Icons.
 
 ## Screen map
 
@@ -8,10 +8,13 @@
 |---|---|
 | 0 Provisioning | The device has never been provisioned with Wi-Fi credentials |
 | 1 Connecting | The device has saved credentials and is trying to reach that network |
-| 2 Status | Connected to the saved network |
+| 2 Status | Connected to the saved network and to Home Assistant |
 | 3 Volume | Transient: a Forward or Backward hold is ramping the volume |
+| 4 Home Assistant link | Wi-Fi is connected but no Home Assistant API client is connected |
 
 Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it.
+
+Screen 4 is also not a `wifi_screen` value. Provisioning and connecting keep priority over it, and the transient volume screen stays above it because it is brief and user-initiated. It covers only the status screen.
 
 ## Screen 0 — Provisioning / AP mode
 
@@ -207,6 +210,27 @@ Shown in place of the status screen only while a Forward or Backward hold is ram
 - Fill: inset 2 px, x=10 to x=117, y=36 to y=45, width proportional to the level and clamped to the 108 px inner width.
 - Percentage: `font_small`, centred at y=51, rounded to the nearest whole percent.
 
+## Screen 4 — Home Assistant link
+
+Shown when Wi-Fi is up (`wifi_screen == 2`) but the device has no Home Assistant API client. It appears after boot once Wi-Fi connects, and again whenever the Home Assistant connection drops. It disappears as soon as the client reconnects, returning to the status screen.
+
+Priority, highest first: provisioning (0), connecting (1), transient volume (3), this screen, status (2). The provisioning and connecting screens always win, and a brief volume hold or adopted external volume change keeps the volume screen visible.
+
+```text
+┌──────────────────────────────┐
+│           ███        ● · ·   │
+│          ██ ██      ·     ·  │
+│           ███       ·     ·  │
+│           ███        · · ·   │
+│  Connecting to Home Assistant│
+└──────────────────────────────┘
+```
+
+- Trigger: `api.on_client_connected` sets the `ha_connected` global when the `client_info` string contains `Home Assistant`. `api.on_client_disconnected` clears it only when that same client disconnects. A tool, script, or test client connecting does not hide the screen. The global defaults to false, so a fresh boot starts on this screen once Wi-Fi is up.
+- Logo: Material Design Icons `home-assistant`, codepoint `F07D0`, verified in `firmware/fonts/materialdesignicons-webfont.ttf`. Rendered from `font_logo` at 36 px, centred at x=32, y=8.
+- Spinner: eight dots on a circle of radius 16 centred at (96,26). The leading dot has radius 3, the next two radius 2, and the trailing five radius 1, giving a fading trail. The phase is `millis() / 125`, so it makes one revolution per second. There are no blocking delays.
+- Caption: `Connecting to Home Assistant`, `font_tiny`, centred at y=50.
+
 ## Icon font
 
-The icons come from `firmware/fonts/materialdesignicons-webfont.ttf`. Only the ten used glyphs are compiled into the firmware. The auto-mode cartridge is drawn with display primitives and uses no font glyph, while the manual hand uses `mdi-hand-pointing-up` (F0A55). License: `firmware/fonts/LICENSE.mdi`.
+The icons come from `firmware/fonts/materialdesignicons-webfont.ttf`. Only the ten used status glyphs plus the `home-assistant` logo (F07D0, `font_logo` 36 px) are compiled into the firmware. The auto-mode cartridge is drawn with display primitives and uses no font glyph, while the manual hand uses `mdi-hand-pointing-up` (F0A55). License: `firmware/fonts/LICENSE.mdi`.
