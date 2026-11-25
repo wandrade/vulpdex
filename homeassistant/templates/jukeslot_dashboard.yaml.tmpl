@@ -35,12 +35,18 @@ views:
           - entity: input_select.@@PREFIX@@_speakers
             name: Target speaker
 
-      - type: button
-        name: Register me
-        icon: mdi:account-plus
-        tap_action:
-          action: perform-action
-          perform_action: script.@@PREFIX@@_register_user
+      - type: conditional
+        conditions:
+          - condition: state
+            entity: sensor.@@PREFIX@@_current_user
+            state: ""
+        card:
+          type: button
+          name: Register me
+          icon: mdi:account-plus
+          tap_action:
+            action: perform-action
+            perform_action: script.@@PREFIX@@_register_user
 
       - type: vertical-stack
         cards:

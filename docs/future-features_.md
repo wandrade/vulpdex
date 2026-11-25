@@ -34,6 +34,22 @@ exists, raise a notification and start no playback.
 Both are per-slot values, stored like any other playlist. A cartridge carrying
 `blank` or `random` behaves that way every time it is placed.
 
+### Special cartridge icons
+
+When the active cartridge's playlist value is `blank` or `random`, the status
+screen shows a distinct icon in the auto-mode slot instead of the normal
+cartridge glyph. The reader should see at a glance that this cartridge does not
+play a fixed playlist.
+
+Two candidate glyphs, one per case:
+
+- `blank`: a disc with a play mark, reading as "resume what is queued."
+- `random`: a die, or crossed arrows, reading as "leave the choice to chance."
+
+Whichever is chosen must fit the existing 20×20 box and follow the approach
+already in use on that row: either an MDI glyph from the compiled font, as the
+hand uses, or a shape drawn with display primitives, as the cartridge uses.
+
 ### Touches
 
 - The firmware playlist guard in `firmware/jukeslot-core.yaml`, which must
@@ -42,6 +58,8 @@ Both are per-slot values, stored like any other playlist. A cartridge carrying
   which currently requires a valid Spotify type and URI before playing.
 - The Cartridges table in `homeassistant/templates/jukeslot_dashboard.yaml.tmpl`,
   which should display the two values as commands rather than as playlist IDs.
+- The status screen in `firmware/jukeslot-oled.yaml`, for the two special
+  icons.
 
 ---
 

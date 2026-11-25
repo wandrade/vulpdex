@@ -1,202 +1,115 @@
 # Jukeslot OLED Screens
 
-128×64 SSD1306, monochrome. Fonts: `font_small` 10 px, `font_tiny` 8 px, `font_icons` 20 px Material Design Icons, `font_logo` 36 px Material Design Icons.
+128×64 SSD1306, monochrome, I2C address 0x3C. The display refreshes every 250 ms. Fonts:
 
-## Screen map
+| Font | Size | Use |
+|---|---:|---|
+| `font_small` | 10 px | Titles, screen headings, selected user row |
+| `font_tiny` | 8 px | Labels, SSID, password, user rows, caption |
+| `font_icons` | 20 px | Status icons |
+| `font_logo` | 36 px | Home Assistant logo |
 
-| Screen | When |
-|---|---|
-| 0 Provisioning | The device has never been provisioned with Wi-Fi credentials |
-| 1 Connecting | The device has saved credentials and is trying to reach that network |
-| 2 Status | Connected to the saved network and to Home Assistant |
-| 3 Volume | Transient: a Forward or Backward hold is ramping the volume |
-| 4 Home Assistant link | Wi-Fi is connected but no Home Assistant API client is connected |
+## Screen priority
 
-Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it.
+The display lambda checks the screens in this order. The first match wins.
 
-Screen 4 is also not a `wifi_screen` value. Provisioning and connecting keep priority over it, and the transient volume screen stays above it because it is brief and user-initiated. It covers only the status screen.
+| Priority | Screen | Condition |
+|---:|---|---|
+| 1 | Provisioning | `wifi_screen == 0` |
+| 2 | Connecting | `wifi_screen == 1` |
+| 3 | User menu | `user_menu_open` |
+| 4 | Brightness | `config_held && brightness_mode` |
+| 5 | Volume | `volume_ramp_active || millis() < volume_screen_until` |
+| 6 | Home Assistant link | `!ha_connected` |
+| 7 | Status | All other cases |
 
-## Screen 0 — Provisioning / AP mode
+`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The user menu, brightness, volume, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
+
+## Provisioning
+
+Shown before the device has completed a Wi-Fi connection.
 
 ```
 ┌──────────────────────────────┐
 │ Wi-Fi setup                  │
 │ ──────────────────────────── │
 │ SSID                         │
-│ jukeslot-34        │
+│ jukeslot                     │
 │ PASS                         │
-│ password                     │
+│ <ap_password>                │
 │ 192.168.4.1                  │
 └──────────────────────────────┘
 ```
 
-- SSID: the device name, `jukeslot-34`.
-- Password: `ap_password` from `firmware/secrets.yaml`.
-- Portal address: `192.168.4.1`.
+| Element | Position | Font | Value |
+|---|---|---|---|
+| `Wi-Fi setup` | x=0, y=0 | `font_small` | Fixed title |
+| Divider | y=13 | line | |
+| `SSID` | x=0, y=16 | `font_tiny` | Fixed label |
+| AP name | x=0, y=25 | `font_tiny` | The `device_name` substitution, `jukeslot` in the base flash |
+| `PASS` | x=0, y=37 | `font_tiny` | Fixed label |
+| AP password | x=0, y=46 | `font_tiny` | `ap_password` from `firmware/secrets.yaml` |
+| Portal address | x=0, y=56 | `font_tiny` | `192.168.4.1` |
 
-This screen is shown when the device has no saved Wi-Fi credentials. It is not caused by someone joining the AP. The AP runs alongside the station and stays available.
+The AP runs during provisioning. Joining it does not change the screen. The screen changes when the device joins the configured network.
 
-## Screen 1 — Connecting
+## Connecting
+
+Shown when the device has saved credentials but does not yet have an IP address.
 
 ```
 ┌──────────────────────────────┐
 │ Connecting...                │
 │ ──────────────────────────── │
 │ SSID                         │
-│ jukeslot-macbit              │
+│ <saved SSID>                 │
 │                              │
 │ Please wait                  │
 └──────────────────────────────┘
 ```
 
-- SSID: the network the device was provisioned with.
-- Shown only when the device has saved credentials and is trying to reach that network. A client joining the AP does not trigger this screen.
+| Element | Position | Font | Value |
+|---|---|---|---|
+| `Connecting...` | x=0, y=0 | `font_small` | Fixed title |
+| Divider | y=13 | line | |
+| `SSID` | x=0, y=16 | `font_tiny` | Fixed label |
+| Saved SSID | x=0, y=25 | `font_tiny` | `wifi_ssid` from `firmware/secrets.yaml` |
+| `Please wait` | x=0, y=42 | `font_tiny` | Fixed text |
 
-## Screen 2 — Status / normal operation
+## User menu
+
+Shown while Play/Stop is held for at least 0.6 seconds, when at least one user entry is populated.
 
 ```
 ┌──────────────────────────────┐
-│     jukeslot-34.local        │
-│ ──────────────────────────── │
-│ Friday Night                 │
-│ ──────────────────────────── │
-│   ▣     ▶      ⇄      ⟳     │
+│   ●  01  Ada                 │
+│      02  Bert                │
+│      03  Cora                │
+│      04  Dev                 │
+│      05  Eli                 │
 └──────────────────────────────┘
 ```
 
-- Title: the device's own name plus `.local`, centered horizontally. For this device that is `jukeslot-34.local`.
-- Playlist name from `sensor.jukeslot_34_matched_name`, or `No cartridge`. Truncated at 20 characters.
-- If a tag is present but its slot has no name yet, the line reads `Unconfigured`.
-- Four icons in one centered row at y=38, each 20 px, left to right: auto mode, transport, shuffle, repeat. The `▣` above stands for the auto-mode icon (a cartridge or a hand).
+- The menu lists populated entries from `user_01` through `user_12`. Empty, `unknown`, `unavailable`, and `none` entries are skipped.
+- The selected entry is the third row, printed in `font_small`. The rows around it use `font_tiny`.
+- Each row shows the two-digit entry number at x=10 and the display label at x=26.
+- A filled dot marks the selected row at x=4, vertically centred in that row. Radius 2.
+- Row y positions are 0, 11, 22, 36, and 47.
+- The label is the text after the first `|` in `entity_id|display label`. An entry with an empty label shows its number only.
+- With fewer than five entries, each entry is shown once, the selected entry stays in the middle, and the rows fill outward.
+- The list wraps through the populated entries. Forward selects the next entry, Backward selects the previous entry.
+- If no entry is populated, the menu does not open and the hold has no effect.
+- Release selects the highlighted entry, publishes it through `sensor.current_user`, and closes the menu.
 
-| Position | Icon | x | y | Source | Meaning |
-|---|---|---|---|---|---|
-| 1 | Auto mode | 6 | 38 | `switch.jukeslot_34_auto_play_stop` (device-local) | cartridge drives play/stop, or manual control |
-| 2 | Transport | 38 | 38 | `sensor.jukeslot_34_playback_state` (HA import) | playing, paused, idle |
-| 3 | Shuffle | 70 | 38 | `select.jukeslot_34_play_mode` (device-local) | shuffle off, shuffle, Random Enhanced |
-| 4 | Repeat | 102 | 38 | `sensor.jukeslot_34_repeat_state` (HA import) | repeat all, repeat one, repeat off |
+## Brightness
 
-## Icon states
-
-The four icon positions are auto mode, transport, shuffle, and repeat, left to right. The auto-mode and shuffle icons read device-local entities directly, so they update on the next frame after a change on the device web page. The transport and repeat icons depend on Home Assistant imports.
-
-### Auto mode (cartridge vs manual)
-
-The cartridge is drawn with display primitives in a 20×20 box at (6, 38). The hand is the MDI `hand-pointing-up` glyph, printed at the same (6, 38) origin in a 20×20 box. The two shapes share the same baseline as the other three icons.
-
-| `auto_play_stop` | Icon | MDI name | Codepoint | Appearance |
-|---|---|---|---|---|
-| ON | cartridge | drawn, no glyph | — | black game cartridge with a disc punched out of it |
-| OFF, unknown | hand | `mdi-hand-pointing-up` | F0A55 | hand with the index finger up, no button |
-
-Source: the device-local `switch.jukeslot_34_auto_play_stop` (`id(auto_play_stop)`). ON means the cartridge drives play and stop, OFF means manual control. Unknown falls back to the hand and never claims cartridge mode.
-
-Cartridge (ON), 20×20. The CD is negative space: the outer circle is punched out, a one-pixel ring and a spindle dot sit inside the white window.
-
-```
-....................
-....................
-....####....####....
-...#####....#####...
-..#####.......####..
-..####..#####..###..
-..###..##...##..##..
-..###.##.....##.##..
-..###.#...#...#.##..
-..##..#..###..#..#..
-..###.#...#...#.##..
-..###.##.....##.##..
-..###..##...##..##..
-..####..#####..###..
-..#####.......####..
-....................
-..################..
-...##..##..##..##...
-...##..##..##..##...
-....................
-```
-
-Hand (OFF), 20×20, as rendered from the MDI 7.4.47 `hand-pointing-up` glyph at 20 px. The finger points up, there is no button, and the small detached bar is the wrist/cuff. `gesture-tap`, `gesture-tap-hold`, and `gesture-tap-box` were rejected because each draws a button above the finger.
-
-```
-....................
-....................
-..........##........
-..........##........
-..........##........
-..........##........
-..........##........
-.......#####........
-.....#######........
-....########........
-....########.###....
-....###########.....
-....##########......
-....#########.......
-......#####.........
-....................
-.....######.........
-....#######.........
-....#######.........
-....................
-```
-
-### Transport (play / pause status)
-
-| Playback state | Icon | MDI name | Codepoint | Appearance |
-|---|---|---|---|---|
-| `playing` | ▶ | `mdi-play` | F040A | filled triangle pointing right |
-| `paused` | ⏸ | `mdi-pause` | F03E4 | two vertical bars |
-| `idle`, `off`, unavailable | ⏹ | `mdi-stop` | F04DB | filled square |
-
-Source: `sensor.jukeslot_34_playback_state`.
-
-### Shuffle
-
-| Play Mode | Icon | MDI name | Codepoint | Appearance |
-|---|---|---|---|---|
-| `Random` | 🔀 | `mdi-shuffle` | F049D | two crossing arrows |
-| `Normal` | ⇄̸ | `mdi-shuffle-disabled` | F049E | crossing arrows with a slash |
-| `Random Enhanced` | ✨ | `mdi-auto-fix` | F0068 | wand with sparkles |
-
-Source: the device-local `select.jukeslot_34_play_mode` (`id(play_mode).current_option()`), read directly in the display lambda. This is the same entity the device web page changes, so the icon updates on the next 1 s render without a round trip to Home Assistant. Any value other than `Random` or `Random Enhanced`, including unknown, shows the shuffle-off glyph.
-
-Spotify has three user-facing shuffle states: Off, Shuffle, and Smart Shuffle (Enhanced). Only Off and Shuffle can be controlled through the Spotify Web API. `smart_shuffle` appears in playback-state responses as a read-only field, and there is no API parameter or endpoint to enable or disable it. Home Assistant's core Spotify integration also exposes only the boolean `shuffle_set` service.
-
-In Jukeslot, the `enhanced` icon is driven by the Play Mode select, not by a verified Smart Shuffle state. The audio for Random Enhanced is ordinary shuffle-on. To get true Smart Shuffle, enable it in the Spotify app itself. The display shows the selected mode so the box still communicates intent.
-
-### Repeat
-
-| Repeat state | Icon | MDI name | Codepoint | Appearance |
-|---|---|---|---|---|
-| `all` | ⟳ | `mdi-repeat` | F0456 | two arrows in a loop |
-| `one` | 🔂 | `mdi-repeat-once` | F0458 | loop with a small 1 |
-| `off` | ↻̸ | `mdi-repeat-off` | F0457 | loop with a slash |
-
-Source: `sensor.jukeslot_34_repeat_state`, from the player's `repeat` attribute or the per-box repeat helper.
-
-## Fallback behaviour
-
-If Home Assistant is unreachable, the imported transport and repeat states are empty, so those two icons show stop and repeat-off. This is deliberate: the display never claims playback when it cannot verify it. The auto-mode and shuffle icons do not depend on Home Assistant: they read the device-local switch and select directly and stay accurate even when the API connection is down.
-
-## Optimistic display
-
-The status screen reacts before Home Assistant confirms an action. Each optimistic value has a 5 s safety expiry and is cleared the moment the matching imported state changes.
-
-- Play/Stop short press: the transport icon flips immediately to the opposite of what the screen currently shows (playing becomes paused, otherwise playing). The imported `playback_state` clears it when it changes. If no real state arrives, the icon returns to the imported or neutral state after 5 s.
-- Tag appearance: the playlist line reads `Reading...` immediately instead of the old cartridge name or `No cartridge`. The imported `matched_name` clears it when it changes. If no name arrives, the line falls back to the normal `Unconfigured` or current-name logic after 5 s.
-- Volume: already local and immediate. The bar reads the stored device volume and never waits for Home Assistant.
-- If Home Assistant is disconnected, every optimistic value expires after 5 s and the screen returns to the neutral fallback rather than pretending.
-
-## Screen 3 — Volume (transient, button-driven)
-
-Shown in place of the status screen only while a Forward or Backward hold is ramping the volume. It is hidden on release. The provisioning and connecting screens keep priority. The level is the device-owned stored volume, restored across reboots and held in the `stored_volume` global. The bar and the ramp read and write that value only, so the bar moves with the 0.01 per second step and never waits for a Home Assistant round trip. A fresh device starts at 0.5. The device pushes the stored value to the target player whenever a real target appears or changes.
+Shown while Config is held. Holding Config alone enables the screen after 0.6 seconds. Pressing Forward or Backward while Config is held enables it immediately. Forward and Backward change the level by five points every 50 ms. Holding Config alone shows the current level without changing it.
 
 ```
 ┌──────────────────────────────┐
-│     jukeslot-34.local        │
+│     jukeslot-887360.local    │
 │ ──────────────────────────── │
-│           Volume             │
+│          Brightness          │
 │  ┌────────────────────────┐  │
 │  │██████████              │  │
 │  └────────────────────────┘  │
@@ -204,19 +117,49 @@ Shown in place of the status screen only while a Forward or Backward hold is ram
 └──────────────────────────────┘
 ```
 
-- Title bar: identical to the status screen, device name plus `.local`, centred at y=0, divider at y=13.
-- `Volume`: `font_small`, centred at y=18.
-- Bar outline: x=8 to x=119, y=34 to y=47.
-- Fill: inset 2 px, x=10 to x=117, y=36 to y=45, width proportional to the level and clamped to the 108 px inner width.
-- Percentage: `font_small`, centred at y=51, rounded to the nearest whole percent.
+| Element | Position | Font | Value |
+|---|---|---|---|
+| Title | centred at x=64, y=0 | `font_small` | `App.get_name()` plus `.local` |
+| Divider | y=13 | line | |
+| `Brightness` | centred at x=64, y=18 | `font_small` | Fixed heading |
+| Bar outline | x=8 to 119, y=34 to 47 | rectangle | |
+| Bar fill | x=10 to 117, y=36 to 45 | rectangle | `led_brightness` percent of the 108 px inner width |
+| Percentage | centred at x=64, y=51 | `font_small` | `led_brightness`, rounded to a whole percent |
 
-## Screen 4 — Home Assistant link
+The bar follows the `number.<prefix>_led_brightness` value. Releasing Config ends the mode. The screen gives way to the volume screen, the Home Assistant link screen, or the status screen on the next frame.
 
-Shown when Wi-Fi is up (`wifi_screen == 2`) but the device has no Home Assistant API client. It appears after boot once Wi-Fi connects, and again whenever the Home Assistant connection drops. It disappears as soon as the client reconnects, returning to the status screen.
+## Volume
 
-Priority, highest first: provisioning (0), connecting (1), transient volume (3), this screen, status (2). The provisioning and connecting screens always win, and a brief volume hold or adopted external volume change keeps the volume screen visible.
+Shown while a Forward or Backward hold is ramping the volume, and for two seconds after an external volume change is adopted.
 
-```text
+```
+┌──────────────────────────────┐
+│     jukeslot-887360.local    │
+│ ──────────────────────────── │
+│            Volume            │
+│  ┌────────────────────────┐  │
+│  │██████████              │  │
+│  └────────────────────────┘  │
+│            48%               │
+└──────────────────────────────┘
+```
+
+| Element | Position | Font | Value |
+|---|---|---|---|
+| Title | centred at x=64, y=0 | `font_small` | `App.get_name()` plus `.local` |
+| Divider | y=13 | line | |
+| `Volume` | centred at x=64, y=18 | `font_small` | Fixed heading |
+| Bar outline | x=8 to 119, y=34 to 47 | rectangle | |
+| Bar fill | x=10 to 117, y=36 to 45 | rectangle | `stored_volume` percent of the 108 px inner width |
+| Percentage | centred at x=64, y=51 | `font_small` | `stored_volume`, rounded to a whole percent |
+
+The level is the device-owned stored volume, not a value read back from Home Assistant. A Forward or Backward hold changes it by 0.02 every 200 ms. A fresh device starts at 0.5. The device pushes the stored value to the target player whenever a real target appears or changes.
+
+## Home Assistant link
+
+Shown when Wi-Fi is up but the device has no Home Assistant API client.
+
+```
 ┌──────────────────────────────┐
 │           ███        ● · ·   │
 │          ██ ██      ·     ·  │
@@ -226,11 +169,126 @@ Priority, highest first: provisioning (0), connecting (1), transient volume (3),
 └──────────────────────────────┘
 ```
 
-- Trigger: `api.on_client_connected` sets the `ha_connected` global when the `client_info` string contains `Home Assistant`. `api.on_client_disconnected` clears it only when that same client disconnects. A tool, script, or test client connecting does not hide the screen. The global defaults to false, so a fresh boot starts on this screen once Wi-Fi is up.
-- Logo: Material Design Icons `home-assistant`, codepoint `F07D0`, verified in `firmware/fonts/materialdesignicons-webfont.ttf`. Rendered from `font_logo` at 36 px, centred at x=32, y=8.
-- Spinner: eight dots on a circle of radius 16 centred at (96,26). The leading dot has radius 3, the next two radius 2, and the trailing five radius 1, giving a fading trail. The phase is `millis() / 125`, so it makes one revolution per second. There are no blocking delays.
-- Caption: `Connecting to Home Assistant`, `font_tiny`, centred at y=50.
+| Element | Position | Font | Value |
+|---|---|---|---|
+| Home Assistant logo | centred at x=32, y=8 | `font_logo` | MDI `home-assistant`, codepoint `F07D0` |
+| Spinner | centre (96,26), radius 16 | primitives | Eight dots, one revolution per second |
+| Caption | centred at x=64, y=50 | `font_tiny` | `Connecting to Home Assistant` |
+
+The spinner phase is `millis() / 125`, so it completes one revolution per second. The leading dot has radius 3, the next two radius 2, and the trailing five radius 1.
+
+`ha_connected` starts false and becomes true when either:
+
+- An ESPHome API client whose `client_info` contains `Home Assistant` connects.
+- The heartbeat GET to `ha_heartbeat_url` returns HTTP 200.
+
+It becomes false when either:
+
+- That same API client disconnects.
+- The heartbeat fails twice in a row.
+
+The heartbeat runs every 3 seconds. One failed request does not change the screen. A tool, script, or test client does not set `ha_connected` through the API trigger. Only a client whose name contains `Home Assistant`, or a successful heartbeat, sets it.
+
+## Status
+
+The normal screen.
+
+```
+┌──────────────────────────────┐
+│     jukeslot-887360.local    │
+│ ──────────────────────────── │
+│ Friday Night                 │
+│          Werner              │
+│ ──────────────────────────── │
+│   ▣     ▶      ⇄      ⟳     │
+└──────────────────────────────┘
+```
+
+| Element | Position | Font | Value |
+|---|---|---|---|
+| Title | centred at x=64, y=0 | `font_small` | `App.get_name()` plus `.local` |
+| Divider | y=13 | line | |
+| Playlist name | x=0, y=15 | `font_small` | Slot name for the active tag, marqueed when wider than 128 px |
+| User label | centred at x=64, y=27 | `font_tiny` | Selected user's display label, left-trimmed to fit 128 px |
+| Divider | y=38 | line | |
+| Icon row | y=44 | `font_icons` | Auto, transport, shuffle, repeat |
+
+### Playlist name
+
+The device resolves the name locally from the slot table. It does not wait for Home Assistant.
+
+- If a tag is on the reader, the device scans the 32 `NN_rfid` fields for an exact match.
+- When the matching slot has a name, that name is shown.
+- When the matching slot has no name, the line reads `Unconfigured`.
+- When no tag is present, the line reads `Choose your cartridge`.
+
+A name wider than 128 px marquees right to left at about 25 px per second. The x position is `128 - (millis() / 40) % (128 + text_width)`. A name that fits is printed at x=0.
+
+### User label
+
+The label comes from the selected entry in `user_01` through `user_12`, not from the cartridge slot.
+
+- The entry is `entity_id|display label`. The label is the text after the first `|`.
+- When the label is empty, the entity id is used with the `media_player.` prefix removed.
+- If the selected entry is empty, no user line is printed.
+- The label is trimmed from the left until it fits within 128 px at `font_tiny`.
+
+## Status icons
+
+The four icons share a row at y=44. Each is 20 px wide.
+
+| Position | Icon | x | Source | Meaning |
+|---|---|---:|---|---|
+| 1 | Auto mode | 6 | `switch.<prefix>_auto_play_stop`, device-local | Cartridge mode or manual mode |
+| 2 | Transport | 38 | Optimistic Play/Stop state, then `sensor.<prefix>_playback_state` | Playing, paused, idle |
+| 3 | Shuffle | 70 | `select.<prefix>_play_mode`, device-local | Shuffle off, shuffle, Random Enhanced |
+| 4 | Repeat | 102 | `sensor.<prefix>_repeat_state` | Repeat all, one, off |
+
+### Auto mode
+
+| `auto_play_stop` | Icon | Appearance |
+|---|---|---|
+| ON | Cartridge | Drawn with display primitives in the 20×20 box |
+| OFF, unknown | Hand | MDI `hand-pointing-up`, codepoint `F0A55` |
+
+The cartridge is drawn as a black shell with a disc window punched out of it. The CD is negative space: a white window, a one-pixel ring, and a spindle dot. The hand is a glyph with the index finger up and no button.
+
+### Transport
+
+| Playback state | Icon | MDI name | Codepoint |
+|---|---|---|---|
+| `playing` | Play triangle | `mdi-play` | `F040A` |
+| `paused` | Pause bars | `mdi-pause` | `F03E4` |
+| Any other state | Stop square | `mdi-stop` | `F04DB` |
+
+A Play/Stop short press sets an optimistic state for up to 5 seconds. The real `playback_state` clears it as soon as it changes. If no real state arrives, the icon returns to the imported state after 5 seconds.
+
+### Shuffle
+
+| Play Mode | Icon | MDI name | Codepoint |
+|---|---|---|---|
+| `Normal` | Shuffle disabled | `mdi-shuffle-disabled` | `F049E` |
+| `Random` | Shuffle | `mdi-shuffle` | `F049D` |
+| `Random Enhanced` | Sparkles | `mdi-auto-fix` | `F0068` |
+
+The icon follows the device-local Play Mode select, so it updates on the next 250 ms frame without a Home Assistant round trip. Random Enhanced is a local mode. It does not change Spotify's shuffle setting, because Smart Shuffle is read-only in the Spotify Web API.
+
+### Repeat
+
+| Repeat state | Icon | MDI name | Codepoint |
+|---|---|---|---|
+| `all` | Repeat | `mdi-repeat` | `F0456` |
+| `one` | Repeat once | `mdi-repeat-once` | `F0458` |
+| `off` | Repeat off | `mdi-repeat-off` | `F0457` |
+
+The repeat state comes from the player's `repeat` attribute or the per-box repeat helper in Home Assistant.
+
+## Fallback behaviour
+
+When Home Assistant is unreachable, the imported transport and repeat states are unavailable or empty. The transport shows stop and repeat shows off. The display never claims playback it cannot verify.
+
+The auto-mode and shuffle icons read device-local entities directly, so they stay accurate without Home Assistant. The volume screen reads the device-owned volume and also stays accurate.
 
 ## Icon font
 
-The icons come from `firmware/fonts/materialdesignicons-webfont.ttf`. Only the ten used status glyphs plus the `home-assistant` logo (F07D0, `font_logo` 36 px) are compiled into the firmware. The auto-mode cartridge is drawn with display primitives and uses no font glyph, while the manual hand uses `mdi-hand-pointing-up` (F0A55). License: `firmware/fonts/LICENSE.mdi`.
+The icons come from `firmware/fonts/materialdesignicons-webfont.ttf`. The firmware compiles the ten status glyphs plus the `home-assistant` logo at `F07D0`. The cartridge is drawn with primitives and uses no glyph. License: `firmware/fonts/LICENSE.mdi`.

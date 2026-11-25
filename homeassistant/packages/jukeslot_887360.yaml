@@ -214,7 +214,7 @@ script:
         target:
           entity_id: "text.jukeslot_887360_{{ key }}_rfid"
         data:
-          value: "{{ parts[0] | trim if parts | length > 0 else '' }}"
+          value: "{{ parts[0] | trim | upper if parts | length > 0 else '' }}"
       - action: text.set_value
         target:
           entity_id: "text.jukeslot_887360_{{ key }}_name"
@@ -234,39 +234,65 @@ script:
         example: media_player.spotify_user_a
     sequence:
       - variables:
-          # Home Assistant user id -> the Spotify player that user owns.
-          # Used when the caller does not name a player explicitly.
+          # Home Assistant user id -> the Spotify player that user owns and
+          # the HA display name used as the registered label. The names come
+          # from config/auth/list; no template helper resolves them.
           user_players:
-            "9531888aa2e641d7a5f95c442ea2de6b": media_player.dungeon_spotify_werner
+            "9531888aa2e641d7a5f95c442ea2de6b":
+              player: media_player.dungeon_spotify_werner
+              name: "Werner M Thomassen"
+            "b79b659c8b34483cb98654a4003ff31d":
+              player: ""
+              name: "Marcela M Thomassen"
           blank: ['', 'unknown', 'unavailable', 'none', 'None']
           resolved: >-
             {% set p = player if player is defined else none %}
             {% if p is not none and p not in blank %}
               {{ p }}
             {% elif context.user_id %}
-              {{ user_players.get(context.user_id, '') }}
+              {% set info = user_players.get(context.user_id, {}) %}
+              {{ info.get('player', '') if info is mapping else '' }}
             {% else %}
               {{ '' }}
             {% endif %}
+          # The caller's own HA name wins, then the name mapped to the
+          # resolved player, then the player's friendly_name, then the id.
+          caller_name: >-
+            {% set info = user_players.get(context.user_id, {}) if context.user_id else {} %}
+            {{ info.get('name', '') if info is mapping else '' }}
+          player_name: >-
+            {% set ns = namespace(name='') %}
+            {% for uid, info in user_players.items() %}
+              {% if ns.name == '' and info is mapping and info.get('player', '') == resolved %}
+                {% set ns.name = info.get('name', '') %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.name }}
           label: >-
-            {% set fn = state_attr(resolved, 'friendly_name') if resolved not in blank else none %}
-            {% if fn not in [none, '', 'unknown', 'unavailable'] %}
-              {{ fn }}
-            {% elif resolved not in blank %}
-              {{ resolved.split('media_player.')[-1] }}
+            {% if caller_name not in blank %}
+              {{ caller_name }}
+            {% elif player_name not in blank %}
+              {{ player_name }}
             {% else %}
-              {{ '' }}
+              {% set fn = state_attr(resolved, 'friendly_name') if resolved not in blank else none %}
+              {% if fn not in [none, '', 'unknown', 'unavailable'] %}
+                {{ fn }}
+              {% elif resolved not in blank %}
+                {{ resolved.split('media_player.')[-1] }}
+              {% else %}
+                {{ '' }}
+              {% endif %}
             {% endif %}
-          already: >-
-            {% set ns = namespace(found=false) %}
+          existing_slot: >-
+            {% set ns = namespace(slot='') %}
             {% for i in range(1, 13) %}
               {% set key = '%02d' | format(i) %}
               {% set raw = states('text.jukeslot_887360_user_' ~ key) | trim %}
-              {% if raw not in blank and raw.split('|', 1)[0] | trim == resolved %}
-                {% set ns.found = true %}
+              {% if ns.slot == '' and raw not in blank and raw.split('|', 1)[0] | trim == resolved %}
+                {% set ns.slot = key %}
               {% endif %}
             {% endfor %}
-            {{ ns.found }}
+            {{ ns.slot }}
           free_slot: >-
             {% set ns = namespace(slot='') %}
             {% for i in range(1, 13) %}
@@ -285,12 +311,31 @@ script:
                 data:
                   title: "Jukeslot: user not registered"
                   message: >-
-                    No player was supplied and the caller has no user_players entry.
+                    No player matches this caller in the user_players map.
           - conditions:
               - condition: template
-                value_template: "{{ already | bool }}"
+                value_template: "{{ existing_slot != '' }}"
             sequence:
-              - stop: "User already on the device"
+              # Refresh a stale label in place, then activate the account.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ states('text.jukeslot_887360_user_' ~ existing_slot) | trim != resolved ~ '|' ~ label }}
+                then:
+                  - action: text.set_value
+                    target:
+                      entity_id: "text.jukeslot_887360_user_{{ existing_slot }}"
+                    data:
+                      value: "{{ resolved }}|{{ label }}"
+              - action: text.set_value
+                target:
+                  entity_id: "text.jukeslot_887360_select_user"
+                data:
+                  value: "{{ resolved }}"
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: user registered"
+                  message: "{{ label }} ({{ resolved }}) is user {{ existing_slot }} and is now selected."
           - conditions:
               - condition: template
                 value_template: "{{ free_slot != '' }}"
@@ -300,10 +345,16 @@ script:
                   entity_id: "text.jukeslot_887360_user_{{ free_slot }}"
                 data:
                   value: "{{ resolved }}|{{ label }}"
+              # One press registers and activates the account.
+              - action: text.set_value
+                target:
+                  entity_id: "text.jukeslot_887360_select_user"
+                data:
+                  value: "{{ resolved }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
-                  message: "{{ label }} ({{ resolved }}) is user {{ free_slot }}."
+                  message: "{{ label }} ({{ resolved }}) is user {{ free_slot }} and is now selected."
         default:
           - action: persistent_notification.create
             data:
@@ -361,30 +412,104 @@ automation:
             sequence:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
-                  tag: "{{ trigger.to_state.state }}"
+                  tag: "{{ trigger.to_state.state | trim }}"
+                  tag_norm: "{{ trigger.to_state.state | trim | upper }}"
+                  tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
                   blank: ['', 'unknown', 'unavailable', 'none']
-                  # Each consumer reads the device's per-slot fields directly.
-                  # Scan the RFID fields for the tag that just arrived, then
-                  # read that same slot's name and playlist. The player comes
-                  # from the device's selected current user, not the slot.
+                  player: >-
+                    {% set v = states('sensor.' ~ prefix ~ '_current_user') | trim %}
+                    {{ '' if v in blank else v }}
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
+              # A person-initiated tag start (a claim action) has a user
+              # context; a device tag trigger does not. Only the former adds
+              # the player to the device's user list.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ trigger.to_state.context.user_id is not none
+                         and player not in blank }}
+                then:
+                  - action: script.jukeslot_887360_register_user
+                    data:
+                      player: "{{ player }}"
+              # A momentary RC522 dropout republishes the same tag. If it is
+              # already the last-started mapping, do not restart the track.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ tag_norm not in tag_blank
+                         and tag_norm == states('input_text.' ~ prefix ~ '_last_tag') | trim | upper }}
+                then:
+                  - stop: "Duplicate tag read, already selected"
+              # Re-read the RFID fields before adding, so a known tag whose
+              # field lagged the trigger is never written as a second slot.
+              - if:
+                  - condition: template
+                    value_template: "{{ tag_norm not in tag_blank }}"
+                then:
+                  - variables:
+                      existing_slot: >-
+                        {% set ns = namespace(slot='none') %}
+                        {% for i in range(1, 33) %}
+                          {% set key = '%02d' | format(i) %}
+                          {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim | upper %}
+                          {% if ns.slot == 'none' and rfid not in tag_blank and rfid == tag_norm %}
+                            {% set ns.slot = key %}
+                          {% endif %}
+                        {% endfor %}
+                        {{ ns.slot }}
+                  - if:
+                      - condition: template
+                        value_template: "{{ existing_slot == 'none' }}"
+                    then:
+                      - variables:
+                          free_slot: >-
+                            {% set ns = namespace(slot='') %}
+                            {% for i in range(1, 33) %}
+                              {% set key = '%02d' | format(i) %}
+                              {% if ns.slot == '' and states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim | lower in ['', 'unknown', 'unavailable', 'none'] %}
+                                {% set ns.slot = key %}
+                              {% endif %}
+                            {% endfor %}
+                            {{ ns.slot }}
+                      - if:
+                          - condition: template
+                            value_template: "{{ free_slot != '' }}"
+                        then:
+                          - action: text.set_value
+                            target:
+                              entity_id: "text.{{ prefix }}_{{ free_slot }}_rfid"
+                            data:
+                              value: "{{ tag_norm }}"
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot: new cartridge"
+                              message: >-
+                                A cartridge was added to slot {{ free_slot }}.
+                                Set its name and playlist fields to enable playback.
+                        else:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot: no free slots"
+                              message: "A cartridge could not be added. All 32 slots are full."
+                      - stop: "Unrecognized tag added to the next free slot"
+              # Resolve the known slot again after the add decision, with the
+              # field values read fresh. Comparison is trimmed and
+              # case-insensitive on both sides.
+              - variables:
                   slot: >-
                     {% set ns = namespace(slot='none') %}
                     {% for i in range(1, 33) %}
                       {% set key = '%02d' | format(i) %}
-                      {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim %}
-                      {% if ns.slot == 'none'
-                            and tag not in blank
-                            and rfid not in blank
-                            and rfid == tag %}
+                      {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim | upper %}
+                      {% if ns.slot == 'none' and rfid not in tag_blank and rfid == tag_norm %}
                         {% set ns.slot = key %}
                       {% endif %}
                     {% endfor %}
                     {{ ns.slot }}
                   name: >-
                     {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_name') | trim) if slot != 'none' else '' %}
-                    {{ '' if v in blank else v }}
-                  player: >-
-                    {% set v = states('sensor.' ~ prefix ~ '_current_user') | trim %}
                     {{ '' if v in blank else v }}
                   playlist: >-
                     {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_playlist') | trim) if slot != 'none' else '' %}
@@ -411,69 +536,11 @@ automation:
                     {% else %}
                       {{ '' }}
                     {% endif %}
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
-                  mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
-              # A person-initiated tag start (a claim action) has a user
-              # context; a device tag trigger does not. Only the former adds
-              # the player to the device's user list.
               - if:
                   - condition: template
                     value_template: >-
-                      {{ trigger.to_state.context.user_id is not none
-                         and player not in blank }}
-                then:
-                  - action: script.jukeslot_887360_register_user
-                    data:
-                      player: "{{ player }}"
-              # A momentary RC522 dropout republishes the same tag. If it is
-              # already the last-started mapping, do not restart the track.
-              - if:
-                  - condition: template
-                    value_template: >-
-                      {{ tag == states('input_text.' ~ prefix ~ '_last_tag') }}
-                then:
-                  - stop: "Duplicate tag read, already selected"
-              # Unrecognized tag: add it to the next empty slot with empty fields.
-              - if:
-                  - condition: template
-                    value_template: >-
-                      {{ tag not in ['none', '', 'unknown', 'unavailable'] and slot == 'none' }}
-                then:
-                  - variables:
-                      free_slot: >-
-                        {% set ns = namespace(slot='') %}
-                        {% for i in range(1, 33) %}
-                          {% set key = '%02d' | format(i) %}
-                          {% if ns.slot == '' and states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim in ['', 'unknown', 'unavailable', 'none'] %}
-                            {% set ns.slot = key %}
-                          {% endif %}
-                        {% endfor %}
-                        {{ ns.slot }}
-                  - if:
-                      - condition: template
-                        value_template: "{{ free_slot != '' }}"
-                    then:
-                      - action: text.set_value
-                        target:
-                          entity_id: "text.{{ prefix }}_{{ free_slot }}_rfid"
-                        data:
-                          value: "{{ tag }}"
-                      - action: persistent_notification.create
-                        data:
-                          title: "Jukeslot: new cartridge"
-                          message: >-
-                            A cartridge was added to slot {{ free_slot }}.
-                            Set its name and playlist fields to enable playback.
-                    else:
-                      - action: persistent_notification.create
-                        data:
-                          title: "Jukeslot: no free slots"
-                          message: "A cartridge could not be added. All 32 slots are full."
-                  - stop: "Unrecognized tag added to the next free slot"
-              - if:
-                  - condition: template
-                    value_template: >-
-                      {{ player not in ['', 'unknown', 'unavailable', 'none']
+                      {{ slot != 'none'
+                         and player not in ['', 'unknown', 'unavailable', 'none']
                          and playlist not in ['', 'unknown', 'unavailable', 'none']
                          and playlist_type in playlist_types
                          and playlist_uri != ''
@@ -494,7 +561,7 @@ automation:
                     target:
                       entity_id: "input_text.{{ prefix }}_last_tag"
                     data:
-                      value: "{{ tag }}"
+                      value: "{{ tag_norm }}"
                   - if:
                       - condition: template
                         value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
@@ -609,20 +676,22 @@ automation:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_stop_button', '') }}"
                   speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
-                  tag: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') }}"
+                  tag: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim }}"
+                  tag_norm: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim | upper }}"
+                  tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
                   blank: ['', 'unknown', 'unavailable', 'none']
                   # Scan the device's RFID fields for the active tag, then read
                   # that same slot's playlist. The player is the device's
-                  # selected current user, not a slot field.
+                  # selected current user, not a slot field. Compare trimmed
+                  # and case-insensitively on both sides.
                   slot: >-
                     {% set ns = namespace(slot='none') %}
                     {% for i in range(1, 33) %}
                       {% set key = '%02d' | format(i) %}
-                      {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim %}
+                      {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim | upper %}
                       {% if ns.slot == 'none'
-                            and tag not in blank
-                            and rfid not in blank
-                            and rfid == tag %}
+                            and rfid not in tag_blank
+                            and rfid == tag_norm %}
                         {% set ns.slot = key %}
                       {% endif %}
                     {% endfor %}
@@ -668,7 +737,7 @@ automation:
 
                   - conditions:
                       - condition: template
-                        value_template: "{{ tag not in ['none', '', 'unknown', 'unavailable'] }}"
+                        value_template: "{{ tag_norm | lower not in ['none', '', 'unknown', 'unavailable'] }}"
                     sequence:
                       - variables:
                           mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
@@ -749,7 +818,7 @@ automation:
 
                   - conditions:
                       - condition: template
-                        value_template: "{{ tag in ['none', ''] }}"
+                        value_template: "{{ tag_norm | lower in ['none', ''] }}"
                     sequence:
                       - variables:
                           # The selected device user wins; fall back to the
@@ -840,7 +909,7 @@ automation:
 
                   - conditions:
                       - condition: template
-                        value_template: "{{ tag in ['unknown', 'unavailable'] }}"
+                        value_template: "{{ tag_norm | lower in ['unknown', 'unavailable'] }}"
                     sequence:
                       - action: persistent_notification.create
                         data:
@@ -915,17 +984,18 @@ automation:
       - variables:
           player: "{{ trigger.to_state.state }}"
           speaker: "{{ states('text.jukeslot_887360_target_speaker') }}"
-          tag: "{{ states('sensor.jukeslot_887360_active_rfid_tag') }}"
+          tag: "{{ states('sensor.jukeslot_887360_active_rfid_tag') | trim }}"
+          tag_norm: "{{ states('sensor.jukeslot_887360_active_rfid_tag') | trim | upper }}"
+          tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
           blank: ['', 'unknown', 'unavailable', 'none']
           slot: >-
             {% set ns = namespace(slot='none') %}
             {% for i in range(1, 33) %}
               {% set key = '%02d' | format(i) %}
-              {% set rfid = states('text.jukeslot_887360_' ~ key ~ '_rfid') | trim %}
+              {% set rfid = states('text.jukeslot_887360_' ~ key ~ '_rfid') | trim | upper %}
               {% if ns.slot == 'none'
-                    and tag not in blank
-                    and rfid not in blank
-                    and rfid == tag %}
+                    and rfid not in tag_blank
+                    and rfid == tag_norm %}
                 {% set ns.slot = key %}
               {% endif %}
             {% endfor %}

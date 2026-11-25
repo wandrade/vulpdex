@@ -75,7 +75,26 @@ binary_sensor:
         then:
           - lambda: |-
               id(volume_ramp_active) = false;
-              id(user_menu_index) = id(selected_user_index);
+              esphome::text::Text *users[] = {
+                  id(user_01), id(user_02), id(user_03), id(user_04),
+                  id(user_05), id(user_06), id(user_07), id(user_08),
+                  id(user_09), id(user_10), id(user_11), id(user_12),
+              };
+              int first = -1;
+              int sel = id(selected_user_index);
+              bool sel_ok = false;
+              for (int i = 0; i < 12; i++) {
+                std::string e = users[i]->state;
+                if (e.empty() || e == "unknown" || e == "unavailable" ||
+                    e == "none") {
+                  continue;
+                }
+                if (first < 0) first = i;
+                if (i == sel) sel_ok = true;
+              }
+              // No registered users: the menu does not open.
+              if (first < 0) return;
+              id(user_menu_index) = sel_ok ? sel : first;
               id(user_menu_open) = true;
       # Short press: pulse the exposed template sensor so Home Assistant runs
       # the normal Play/Stop action. A hold never reaches this branch.
@@ -156,7 +175,9 @@ binary_sensor:
                 condition:
                   lambda: 'return id(user_menu_open);'
                 then:
-                  - lambda: 'id(user_menu_index) = (id(user_menu_index) + 1) % 12;'
+                  - script.execute:
+                      id: user_menu_move
+                      dir: 1
     on_multi_click:
       # Hold: ramp the stored box volume up every 200 ms until on_release
       # stops it. Listed first so the ramp starts at the 0.6 s threshold
@@ -221,7 +242,9 @@ binary_sensor:
                 condition:
                   lambda: 'return id(user_menu_open);'
                 then:
-                  - lambda: 'id(user_menu_index) = (id(user_menu_index) - 1 + 12) % 12;'
+                  - script.execute:
+                      id: user_menu_move
+                      dir: -1
     on_multi_click:
       # Hold: ramp the stored box volume down every 200 ms until release.
       # Ignored while the user menu is open or Config is held.
@@ -327,5 +350,12 @@ binary_sensor:
                     auto call = id(play_mode).make_call();
                     call.set_option(next);
                     call.perform();
-      # Hold: modifier only. On its own it does nothing; the old Auto
-      # Play/Stop toggle has been removed.
+      # Hold: modifier only. Show the brightness screen as soon as the hold
+      # is recognised; with no direction press it changes nothing. The old
+      # Auto Play/Stop toggle has been removed.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - lambda: |-
+              id(config_modifier_used) = true;
+              id(brightness_mode) = true;

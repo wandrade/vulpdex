@@ -13,6 +13,12 @@ font:
   - file: "gfonts://Roboto"
     id: font_tiny
     size: 8
+  - file: "gfonts://Roboto"
+    id: font_menu_selected
+    size: 12
+  - file: "gfonts://Roboto"
+    id: font_menu_outer
+    size: 7
   - file: "fonts/materialdesignicons-webfont.ttf"
     id: font_icons
     size: 20
@@ -57,34 +63,101 @@ display:
         it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
         it.print(0, 42, id(font_tiny), "Please wait");
       } else if (id(user_menu_open)) {
-        // User menu: five rows, the selected one in the middle and larger.
-        // Explicit y positions keep the 10 px middle row from squashing the
-        // 8 px rows around it: 0, 11, 22, 36, 47 (last row ends at y=55).
+        // User menu: only populated entries. Five rows, selected in the
+        // middle and larger. Row y: 0, 11, 22 (font_small), 36, 47.
+        // Marker dot at x=4, entry number at x=10, name at x=26 so every
+        // name shares one column.
         esphome::text::Text *users[] = {
             id(user_01), id(user_02), id(user_03), id(user_04),
             id(user_05), id(user_06), id(user_07), id(user_08),
             id(user_09), id(user_10), id(user_11), id(user_12),
         };
-        const int row_y[5] = {0, 11, 22, 36, 47};
+        int populated[12];
+        int count = 0;
+        for (int i = 0; i < 12; i++) {
+          std::string e = users[i]->state;
+          if (e.empty() || e == "unknown" || e == "unavailable" || e == "none") {
+            continue;
+          }
+          populated[count++] = i;
+        }
+        int row_idx[5] = {-1, -1, -1, -1, -1};
+        if (count > 0) {
+          int p = 0;
+          for (int k = 0; k < count; k++) {
+            if (populated[k] == id(user_menu_index)) {
+              p = k;
+              break;
+            }
+          }
+          if (count >= 5) {
+            for (int row = 0; row < 5; row++) {
+              row_idx[row] = populated[(p - 2 + row + count) % count];
+            }
+          } else {
+            // Fewer than five entries: keep the selection in the middle
+            // and fill outward without duplicating an entry.
+            bool used[12] = {false};
+            row_idx[2] = populated[p];
+            used[p] = true;
+            for (int d = 1; d <= 2; d++) {
+              int q = ((p - d) % count + count) % count;
+              if (!used[q]) {
+                row_idx[2 - d] = populated[q];
+                used[q] = true;
+              }
+            }
+            for (int d = 1; d <= 2; d++) {
+              int q = (p + d) % count;
+              if (!used[q]) {
+                row_idx[2 + d] = populated[q];
+                used[q] = true;
+              }
+            }
+          }
+        }
+        const int row_y[5] = {3, 12, 23, 38, 49};
         for (int row = 0; row < 5; row++) {
-          int idx = (id(user_menu_index) - 2 + row + 12) % 12;
+          int idx = row_idx[row];
+          if (idx < 0) {
+            // Empty slot in the five-row window: one dash aligned with the
+            // number column so the row still reads as part of the list.
+            if (row == 2) {
+              it.print(10, row_y[row], id(font_menu_selected), "-");
+            } else if (row == 1 || row == 3) {
+              it.print(10, row_y[row], id(font_tiny), "-");
+            } else {
+              it.print(10, row_y[row], id(font_menu_outer), "-");
+            }
+            continue;
+          }
           std::string entry = users[idx]->state;
           std::string label;
           size_t bar = entry.find('|');
           if (bar != std::string::npos) {
             label = entry.substr(bar + 1);
           }
-          if (!label.empty()) {
-            if (row == 2) {
-              it.print(12, row_y[row], id(font_small), label.c_str());
-            } else {
-              it.print(12, row_y[row], id(font_tiny), label.c_str());
-            }
-          }
+          char num[4];
+          snprintf(num, sizeof(num), "%02d", idx + 1);
           if (row == 2) {
-            // Dot column: names in every row start at x=12, selected row
-            // gets a filled circle around x=2..6, vertically centred.
-            it.filled_circle(4, row_y[row] + 5, 2);
+            // Selected middle row: 12 px.
+            it.print(10, row_y[row], id(font_menu_selected), num);
+            if (!label.empty()) {
+              it.print(26, row_y[row], id(font_menu_selected), label.c_str());
+            }
+            it.filled_circle(4, row_y[row] + 6, 2);
+          } else if (row == 1 || row == 3) {
+            // Inner pair: 8 px.
+            it.print(10, row_y[row], id(font_tiny), num);
+            if (!label.empty()) {
+              it.print(26, row_y[row], id(font_tiny), label.c_str());
+            }
+          } else {
+            // Outer pair: 7 px.
+            it.print(10, row_y[row], id(font_menu_outer), num);
+            if (!label.empty()) {
+              it.print(26, row_y[row], id(font_menu_outer), label.c_str());
+            }
           }
         }
       } else if (id(config_held) && id(brightness_mode)) {
@@ -209,8 +282,10 @@ display:
             id(user_09), id(user_10), id(user_11), id(user_12),
         };
         int user_idx = id(selected_user_index);
-        if (user_idx < 0 || user_idx > 11) user_idx = 0;
-        std::string user_entry = registry[user_idx]->state;
+        std::string user_entry;
+        if (user_idx >= 0 && user_idx < 12) {
+          user_entry = registry[user_idx]->state;
+        }
         if (!user_entry.empty()) {
           size_t bar = user_entry.find('|');
           std::string entity = (bar == std::string::npos) ? user_entry : user_entry.substr(0, bar);
@@ -225,11 +300,11 @@ display:
           }
           // Keep one line: trim from the left until it fits 128 px.
           int ubx, uby, ubw, ubh;
-          it.get_text_bounds(0, 27, user_label.c_str(), id(font_tiny), display::TextAlign::TOP_LEFT,
+          it.get_text_bounds(0, 28, user_label.c_str(), id(font_small), display::TextAlign::TOP_LEFT,
                              &ubx, &uby, &ubw, &ubh);
           while (ubw > 128 && !user_label.empty()) {
             user_label.erase(0, 1);
-            it.get_text_bounds(0, 27, user_label.c_str(), id(font_tiny), display::TextAlign::TOP_LEFT,
+            it.get_text_bounds(0, 28, user_label.c_str(), id(font_small), display::TextAlign::TOP_LEFT,
                                &ubx, &uby, &ubw, &ubh);
           }
         }
@@ -246,16 +321,16 @@ display:
         }
 
         if (!user_label.empty()) {
-          it.print(64, 27, id(font_tiny), display::TextAlign::TOP_CENTER, user_label.c_str());
+          it.print(64, 28, id(font_small), display::TextAlign::TOP_CENTER, user_label.c_str());
         }
 
-        it.line(0, 36, 127, 36);
+        it.line(0, 41, 127, 41);
 
         // Four icons in one centered row: auto play/stop, transport, shuffle, repeat.
         // The auto switch is device-local, so read it directly instead of via HA.
         // Both auto-mode icons are drawn with primitives inside a 20x20 box.
         const int px = 6;
-        const int py = 41;
+        const int py = 44;
         if (id(auto_play_stop).state) {
           // Cartridge: black shell with a punched-out CD window.
           const int cx = px + 10;
@@ -295,30 +370,30 @@ display:
           ps = id(playback_state).state.c_str();
         }
         if (ps == "playing") {
-          it.print(38, 41, id(font_icons), "\U000F040A");
+          it.print(38, 44, id(font_icons), "\U000F040A");
         } else if (ps == "paused") {
-          it.print(38, 41, id(font_icons), "\U000F03E4");
+          it.print(38, 44, id(font_icons), "\U000F03E4");
         } else {
-          it.print(38, 41, id(font_icons), "\U000F04DB");
+          it.print(38, 44, id(font_icons), "\U000F04DB");
         }
 
         // Shuffle mirrors the device-local Play Mode select. Reading it here
         // avoids a round trip to Home Assistant and updates on the next frame.
         std::string mode = id(play_mode).current_option();
         if (mode == "Random") {
-          it.print(70, 41, id(font_icons), "\U000F049D");
+          it.print(70, 44, id(font_icons), "\U000F049D");
         } else if (mode == "Random Enhanced") {
-          it.print(70, 41, id(font_icons), "\U000F0068");
+          it.print(70, 44, id(font_icons), "\U000F0068");
         } else {
-          it.print(70, 41, id(font_icons), "\U000F049E");
+          it.print(70, 44, id(font_icons), "\U000F049E");
         }
 
         std::string rs = id(repeat_state).state.c_str();
         if (rs == "all") {
-          it.print(102, 41, id(font_icons), "\U000F0456");
+          it.print(102, 44, id(font_icons), "\U000F0456");
         } else if (rs == "one") {
-          it.print(102, 41, id(font_icons), "\U000F0458");
+          it.print(102, 44, id(font_icons), "\U000F0458");
         } else {
-          it.print(102, 41, id(font_icons), "\U000F0457");
+          it.print(102, 44, id(font_icons), "\U000F0457");
         }
       }

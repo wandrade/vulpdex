@@ -75,11 +75,38 @@ script:
               id(user_09), id(user_10), id(user_11), id(user_12),
           };
           int idx = id(selected_user_index);
-          if (idx < 0 || idx > 11) idx = 0;
+          if (idx < 0 || idx > 11) {
+            id(current_user).publish_state("");
+            return;
+          }
           std::string entry = users[idx]->state;
           size_t bar = entry.find('|');
           std::string entity = (bar == std::string::npos) ? entry : entry.substr(0, bar);
           id(current_user).publish_state(entity);
+  # Move the menu selection to the next populated user entry, wrapping.
+  # Empty, unknown and unavailable entries are skipped.
+  - id: user_menu_move
+    parameters:
+      dir: int
+    then:
+      - lambda: |-
+          esphome::text::Text *users[] = {
+              id(user_01), id(user_02), id(user_03), id(user_04),
+              id(user_05), id(user_06), id(user_07), id(user_08),
+              id(user_09), id(user_10), id(user_11), id(user_12),
+          };
+          int from = id(user_menu_index);
+          if (from < 0 || from > 11) from = 0;
+          for (int step = 1; step <= 12; step++) {
+            int idx = ((from + dir * step) % 12 + 12) % 12;
+            std::string entry = users[idx]->state;
+            if (entry.empty() || entry == "unknown" || entry == "unavailable" ||
+                entry == "none") {
+              continue;
+            }
+            id(user_menu_index) = idx;
+            break;
+          }
   # Refresh the transient last-known-good snapshot from the four fields.
   # The playlist is normalised first; if that changes it, the field is
   # written back so the UI shows the canonical URI. No entity is mirrored.
@@ -722,10 +749,10 @@ interval:
                   ESP_LOGW("jukeslot.heartbeat",
                            "HA heartbeat failed twice; marking disconnected");
                 }
-  - interval: 100ms
+  - interval: 50ms
     then:
-      # Config held + Forward/Backward: one brightness point per tick, so
-      # 10 percentage points per second. Clamped to the 0-100 number.
+      # Config held + Forward/Backward: five brightness points per tick, so
+      # 100 points per second (a full 0-100 sweep in one second). Clamped.
       - if:
           condition:
             lambda: |-
@@ -733,7 +760,7 @@ interval:
                      id(brightness_dir) != 0;
           then:
             - lambda: |-
-                float v = id(led_brightness).state + (float) id(brightness_dir);
+                float v = id(led_brightness).state + 5.0f * (float) id(brightness_dir);
                 v = std::min(100.0f, std::max(0.0f, v));
                 auto call = id(led_brightness).make_call();
                 call.set_value(v);
@@ -788,6 +815,41 @@ text:
     max_length: 64
     mode: TEXT
     restore_value: true
+  - platform: template
+    # Home Assistant writes a full entity id here to select a registered
+    # user. Empty clears the selection. It updates the same persisted index
+    # the Play-hold menu commits.
+    name: "Select User"
+    id: select_user
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: false
+    on_value:
+      - lambda: |-
+          if (x.empty()) {
+            id(selected_user_index) = -1;
+            id(current_user_update)->execute();
+            return;
+          }
+          esphome::text::Text *users[] = {
+              id(user_01), id(user_02), id(user_03), id(user_04),
+              id(user_05), id(user_06), id(user_07), id(user_08),
+              id(user_09), id(user_10), id(user_11), id(user_12),
+          };
+          for (int i = 0; i < 12; i++) {
+            std::string entry = users[i]->state;
+            size_t bar = entry.find('|');
+            std::string entity = (bar == std::string::npos) ? entry : entry.substr(0, bar);
+            if (entity == x) {
+              id(selected_user_index) = i;
+              id(current_user_update)->execute();
+              return;
+            }
+          }
+          ESP_LOGW("jukeslot.users",
+                   "Ignoring select_user write; no registry entry for %s", x.c_str());
   - platform: template
     name: "User 01"
     id: user_01
