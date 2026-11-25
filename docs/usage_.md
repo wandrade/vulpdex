@@ -379,11 +379,13 @@ The firmware guards slot writes. A write during the first five seconds after boo
 
 **`resume`** uses the current user's player. If no current user is selected, it raises **Jukeslot: no current user** and does nothing. It does not change the account or the device. The status line shows the current context as `Resume: <context>` when it fits, otherwise the context alone.
 
-**`random`** considers only music cartridges: a slot with an RFID and a real Spotify `<type>:<id>` value of an accepted type. A slot with a command or an empty playlist never qualifies. With no candidate, it raises **Jukeslot: no music cartridge** and starts no playback. With a candidate, it uses that cartridge's playlist in the normal tag-start path on the current account and selected device. Auto Play/Stop decides whether playback starts, as it does for a normal cartridge. The status line reads `random: <chosen name>` while the random cartridge is active.
+**`random`** considers only music cartridges: a slot with an RFID and a real Spotify `<type>:<id>` value of an accepted type. Slots with `resume` or `random` values, or values that start with `user:` or `device:`, never qualify. Neither does a slot with an empty playlist or a value that does not resolve to an accepted type. The device counts the qualifying slots across all 32, chooses a number in that range, and uses the Nth qualifying slot in slot order. The odds do not depend on where the cartridges sit. With no candidate, it raises **Jukeslot: no music cartridge** and starts no playback. With a candidate, it uses that cartridge's playlist in the normal tag-start path on the current account and selected device. Auto Play/Stop decides whether playback starts, as it does for a normal cartridge. The status line reads `Random: <chosen name>` while the random cartridge is active.
 
 **`user:Werner`** or **`user:01`** switches the active account. A number from 1 to 12 matches `user_NN`. A name matches the entry label or the entity id tail, case-insensitively. A miss raises **Jukeslot: unknown user** and changes nothing. The command does not start a playlist and does not move playback that is already running.
 
 **`device:Soundbar Q990B`** or **`device:02`** switches the selected device. A number from 1 to 12 matches `device_NN`. A name matches the source name case-insensitively. A miss raises **Jukeslot: unknown device** and changes nothing. The command does not start a playlist and does not move playback that is already running.
+
+Inserting a `user:` or `device:` cartridge acknowledges the switch on the box. The device waits 500 ms for Home Assistant to write the new number, then opens the matching menu by itself. It scrolls through the populated entries at 250 ms per entry to the selected one, holds it for one second, and returns to the status screen. When the number is empty or names an unpopulated entry, the menu stops at the first populated entry. The menu is read-only: Forward and Backward do not scroll it, release does not commit, and any button press ends the animation and takes its normal action. The LED blinks green twice, 250 ms on and 250 ms off, at the current brightness, starting with the menu. A rejection takes precedence and cancels or suppresses the green blink. No menu opens when the matching registry has no populated entries.
 
 The command name and prefix are lowercase. The name argument is matched case-insensitively. These four commands are also slot classes and sort into the bottom block of the slot order described in section 7.
 
@@ -523,8 +525,9 @@ A manual move does not trigger a re-pack. It sticks until the next add, field ed
 | Backward | Previous track on the target player. | | At least 0.6 s ramps volume down by 0.02 every 200 ms. |
 | Config | Cycles Play Mode Normal ↔ Random. | Cycles repeat off → all → one → off. | At least 0.6 s opens the device menu. |
 
-- While the user menu or device menu is open, Forward and Backward scroll the menu and do not change track or volume.
-- The user menu commits `text.user` on release. The device menu commits `text.device` on release.
+- While a user menu or device menu opened by a hold is on screen, Forward and Backward scroll the menu and do not change track or volume. The acknowledgement menu is read-only and does not scroll.
+- The user menu commits `text.user` on release. The device menu commits `text.device` on release. The acknowledgement menu commits nothing.
+- Any button press during the acknowledgement animation ends it and then takes its normal action.
 - The menus list populated entries only. If the relevant registry is empty, the menu does not open.
 - Play/Stop stays in Home Assistant for the play/pause action because it needs the cartridge mapping and the last-started playlist. The device exposes a momentary `Play/Stop Button` entity for a confirmed short tap.
 - Forward, Backward, and Config send their service calls from the device, which requires the ESPHome integration option **Allow the device to perform Home Assistant actions**.
@@ -542,7 +545,7 @@ The only LED control is the brightness number, 0–100. Zero means off. A Play/S
 | Playing, Play Mode Random | Purple |
 | Playing, Play Mode Random Enhanced | Blue |
 
-The LED breathes on a 2 second sine between 70% and 100% and drifts through three tones of its family on a 6 second cycle. White breathes without drifting. A rejected cartridge with no free slot flashes red twice.
+The LED breathes on a 2 second sine between 70% and 100% and drifts through three tones of its family on a 6 second cycle. White breathes without drifting. A rejected cartridge with no free slot flashes red twice. A `user:` or `device:` cartridge flashes green twice, 250 ms on and 250 ms off, at the current brightness. A rejection takes precedence over the green acknowledgement blink.
 
 ### OLED screens
 
@@ -550,12 +553,13 @@ The LED breathes on a 2 second sine between 70% and 100% and drifts through thre
 - **Connecting:** the saved SSID and `Please wait`.
 - **User menu:** five-row window over populated users, selected row in the middle, `-` for an empty row.
 - **Device menu:** five-row window over populated devices, selected row in the middle, `-` for an empty row.
+- **Acknowledgement menu:** the matching user or device menu after a `user:` or `device:` cartridge is inserted, stepping through populated entries to the selected one and holding it for one second.
 - **Brightness:** bar and percentage for about one second after a Play double tap.
 - **Volume:** bar and percentage while a volume ramp is active or an external change was just adopted.
 - **No free slot:** the rejected tag for three seconds when all 32 slots hold a tag.
 - **Boot splash:** the device `.local` address and IP for four seconds after Home Assistant first connects.
 - **Home Assistant link:** logo, spinner, and `Connecting to Home Assistant` when the API client is not connected.
-- **Status:** cartridge name, now-playing song and artist, user on the left, device on the right, then four icons for auto mode, transport, shuffle, and repeat.
+- **Status:** the cartridge name or the `Random:` or `Resume:` line, now-playing song and artist, user on the left, device on the right, then four icons for auto mode, transport, shuffle, and repeat. Only the `Random:` and `Resume:` lines scroll when they are too wide.
 
 See `docs/oled-screens_.md` for the layout and icon reference.
 

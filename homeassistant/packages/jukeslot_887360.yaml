@@ -473,16 +473,18 @@ script:
     fields:
       slot:
         required: true
-        example: "03"
+        example: "03 - Kitchen"
     sequence:
       - variables:
           blank: ['', 'unknown', 'unavailable', 'none']
           valid: >-
             {% set s = slot | string | trim %}
-            {{ s.isdigit() and 1 <= s | int <= 32 }}
+            {% set n = s[:2] %}
+            {{ n.isdigit() and 1 <= n | int <= 32 }}
           num: >-
             {% set s = slot | string | trim %}
-            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 32 else '' }}
+            {% set n = s[:2] %}
+            {{ '%02d' | format(n | int) if n.isdigit() and 1 <= n | int <= 32 else '' }}
           rfid: >-
             {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -593,6 +595,24 @@ script:
             data:
               slot: "{{ slot }}"
 
+  # The Cartridge config card's Remove button reads slot_pick through this
+  # no-field wrapper. It passes only the leading two digits to remove_slot.
+  jukeslot_887360_remove_slot_pick:
+    alias: "Jukeslot 887360: remove picked slot"
+    sequence:
+      - variables:
+          raw: "{{ states('input_select.jukeslot_887360_slot_pick') | string | trim }}"
+          num: >-
+            {% set n = raw[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 32 else '' }}
+      - if:
+          - condition: template
+            value_template: "{{ num != '' }}"
+        then:
+          - action: script.jukeslot_887360_remove_slot
+            data:
+              slot: "{{ num }}"
+
   jukeslot_887360_remove_selected_user:
     alias: "Jukeslot 887360: remove selected user"
     sequence:
@@ -629,7 +649,6 @@ automation:
         trigger: state
         entity_id: sensor.jukeslot_887360_active_rfid_tag
         to: "none"
-        for: "00:00:02"
       - id: btn_play_stop
         trigger: state
         entity_id: binary_sensor.jukeslot_887360_play_stop_button
@@ -2156,6 +2175,40 @@ automation:
           - text.jukeslot_887360_30_rfid
           - text.jukeslot_887360_31_rfid
           - text.jukeslot_887360_32_rfid
+      - trigger: state
+        entity_id:
+          - text.jukeslot_887360_01_name
+          - text.jukeslot_887360_02_name
+          - text.jukeslot_887360_03_name
+          - text.jukeslot_887360_04_name
+          - text.jukeslot_887360_05_name
+          - text.jukeslot_887360_06_name
+          - text.jukeslot_887360_07_name
+          - text.jukeslot_887360_08_name
+          - text.jukeslot_887360_09_name
+          - text.jukeslot_887360_10_name
+          - text.jukeslot_887360_11_name
+          - text.jukeslot_887360_12_name
+          - text.jukeslot_887360_13_name
+          - text.jukeslot_887360_14_name
+          - text.jukeslot_887360_15_name
+          - text.jukeslot_887360_16_name
+          - text.jukeslot_887360_17_name
+          - text.jukeslot_887360_18_name
+          - text.jukeslot_887360_19_name
+          - text.jukeslot_887360_20_name
+          - text.jukeslot_887360_21_name
+          - text.jukeslot_887360_22_name
+          - text.jukeslot_887360_23_name
+          - text.jukeslot_887360_24_name
+          - text.jukeslot_887360_25_name
+          - text.jukeslot_887360_26_name
+          - text.jukeslot_887360_27_name
+          - text.jukeslot_887360_28_name
+          - text.jukeslot_887360_29_name
+          - text.jukeslot_887360_30_name
+          - text.jukeslot_887360_31_name
+          - text.jukeslot_887360_32_name
       - trigger: time_pattern
         seconds: "/30"
     actions:
@@ -2167,29 +2220,45 @@ automation:
               {% set key = '%02d' | format(i) %}
               {% set rfid = states('text.jukeslot_887360_' ~ key ~ '_rfid') | trim %}
               {% if rfid not in blank %}
-                {% set ns.opts = ns.opts + [key] %}
+                {% set name = states('text.jukeslot_887360_' ~ key ~ '_name') | trim %}
+                {% set suffix = ' - ' ~ name if name not in blank else '' %}
+                {% set ns.opts = ns.opts + [key ~ suffix] %}
               {% endif %}
             {% endfor %}
             {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
             {{ ns.opts | tojson }}
           current_option: "{{ states('input_select.jukeslot_887360_remove_slot') | trim }}"
+          current_num: >-
+            {% set s = current_option | string | trim %}
+            {% set n = s[:2] %}
+            {{ n if n.isdigit() else '' }}
           chosen: >-
-            {% if current_option in slot_options and current_option != '--' %}
-              {{ current_option }}
-            {% elif slot_options[0] != '--' %}
-              {{ slot_options[0] }}
-            {% else %}
-              {{ '' }}
+            {% set ns = namespace(option='') %}
+            {% for o in slot_options %}
+              {% if ns.option == '' and o != '--' and o.split(' ')[0] == current_num %}
+                {% set ns.option = o %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.option == '' and slot_options[0] != '--' %}
+              {% set ns.option = slot_options[0] %}
             {% endif %}
+            {{ ns.option }}
           pick_option: "{{ states('input_select.jukeslot_887360_slot_pick') | trim }}"
+          pick_num: >-
+            {% set s = pick_option | string | trim %}
+            {% set n = s[:2] %}
+            {{ n if n.isdigit() else '' }}
           pick_chosen: >-
-            {% if pick_option in slot_options and pick_option != '--' %}
-              {{ pick_option }}
-            {% elif slot_options[0] != '--' %}
-              {{ slot_options[0] }}
-            {% else %}
-              {{ '' }}
+            {% set ns = namespace(option='') %}
+            {% for o in slot_options %}
+              {% if ns.option == '' and o != '--' and o.split(' ')[0] == pick_num %}
+                {% set ns.option = o %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.option == '' and slot_options[0] != '--' %}
+              {% set ns.option = slot_options[0] %}
             {% endif %}
+            {{ ns.option }}
           device_ready: "{{ states('text.jukeslot_887360_01_rfid') not in ['unavailable'] }}"
       - if:
           - condition: template

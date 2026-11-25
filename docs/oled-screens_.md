@@ -19,16 +19,19 @@ The display lambda checks the screens in this order. The first match wins.
 |---:|---|---|
 | 1 | Provisioning | `wifi_screen == 0` |
 | 2 | Connecting | `wifi_screen == 1` |
-| 3 | User menu | `user_menu_open` |
-| 4 | Device menu | `device_menu_open` |
-| 5 | Brightness | `millis() < brightness_until` |
-| 6 | Volume | `volume_ramp_active || millis() < volume_screen_until` |
-| 7 | No free slot | `millis() < reject_screen_until` |
-| 8 | Boot splash | `millis() < splash_until` |
-| 9 | Home Assistant link | `!ha_connected` |
-| 10 | Status | All other cases |
+| 3 | Acknowledgement menu | `ack_active`, through `user_menu_open` or `device_menu_open` |
+| 4 | User menu | `user_menu_open` |
+| 5 | Device menu | `device_menu_open` |
+| 6 | Brightness | `millis() < brightness_until` |
+| 7 | Volume | `volume_ramp_active || millis() < volume_screen_until` |
+| 8 | No free slot | `millis() < reject_screen_until` |
+| 9 | Boot splash | `millis() < splash_until` |
+| 10 | Home Assistant link | `!ha_connected` |
+| 11 | Status | All other cases |
 
-`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The menus, brightness, volume, no-free-slot, splash, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
+`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The acknowledgement menu, the menus, brightness, volume, no-free-slot, splash, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
+
+The acknowledgement menu sets `user_menu_open` or `device_menu_open` while `ack_active` holds, so it draws through the same branch as the menu it mirrors. It sits above brightness, volume, no free slot, splash, the Home Assistant link screen, and status. The rejection screen and the red blink outrank it.
 
 ## Provisioning
 
@@ -81,6 +84,20 @@ Shown when the device has saved credentials but does not yet have an IP address.
 | Saved SSID | x=0, y=25 | `font_tiny` | `wifi_ssid` from `firmware/secrets.yaml` |
 | `Please wait` | x=0, y=42 | `font_tiny` | Fixed text |
 
+## Acknowledgement menu
+
+Shown when a cartridge whose playlist starts with `user:` or `device:` is inserted, when the matching registry has at least one populated entry.
+
+The menu uses the user menu layout for `user:` and the device menu layout for `device:`. It is driven by the device, not by a button hold.
+
+- The device waits 500 ms after the tag read so Home Assistant can write the new number, then opens the matching menu.
+- The menu starts at the first populated entry and advances one populated entry every 250 ms. It stops at the entry number in `text.<prefix>_user` or `text.<prefix>_device`. When that number is empty or names an unpopulated entry, the animation stops at the first populated entry.
+- The selected entry holds for one second. The menu then closes and the status screen returns.
+- The menu is read-only. Forward and Backward do not scroll it, and release does not commit. Any button press ends the animation and then takes its normal action.
+- The LED blinks green twice, 250 ms on and 250 ms off, at the current brightness. The blink starts with the menu.
+- A rejection takes precedence. It cancels a running acknowledgement menu and its green blink, and a rejection in progress suppresses a new acknowledgement.
+- When the matching registry has no populated entries, no menu opens.
+
 ## User menu
 
 Shown while Play/Stop is held for at least 0.6 seconds, when at least one user entry is populated.
@@ -101,9 +118,9 @@ Shown while Play/Stop is held for at least 0.6 seconds, when at least one user e
 - The label is the text after the first `|` in `entity_id|display label`. An entry with an empty label shows its number only.
 - Row y positions are 3, 12, 23, 38, and 49. The selected row uses `font_menu_selected`. The rows immediately above and below use `font_tiny`. The outer rows use `font_menu_outer`.
 - With fewer than five entries, each entry is shown once, the selected entry stays in the middle, and the rows fill outward. An empty row in the five-row window shows `-` at x=10.
-- The list wraps through the populated entries. Forward selects the next entry, Backward selects the previous entry.
+- The list wraps through the populated entries. While the hold menu is open, Forward selects the next entry, Backward selects the previous entry.
 - If no entry is populated, the menu does not open and the hold has no effect.
-- Release selects the highlighted entry, writes its number to `text.<prefix>_user`, and closes the menu.
+- Release of the hold selects the highlighted entry, writes its number to `text.<prefix>_user`, and closes the menu.
 
 ## Device menu
 
@@ -123,9 +140,9 @@ Shown while Config is held for at least 0.6 seconds, when at least one device en
 - The menu lists populated entries from `device_01` through `device_12`, which hold Spotify Connect source names. Empty, `unknown`, `unavailable`, and `none` entries are skipped.
 - The selected row shows `● 03 Living Room`. Other rows show `03 Living Room`.
 - An empty row in the five-row window shows `-` at x=10.
-- Forward and Backward move through the populated entries, wrapping.
+- Forward and Backward move through the populated entries, wrapping, while the hold menu is open.
 - If no entry is populated, the menu does not open and the hold has no effect.
-- Release writes the selected number to `text.<prefix>_device` and closes the menu.
+- Release of the hold writes the selected number to `text.<prefix>_device` and closes the menu.
 
 ## Brightness
 
@@ -199,7 +216,7 @@ Shown when a tag is read that matches no slot and all 32 RFID fields are in use.
 | `No free slot` | centred at x=64, y=20 | `font_small` | Fixed text |
 | Tag UID | centred at x=64, y=38 | `font_tiny` | The rejected tag |
 
-The screen stays for three seconds. The LED also flashes red twice, and the package raises **Jukeslot: no free slots**.
+The screen stays for three seconds. The LED also flashes red twice, and the package raises **Jukeslot: no free slots**. The screen and the red blink outrank the acknowledgement menu and its green blink.
 
 ## Boot splash
 
@@ -272,7 +289,7 @@ The normal screen.
 
 | Element | Position | Font | Value |
 |---|---|---|---|
-| Cartridge line | centred at x=64, y=0, or scrolling | `font_small` | Slot name, `Random: <chosen>`, or `resume: <context>` |
+| Cartridge line | centred at x=64, y=0, or scrolling | `font_small` | Slot name, `Random: <chosen>`, or `Resume: <context>` |
 | Now playing | centred at x=64, y=13, or scrolling | `font_small` | `song - artist` from `sensor.<prefix>_now_playing` |
 | User label | left at x=0, y=26 | `font_small` | Selected user entry label, clipped to the left half |
 | Device label | right at x=127, y=26 | `font_small` | Selected device source name, clipped to the right half |
@@ -287,9 +304,10 @@ The device resolves the name locally from the slot table. It does not wait for H
 - When the matching slot has a name, that name is shown.
 - When the matching slot has no name, the line reads `Unconfigured`.
 - When no tag is present, the line reads `Choose your cartridge`.
-- A name wider than 128 px is shortened from the right and ends with `..`.
-- A `random` cartridge replaces the line with `Random: <chosen name>` from `sensor.<prefix>_random_pick`. If the sensor is empty, the slot name is used. A line wider than 128 px scrolls right to left at 25 px per second.
-- A `resume` cartridge replaces the line with `Resume: <context>` when the combined text fits 128 px. When it does not fit, the prefix is dropped and the context is shown alone. The context is the first available of the matched player's media playlist, album name, artist, or title. If the sensor is empty, the slot name is used. A line wider than 128 px scrolls right to left at 25 px per second.
+- A slot name wider than 128 px is shortened from the right and ends with `..`. Any cartridge line that is not a `Random:` or `Resume:` line stays centred under this rule and never scrolls.
+- A `random` cartridge replaces the line with `Random: <chosen name>` from `sensor.<prefix>_random_pick`. If the sensor is empty, the slot name is used and is shortened, not scrolled.
+- A `resume` cartridge replaces the line with `Resume: <context>` from `sensor.<prefix>_resume_context` when the combined text fits 128 px. When it does not fit, the prefix is dropped and the context is shown alone. The context is the first non-empty of the matched player's `media_playlist`, `media_album_name`, `media_artist`, and `media_title`. If the sensor is empty, the slot name is used and is shortened, not scrolled.
+- Both reserved lines are centred when they fit. When they overflow, they marquee right to left at 25 px per second.
 
 ### Now playing
 

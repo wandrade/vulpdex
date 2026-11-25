@@ -65,11 +65,14 @@ views:
               type: entities
             filter:
               template: |
-                {% set pick = states('input_select.@@PREFIX@@_slot_pick') | trim %}
+                {% set pick = states('input_select.@@PREFIX@@_slot_pick') | string | trim %}
                 {% if pick not in ['', '--', 'unknown', 'unavailable', 'none'] %}
-                {% set nn = '%02d' | format(pick | int) %}
+                {% set n = pick[:2] %}
+                {% if n.isdigit() %}
+                {% set nn = '%02d' | format(n | int) %}
                 text.@@PREFIX@@_{{ nn }}_name
                 text.@@PREFIX@@_{{ nn }}_playlist
+                {% endif %}
                 {% endif %}
           - type: entities
             entities:
@@ -78,9 +81,7 @@ views:
                 icon: mdi:delete
                 tap_action:
                   action: perform-action
-                  perform_action: script.@@PREFIX@@_remove_slot
-                  data:
-                    slot: "{{ states('input_select.@@PREFIX@@_slot_pick') }}"
+                  perform_action: script.@@PREFIX@@_remove_slot_pick
 
       - type: entities
         title: Config
