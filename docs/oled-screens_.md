@@ -60,6 +60,7 @@ This screen is shown when the device has no saved Wi-Fi credentials. It is not c
 
 - Title: `Jukeslot`.
 - Playlist name from `sensor.jukeslot_64e833878534_matched_name`, or `No cartridge`. Truncated at 20 characters.
+- If a tag is present but its slot has no name yet, the line reads `Unconfigured`.
 - Icons at x=17, 54, 91 and y=38, each 20 px.
 
 ## Icon states

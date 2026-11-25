@@ -55,8 +55,13 @@ display:
         it.line(0, 13, 127, 13);
 
         std::string name = id(matched_name).state.c_str();
+        std::string tag = id(active_tag).state.c_str();
         if (name.empty()) {
-          name = "No cartridge";
+          if (tag != "none" && !tag.empty() && tag != "unknown" && tag != "unavailable") {
+            name = "Unconfigured";
+          } else {
+            name = "No cartridge";
+          }
         }
         if (name.size() > 20) {
           name = name.substr(0, 20);

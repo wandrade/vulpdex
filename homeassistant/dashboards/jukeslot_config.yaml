@@ -1,0 +1,71 @@
+title: Jukeslot
+views:
+  - title: Cartridge Config
+    path: jukeslot-config
+    icon: mdi:music-box-multiple
+    cards:
+      - type: markdown
+        content: |
+          ## Cartridge slots
+
+          Each slot is `rfid|name|user|playlist`.
+
+          - `rfid` — the tag UID exactly as the reader publishes it, for example `74-10-37-94`
+          - `name` — the human-readable name shown on the OLED
+          - `user` — the Spotify `media_player` entity, for example `media_player.spotify_user_a`
+          - `playlist` — the Spotify URI, for example `spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`
+
+          An unrecognized tag is added to the next empty slot with the last three fields empty. Fill the slot to enable playback.
+
+          **To set a slot reliably:** Developer Tools → Actions → `script.jukeslot_set_slot`
+          - `slot`: `3`
+          - `value`: `74-10-37-94|Friday Night|media_player.spotify_user_a|spotify:playlist:...`
+
+      - type: entities
+        title: Status
+        entities:
+          - sensor.jukeslot_64e833878534_matched_name
+          - sensor.jukeslot_64e833878534_tag_slot
+          - sensor.jukeslot_64e833878534_playback_state
+          - sensor.jukeslot_64e833878534_repeat_state
+          - sensor.jukeslot_64e833878534_shuffle_state
+
+      - type: entities
+        title: Slots 01–16
+        entities:
+          - input_text.jukeslot_64e833878534_slot_01
+          - input_text.jukeslot_64e833878534_slot_02
+          - input_text.jukeslot_64e833878534_slot_03
+          - input_text.jukeslot_64e833878534_slot_04
+          - input_text.jukeslot_64e833878534_slot_05
+          - input_text.jukeslot_64e833878534_slot_06
+          - input_text.jukeslot_64e833878534_slot_07
+          - input_text.jukeslot_64e833878534_slot_08
+          - input_text.jukeslot_64e833878534_slot_09
+          - input_text.jukeslot_64e833878534_slot_10
+          - input_text.jukeslot_64e833878534_slot_11
+          - input_text.jukeslot_64e833878534_slot_12
+          - input_text.jukeslot_64e833878534_slot_13
+          - input_text.jukeslot_64e833878534_slot_14
+          - input_text.jukeslot_64e833878534_slot_15
+          - input_text.jukeslot_64e833878534_slot_16
+
+      - type: entities
+        title: Slots 17–32
+        entities:
+          - input_text.jukeslot_64e833878534_slot_17
+          - input_text.jukeslot_64e833878534_slot_18
+          - input_text.jukeslot_64e833878534_slot_19
+          - input_text.jukeslot_64e833878534_slot_20
+          - input_text.jukeslot_64e833878534_slot_21
+          - input_text.jukeslot_64e833878534_slot_22
+          - input_text.jukeslot_64e833878534_slot_23
+          - input_text.jukeslot_64e833878534_slot_24
+          - input_text.jukeslot_64e833878534_slot_25
+          - input_text.jukeslot_64e833878534_slot_26
+          - input_text.jukeslot_64e833878534_slot_27
+          - input_text.jukeslot_64e833878534_slot_28
+          - input_text.jukeslot_64e833878534_slot_29
+          - input_text.jukeslot_64e833878534_slot_30
+          - input_text.jukeslot_64e833878534_slot_31
+          - input_text.jukeslot_64e833878534_slot_32

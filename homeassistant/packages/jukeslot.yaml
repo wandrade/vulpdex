@@ -77,6 +77,263 @@ input_text:
     max: 4
     initial: "off"
 
+  jukeslot_64e833878534_slot_01:
+    name: "Jukeslot 64e833878534 Slot 01"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_02:
+    name: "Jukeslot 64e833878534 Slot 02"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_03:
+    name: "Jukeslot 64e833878534 Slot 03"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_04:
+    name: "Jukeslot 64e833878534 Slot 04"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_05:
+    name: "Jukeslot 64e833878534 Slot 05"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_06:
+    name: "Jukeslot 64e833878534 Slot 06"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_07:
+    name: "Jukeslot 64e833878534 Slot 07"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_08:
+    name: "Jukeslot 64e833878534 Slot 08"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_09:
+    name: "Jukeslot 64e833878534 Slot 09"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_10:
+    name: "Jukeslot 64e833878534 Slot 10"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_11:
+    name: "Jukeslot 64e833878534 Slot 11"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_12:
+    name: "Jukeslot 64e833878534 Slot 12"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_13:
+    name: "Jukeslot 64e833878534 Slot 13"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_14:
+    name: "Jukeslot 64e833878534 Slot 14"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_15:
+    name: "Jukeslot 64e833878534 Slot 15"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_16:
+    name: "Jukeslot 64e833878534 Slot 16"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_17:
+    name: "Jukeslot 64e833878534 Slot 17"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_18:
+    name: "Jukeslot 64e833878534 Slot 18"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_19:
+    name: "Jukeslot 64e833878534 Slot 19"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_20:
+    name: "Jukeslot 64e833878534 Slot 20"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_21:
+    name: "Jukeslot 64e833878534 Slot 21"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_22:
+    name: "Jukeslot 64e833878534 Slot 22"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_23:
+    name: "Jukeslot 64e833878534 Slot 23"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_24:
+    name: "Jukeslot 64e833878534 Slot 24"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_25:
+    name: "Jukeslot 64e833878534 Slot 25"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_26:
+    name: "Jukeslot 64e833878534 Slot 26"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_27:
+    name: "Jukeslot 64e833878534 Slot 27"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_28:
+    name: "Jukeslot 64e833878534 Slot 28"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_29:
+    name: "Jukeslot 64e833878534 Slot 29"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_30:
+    name: "Jukeslot 64e833878534 Slot 30"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_31:
+    name: "Jukeslot 64e833878534 Slot 31"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_slot_32:
+    name: "Jukeslot 64e833878534 Slot 32"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_01:
+    name: "Jukeslot 2 Slot 01"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_02:
+    name: "Jukeslot 2 Slot 02"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_03:
+    name: "Jukeslot 2 Slot 03"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_04:
+    name: "Jukeslot 2 Slot 04"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_05:
+    name: "Jukeslot 2 Slot 05"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_06:
+    name: "Jukeslot 2 Slot 06"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_07:
+    name: "Jukeslot 2 Slot 07"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_08:
+    name: "Jukeslot 2 Slot 08"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_09:
+    name: "Jukeslot 2 Slot 09"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_10:
+    name: "Jukeslot 2 Slot 10"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_11:
+    name: "Jukeslot 2 Slot 11"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_12:
+    name: "Jukeslot 2 Slot 12"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_13:
+    name: "Jukeslot 2 Slot 13"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_14:
+    name: "Jukeslot 2 Slot 14"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_15:
+    name: "Jukeslot 2 Slot 15"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_16:
+    name: "Jukeslot 2 Slot 16"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_17:
+    name: "Jukeslot 2 Slot 17"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_18:
+    name: "Jukeslot 2 Slot 18"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_19:
+    name: "Jukeslot 2 Slot 19"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_20:
+    name: "Jukeslot 2 Slot 20"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_21:
+    name: "Jukeslot 2 Slot 21"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_22:
+    name: "Jukeslot 2 Slot 22"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_23:
+    name: "Jukeslot 2 Slot 23"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_24:
+    name: "Jukeslot 2 Slot 24"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_25:
+    name: "Jukeslot 2 Slot 25"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_26:
+    name: "Jukeslot 2 Slot 26"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_27:
+    name: "Jukeslot 2 Slot 27"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_28:
+    name: "Jukeslot 2 Slot 28"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_29:
+    name: "Jukeslot 2 Slot 29"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_30:
+    name: "Jukeslot 2 Slot 30"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_31:
+    name: "Jukeslot 2 Slot 31"
+    max: 255
+    initial: ""
+  jukeslot_2_slot_32:
+    name: "Jukeslot 2 Slot 32"
+    max: 255
+    initial: ""
+
 # =====================================================================
 # Tag mapping
 #
@@ -90,62 +347,188 @@ input_text:
 
 template:
   - sensor:
+      - name: "Jukeslot 64e833878534 Slot Map"
+        unique_id: jukeslot_64e833878534_slot_map
+        state: "{{ states('sensor.jukeslot_64e833878534_active_rfid_tag') }}"
+        attributes:
+          slots: >-
+            {{
+              '01': states('input_text.jukeslot_64e833878534_slot_01'),
+              '02': states('input_text.jukeslot_64e833878534_slot_02'),
+              '03': states('input_text.jukeslot_64e833878534_slot_03'),
+              '04': states('input_text.jukeslot_64e833878534_slot_04'),
+              '05': states('input_text.jukeslot_64e833878534_slot_05'),
+              '06': states('input_text.jukeslot_64e833878534_slot_06'),
+              '07': states('input_text.jukeslot_64e833878534_slot_07'),
+              '08': states('input_text.jukeslot_64e833878534_slot_08'),
+              '09': states('input_text.jukeslot_64e833878534_slot_09'),
+              '10': states('input_text.jukeslot_64e833878534_slot_10'),
+              '11': states('input_text.jukeslot_64e833878534_slot_11'),
+              '12': states('input_text.jukeslot_64e833878534_slot_12'),
+              '13': states('input_text.jukeslot_64e833878534_slot_13'),
+              '14': states('input_text.jukeslot_64e833878534_slot_14'),
+              '15': states('input_text.jukeslot_64e833878534_slot_15'),
+              '16': states('input_text.jukeslot_64e833878534_slot_16'),
+              '17': states('input_text.jukeslot_64e833878534_slot_17'),
+              '18': states('input_text.jukeslot_64e833878534_slot_18'),
+              '19': states('input_text.jukeslot_64e833878534_slot_19'),
+              '20': states('input_text.jukeslot_64e833878534_slot_20'),
+              '21': states('input_text.jukeslot_64e833878534_slot_21'),
+              '22': states('input_text.jukeslot_64e833878534_slot_22'),
+              '23': states('input_text.jukeslot_64e833878534_slot_23'),
+              '24': states('input_text.jukeslot_64e833878534_slot_24'),
+              '25': states('input_text.jukeslot_64e833878534_slot_25'),
+              '26': states('input_text.jukeslot_64e833878534_slot_26'),
+              '27': states('input_text.jukeslot_64e833878534_slot_27'),
+              '28': states('input_text.jukeslot_64e833878534_slot_28'),
+              '29': states('input_text.jukeslot_64e833878534_slot_29'),
+              '30': states('input_text.jukeslot_64e833878534_slot_30'),
+              '31': states('input_text.jukeslot_64e833878534_slot_31'),
+              '32': states('input_text.jukeslot_64e833878534_slot_32')
+            }}
       - name: "Jukeslot 64e833878534 Matched Name"
         unique_id: jukeslot_64e833878534_matched_name
         state: >-
           {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
-          {% set mapping = {
-            '74-10-37-94': {'name': 'Friday Night', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M'},
-            'A1-B2-C3-D4': {'name': 'Sunday Morning', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
-          } %}
-          {{ mapping.get(tag, {}).get('name', '') }}
+          {% set m = state_attr('sensor.jukeslot_64e833878534_slot_map', 'slots') or {} %}
+          {% set ns = namespace(value='') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.value = parts[1] if parts|length > 1 else '' %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.value }}
       - name: "Jukeslot 64e833878534 Matched Player"
         unique_id: jukeslot_64e833878534_matched_player
         state: >-
           {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
-          {% set mapping = {
-            '74-10-37-94': {'name': 'Friday Night', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M'},
-            'A1-B2-C3-D4': {'name': 'Sunday Morning', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
-          } %}
-          {{ mapping.get(tag, {}).get('user', '') }}
+          {% set m = state_attr('sensor.jukeslot_64e833878534_slot_map', 'slots') or {} %}
+          {% set ns = namespace(value='') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.value = parts[2] if parts|length > 2 else '' %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.value }}
       - name: "Jukeslot 64e833878534 Matched Playlist"
         unique_id: jukeslot_64e833878534_matched_playlist
         state: >-
           {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
-          {% set mapping = {
-            '74-10-37-94': {'name': 'Friday Night', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M'},
-            'A1-B2-C3-D4': {'name': 'Sunday Morning', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
-          } %}
-          {{ mapping.get(tag, {}).get('playlist', '') }}
-
+          {% set m = state_attr('sensor.jukeslot_64e833878534_slot_map', 'slots') or {} %}
+          {% set ns = namespace(value='') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.value = parts[3] if parts|length > 3 else '' %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.value }}
+      - name: "Jukeslot 64e833878534 Tag Slot"
+        unique_id: jukeslot_64e833878534_tag_slot
+        state: >-
+          {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
+          {% set m = state_attr('sensor.jukeslot_64e833878534_slot_map', 'slots') or {} %}
+          {% set ns = namespace(slot='none') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.slot = key %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.slot }}
+      - name: "Jukeslot 2 Slot Map"
+        unique_id: jukeslot_2_slot_map
+        state: "{{ states('sensor.jukeslot_2_active_rfid_tag') }}"
+        attributes:
+          slots: >-
+            {{
+              '01': states('input_text.jukeslot_2_slot_01'),
+              '02': states('input_text.jukeslot_2_slot_02'),
+              '03': states('input_text.jukeslot_2_slot_03'),
+              '04': states('input_text.jukeslot_2_slot_04'),
+              '05': states('input_text.jukeslot_2_slot_05'),
+              '06': states('input_text.jukeslot_2_slot_06'),
+              '07': states('input_text.jukeslot_2_slot_07'),
+              '08': states('input_text.jukeslot_2_slot_08'),
+              '09': states('input_text.jukeslot_2_slot_09'),
+              '10': states('input_text.jukeslot_2_slot_10'),
+              '11': states('input_text.jukeslot_2_slot_11'),
+              '12': states('input_text.jukeslot_2_slot_12'),
+              '13': states('input_text.jukeslot_2_slot_13'),
+              '14': states('input_text.jukeslot_2_slot_14'),
+              '15': states('input_text.jukeslot_2_slot_15'),
+              '16': states('input_text.jukeslot_2_slot_16'),
+              '17': states('input_text.jukeslot_2_slot_17'),
+              '18': states('input_text.jukeslot_2_slot_18'),
+              '19': states('input_text.jukeslot_2_slot_19'),
+              '20': states('input_text.jukeslot_2_slot_20'),
+              '21': states('input_text.jukeslot_2_slot_21'),
+              '22': states('input_text.jukeslot_2_slot_22'),
+              '23': states('input_text.jukeslot_2_slot_23'),
+              '24': states('input_text.jukeslot_2_slot_24'),
+              '25': states('input_text.jukeslot_2_slot_25'),
+              '26': states('input_text.jukeslot_2_slot_26'),
+              '27': states('input_text.jukeslot_2_slot_27'),
+              '28': states('input_text.jukeslot_2_slot_28'),
+              '29': states('input_text.jukeslot_2_slot_29'),
+              '30': states('input_text.jukeslot_2_slot_30'),
+              '31': states('input_text.jukeslot_2_slot_31'),
+              '32': states('input_text.jukeslot_2_slot_32')
+            }}
       - name: "Jukeslot 2 Matched Name"
         unique_id: jukeslot_2_matched_name
         state: >-
           {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set mapping = {
-            'B1-C2-D3-E4': {'name': 'Kitchen Mix', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'},
-            'E5-F6-A7-B8': {'name': 'Late Night', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
-          } %}
-          {{ mapping.get(tag, {}).get('name', '') }}
+          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
+          {% set ns = namespace(value='') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.value = parts[1] if parts|length > 1 else '' %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.value }}
       - name: "Jukeslot 2 Matched Player"
         unique_id: jukeslot_2_matched_player
         state: >-
           {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set mapping = {
-            'B1-C2-D3-E4': {'name': 'Kitchen Mix', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'},
-            'E5-F6-A7-B8': {'name': 'Late Night', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
-          } %}
-          {{ mapping.get(tag, {}).get('user', '') }}
+          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
+          {% set ns = namespace(value='') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.value = parts[2] if parts|length > 2 else '' %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.value }}
       - name: "Jukeslot 2 Matched Playlist"
         unique_id: jukeslot_2_matched_playlist
         state: >-
           {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set mapping = {
-            'B1-C2-D3-E4': {'name': 'Kitchen Mix', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'},
-            'E5-F6-A7-B8': {'name': 'Late Night', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
-          } %}
-          {{ mapping.get(tag, {}).get('playlist', '') }}
-
+          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
+          {% set ns = namespace(value='') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.value = parts[3] if parts|length > 3 else '' %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.value }}
+      - name: "Jukeslot 2 Tag Slot"
+        unique_id: jukeslot_2_tag_slot
+        state: >-
+          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
+          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
+          {% set ns = namespace(slot='none') %}
+          {% for key, raw in m.items() %}
+            {% set parts = (raw or '').split('|') %}
+            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.slot = key %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.slot }}
       - name: "Jukeslot 64e833878534 Playback State"
         unique_id: jukeslot_64e833878534_playback_state
         state: >-
@@ -287,6 +670,22 @@ script:
                   rgb_color: [255, 255, 255]
                   brightness: 255
                 continue_on_error: true
+
+  jukeslot_set_slot:
+    alias: "Jukeslot: set cartridge slot"
+    fields:
+      slot:
+        required: true
+        example: "3"
+      value:
+        required: true
+        example: "74-10-37-94|Friday Night|media_player.spotify_user_a|spotify:playlist:..."
+    sequence:
+      - action: input_text.set_value
+        target:
+          entity_id: "input_text.jukeslot_64e833878534_slot_{{ '%02d' | format(slot | int) }}"
+        data:
+          value: "{{ value }}"
 
 # =====================================================================
 # Automation
@@ -435,6 +834,7 @@ automation:
                   playlist: "{{ states('sensor.' ~ prefix ~ '_matched_playlist') }}"
                   speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
                   mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
+                  slot: "{{ states('sensor.' ~ prefix ~ '_tag_slot') }}"
               # A momentary RC522 dropout republishes the same tag. If it is
               # already the last-started mapping, do not restart the track.
               - if:
@@ -443,6 +843,43 @@ automation:
                       {{ tag == states('input_text.' ~ prefix ~ '_last_tag') }}
                 then:
                   - stop: "Duplicate tag read, already selected"
+              # Unrecognized tag: add it to the next empty slot with empty fields.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ tag not in ['none', '', 'unknown', 'unavailable'] and slot == 'none' }}
+                then:
+                  - variables:
+                      free_slot: >-
+                        {% set m = state_attr('sensor.' ~ prefix ~ '_slot_map', 'slots') or {} %}
+                        {% set ns = namespace(slot='') %}
+                        {% for key, raw in m.items() %}
+                          {% if ns.slot == '' and (raw or '') | trim in ['', 'unknown', 'unavailable'] %}
+                            {% set ns.slot = 'input_text.' ~ prefix ~ '_slot_' ~ key %}
+                          {% endif %}
+                        {% endfor %}
+                        {{ ns.slot }}
+                  - if:
+                      - condition: template
+                        value_template: "{{ free_slot != '' }}"
+                    then:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "{{ free_slot }}"
+                        data:
+                          value: "{{ tag }}|||"
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: new cartridge"
+                          message: >-
+                            {{ tag }} was added to {{ free_slot }}.
+                            Set it to rfid|name|user|playlist to enable playback.
+                    else:
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: no free slots"
+                          message: "{{ tag }} could not be added. All 32 slots are full."
+                  - stop: "Unrecognized tag added to the next free slot"
               - if:
                   - condition: template
                     value_template: >-
@@ -529,7 +966,7 @@ automation:
                       title: "Jukeslot mapping error"
                       message: >-
                         {{ trigger.entity_id }} has no valid player, playlist, speaker, or mode mapping.
-                        Playback was not started and the previous selection was kept.
+                        Tag slot: {{ slot }}. Set the slot to rfid|name|user|playlist.
 
           # -----------------------------------------------------------
           # 2. Tag removed: clear the duplicate marker and pause if Auto ON.

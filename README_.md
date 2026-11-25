@@ -10,6 +10,7 @@ A physical jukebox: place a 13.56 MHz RFID cartridge on a reader, and a mapped S
 | `ARCHITECTURE_.md` | Design, decisions, and open questions |
 | `firmware/` | ESPHome firmware, split into a required core and optional packages |
 | `homeassistant/packages/` | Home Assistant helpers, tag mapping, and automation |
+| `homeassistant/dashboards/` | Ready-to-paste Lovelace dashboards |
 | `hardware/3d-models/` | Enclosure, cartridge, and bracket 3D models |
 | `hardware/wiring/` | Wiring diagrams, pinouts, and photos |
 | `hardware/bom/` | Bill of materials and sourcing notes |
@@ -129,12 +130,13 @@ The I2C bus is compiled in the core even when no OLED or expander is installed, 
 
 1. Copy `homeassistant/packages/jukeslot.yaml` into your HA packages directory.
 2. Ensure `homeassistant: packages:` is enabled in `configuration.yaml`.
-3. Edit the tag mapping in the template sensors. Each entry has:
-   - `name`: human-readable name shown on the OLED
-   - `user`: the Spotify `media_player` entity
-   - `playlist`: the Spotify URI, for example `spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`
-
-   The RFID UID is the dictionary key. Add all 32 entries and keep the three maps for one box identical. The optional OLED shows the name while a valid cartridge is present.
+3. The mapping lives in 32 editable slot helpers per box:
+   - `input_text.jukeslot_64e833878534_slot_01` through `_slot_32`
+   - Each slot format: `rfid|name|user|playlist`
+   - `name` is the human-readable name shown on the OLED, `user` is the Spotify `media_player`, and `playlist` is the Spotify URI.
+   - An unrecognized tag is written into the next empty slot with the name, user, and playlist empty. Fill the slot to enable playback.
+   - Edit a slot reliably with Developer Tools → Actions → `script.jukeslot_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_config.yaml`.
+   - The optional OLED shows `Unconfigured` when a tag is present but its slot has no name.
 4. Set each box's Target Speaker text entity to the exact Spotify Connect source name.
 5. Set each box's Play Mode and Auto Play/Stop.
 6. Restart Home Assistant and check the automation log.
