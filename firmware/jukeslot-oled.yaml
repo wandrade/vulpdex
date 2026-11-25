@@ -113,25 +113,31 @@ display:
         std::string tag = id(active_tag).state.c_str();
         std::string name;
         if (tag != "none" && !tag.empty() && tag != "unknown" && tag != "unavailable") {
-          esphome::text::Text *slots[] = {
-              id(slot_01), id(slot_02), id(slot_03), id(slot_04),
-              id(slot_05), id(slot_06), id(slot_07), id(slot_08),
-              id(slot_09), id(slot_10), id(slot_11), id(slot_12),
-              id(slot_13), id(slot_14), id(slot_15), id(slot_16),
-              id(slot_17), id(slot_18), id(slot_19), id(slot_20),
-              id(slot_21), id(slot_22), id(slot_23), id(slot_24),
-              id(slot_25), id(slot_26), id(slot_27), id(slot_28),
-              id(slot_29), id(slot_30), id(slot_31), id(slot_32),
+          esphome::text::Text *rfids[] = {
+              id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
+              id(slot_05_rfid), id(slot_06_rfid), id(slot_07_rfid), id(slot_08_rfid),
+              id(slot_09_rfid), id(slot_10_rfid), id(slot_11_rfid), id(slot_12_rfid),
+              id(slot_13_rfid), id(slot_14_rfid), id(slot_15_rfid), id(slot_16_rfid),
+              id(slot_17_rfid), id(slot_18_rfid), id(slot_19_rfid), id(slot_20_rfid),
+              id(slot_21_rfid), id(slot_22_rfid), id(slot_23_rfid), id(slot_24_rfid),
+              id(slot_25_rfid), id(slot_26_rfid), id(slot_27_rfid), id(slot_28_rfid),
+              id(slot_29_rfid), id(slot_30_rfid), id(slot_31_rfid), id(slot_32_rfid),
           };
-          for (auto *slot : slots) {
-            const std::string &raw = slot->state;  // rfid|name|user|playlist
-            const size_t bar = raw.find('|');
-            if (bar == std::string::npos || raw.compare(0, bar, tag) != 0) {
-              continue;
+          esphome::text::Text *names[] = {
+              id(slot_01_name), id(slot_02_name), id(slot_03_name), id(slot_04_name),
+              id(slot_05_name), id(slot_06_name), id(slot_07_name), id(slot_08_name),
+              id(slot_09_name), id(slot_10_name), id(slot_11_name), id(slot_12_name),
+              id(slot_13_name), id(slot_14_name), id(slot_15_name), id(slot_16_name),
+              id(slot_17_name), id(slot_18_name), id(slot_19_name), id(slot_20_name),
+              id(slot_21_name), id(slot_22_name), id(slot_23_name), id(slot_24_name),
+              id(slot_25_name), id(slot_26_name), id(slot_27_name), id(slot_28_name),
+              id(slot_29_name), id(slot_30_name), id(slot_31_name), id(slot_32_name),
+          };
+          for (int i = 0; i < 32; i++) {
+            if (rfids[i]->state == tag) {
+              name = names[i]->state;
+              break;
             }
-            const size_t end = raw.find('|', bar + 1);
-            name = raw.substr(bar + 1, end == std::string::npos ? std::string::npos : end - bar - 1);
-            break;
           }
           if (name.empty()) {
             name = "Unconfigured";
