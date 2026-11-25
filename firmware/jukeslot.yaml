@@ -4,10 +4,10 @@
 # Each box gets its own device_name and friendly_name.
 
 substitutions:
-  device_name: jukeslot-64e833878534
+  device_name: jukeslot-34
   # HA entity-id slug. Must match device_name with underscores.
-  device_slug: jukeslot_64e833878534
-  friendly_name: Jukeslot 64e833878534
+  device_slug: jukeslot_34
+  friendly_name: Jukeslot
 
   # Shown on the OLED during provisioning. Keep in sync with secrets.yaml.
   ap_password_text: !secret ap_password

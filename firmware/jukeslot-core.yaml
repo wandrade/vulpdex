@@ -41,6 +41,11 @@ wifi:
 
 captive_portal:
 
+# Optional local configuration page for the device's own entities.
+# Reachable at http://<device-ip>/ or http://<device-name>.local/
+web_server:
+  port: 80
+
 i2c:
   - id: bus_a
     sda: ${i2c_sda}
@@ -158,5 +163,261 @@ text:
     optimistic: true
     initial_value: "None"
     max_length: 64
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 01"
+    id: slot_01
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 02"
+    id: slot_02
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 03"
+    id: slot_03
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 04"
+    id: slot_04
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 05"
+    id: slot_05
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 06"
+    id: slot_06
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 07"
+    id: slot_07
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 08"
+    id: slot_08
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 09"
+    id: slot_09
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 10"
+    id: slot_10
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 11"
+    id: slot_11
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 12"
+    id: slot_12
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 13"
+    id: slot_13
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 14"
+    id: slot_14
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 15"
+    id: slot_15
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 16"
+    id: slot_16
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 17"
+    id: slot_17
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 18"
+    id: slot_18
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 19"
+    id: slot_19
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 20"
+    id: slot_20
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 21"
+    id: slot_21
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 22"
+    id: slot_22
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 23"
+    id: slot_23
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 24"
+    id: slot_24
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 25"
+    id: slot_25
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 26"
+    id: slot_26
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 27"
+    id: slot_27
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 28"
+    id: slot_28
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 29"
+    id: slot_29
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 30"
+    id: slot_30
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 31"
+    id: slot_31
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    name: "Slot 32"
+    id: slot_32
+    optimistic: true
+    initial_value: ""
+    max_length: 255
     mode: TEXT
     restore_value: true

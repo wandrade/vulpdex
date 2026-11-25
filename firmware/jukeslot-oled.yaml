@@ -51,7 +51,9 @@ display:
         it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
         it.print(0, 42, id(font_tiny), "Please wait");
       } else {
-        it.print(0, 0, id(font_small), "Jukeslot");
+        std::string title = App.get_name();
+        title += ".local";
+        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());
         it.line(0, 13, 127, 13);
 
         std::string name = id(matched_name).state.c_str();

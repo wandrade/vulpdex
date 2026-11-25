@@ -130,16 +130,30 @@ The I2C bus is compiled in the core even when no OLED or expander is installed, 
 
 1. Copy `homeassistant/packages/jukeslot.yaml` into your HA packages directory.
 2. Ensure `homeassistant: packages:` is enabled in `configuration.yaml`.
-3. The mapping lives in 32 editable slot helpers per box:
-   - `input_text.jukeslot_64e833878534_slot_01` through `_slot_32`
+3. The mapping lives in 32 editable slot entities on each device:
+   - `text.jukeslot_34_slot_01` through `_slot_32`
+   - Edit them on the device page at `http://jukeslot-34.local/` or in Home Assistant.
    - Each slot format: `rfid|name|user|playlist`
    - `name` is the human-readable name shown on the OLED, `user` is the Spotify `media_player`, and `playlist` is the Spotify URI.
    - An unrecognized tag is written into the next empty slot with the name, user, and playlist empty. Fill the slot to enable playback.
-   - Edit a slot reliably with Developer Tools → Actions → `script.jukeslot_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_config.yaml`.
+   - Edit a slot from HA with Developer Tools → Actions → `script.jukeslot_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_config.yaml`.
    - The optional OLED shows `Unconfigured` when a tag is present but its slot has no name.
 4. Set each box's Target Speaker text entity to the exact Spotify Connect source name.
 5. Set each box's Play Mode and Auto Play/Stop.
 6. Restart Home Assistant and check the automation log.
+
+## Device web page
+
+The firmware serves a local configuration page at `http://jukeslot-34.local/` or the device's IP. It exposes:
+
+- Play Mode
+- Auto Play/Stop
+- Target Speaker
+- Active RFID Tag
+- Status LED
+- Slot 01 through Slot 32
+
+The same entities appear in Home Assistant. The slot values are stored on the device, so editing them from either place updates the same slot. The page is optional; Home Assistant remains the primary configuration surface. The ESP is reachable directly at `jukeslot-34.local` and as the AP `jukeslot-34` during provisioning.
 
 ## Defaults implemented in this baseline
 

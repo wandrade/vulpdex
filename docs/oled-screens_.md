@@ -17,14 +17,14 @@
 │ Wi-Fi setup                  │
 │ ──────────────────────────── │
 │ SSID                         │
-│ jukeslot-64e833878534        │
+│ jukeslot-34        │
 │ PASS                         │
 │ password                     │
 │ 192.168.4.1                  │
 └──────────────────────────────┘
 ```
 
-- SSID: the device name, `jukeslot-64e833878534`.
+- SSID: the device name, `jukeslot-34`.
 - Password: `ap_password` from `firmware/secrets.yaml`.
 - Portal address: `192.168.4.1`.
 
@@ -50,7 +50,7 @@ This screen is shown when the device has no saved Wi-Fi credentials. It is not c
 
 ```
 ┌──────────────────────────────┐
-│ Jukeslot                     │
+│     jukeslot-34.local        │
 │ ──────────────────────────── │
 │ Friday Night                 │
 │ ──────────────────────────── │
@@ -58,8 +58,8 @@ This screen is shown when the device has no saved Wi-Fi credentials. It is not c
 └──────────────────────────────┘
 ```
 
-- Title: `Jukeslot`.
-- Playlist name from `sensor.jukeslot_64e833878534_matched_name`, or `No cartridge`. Truncated at 20 characters.
+- Title: the device's own name plus `.local`, centered horizontally. For this device that is `jukeslot-34.local`.
+- Playlist name from `sensor.jukeslot_34_matched_name`, or `No cartridge`. Truncated at 20 characters.
 - If a tag is present but its slot has no name yet, the line reads `Unconfigured`.
 - Icons at x=17, 54, 91 and y=38, each 20 px.
 
@@ -75,7 +75,7 @@ The three icon positions are transport, repeat, and shuffle, left to right.
 | `paused` | ⏸ | `mdi-pause` | F03E4 | two vertical bars |
 | `idle`, `off`, unavailable | ⏹ | `mdi-stop` | F04DB | filled square |
 
-Source: `sensor.jukeslot_64e833878534_playback_state`.
+Source: `sensor.jukeslot_34_playback_state`.
 
 ### Repeat
 
@@ -85,7 +85,7 @@ Source: `sensor.jukeslot_64e833878534_playback_state`.
 | `one` | 🔂 | `mdi-repeat-once` | F0458 | loop with a small 1 |
 | `off` | ↻̸ | `mdi-repeat-off` | F0457 | loop with a slash |
 
-Source: `sensor.jukeslot_64e833878534_repeat_state`, from the player's `repeat` attribute or the per-box repeat helper.
+Source: `sensor.jukeslot_34_repeat_state`, from the player's `repeat` attribute or the per-box repeat helper.
 
 ### Shuffle
 
@@ -95,7 +95,7 @@ Source: `sensor.jukeslot_64e833878534_repeat_state`, from the player's `repeat` 
 | `off` | ⇄̸ | `mdi-shuffle-disabled` | F049E | crossing arrows with a slash |
 | `enhanced` | ✨ | `mdi-auto-fix` | F0068 | wand with sparkles |
 
-Source: `sensor.jukeslot_64e833878534_shuffle_state`, from the player's `shuffle` attribute or the play-mode select.
+Source: `sensor.jukeslot_34_shuffle_state`, from the player's `shuffle` attribute or the play-mode select.
 
 Spotify has three user-facing shuffle states: Off, Shuffle, and Smart Shuffle (Enhanced). Only Off and Shuffle can be controlled through the Spotify Web API. `smart_shuffle` appears in playback-state responses as a read-only field, and there is no API parameter or endpoint to enable or disable it. Home Assistant's core Spotify integration also exposes only the boolean `shuffle_set` service.
 
