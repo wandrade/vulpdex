@@ -72,8 +72,8 @@ globals:
     type: bool
     restore_value: true
     initial_value: "false"
-  # Shared with the optional direct-button package. Kept in core so the OLED
-  # volume screen compiles even when the button package is disabled.
+  # Shared with the optional direct-button and RGB packages. Kept in core so
+  # the OLED volume screen compiles when either optional package is disabled.
   - id: volume_ramp_active
     type: bool
     restore_value: false
@@ -82,10 +82,18 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-  - id: volume_ramp_level
+  # Device-owned volume. The box remembers its own level across reboots and
+  # pushes it to whatever player becomes the target, instead of adopting the
+  # player's current volume.
+  - id: stored_volume
     type: float
+    restore_value: true
+    initial_value: "0.5f"
+  # Set by the Play/Stop hold, consumed by the optional RGB package.
+  - id: led_cycle_request
+    type: bool
     restore_value: false
-    initial_value: "0.0f"
+    initial_value: "false"
 
 rc522_spi:
   cs_pin: ${rc522_cs}
@@ -137,6 +145,20 @@ text_sensor:
     id: target_player
     entity_id: sensor.${device_slug}_target_player
     internal: true
+    on_value:
+      # A real target appeared or changed. Push the box-owned volume so the
+      # speaker starts at the level this box last had. This also covers boot,
+      # because the first imported value arrives through this trigger.
+      - if:
+          condition:
+            lambda: |-
+              return !x.empty() && x != "unknown" && x != "unavailable" && x != "none";
+          then:
+            - homeassistant.action:
+                action: media_player.volume_set
+                data:
+                  entity_id: !lambda 'return x.c_str();'
+                  volume_level: !lambda 'return id(stored_volume);'
   - platform: homeassistant
     # Last user detected from a cartridge. Read-only, exposed on the device
     # web page so the current user can be inspected without HA. The explicit
@@ -145,14 +167,6 @@ text_sensor:
     id: last_user
     entity_id: sensor.${device_slug}_last_user
     internal: false
-
-sensor:
-  - platform: homeassistant
-    # Target player volume, 0.0 to 1.0, used to seed the button volume ramp.
-    id: volume_level
-    entity_id: sensor.${device_slug}_volume_level
-    accuracy_decimals: 2
-    internal: true
 
 interval:
   - interval: 5s

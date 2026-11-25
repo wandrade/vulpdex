@@ -2,6 +2,46 @@
 # Include this only if the three-channel RGB LED is wired.
 # The pins come from jukeslot.yaml. If the LED is common-anode,
 # add `inverted: true` to each ledc output below.
+#
+# The Play/Stop hold requests a manual LED override. The request flag lives
+# in jukeslot-core.yaml so the button package can set it without depending
+# on this package. The next automatic LED update from Home Assistant wins.
+
+globals:
+  - id: led_override_index
+    type: int
+    restore_value: false
+    initial_value: "0"
+
+interval:
+  - interval: 100ms
+    then:
+      - if:
+          condition:
+            lambda: 'return id(led_cycle_request);'
+          then:
+            - lambda: |-
+                id(led_cycle_request) = false;
+                id(led_override_index) = (id(led_override_index) + 1) % 5;
+                auto call = id(status_led).make_call();
+                switch (id(led_override_index)) {
+                  case 0:  // off
+                    call.set_state(false);
+                    break;
+                  case 1:  // Normal blue
+                    call.set_state(true).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(1.0f);
+                    break;
+                  case 2:  // Random purple
+                    call.set_state(true).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(1.0f);
+                    break;
+                  case 3:  // Random Enhanced cyan
+                    call.set_state(true).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(1.0f);
+                    break;
+                  case 4:  // white
+                    call.set_state(true).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(1.0f);
+                    break;
+                }
+                call.perform();
 
 output:
   - platform: ledc

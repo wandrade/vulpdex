@@ -62,7 +62,7 @@ display:
 
         // Outline x=8..119, y=34..47. Fill is inset 2 px: x=10..117, y=36..45.
         it.rectangle(8, 34, 112, 14);
-        float level = id(volume_ramp_level);
+        float level = id(stored_volume);
         if (std::isnan(level)) {
           level = 0.5f;
         }

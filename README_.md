@@ -139,16 +139,17 @@ For more buttons than these four, use the PCF8574 expander instead.
 
 ### Button behaviour
 
-- **Play/Stop:** pauses if something is playing, otherwise resumes or starts the cartridge's playlist. The existing rule.
-- **Forward:** tap skips to the next track. Hold ramps the volume up by 1% every second.
-- **Backward:** tap goes to the previous track. Hold ramps the volume down by 1% every second.
+- **Play/Stop:** short press pauses if something is playing, otherwise resumes or starts the cartridge's playlist. The existing rule. Hold for at least 0.6 s cycles the status LED through off, Normal blue, Random purple, Random Enhanced cyan, white, then back to off. The hold is a manual override, so the next automatic LED update wins again.
+- **Forward:** tap skips to the next track. Hold ramps the stored box volume up by 1% every second.
+- **Backward:** tap goes to the previous track. Hold ramps the stored box volume down by 1% every second.
 - **Config:** single press cycles Play Mode Normal → Random → Random Enhanced. Double press cycles repeat off → all → one. Press and hold toggles Auto Play/Stop.
 
 Gesture timing and the decision run on the device, not in a Home Assistant automation.
 
 - Shuffle and Auto Play/Stop change entities that live on the device, so they take effect immediately and Home Assistant only observes the result.
-- Repeat and volume are computed on the device and sent to Home Assistant as a single service call against the player named by `sensor.<prefix>_target_player`. Home Assistant executes, it does not interpret the press.
-- Play/Stop stays in the Home Assistant automation, because it needs the cartridge slot mapping and the LED.
+- Repeat is computed on the device and sent to Home Assistant as a single `media_player.repeat_set` call against the player named by `sensor.<prefix>_target_player`. Home Assistant executes, it does not interpret the press.
+- Volume is owned by the box. `stored_volume` is a device global with `restore_value: true`, so the level survives a reboot. The volume screen and the Forward/Backward ramps read and write that global only. Whenever a real target player appears or changes, including at boot, the device pushes the stored value with `media_player.volume_set`. A cartridge therefore starts at the level this box last had, not Spotify's current level. A fresh device starts at 0.5.
+- Play/Stop's short press stays in the Home Assistant automation, because it needs the cartridge slot mapping. The exposed `Play/Stop Button` entity is a momentary pulse produced only for a short press, so a long press never reaches the automation. The long press is handled on the device and only overrides the LED.
 
 Pin budget:
 
@@ -212,6 +213,8 @@ These were open questions in the architecture. The code uses these choices and m
 
 - Random Enhanced is treated as shuffle-on, the same as Random, until its extra behaviour is defined.
 - LED colours are solid: blue for Normal, purple for Random, cyan for Random Enhanced, white whenever no music is playing.
+- The Play/Stop long press manually cycles the LED through off, blue, purple, cyan, white, then off. The override is not sticky: the next automatic LED update wins.
+- The box owns its volume. A `restore_value` global starts at 0.5 on a fresh device, survives reboots, and is pushed to the target player whenever the target appears or changes.
 - Errors go to a persistent notification, never the LED.
 - Playback started outside the automation does not update the last-started mapping.
 - When a new cartridge maps to a different player while Auto Play/Stop is ON, any player already playing to that speaker is paused first.

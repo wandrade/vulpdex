@@ -178,7 +178,7 @@ If Home Assistant is unreachable, the imported transport and repeat states are e
 
 ## Screen 3 — Volume (transient, button-driven)
 
-Shown in place of the status screen only while a Forward or Backward hold is ramping the volume. It is hidden on release. The provisioning and connecting screens keep priority. The level comes from the local running ramp value seeded from `sensor.jukeslot_34_volume_level`, so the bar moves with the 0.01 per second step and does not wait for a Home Assistant round trip. If the imported level is unknown when the hold starts, the ramp seeds to 0.5 and the bar draws from that value instead of showing an empty bar.
+Shown in place of the status screen only while a Forward or Backward hold is ramping the volume. It is hidden on release. The provisioning and connecting screens keep priority. The level is the device-owned stored volume, restored across reboots and held in the `stored_volume` global. The bar and the ramp read and write that value only, so the bar moves with the 0.01 per second step and never waits for a Home Assistant round trip. A fresh device starts at 0.5. The device pushes the stored value to the target player whenever a real target appears or changes.
 
 ```
 ┌──────────────────────────────┐

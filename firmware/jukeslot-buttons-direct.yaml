@@ -20,10 +20,10 @@
 # - Wire every button to GND only, never to 3.3 V. The inputs use
 #   INPUT_PULLUP with inverted: true, so a press pulls the pin low.
 #
-# Decisions live on the device. The device imports the target player and
-# its volume from Home Assistant, chooses the action, and sends the service
-# call. Play/Stop stays a plain button because the cartridge mapping and
-# LED live in Home Assistant.
+# Decisions live on the device. The device imports the target player from
+# Home Assistant and keeps its own volume, chooses the action, and sends the
+# service call. Play/Stop stays a plain button because the cartridge mapping
+# and LED live in Home Assistant.
 #
 # The volume_ramp_* globals live in jukeslot-core.yaml so the OLED volume
 # screen can read them even when this package is disabled.
@@ -41,19 +41,23 @@ interval:
                   return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
           then:
             - lambda: |-
-                float level = id(volume_ramp_level) + id(volume_ramp_direction) * 0.01f;
+                float level = id(stored_volume) + id(volume_ramp_direction) * 0.01f;
                 level = std::min(1.0f, std::max(0.0f, level));
-                id(volume_ramp_level) = level;
+                id(stored_volume) = level;
             - homeassistant.action:
                 action: media_player.volume_set
                 data:
                   entity_id: !lambda 'return id(target_player).state.c_str();'
-                  volume_level: !lambda 'return id(volume_ramp_level);'
+                  volume_level: !lambda 'return id(stored_volume);'
 
 binary_sensor:
   - platform: gpio
-    name: "Play/Stop Button"
-    id: btn_play_stop
+    # Raw input, kept internal. The template sensor below is the entity Home
+    # Assistant sees, so a long press (LED override) never reaches the
+    # Play/Stop automation.
+    name: "Play Stop Input"
+    id: btn_play_stop_input
+    internal: true
     pin:
       number: GPIO3
       mode: INPUT_PULLUP
@@ -61,6 +65,31 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
+    on_multi_click:
+      # Hold: manual LED override. The RGB package consumes the request.
+      # No pulse is sent, so the normal Play/Stop action is not run.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - lambda: |-
+              id(led_cycle_request) = true;
+      # Short press: pulse the exposed template sensor so Home Assistant runs
+      # the normal Play/Stop action. A hold never reaches this branch.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.3s
+        then:
+          - binary_sensor.template.publish:
+              id: btn_play_stop
+              state: ON
+          - delay: 200ms
+          - binary_sensor.template.publish:
+              id: btn_play_stop
+              state: OFF
+
+  - platform: template
+    name: "Play/Stop Button"
+    id: btn_play_stop
 
   - platform: gpio
     name: "Forward Button"
@@ -73,15 +102,13 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_multi_click:
-      # Hold: seed the ramp from the imported volume, then ramp up once a
-      # second until on_release stops it. Listed first so the ramp starts
-      # at the 0.6 s threshold instead of waiting for the release.
+      # Hold: ramp the stored box volume up once a second until on_release
+      # stops it. Listed first so the ramp starts at the 0.6 s threshold
+      # instead of waiting for the release.
       - timing:
           - ON for at least 0.6s
         then:
           - lambda: |-
-              float v = id(volume_level).state;
-              id(volume_ramp_level) = std::isnan(v) ? 0.5f : v;
               id(volume_ramp_direction) = 1;
               id(volume_ramp_active) = true;
       # Tap: next track on the imported target player.
@@ -114,13 +141,11 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_multi_click:
-      # Hold: seed the ramp and ramp down once a second until release.
+      # Hold: ramp the stored box volume down once a second until release.
       - timing:
           - ON for at least 0.6s
         then:
           - lambda: |-
-              float v = id(volume_level).state;
-              id(volume_ramp_level) = std::isnan(v) ? 0.5f : v;
               id(volume_ramp_direction) = -1;
               id(volume_ramp_active) = true;
       # Tap: previous track on the imported target player.
