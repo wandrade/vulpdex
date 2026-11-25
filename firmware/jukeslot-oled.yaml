@@ -100,10 +100,15 @@ display:
             name = "No cartridge";
           }
         }
-        if (name.size() > 20) {
-          name = name.substr(0, 20);
+        // Long names marquee right-to-left at ~25 px/s (40 ms per pixel).
+        auto bounds = it.get_text_bounds(0, 17, name.c_str(), id(font_small), display::TextAlign::TOP_LEFT);
+        if (bounds.w > 128) {
+          const uint32_t travel = 128 + static_cast<uint32_t>(bounds.w);
+          const int x = 128 - static_cast<int>((millis() / 40) % travel);
+          it.print(x, 17, id(font_small), name.c_str());
+        } else {
+          it.print(0, 17, id(font_small), name.c_str());
         }
-        it.print(0, 17, id(font_small), name.c_str());
 
         it.line(0, 32, 127, 32);
 
