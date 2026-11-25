@@ -424,6 +424,261 @@ Assistant and the cartridge alone.
 
 ---
 
+## 7. Install and use the dashboard
+
+Each box gets a small Lovelace dashboard with two views: **Main** for everyday
+use and **Advanced** for raw repair work. The generator writes it to
+`homeassistant/dashboards/jukeslot_34_dashboard.yaml`. You paste its contents
+into a dashboard you create in the Home Assistant interface.
+
+This dashboard is separate from the ESPHome device page and from the
+auto-generated Overview and area views. Editing or deleting it does not touch
+the device page.
+
+### Generate the file
+
+1. Run the generator from the repository root:
+
+   ```
+   python3 -I tools/new_box.py --name jukeslot-34 --players media_player.spotify_<name>
+   ```
+
+   This also rewrites `homeassistant/packages/jukeslot_34.yaml`. Install that
+   package and restart Home Assistant first, as described in section 3. The
+   dashboard uses input helpers and sensors that only exist after that restart.
+
+The menu names below were checked against the official Home Assistant dashboard
+documentation and the current frontend labels. This box runs Home Assistant
+2026.11.1. If a label has moved in a later release, the raw YAML editor may be
+shown under a different name.
+
+### Create the dashboard and paste the YAML
+
+1. Go to **Settings → Dashboards**.
+2. Select **Add dashboard**.
+3. Choose **New dashboard from scratch**.
+4. In the **Add dashboard** dialog, enter a **Title**, for example `Jukeslot 34`.
+   Enter a **URL**. The URL must contain a hyphen, for example
+   `jukeslot-34`. Choose an **Icon**, for example `mdi:music-box`. Turn on
+   **Add to sidebar**. Leave **Admin-only** off unless only administrators
+   should see this box.
+5. Select **Create**. The new dashboard opens or appears in the sidebar.
+6. Open the dashboard, then select **Edit dashboard** (the pencil icon in the
+   top-right corner).
+7. Open the three-dot menu (**Open dashboard menu**), then select
+   **Raw configuration editor**.
+8. Replace the entire contents of the editor with the full generated YAML. The
+   file starts with `title:` and `views:` at the top level. Paste all of it.
+9. Select **Save**, then **Done**.
+
+**Edit in YAML is a different command.** That label appears when you edit one
+view or one card and changes only that piece. For the whole dashboard use
+**Raw configuration editor**.
+
+If your Home Assistant stores dashboards in YAML mode (`mode: yaml` under
+`lovelace:` in `configuration.yaml`), the UI editor is disabled. In that case
+add the dashboard through `configuration.yaml` and point `filename` at a YAML
+file, per the official dashboard documentation. YAML-mode dashboards cannot be
+edited from the UI.
+
+### Put it in the sidebar
+
+- During creation, the **Add to sidebar** checkbox does this.
+- Later, go to **Settings → Dashboards**, open the three-dot menu on the
+  dashboard row, select **Edit**, turn on **Add to sidebar**, then select
+  **Update**.
+- To change the order or hide it for one user, open that user's profile, find
+  **Change the order and hide items from the sidebar**, select **Edit**, drag
+  or toggle, then select **Save**. That order is stored per user and synced to
+  all of that user's devices.
+
+### Make it a default page
+
+Home Assistant supports both a system default and a per-user default.
+
+- **System default, administrator:** go to **Settings → Dashboards**, open the
+  three-dot menu, select **Set as default**, and confirm. This applies to every
+  user who has not chosen a personal default.
+- A dashboard marked **Admin-only** cannot be set as default. Turn that
+  restriction off first.
+- **Per-user default:** open your user profile, find the **Dashboard**
+  dropdown, and pick the Jukeslot dashboard. Users who choose a personal
+  dashboard are not affected by the system default.
+
+### What each card shows
+
+**Main** is the everyday page and has three cards.
+
+- **Add or change cartridge:** the **Target speaker** dropdown and the
+  **Playlist** text field, plus a short hint about the `Name|link` format.
+- **Now playing:** playback state, repeat, shuffle, the matched cartridge
+  name, the current user, the play mode control, and the auto play/stop
+  switch.
+- **Cartridges:** a markdown table of slot number, name, and playlist ID only.
+  It never prints the RFID or the `media_player` entity.
+
+**Advanced** has two cards.
+
+- A note that a slot is `rfid|name|user|playlist`.
+- An entities card with `text.jukeslot_34_target_speaker` and all 32 slot text
+  entities, for when you need the raw string.
+
+The raw slots are deliberately absent from Main. Each slot is one packed
+four-field string. A stray `|`, a truncated id, or a missing user silently
+breaks playback and is hard to spot in a list of 32 rows. The everyday flow
+writes the complete string in one action, so the raw editor stays one tap away
+in Advanced and is used for repairs, debugging, and bulk pastes.
+
+### The Cartridges table rule
+
+- A slot appears only when its RFID field is non-empty. That includes a value
+  like `DC-9A-0A-49|||`, which is what the device writes when it auto-adds a
+  cartridge whose playlist it does not know.
+- Those rows read **Needs a name and playlist**, so you can see at a glance
+  which cartridges still need configuring.
+- A row with a name but no playlist reads **Needs a playlist**. A row with a
+  playlist but no name reads **Needs a name**.
+- Fully empty slots and slots with the value `unknown`, `unavailable`, or
+  `none` are hidden. The device fills empty slots automatically, so listing
+  them would only add noise.
+- The playlist is reduced to its ID, for example `37i9dQZF1DXcBWIGoYBM5M`, no
+  matter whether the stored value is a URI, a full link, or a bare ID.
+- The table shows slot number, name, and playlist ID only. It never shows the
+  RFID or the `media_player` entity.
+
+### The playlist field
+
+`input_text.jukeslot_34_playlist_input` accepts four forms:
+
+- `Name|link`, for example
+  `Friday Night|https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc`.
+- A full Spotify playlist link, with or without `?si=` tracking parameters.
+- A Spotify URI, for example `spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`.
+- A bare playlist ID, for example `37i9dQZF1DXcBWIGoYBM5M`.
+
+The name is optional. Without a `|name`, the playlist ID becomes the OLED name.
+The `?si=` parameters are stripped before the slot is written.
+
+**To copy a playlist link from Spotify:** open the playlist, open its three-dot
+menu, choose **Share**, then **Copy link to playlist**. Paste that into the
+Playlist field, with or without a `Name|` prefix.
+
+**Put a cartridge on the reader first.** The automation writes the link into
+the slot for the cartridge that is currently on the reader. If the reader has
+no known tag, it uses the next empty or unknown slot. If no cartridge is
+present, nothing is written and a persistent notification explains why.
+
+Albums, artists, tracks, and other Spotify links are rejected on purpose. The
+box plays playlists only. When the link kind is not `playlist`, the automation
+raises a **Jukeslot: unsupported link** notification and writes nothing. A
+failed write raises **Jukeslot: playlist not applied** and names the tag, slot,
+and user it tried. On success the Playlist field is cleared automatically.
+
+### The speaker dropdown
+
+`input_select.jukeslot_34_speakers` is filled by the **refresh target
+speakers** automation from the `source_list` attribute of every Spotify
+account the package was generated with, that is every account passed to
+`--players`. The lists are merged, de-duplicated, sorted, and prefixed with a
+`--` sentinel.
+
+Choosing a real speaker writes it to `text.jukeslot_34_target_speaker`, which
+is the entity the box reads. The `--` sentinel is never written to the box.
+
+**Caveat:** `source_list` is only populated while an account has an active or
+recently active Spotify Connect device. If the dropdown shows only `--`, start
+playback on the speaker from the Spotify app, then reopen the dashboard. The
+automation skips empty source lists, so it does not erase the previous options.
+
+### Automatic user selection
+
+When you type a playlist, the automation chooses the Spotify `media_player` in
+this order:
+
+1. The user who typed it, looked up in the `user_players` map by Home Assistant
+   user id.
+2. The user already stored in the target slot.
+3. The last user seen, `input_text.jukeslot_34_last_user`.
+
+The caller wins because private playlists only play on the account that can see
+them. The person adding the cartridge should own the playback.
+
+The map lives in the **set slot from playlist** automation in the package:
+
+```yaml
+user_players:
+  "9531888aa2e641d7a5f95c442ea2de6b": media_player.dungeon_spotify_werner
+```
+
+**To add a second Spotify account:**
+
+1. Regenerate the package with both accounts in `--players`, then reinstall it
+   and restart Home Assistant:
+
+   ```
+   python3 -I tools/new_box.py --name jukeslot-34 \
+     --players media_player.spotify_first,media_player.spotify_second
+   ```
+2. Find the Home Assistant user id of the person who uses that account. In
+   **Developer Tools → Template**, render:
+
+   ```jinja
+   {% for p in states.person %}
+   {{ p.name }}: {{ p.attributes.user_id }}
+   {% endfor %}
+   ```
+
+   User ids are 32-character hexadecimal strings. They are not Spotify
+   usernames and not person names.
+3. Add a line under `user_players` with that id and the account's
+   `media_player`:
+
+   ```yaml
+   "0123456789abcdef0123456789abcdef": media_player.spotify_second_account
+   ```
+
+4. Restart Home Assistant, because packages and their automations are read at
+   startup.
+5. Test it: sign in as that user, put a cartridge on the reader, type a
+   playlist, then check that the slot's third field holds that account's
+   `media_player`.
+
+If a person is not linked to a Home Assistant user, the template above prints
+an empty value for that person. Link the person to the user in
+**Settings → People** before using this method. If the user id is missing from
+the map, the automation falls back to the slot's existing user, then to the
+last user.
+
+### Optional access from the Overview
+
+A dashboard cannot be embedded inside another dashboard. To get a shortcut from
+your Overview, add a **Button** card:
+
+```yaml
+type: button
+name: Jukeslot
+icon: mdi:music-box
+tap_action:
+  action: navigate
+  navigation_path: /jukeslot-34/main
+```
+
+Replace `jukeslot-34` with the URL you chose when creating the dashboard. The
+`main` segment is the Main view path. The dashboard path without a view opens
+the first view.
+
+### Restart and independence
+
+- The package's input helpers, sensors, scripts, and automations appear only
+  after a Home Assistant restart. Reload actions do not create them. If you
+  paste the dashboard before restarting, its rows show as unavailable.
+- This dashboard is independent of the ESPHome device page under
+  **Settings → Devices & Services** and of the generated Overview and area
+  views. It is a normal Lovelace dashboard, so packages never overwrite it and
+  deleting it leaves the device page untouched.
+
+---
+
 ## Reference links
 
 **Spotify**

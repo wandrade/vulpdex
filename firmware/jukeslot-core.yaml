@@ -19,7 +19,10 @@ esp32:
     type: esp-idf
 
 logger:
-  level: WARN
+  level: INFO
+  # Keep boot-time errors so a log client that connects after boot can see
+  # whether the RC522 reset succeeded.
+  boot_log_buffer_size: 8192
   # The C3 SuperMini uses USB-Serial/JTAG, which keeps GPIO20/21 free.
   hardware_uart: USB_SERIAL_JTAG
 
@@ -97,6 +100,11 @@ globals:
 
 rc522_spi:
   cs_pin: ${rc522_cs}
+  # The MFRC522 supports up to 10 MHz. Without this the SPI device uses the
+  # 1 MHz default, which makes each poll slow enough that the next update
+  # tick arrives mid-scan and logs "Communication takes longer than update
+  # interval".
+  data_rate: 8MHz
   update_interval: 200ms
   on_tag:
     then:

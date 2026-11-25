@@ -1,7 +1,12 @@
 # Jukeslot — optional discrete RGB status LED
 # Include this only if the three-channel RGB LED is wired.
-# The pins come from jukeslot.yaml. If the LED is common-anode,
-# add `inverted: true` to each ledc output below.
+# The pins come from jukeslot.yaml.
+#
+# The fitted LED is common anode. The anodes tie to 3.3 V and each channel
+# sinks through the ESP32, so all three ledc outputs are inverted: a level of
+# 0 leaves the pin high and the channel dark, a level of 1 sinks the channel
+# on. Off therefore means all three channels dark, including ALWAYS_OFF at
+# boot.
 #
 # The Play/Stop hold requests a manual LED override. The request flag lives
 # in jukeslot-core.yaml so the button package can set it without depending
@@ -48,14 +53,17 @@ output:
     id: rgb_red_out
     pin: ${rgb_red}
     frequency: 1000Hz
+    inverted: true
   - platform: ledc
     id: rgb_green_out
     pin: ${rgb_green}
     frequency: 1000Hz
+    inverted: true
   - platform: ledc
     id: rgb_blue_out
     pin: ${rgb_blue}
     frequency: 1000Hz
+    inverted: true
 
 light:
   - platform: rgb

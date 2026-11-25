@@ -4,53 +4,98 @@
 #   Source:     homeassistant/templates/jukeslot_dashboard.yaml.tmpl
 #   Regenerate: python -I tools/new_box.py --name jukeslot-34
 #
-# Paste into a Lovelace dashboard as raw config, or save under
-# homeassistant/dashboards/ and add it as a dashboard resource.
+# Paste into a Lovelace dashboard as raw config. See docs/usage_.md,
+# "Install and use the dashboard".
 
 title: Jukeslot 34
 views:
-  - title: Cartridge Config
-    path: jukeslot-jukeslot-34-config
-    icon: mdi:music-box-multiple
+  - title: Main
+    path: main
+    icon: mdi:music-box
+    cards:
+      - type: vertical-stack
+        cards:
+          - type: entities
+            title: Add or change cartridge
+            entities:
+              - entity: input_select.jukeslot_34_speakers
+                name: Target speaker
+              - entity: input_text.jukeslot_34_playlist_input
+                name: Playlist
+          - type: markdown
+            content: |
+              Type `Name|link`, or paste a Spotify playlist link or ID on its own.
+              The cartridge and user are filled in automatically.
+
+      - type: entities
+        title: Now playing
+        entities:
+          - entity: sensor.jukeslot_34_playback_state
+            name: Playback
+          - entity: sensor.jukeslot_34_repeat_state
+            name: Repeat
+          - entity: sensor.jukeslot_34_shuffle_state
+            name: Shuffle
+          - entity: sensor.jukeslot_34_matched_name
+            name: Cartridge
+          - entity: sensor.jukeslot_34_last_user
+            name: User
+          - entity: select.jukeslot_34_play_mode
+            name: Play mode
+          - entity: switch.jukeslot_34_auto_play_stop
+            name: Auto play/stop
+
+      - type: markdown
+        title: Cartridges
+        content: |
+          {%- set raw_slots = state_attr('sensor.jukeslot_34_slot_map', 'slots') -%}
+          {%- set slots = raw_slots if raw_slots is mapping else {} -%}
+          {%- set ns = namespace(rows=[]) -%}
+          {%- for key, raw in slots.items() | sort -%}
+            {%- if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] -%}
+              {%- set parts = raw.split('|') -%}
+              {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
+              {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
+                {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
+                {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
+                {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
+                {%- if 'playlist:' in playlist -%}
+                  {%- set playlist = playlist.split('playlist:')[-1] -%}
+                {%- elif '/playlist/' in playlist -%}
+                  {%- set playlist = playlist.split('/playlist/')[-1] -%}
+                {%- elif ':' in playlist -%}
+                  {%- set playlist = playlist.split(':')[-1] -%}
+                {%- endif -%}
+                {%- if name == '' and playlist == '' -%}
+                  {%- set row_name = 'Needs a name and playlist' -%}
+                  {%- set row_playlist = '—' -%}
+                {%- else -%}
+                  {%- set row_name = name if name else 'Needs a name' -%}
+                  {%- set row_playlist = playlist if playlist else 'Needs a playlist' -%}
+                {%- endif -%}
+                {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ row_playlist ~ ' |'] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          | Slot | Name | Playlist |
+          | :--- | :--- | :--- |
+          {% for row in ns.rows %}{{ row }}
+          {% endfor %}
+          {% if ns.rows | length == 0 %}_No cartridges configured._{% endif %}
+
+  - title: Advanced
+    path: advanced
+    icon: mdi:wrench
     cards:
       - type: markdown
         content: |
-          ## Cartridge slots
-
-          Each slot is `rfid|name|user|playlist`.
-
-          - `rfid` — the tag UID exactly as the reader publishes it, for example `74-10-37-94`
-          - `name` — the human-readable name shown on the OLED
-          - `user` — the Spotify `media_player` entity, for example `media_player.spotify_user_a`
-          - `playlist` — the Spotify URI, for example `spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`
-
-          An unrecognized tag is added to the next empty slot with the last three fields empty. Fill the slot to enable playback.
-
-          **To set a slot reliably:** Developer Tools → Actions → `script.jukeslot_34_set_slot`
-          - `slot`: `3`
-          - `value`: `74-10-37-94|Friday Night|media_player.spotify_user_a|spotify:playlist:...`
+          A slot is `rfid|name|user|playlist`. Empty fields mean the slot is not configured.
+          Edit these only when you need the raw string.
 
       - type: entities
-        title: Status
+        title: Raw entities
         entities:
-          - sensor.jukeslot_34_matched_name
-          - sensor.jukeslot_34_tag_slot
-          - sensor.jukeslot_34_playback_state
-          - sensor.jukeslot_34_repeat_state
-          - sensor.jukeslot_34_shuffle_state
-
-      - type: entities
-        title: Player
-        entities:
-          - select.jukeslot_34_play_mode
-          - switch.jukeslot_34_auto_play_stop
-          - input_select.jukeslot_34_speakers
           - text.jukeslot_34_target_speaker
-          - sensor.jukeslot_34_active_rfid_tag
-
-      - type: entities
-        title: Slots 01–16
-        entities:
           - text.jukeslot_34_slot_01
           - text.jukeslot_34_slot_02
           - text.jukeslot_34_slot_03
@@ -67,10 +112,6 @@ views:
           - text.jukeslot_34_slot_14
           - text.jukeslot_34_slot_15
           - text.jukeslot_34_slot_16
-
-      - type: entities
-        title: Slots 17–32
-        entities:
           - text.jukeslot_34_slot_17
           - text.jukeslot_34_slot_18
           - text.jukeslot_34_slot_19
