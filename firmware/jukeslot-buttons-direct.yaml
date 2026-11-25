@@ -237,8 +237,6 @@ binary_sensor:
               std::string next = "Normal";
               if (mode == "Normal") {
                 next = "Random";
-              } else if (mode == "Random") {
-                next = "Random Enhanced";
               }
               auto call = id(play_mode).make_call();
               call.set_option(next);

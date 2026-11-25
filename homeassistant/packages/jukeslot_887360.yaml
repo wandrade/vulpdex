@@ -651,11 +651,18 @@ automation:
                           entity_id: "{{ player }}"
                         data:
                           source: "{{ speaker }}"
-                      - action: media_player.shuffle_set
-                        target:
-                          entity_id: "{{ player }}"
-                        data:
-                          shuffle: "{{ mode != 'Normal' }}"
+                      # Random Enhanced has no Spotify API equivalent
+                      # (Smart Shuffle is read-only), so the local mode
+                      # changes without touching shuffle.
+                      - if:
+                          - condition: template
+                            value_template: "{{ mode != 'Random Enhanced' }}"
+                        then:
+                          - action: media_player.shuffle_set
+                            target:
+                              entity_id: "{{ player }}"
+                            data:
+                              shuffle: "{{ mode == 'Random' }}"
                       - action: media_player.play_media
                         target:
                           entity_id: "{{ player }}"
@@ -783,11 +790,17 @@ automation:
                                   entity_id: "{{ player }}"
                                 data:
                                   source: "{{ speaker }}"
-                              - action: media_player.shuffle_set
-                                target:
-                                  entity_id: "{{ player }}"
-                                data:
-                                  shuffle: "{{ mode != 'Normal' }}"
+                              # Random Enhanced has no Spotify API
+                              # equivalent, so it skips the shuffle call.
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ mode != 'Random Enhanced' }}"
+                                then:
+                                  - action: media_player.shuffle_set
+                                    target:
+                                      entity_id: "{{ player }}"
+                                    data:
+                                      shuffle: "{{ mode == 'Random' }}"
                               - action: media_player.play_media
                                 target:
                                   entity_id: "{{ player }}"
@@ -914,27 +927,30 @@ automation:
                        | select('is_state_attr', 'source', speaker)
                        | list | first | default('', true) }}
                   last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
+              # Random Enhanced has no Spotify API equivalent (Smart Shuffle
+              # is read-only), so it only changes the local display and LED.
               - if:
                   - condition: template
-                    value_template: "{{ playing != '' }}"
+                    value_template: "{{ mode != 'Random Enhanced' and playing != '' }}"
                 then:
                   - action: media_player.shuffle_set
                     target:
                       entity_id: "{{ playing }}"
                     data:
-                      shuffle: "{{ mode != 'Normal' }}"
+                      shuffle: "{{ mode == 'Random' }}"
                 else:
                   - if:
                       - condition: template
                         value_template: >-
-                          {{ last not in ['', 'unknown', 'unavailable', 'none']
+                          {{ mode != 'Random Enhanced'
+                             and last not in ['', 'unknown', 'unavailable', 'none']
                              and is_state(last, 'paused') }}
                     then:
                       - action: media_player.shuffle_set
                         target:
                           entity_id: "{{ last }}"
                         data:
-                          shuffle: "{{ mode != 'Normal' }}"
+                          shuffle: "{{ mode == 'Random' }}"
 
   # Populate the Target Speaker dropdown from the source list of every
   # configured Spotify account plus the speaker already stored on the box.
