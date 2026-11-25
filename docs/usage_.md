@@ -444,8 +444,8 @@ The four direct buttons:
 - **Play/Stop:** tap to pause when something is playing. When paused or idle,
   tap to resume, or to start the cartridge's playlist.
 - **Forward:** tap for the next track. Hold for 0.6 seconds or longer to ramp the
-  volume up by 1% per second. Release to stop.
-- **Backward:** tap for the previous track. Hold to ramp the volume down by 1%
+  volume up by 10% per second. Release to stop.
+- **Backward:** tap for the previous track. Hold to ramp the volume down by 10%
   per second. Release to stop.
 - **Config:** single press cycles Play Mode Normal → Random → Random Enhanced.
   Double press cycles repeat off → all → one. Hold turns Auto Play/Stop on or

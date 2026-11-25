@@ -51,8 +51,9 @@ display:
         it.print(0, 16, id(font_tiny), "SSID");
         it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
         it.print(0, 42, id(font_tiny), "Please wait");
-      } else if (id(volume_ramp_active)) {
-        // Transient volume screen: only while a Forward/Backward hold ramps.
+      } else if (id(volume_ramp_active) || millis() < id(volume_screen_until)) {
+        // Transient volume screen: while a Forward/Backward hold ramps, or
+        // briefly after an external volume change is adopted.
         std::string title = App.get_name();
         title += ".local";
         it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());

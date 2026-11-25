@@ -29,8 +29,9 @@
 # screen can read them even when this package is disabled.
 
 interval:
-  # One volume step per second while a Forward/Backward hold is active.
-  - interval: 1s
+  # One volume step of 0.02 every 200 ms (about 10% per second, five calls per
+  # second) while a Forward/Backward hold is active.
+  - interval: 200ms
     then:
       - if:
           condition:
@@ -41,9 +42,10 @@ interval:
                   return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
           then:
             - lambda: |-
-                float level = id(stored_volume) + id(volume_ramp_direction) * 0.01f;
+                float level = id(stored_volume) + id(volume_ramp_direction) * 0.02f;
                 level = std::min(1.0f, std::max(0.0f, level));
                 id(stored_volume) = level;
+                id(last_ramp_step_ms) = millis();
             - homeassistant.action:
                 action: media_player.volume_set
                 data:
@@ -127,7 +129,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_multi_click:
-      # Hold: ramp the stored box volume up once a second until on_release
+      # Hold: ramp the stored box volume up every 200 ms until on_release
       # stops it. Listed first so the ramp starts at the 0.6 s threshold
       # instead of waiting for the release.
       - timing:
@@ -166,7 +168,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_multi_click:
-      # Hold: ramp the stored box volume down once a second until release.
+      # Hold: ramp the stored box volume down every 200 ms until release.
       - timing:
           - ON for at least 0.6s
         then:

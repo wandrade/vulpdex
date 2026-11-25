@@ -101,9 +101,24 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
+  # Millis() timestamp of the most recent Forward/Backward ramp step. An
+  # externally sourced volume is ignored for 1.5 s after it, so the device's
+  # own volume_set round trip cannot race the ramp.
+  - id: last_ramp_step_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # Millis() deadline for showing the volume screen after an external volume
+  # change is adopted. Separate from volume_ramp_active so the screen can
+  # appear without a button held.
+  - id: volume_screen_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
   # Device-owned volume. The box remembers its own level across reboots and
-  # pushes it to whatever player becomes the target, instead of adopting the
-  # player's current volume.
+  # pushes it to whatever player becomes the target. A volume change made
+  # outside the box (Spotify or the speaker) is adopted back into this global
+  # when it is stable enough to trust.
   - id: stored_volume
     type: float
     restore_value: true
@@ -223,6 +238,27 @@ interval:
           } else {
             id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
           }
+
+sensor:
+  - platform: homeassistant
+    # Volume as reported by the player currently routed to this box. Adopt
+    # changes made from Spotify or the speaker into the box-owned memory, but
+    # only when they are real, meaningfully different, and not part of a ramp
+    # or its round trip. Never pushes back, so there is no loop.
+    id: external_volume
+    entity_id: sensor.${device_slug}_volume_level
+    internal: true
+    on_value:
+      - lambda: |-
+          float v = x;
+          if (std::isnan(v) || v <= 0.0f || v > 1.0f) return;
+          if (id(volume_ramp_active)) return;
+          if (millis() - id(last_ramp_step_ms) < 1500) return;
+          float diff = v - id(stored_volume);
+          if (diff < 0.0f) diff = -diff;
+          if (diff <= 0.02f) return;
+          id(stored_volume) = v;
+          id(volume_screen_until) = millis() + 2000;
 
 select:
   - platform: template

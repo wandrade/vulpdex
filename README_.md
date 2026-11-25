@@ -194,8 +194,8 @@ For more buttons than these four, use the PCF8574 expander instead.
 ### Button behaviour
 
 - **Play/Stop:** short press pauses if something is playing, otherwise resumes or starts the cartridge's playlist. The existing rule. Hold for at least 0.6 s cycles the status LED through off, Normal blue, Random purple, Random Enhanced cyan, white, then back to off. The hold is a manual override, so the next automatic LED update wins again.
-- **Forward:** tap skips to the next track. Hold ramps the stored box volume up by 1% every second.
-- **Backward:** tap goes to the previous track. Hold ramps the stored box volume down by 1% every second.
+- **Forward:** tap skips to the next track. Hold ramps the stored box volume up by 10% every second.
+- **Backward:** tap goes to the previous track. Hold ramps the stored box volume down by 10% every second.
 - **Config:** single press cycles Play Mode Normal → Random → Random Enhanced. Double press cycles repeat off → all → one. Press and hold toggles Auto Play/Stop.
 
 Gesture timing and the decision run on the device, not in a Home Assistant automation.

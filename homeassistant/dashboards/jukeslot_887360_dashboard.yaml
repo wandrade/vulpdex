@@ -39,189 +39,72 @@ views:
           - entity: input_select.jukeslot_887360_speakers
             name: Target speaker
 
-      - type: horizontal-stack
+      - type: vertical-stack
         cards:
-          - type: entities
-            title: Names
-            entities:
-              - entity: input_text.jukeslot_887360_cart_01_name
-                name: Slot 01
-              - entity: input_text.jukeslot_887360_cart_02_name
-                name: Slot 02
-              - entity: input_text.jukeslot_887360_cart_03_name
-                name: Slot 03
-              - entity: input_text.jukeslot_887360_cart_04_name
-                name: Slot 04
-              - entity: input_text.jukeslot_887360_cart_05_name
-                name: Slot 05
-              - entity: input_text.jukeslot_887360_cart_06_name
-                name: Slot 06
-              - entity: input_text.jukeslot_887360_cart_07_name
-                name: Slot 07
-              - entity: input_text.jukeslot_887360_cart_08_name
-                name: Slot 08
-              - entity: input_text.jukeslot_887360_cart_09_name
-                name: Slot 09
-              - entity: input_text.jukeslot_887360_cart_10_name
-                name: Slot 10
-              - entity: input_text.jukeslot_887360_cart_11_name
-                name: Slot 11
-              - entity: input_text.jukeslot_887360_cart_12_name
-                name: Slot 12
-              - entity: input_text.jukeslot_887360_cart_13_name
-                name: Slot 13
-              - entity: input_text.jukeslot_887360_cart_14_name
-                name: Slot 14
-              - entity: input_text.jukeslot_887360_cart_15_name
-                name: Slot 15
-              - entity: input_text.jukeslot_887360_cart_16_name
-                name: Slot 16
-          - type: entities
-            title: Links
-            entities:
-              - entity: input_text.jukeslot_887360_cart_01_link
-                name: Slot 01
-              - entity: input_text.jukeslot_887360_cart_02_link
-                name: Slot 02
-              - entity: input_text.jukeslot_887360_cart_03_link
-                name: Slot 03
-              - entity: input_text.jukeslot_887360_cart_04_link
-                name: Slot 04
-              - entity: input_text.jukeslot_887360_cart_05_link
-                name: Slot 05
-              - entity: input_text.jukeslot_887360_cart_06_link
-                name: Slot 06
-              - entity: input_text.jukeslot_887360_cart_07_link
-                name: Slot 07
-              - entity: input_text.jukeslot_887360_cart_08_link
-                name: Slot 08
-              - entity: input_text.jukeslot_887360_cart_09_link
-                name: Slot 09
-              - entity: input_text.jukeslot_887360_cart_10_link
-                name: Slot 10
-              - entity: input_text.jukeslot_887360_cart_11_link
-                name: Slot 11
-              - entity: input_text.jukeslot_887360_cart_12_link
-                name: Slot 12
-              - entity: input_text.jukeslot_887360_cart_13_link
-                name: Slot 13
-              - entity: input_text.jukeslot_887360_cart_14_link
-                name: Slot 14
-              - entity: input_text.jukeslot_887360_cart_15_link
-                name: Slot 15
-              - entity: input_text.jukeslot_887360_cart_16_link
-                name: Slot 16
-
-      - type: horizontal-stack
-        cards:
-          - type: entities
-            title: Names
-            entities:
-              - entity: input_text.jukeslot_887360_cart_17_name
-                name: Slot 17
-              - entity: input_text.jukeslot_887360_cart_18_name
-                name: Slot 18
-              - entity: input_text.jukeslot_887360_cart_19_name
-                name: Slot 19
-              - entity: input_text.jukeslot_887360_cart_20_name
-                name: Slot 20
-              - entity: input_text.jukeslot_887360_cart_21_name
-                name: Slot 21
-              - entity: input_text.jukeslot_887360_cart_22_name
-                name: Slot 22
-              - entity: input_text.jukeslot_887360_cart_23_name
-                name: Slot 23
-              - entity: input_text.jukeslot_887360_cart_24_name
-                name: Slot 24
-              - entity: input_text.jukeslot_887360_cart_25_name
-                name: Slot 25
-              - entity: input_text.jukeslot_887360_cart_26_name
-                name: Slot 26
-              - entity: input_text.jukeslot_887360_cart_27_name
-                name: Slot 27
-              - entity: input_text.jukeslot_887360_cart_28_name
-                name: Slot 28
-              - entity: input_text.jukeslot_887360_cart_29_name
-                name: Slot 29
-              - entity: input_text.jukeslot_887360_cart_30_name
-                name: Slot 30
-              - entity: input_text.jukeslot_887360_cart_31_name
-                name: Slot 31
-              - entity: input_text.jukeslot_887360_cart_32_name
-                name: Slot 32
-          - type: entities
-            title: Links
-            entities:
-              - entity: input_text.jukeslot_887360_cart_17_link
-                name: Slot 17
-              - entity: input_text.jukeslot_887360_cart_18_link
-                name: Slot 18
-              - entity: input_text.jukeslot_887360_cart_19_link
-                name: Slot 19
-              - entity: input_text.jukeslot_887360_cart_20_link
-                name: Slot 20
-              - entity: input_text.jukeslot_887360_cart_21_link
-                name: Slot 21
-              - entity: input_text.jukeslot_887360_cart_22_link
-                name: Slot 22
-              - entity: input_text.jukeslot_887360_cart_23_link
-                name: Slot 23
-              - entity: input_text.jukeslot_887360_cart_24_link
-                name: Slot 24
-              - entity: input_text.jukeslot_887360_cart_25_link
-                name: Slot 25
-              - entity: input_text.jukeslot_887360_cart_26_link
-                name: Slot 26
-              - entity: input_text.jukeslot_887360_cart_27_link
-                name: Slot 27
-              - entity: input_text.jukeslot_887360_cart_28_link
-                name: Slot 28
-              - entity: input_text.jukeslot_887360_cart_29_link
-                name: Slot 29
-              - entity: input_text.jukeslot_887360_cart_30_link
-                name: Slot 30
-              - entity: input_text.jukeslot_887360_cart_31_link
-                name: Slot 31
-              - entity: input_text.jukeslot_887360_cart_32_link
-                name: Slot 32
-
-      - type: markdown
-        title: Cartridges
-        content: |
-          {%- set raw_slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') -%}
-          {%- set slots = raw_slots if raw_slots is mapping else {} -%}
-          {%- set ns = namespace(rows=[]) -%}
-          {%- for key, raw in slots.items() | sort -%}
-            {%- if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] -%}
-              {%- set parts = raw.split('|') -%}
-              {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
-              {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
-                {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
-                {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
-                {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
-                {%- if 'playlist:' in playlist -%}
-                  {%- set playlist = playlist.split('playlist:')[-1] -%}
-                {%- elif '/playlist/' in playlist -%}
-                  {%- set playlist = playlist.split('/playlist/')[-1] -%}
-                {%- elif ':' in playlist -%}
-                  {%- set playlist = playlist.split(':')[-1] -%}
+          - type: markdown
+            title: Cartridges
+            content: |
+              {%- set raw_slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') -%}
+              {%- set slots = raw_slots if raw_slots is mapping else {} -%}
+              {%- set ns = namespace(rows=[]) -%}
+              {%- for key, raw in slots.items() | sort -%}
+                {%- if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] -%}
+                  {%- set parts = raw.split('|') -%}
+                  {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
+                  {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
+                    {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
+                    {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
+                    {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
+                    {%- if 'playlist:' in playlist -%}
+                      {%- set playlist = playlist.split('playlist:')[-1] -%}
+                    {%- elif '/playlist/' in playlist -%}
+                      {%- set playlist = playlist.split('/playlist/')[-1] -%}
+                    {%- elif ':' in playlist -%}
+                      {%- set playlist = playlist.split(':')[-1] -%}
+                    {%- endif -%}
+                    {%- if name == '' and playlist == '' -%}
+                      {%- set row_name = 'Needs a name and playlist' -%}
+                      {%- set row_playlist = '—' -%}
+                    {%- else -%}
+                      {%- set row_name = name if name else 'Needs a name' -%}
+                      {%- set row_playlist = playlist if playlist else 'Needs a playlist' -%}
+                    {%- endif -%}
+                    {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ row_playlist ~ ' |'] -%}
+                  {%- endif -%}
                 {%- endif -%}
-                {%- if name == '' and playlist == '' -%}
-                  {%- set row_name = 'Needs a name and playlist' -%}
-                  {%- set row_playlist = '—' -%}
-                {%- else -%}
-                  {%- set row_name = name if name else 'Needs a name' -%}
-                  {%- set row_playlist = playlist if playlist else 'Needs a playlist' -%}
-                {%- endif -%}
-                {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ row_playlist ~ ' |'] -%}
-              {%- endif -%}
-            {%- endif -%}
-          {%- endfor -%}
-          | Slot | Name | Playlist |
-          | :--- | :--- | :--- |
-          {% for row in ns.rows %}{{ row }}
-          {% endfor %}
-          {% if ns.rows | length == 0 %}_No cartridges configured._{% endif %}
+              {%- endfor -%}
+              | Slot | Name | Playlist |
+              | :--- | :--- | :--- |
+              {% for row in ns.rows %}{{ row }}
+              {% endfor %}
+              {% if ns.rows | length == 0 %}_No cartridges configured._{% endif %}
+
+          - type: horizontal-stack
+            cards:
+              - type: custom:auto-entities
+                card:
+                  type: entities
+                  title: Names
+                filter:
+                  template: |
+                    {% set slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} %}
+                    {% for key, raw in slots.items() | sort %}
+                    {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
+                    input_text.jukeslot_887360_cart_{{ '%02d' | format(key | int) }}_name
+                    {% endif %}
+                    {% endfor %}
+              - type: custom:auto-entities
+                card:
+                  type: entities
+                  title: Links
+                filter:
+                  template: |
+                    {% set slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} %}
+                    {% for key, raw in slots.items() | sort %}
+                    {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
+                    input_text.jukeslot_887360_cart_{{ '%02d' | format(key | int) }}_link
+                    {% endif %}
+                    {% endfor %}
 
   - title: Advanced
     path: advanced

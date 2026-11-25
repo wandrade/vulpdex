@@ -1267,6 +1267,9 @@ automation:
   # each slot currently holds. A field touched in the last 10 seconds is
   # left alone so a populate never overwrites an in-progress edit. The
   # apply automation's value comparison swallows the resulting triggers.
+  # The startup retry exists because a fresh start initialises every helper
+  # moments before the first slot-map trigger, so the freshness guard would
+  # skip all of them and there is no later trigger to fill them.
   - alias: "@@DISPLAY@@: populate cartridge fields"
     id: @@PREFIX@@_populate_cartridge_fields
     mode: queued
@@ -1275,7 +1278,17 @@ automation:
       - trigger: state
         entity_id: sensor.@@PREFIX@@_slot_map
         attribute: slots
+      - trigger: homeassistant
+        event: start
+        id: startup
     actions:
+      # Wait out the 10 s freshness window after a start so every helper
+      # is eligible. The normal slot-map trigger runs without this delay.
+      - if:
+          - condition: trigger
+            id: startup
+        then:
+          - delay: 15s
       - variables:
           slots: "{{ state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} }}"
       - repeat:
@@ -1449,19 +1462,24 @@ automation:
                 Put a cartridge on the reader and make sure a user is known.
                 Slot {{ slot }}, user {{ user }}.
 
-  # Poll every 5 s while music plays instead of waiting for the Spotify
-  # integration's 30 s interval. One refresh per player per tick stays
-  # inside the Web API rate limits.
+  # Poll on an average 2.5 s cadence while music plays instead of waiting for
+  # the Spotify integration's 30 s interval. time_pattern cannot express a
+  # fractional interval, so it ticks every second and the condition passes on
+  # seconds 0 and 2 of each 5 (2 s, 3 s, 2 s, ...). One refresh per player per
+  # tick stays inside the Web API rate limits.
   - alias: "@@DISPLAY@@: fast playback refresh"
     id: @@PREFIX@@_fast_refresh
     mode: single
     triggers:
       - trigger: time_pattern
-        seconds: "/5"
+        seconds: "/1"
     conditions:
       - condition: template
         value_template: >-
           {{ [@@PLAYERS_JINJA@@] | select('is_state', 'playing') | list | count > 0 }}
+      - condition: template
+        value_template: >-
+          {{ (now().timestamp() | int) % 5 in [0, 2] }}
     actions:
       - action: homeassistant.update_entity
         target:
