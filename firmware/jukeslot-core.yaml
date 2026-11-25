@@ -13,6 +13,24 @@ esphome:
           state: "none"
       - lambda: |-
           id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
+      # Raw slots are the source of truth. Populate the editable fields only
+      # after every text entity has finished restoring, so a stale restored
+      # field value cannot overwrite the raw slot during setup.
+      - lambda: |-
+          id(slot_ready) = true;
+          esphome::text::Text *raw_slots[] = {
+              slot_01, slot_02, slot_03, slot_04,
+              slot_05, slot_06, slot_07, slot_08,
+              slot_09, slot_10, slot_11, slot_12,
+              slot_13, slot_14, slot_15, slot_16,
+              slot_17, slot_18, slot_19, slot_20,
+              slot_21, slot_22, slot_23, slot_24,
+              slot_25, slot_26, slot_27, slot_28,
+              slot_29, slot_30, slot_31, slot_32,
+          };
+          for (int i = 0; i < 32; i++) {
+            id(slot_populate)->execute(i + 1, raw_slots[i]->state);
+          }
 
 esp32:
   board: ${board}
@@ -51,6 +69,7 @@ script:
     then:
       - lambda: |-
           if (slot < 1 || slot > 32) return;
+          if (!id(slot_ready)) return;
           esphome::text::Text *raw_slots[] = {
               slot_01, slot_02, slot_03, slot_04,
               slot_05, slot_06, slot_07, slot_08,
@@ -116,7 +135,15 @@ script:
             }
           }
           std::string composed = rfid + "|" + name + "|" + user + "|" + link;
-          if (composed != current) raw_slots[slot - 1]->publish_state(composed);
+          if (composed != current) {
+            // A user edit wins for one second, so a raw write still in flight
+            // cannot repopulate the fields from the old value.
+            id(slot_edit_until) = millis() + 1000;
+            // Control (not publish_state) so the raw slot is saved to flash.
+            auto call = raw_slots[slot - 1]->make_call();
+            call.set_value(composed);
+            call.perform();
+          }
 
   # Mirror the raw slot into the two editable fields. Only write when the
   # value actually differs, so the recompose callback cannot loop.
@@ -127,6 +154,9 @@ script:
     then:
       - lambda: |-
           if (slot < 1 || slot > 32) return;
+          if (!id(slot_ready)) return;
+          // A recent user edit wins over a raw write that is still in flight.
+          if (millis() < id(slot_edit_until)) return;
           esphome::text::Text *names[] = {
               slot_01_name, slot_02_name, slot_03_name, slot_04_name,
               slot_05_name, slot_06_name, slot_07_name, slot_08_name,
@@ -161,8 +191,16 @@ script:
             parts[count++] = raw.substr(start, bar - start);
             start = bar + 1;
           }
-          if (names[slot - 1]->state != parts[1]) names[slot - 1]->publish_state(parts[1]);
-          if (links[slot - 1]->state != parts[3]) links[slot - 1]->publish_state(parts[3]);
+          if (names[slot - 1]->state != parts[1]) {
+            auto call = names[slot - 1]->make_call();
+            call.set_value(parts[1]);
+            call.perform();
+          }
+          if (links[slot - 1]->state != parts[3]) {
+            auto call = links[slot - 1]->make_call();
+            call.set_value(parts[3]);
+            call.perform();
+          }
 
 ota:
   - platform: esphome
@@ -268,9 +306,22 @@ globals:
   # User field of the last matching cartridge read, owned by this device.
   # Published through the Last User Readback text sensor.
   - id: last_user_value
-    type: string
+    type: std::string
     restore_value: false
     initial_value: ""
+  # Populate-from-raw is suppressed until this millis() deadline after a user
+  # edit. Without it, a stale raw write can race the recompose and copy the
+  # old empty field back over what the user typed.
+  - id: slot_edit_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # False until the boot populate has run. Stops restored field values from
+  # triggering a recompose against a not-yet-restored raw slot.
+  - id: slot_ready
+    type: bool
+    restore_value: false
+    initial_value: "false"
 
 rc522_spi:
   id: rc522_reader
