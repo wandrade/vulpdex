@@ -26,6 +26,8 @@ font:
       - "\U000F049D"  # shuffle
       - "\U000F049E"  # shuffle-disabled
       - "\U000F0068"  # auto-fix (Smart Shuffle / Random Enhanced)
+      - "\U000F0396"  # nfc (cartridge / auto play-stop)
+      - "\U000F12A8"  # gesture-tap-button (manual control)
 
 display:
   - platform: ssd1306_i2c
@@ -72,30 +74,40 @@ display:
 
         it.line(0, 32, 127, 32);
 
+        // Four icons in one centered row: auto play/stop, transport, repeat, shuffle.
+        // The auto switch is device-local, so read it directly instead of via HA.
+        if (id(auto_play_stop).state) {
+          it.print(6, 38, id(font_icons), "\U000F0396");
+        } else {
+          it.print(6, 38, id(font_icons), "\U000F12A8");
+        }
+
         std::string ps = id(playback_state).state.c_str();
         if (ps == "playing") {
-          it.print(17, 38, id(font_icons), "\U000F040A");
+          it.print(38, 38, id(font_icons), "\U000F040A");
         } else if (ps == "paused") {
-          it.print(17, 38, id(font_icons), "\U000F03E4");
+          it.print(38, 38, id(font_icons), "\U000F03E4");
         } else {
-          it.print(17, 38, id(font_icons), "\U000F04DB");
+          it.print(38, 38, id(font_icons), "\U000F04DB");
         }
 
         std::string rs = id(repeat_state).state.c_str();
         if (rs == "all") {
-          it.print(54, 38, id(font_icons), "\U000F0456");
+          it.print(70, 38, id(font_icons), "\U000F0456");
         } else if (rs == "one") {
-          it.print(54, 38, id(font_icons), "\U000F0458");
+          it.print(70, 38, id(font_icons), "\U000F0458");
         } else {
-          it.print(54, 38, id(font_icons), "\U000F0457");
+          it.print(70, 38, id(font_icons), "\U000F0457");
         }
 
-        std::string ss = id(shuffle_state).state.c_str();
-        if (ss == "on") {
-          it.print(91, 38, id(font_icons), "\U000F049D");
-        } else if (ss == "enhanced") {
-          it.print(91, 38, id(font_icons), "\U000F0068");
+        // Shuffle mirrors the device-local Play Mode select. Reading it here
+        // avoids a round trip to Home Assistant and updates on the next frame.
+        std::string mode = id(play_mode).current_option();
+        if (mode == "Random") {
+          it.print(102, 38, id(font_icons), "\U000F049D");
+        } else if (mode == "Random Enhanced") {
+          it.print(102, 38, id(font_icons), "\U000F0068");
         } else {
-          it.print(91, 38, id(font_icons), "\U000F049E");
+          it.print(102, 38, id(font_icons), "\U000F049E");
         }
       }

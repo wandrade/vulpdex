@@ -1,140 +1,122 @@
-# Jukeslot — Home Assistant package
+# Jukeslot — Home Assistant package for one jukebox box
+#
+# GENERATED FILE. Do not edit by hand.
+#   Source:     homeassistant/templates/jukeslot_package.yaml.tmpl
+#   Regenerate: python -I tools/new_box.py --name @@DEVICE@@
+#
+# Device:        @@DEVICE@@
+# Entity prefix: @@PREFIX@@
 #
 # Install:
-#   1. Copy this file into your HA packages directory.
+#   1. Copy the generated file into your HA packages directory.
 #   2. Enable `homeassistant: packages:` in configuration.yaml.
-#   3. Edit the tag mapping in the template sensors below.
-#   4. Set each box's Target Speaker text entity to the exact Spotify source name.
-#   5. Restart HA.
+#   3. Restart HA.
 #
 # Tag UID format must match the firmware exactly. The ESPHome RC522 component
 # publishes uppercase hex with hyphens, for example: 74-10-37-94
 #
-# Entity contract:
-#   sensor.<prefix>_active_rfid_tag
-#   sensor.<prefix>_matched_player
-#   sensor.<prefix>_matched_playlist
-#   input_text.<prefix>_{selected,last}_{player,playlist}
-#   input_text.<prefix>_last_tag
-#   text.<prefix>_target_speaker
-#   select.<prefix>_play_mode
-#   switch.<prefix>_auto_play_stop
-#   binary_sensor.<prefix>_{play_stop,next,previous,shuffle,repeat}_button
-#   light.<prefix>_rfid_status_led
+# Entity contract (all of these are provided by the ESPHome device):
+#   sensor.@@PREFIX@@_active_rfid_tag
+#   text.@@PREFIX@@_target_speaker
+#   text.@@PREFIX@@_slot_01 .. _slot_32
+#   select.@@PREFIX@@_play_mode
+#   switch.@@PREFIX@@_auto_play_stop
+#   binary_sensor.@@PREFIX@@_{play_stop,next,previous,shuffle,repeat}_button
+#   light.@@PREFIX@@_rfid_status_led
+#
+# Template replaced at generation time:
+#   @@DEVICE@@         ESPHome device_name, for example jukeslot-34
+#   @@PREFIX@@         device_name with hyphens replaced by underscores
+#   @@DISPLAY@@        human-readable name, for example Jukeslot 34
+#   @@AUTOMATION_ID@@  unique automation id for this box
+#   @@PLAYERS@@        comma-separated Spotify media_player entity ids
 
 # =====================================================================
 # Retained mappings
 # =====================================================================
 
 input_text:
-  jukeslot_34_selected_player:
-    name: "Jukeslot 64e833878534 Selected Player"
+  @@PREFIX@@_selected_player:
+    name: "@@DISPLAY@@ Selected Player"
     max: 255
     initial: ""
-  jukeslot_34_selected_playlist:
-    name: "Jukeslot 64e833878534 Selected Playlist"
+  @@PREFIX@@_selected_playlist:
+    name: "@@DISPLAY@@ Selected Playlist"
     max: 255
     initial: ""
-  jukeslot_34_last_player:
-    name: "Jukeslot 64e833878534 Last Player"
+  @@PREFIX@@_last_player:
+    name: "@@DISPLAY@@ Last Player"
     max: 255
     initial: ""
-  jukeslot_34_last_playlist:
-    name: "Jukeslot 64e833878534 Last Playlist"
+  @@PREFIX@@_last_playlist:
+    name: "@@DISPLAY@@ Last Playlist"
     max: 255
     initial: ""
-  jukeslot_34_last_tag:
-    name: "Jukeslot 64e833878534 Last Tag"
+  @@PREFIX@@_last_tag:
+    name: "@@DISPLAY@@ Last Tag"
     max: 64
     initial: ""
-  jukeslot_34_repeat_mode:
-    name: "Jukeslot 64e833878534 Repeat Mode"
+  @@PREFIX@@_repeat_mode:
+    name: "@@DISPLAY@@ Repeat Mode"
     max: 4
     initial: "off"
-
-  jukeslot_2_selected_player:
-    name: "Jukeslot 2 Selected Player"
-    max: 255
-    initial: ""
-  jukeslot_2_selected_playlist:
-    name: "Jukeslot 2 Selected Playlist"
-    max: 255
-    initial: ""
-  jukeslot_2_last_player:
-    name: "Jukeslot 2 Last Player"
-    max: 255
-    initial: ""
-  jukeslot_2_last_playlist:
-    name: "Jukeslot 2 Last Playlist"
-    max: 255
-    initial: ""
-  jukeslot_2_last_tag:
-    name: "Jukeslot 2 Last Tag"
-    max: 64
-    initial: ""
-  jukeslot_2_repeat_mode:
-    name: "Jukeslot 2 Repeat Mode"
-    max: 4
-    initial: "off"
-
 
 # =====================================================================
 # Tag mapping
 #
-# Each entry has:
+# Each slot on the device holds: rfid|name|user|playlist
+#   rfid     the tag UID exactly as the reader publishes it
 #   name     human-readable name shown on the OLED
 #   user     Spotify media_player entity
 #   playlist Spotify URI, for example spotify:playlist:37i9dQZF1DXcBWIGoYBM5M
-# The RFID UID is the dictionary key. Add all 32 entries.
-# Keep the three maps for one box identical.
 # =====================================================================
 
 template:
   - sensor:
-      - name: "Jukeslot 64e833878534 Slot Map"
-        unique_id: jukeslot_34_slot_map
-        state: "{{ states('sensor.jukeslot_34_active_rfid_tag') }}"
+      - name: "@@DISPLAY@@ Slot Map"
+        unique_id: @@PREFIX@@_slot_map
+        state: "{{ states('sensor.@@PREFIX@@_active_rfid_tag') }}"
         attributes:
           slots: >-
             {{
-              '01': states('text.jukeslot_34_slot_01'),
-              '02': states('text.jukeslot_34_slot_02'),
-              '03': states('text.jukeslot_34_slot_03'),
-              '04': states('text.jukeslot_34_slot_04'),
-              '05': states('text.jukeslot_34_slot_05'),
-              '06': states('text.jukeslot_34_slot_06'),
-              '07': states('text.jukeslot_34_slot_07'),
-              '08': states('text.jukeslot_34_slot_08'),
-              '09': states('text.jukeslot_34_slot_09'),
-              '10': states('text.jukeslot_34_slot_10'),
-              '11': states('text.jukeslot_34_slot_11'),
-              '12': states('text.jukeslot_34_slot_12'),
-              '13': states('text.jukeslot_34_slot_13'),
-              '14': states('text.jukeslot_34_slot_14'),
-              '15': states('text.jukeslot_34_slot_15'),
-              '16': states('text.jukeslot_34_slot_16'),
-              '17': states('text.jukeslot_34_slot_17'),
-              '18': states('text.jukeslot_34_slot_18'),
-              '19': states('text.jukeslot_34_slot_19'),
-              '20': states('text.jukeslot_34_slot_20'),
-              '21': states('text.jukeslot_34_slot_21'),
-              '22': states('text.jukeslot_34_slot_22'),
-              '23': states('text.jukeslot_34_slot_23'),
-              '24': states('text.jukeslot_34_slot_24'),
-              '25': states('text.jukeslot_34_slot_25'),
-              '26': states('text.jukeslot_34_slot_26'),
-              '27': states('text.jukeslot_34_slot_27'),
-              '28': states('text.jukeslot_34_slot_28'),
-              '29': states('text.jukeslot_34_slot_29'),
-              '30': states('text.jukeslot_34_slot_30'),
-              '31': states('text.jukeslot_34_slot_31'),
-              '32': states('text.jukeslot_34_slot_32')
+              '01': states('text.@@PREFIX@@_slot_01'),
+              '02': states('text.@@PREFIX@@_slot_02'),
+              '03': states('text.@@PREFIX@@_slot_03'),
+              '04': states('text.@@PREFIX@@_slot_04'),
+              '05': states('text.@@PREFIX@@_slot_05'),
+              '06': states('text.@@PREFIX@@_slot_06'),
+              '07': states('text.@@PREFIX@@_slot_07'),
+              '08': states('text.@@PREFIX@@_slot_08'),
+              '09': states('text.@@PREFIX@@_slot_09'),
+              '10': states('text.@@PREFIX@@_slot_10'),
+              '11': states('text.@@PREFIX@@_slot_11'),
+              '12': states('text.@@PREFIX@@_slot_12'),
+              '13': states('text.@@PREFIX@@_slot_13'),
+              '14': states('text.@@PREFIX@@_slot_14'),
+              '15': states('text.@@PREFIX@@_slot_15'),
+              '16': states('text.@@PREFIX@@_slot_16'),
+              '17': states('text.@@PREFIX@@_slot_17'),
+              '18': states('text.@@PREFIX@@_slot_18'),
+              '19': states('text.@@PREFIX@@_slot_19'),
+              '20': states('text.@@PREFIX@@_slot_20'),
+              '21': states('text.@@PREFIX@@_slot_21'),
+              '22': states('text.@@PREFIX@@_slot_22'),
+              '23': states('text.@@PREFIX@@_slot_23'),
+              '24': states('text.@@PREFIX@@_slot_24'),
+              '25': states('text.@@PREFIX@@_slot_25'),
+              '26': states('text.@@PREFIX@@_slot_26'),
+              '27': states('text.@@PREFIX@@_slot_27'),
+              '28': states('text.@@PREFIX@@_slot_28'),
+              '29': states('text.@@PREFIX@@_slot_29'),
+              '30': states('text.@@PREFIX@@_slot_30'),
+              '31': states('text.@@PREFIX@@_slot_31'),
+              '32': states('text.@@PREFIX@@_slot_32')
             }}
-      - name: "Jukeslot 64e833878534 Matched Name"
-        unique_id: jukeslot_34_matched_name
+      - name: "@@DISPLAY@@ Matched Name"
+        unique_id: @@PREFIX@@_matched_name
         state: >-
-          {% set tag = states('sensor.jukeslot_34_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_34_slot_map', 'slots') or {} %}
+          {% set tag = states('sensor.@@PREFIX@@_active_rfid_tag') %}
+          {% set m = state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} %}
           {% set ns = namespace(value='') %}
           {% for key, raw in m.items() %}
             {% set parts = (raw or '').split('|') %}
@@ -143,11 +125,11 @@ template:
             {% endif %}
           {% endfor %}
           {{ ns.value }}
-      - name: "Jukeslot 64e833878534 Matched Player"
-        unique_id: jukeslot_34_matched_player
+      - name: "@@DISPLAY@@ Matched Player"
+        unique_id: @@PREFIX@@_matched_player
         state: >-
-          {% set tag = states('sensor.jukeslot_34_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_34_slot_map', 'slots') or {} %}
+          {% set tag = states('sensor.@@PREFIX@@_active_rfid_tag') %}
+          {% set m = state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} %}
           {% set ns = namespace(value='') %}
           {% for key, raw in m.items() %}
             {% set parts = (raw or '').split('|') %}
@@ -156,11 +138,11 @@ template:
             {% endif %}
           {% endfor %}
           {{ ns.value }}
-      - name: "Jukeslot 64e833878534 Matched Playlist"
-        unique_id: jukeslot_34_matched_playlist
+      - name: "@@DISPLAY@@ Matched Playlist"
+        unique_id: @@PREFIX@@_matched_playlist
         state: >-
-          {% set tag = states('sensor.jukeslot_34_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_34_slot_map', 'slots') or {} %}
+          {% set tag = states('sensor.@@PREFIX@@_active_rfid_tag') %}
+          {% set m = state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} %}
           {% set ns = namespace(value='') %}
           {% for key, raw in m.items() %}
             {% set parts = (raw or '').split('|') %}
@@ -169,11 +151,11 @@ template:
             {% endif %}
           {% endfor %}
           {{ ns.value }}
-      - name: "Jukeslot 64e833878534 Tag Slot"
-        unique_id: jukeslot_34_tag_slot
+      - name: "@@DISPLAY@@ Tag Slot"
+        unique_id: @@PREFIX@@_tag_slot
         state: >-
-          {% set tag = states('sensor.jukeslot_34_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_34_slot_map', 'slots') or {} %}
+          {% set tag = states('sensor.@@PREFIX@@_active_rfid_tag') %}
+          {% set m = state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} %}
           {% set ns = namespace(slot='none') %}
           {% for key, raw in m.items() %}
             {% set parts = (raw or '').split('|') %}
@@ -182,165 +164,34 @@ template:
             {% endif %}
           {% endfor %}
           {{ ns.slot }}
-      - name: "Jukeslot 2 Slot Map"
-        unique_id: jukeslot_2_slot_map
-        state: "{{ states('sensor.jukeslot_2_active_rfid_tag') }}"
-        attributes:
-          slots: >-
-            {{
-              '01': states('text.jukeslot_2_slot_01'),
-              '02': states('text.jukeslot_2_slot_02'),
-              '03': states('text.jukeslot_2_slot_03'),
-              '04': states('text.jukeslot_2_slot_04'),
-              '05': states('text.jukeslot_2_slot_05'),
-              '06': states('text.jukeslot_2_slot_06'),
-              '07': states('text.jukeslot_2_slot_07'),
-              '08': states('text.jukeslot_2_slot_08'),
-              '09': states('text.jukeslot_2_slot_09'),
-              '10': states('text.jukeslot_2_slot_10'),
-              '11': states('text.jukeslot_2_slot_11'),
-              '12': states('text.jukeslot_2_slot_12'),
-              '13': states('text.jukeslot_2_slot_13'),
-              '14': states('text.jukeslot_2_slot_14'),
-              '15': states('text.jukeslot_2_slot_15'),
-              '16': states('text.jukeslot_2_slot_16'),
-              '17': states('text.jukeslot_2_slot_17'),
-              '18': states('text.jukeslot_2_slot_18'),
-              '19': states('text.jukeslot_2_slot_19'),
-              '20': states('text.jukeslot_2_slot_20'),
-              '21': states('text.jukeslot_2_slot_21'),
-              '22': states('text.jukeslot_2_slot_22'),
-              '23': states('text.jukeslot_2_slot_23'),
-              '24': states('text.jukeslot_2_slot_24'),
-              '25': states('text.jukeslot_2_slot_25'),
-              '26': states('text.jukeslot_2_slot_26'),
-              '27': states('text.jukeslot_2_slot_27'),
-              '28': states('text.jukeslot_2_slot_28'),
-              '29': states('text.jukeslot_2_slot_29'),
-              '30': states('text.jukeslot_2_slot_30'),
-              '31': states('text.jukeslot_2_slot_31'),
-              '32': states('text.jukeslot_2_slot_32')
-            }}
-      - name: "Jukeslot 2 Matched Name"
-        unique_id: jukeslot_2_matched_name
+      - name: "@@DISPLAY@@ Playback State"
+        unique_id: @@PREFIX@@_playback_state
         state: >-
-          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
-          {% set ns = namespace(value='') %}
-          {% for key, raw in m.items() %}
-            {% set parts = (raw or '').split('|') %}
-            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
-              {% set ns.value = parts[1] if parts|length > 1 else '' %}
-            {% endif %}
-          {% endfor %}
-          {{ ns.value }}
-      - name: "Jukeslot 2 Matched Player"
-        unique_id: jukeslot_2_matched_player
-        state: >-
-          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
-          {% set ns = namespace(value='') %}
-          {% for key, raw in m.items() %}
-            {% set parts = (raw or '').split('|') %}
-            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
-              {% set ns.value = parts[2] if parts|length > 2 else '' %}
-            {% endif %}
-          {% endfor %}
-          {{ ns.value }}
-      - name: "Jukeslot 2 Matched Playlist"
-        unique_id: jukeslot_2_matched_playlist
-        state: >-
-          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
-          {% set ns = namespace(value='') %}
-          {% for key, raw in m.items() %}
-            {% set parts = (raw or '').split('|') %}
-            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
-              {% set ns.value = parts[3] if parts|length > 3 else '' %}
-            {% endif %}
-          {% endfor %}
-          {{ ns.value }}
-      - name: "Jukeslot 2 Tag Slot"
-        unique_id: jukeslot_2_tag_slot
-        state: >-
-          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
-          {% set m = state_attr('sensor.jukeslot_2_slot_map', 'slots') or {} %}
-          {% set ns = namespace(slot='none') %}
-          {% for key, raw in m.items() %}
-            {% set parts = (raw or '').split('|') %}
-            {% if parts[0] == tag and tag not in ['none', 'unknown', 'unavailable', ''] %}
-              {% set ns.slot = key %}
-            {% endif %}
-          {% endfor %}
-          {{ ns.slot }}
-      - name: "Jukeslot 64e833878534 Playback State"
-        unique_id: jukeslot_34_playback_state
-        state: >-
-          {% set p = states('sensor.jukeslot_34_matched_player') %}
+          {% set p = states('sensor.@@PREFIX@@_matched_player') %}
           {% if p in ['', 'unknown', 'unavailable', 'none'] %}
-            {% set p = states('input_text.jukeslot_34_last_player') %}
+            {% set p = states('input_text.@@PREFIX@@_last_player') %}
           {% endif %}
           {{ states(p) if p not in ['', 'unknown', 'unavailable', 'none'] else 'idle' }}
-      - name: "Jukeslot 64e833878534 Repeat State"
-        unique_id: jukeslot_34_repeat_state
+      - name: "@@DISPLAY@@ Repeat State"
+        unique_id: @@PREFIX@@_repeat_state
         state: >-
-          {% set p = states('sensor.jukeslot_34_matched_player') %}
+          {% set p = states('sensor.@@PREFIX@@_matched_player') %}
           {% if p in ['', 'unknown', 'unavailable', 'none'] %}
-            {% set p = states('input_text.jukeslot_34_last_player') %}
+            {% set p = states('input_text.@@PREFIX@@_last_player') %}
           {% endif %}
           {% set r = state_attr(p, 'repeat') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
           {% if r in ['off', 'all', 'one'] %}
             {{ r }}
           {% else %}
-            {{ states('input_text.jukeslot_34_repeat_mode') }}
+            {{ states('input_text.@@PREFIX@@_repeat_mode') }}
           {% endif %}
-      - name: "Jukeslot 64e833878534 Shuffle State"
-        unique_id: jukeslot_34_shuffle_state
+      - name: "@@DISPLAY@@ Shuffle State"
+        unique_id: @@PREFIX@@_shuffle_state
         state: >-
-          {% set mode = states('select.jukeslot_34_play_mode') %}
-          {% set p = states('sensor.jukeslot_34_matched_player') %}
+          {% set mode = states('select.@@PREFIX@@_play_mode') %}
+          {% set p = states('sensor.@@PREFIX@@_matched_player') %}
           {% if p in ['', 'unknown', 'unavailable', 'none'] %}
-            {% set p = states('input_text.jukeslot_34_last_player') %}
-          {% endif %}
-          {% set s = state_attr(p, 'shuffle') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
-          {% if mode == 'Random Enhanced' %}
-            enhanced
-          {% elif s is not none %}
-            {{ 'on' if s else 'off' }}
-          {% elif mode == 'Random' %}
-            on
-          {% else %}
-            off
-          {% endif %}
-
-      - name: "Jukeslot 2 Playback State"
-        unique_id: jukeslot_2_playback_state
-        state: >-
-          {% set p = states('sensor.jukeslot_2_matched_player') %}
-          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
-            {% set p = states('input_text.jukeslot_2_last_player') %}
-          {% endif %}
-          {{ states(p) if p not in ['', 'unknown', 'unavailable', 'none'] else 'idle' }}
-      - name: "Jukeslot 2 Repeat State"
-        unique_id: jukeslot_2_repeat_state
-        state: >-
-          {% set p = states('sensor.jukeslot_2_matched_player') %}
-          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
-            {% set p = states('input_text.jukeslot_2_last_player') %}
-          {% endif %}
-          {% set r = state_attr(p, 'repeat') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
-          {% if r in ['off', 'all', 'one'] %}
-            {{ r }}
-          {% else %}
-            {{ states('input_text.jukeslot_2_repeat_mode') }}
-          {% endif %}
-      - name: "Jukeslot 2 Shuffle State"
-        unique_id: jukeslot_2_shuffle_state
-        state: >-
-          {% set mode = states('select.jukeslot_2_play_mode') %}
-          {% set p = states('sensor.jukeslot_2_matched_player') %}
-          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
-            {% set p = states('input_text.jukeslot_2_last_player') %}
+            {% set p = states('input_text.@@PREFIX@@_last_player') %}
           {% endif %}
           {% set s = state_attr(p, 'shuffle') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
           {% if mode == 'Random Enhanced' %}
@@ -361,11 +212,9 @@ template:
 # =====================================================================
 
 script:
-  jukeslot_set_led:
+  @@PREFIX@@_set_led:
     mode: parallel
     fields:
-      prefix:
-        required: true
       color:
         required: true
     sequence:
@@ -376,7 +225,7 @@ script:
             sequence:
               - action: light.turn_on
                 target:
-                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                  entity_id: "light.@@PREFIX@@_rfid_status_led"
                 data:
                   rgb_color: [0, 0, 255]
                   brightness: 255
@@ -387,7 +236,7 @@ script:
             sequence:
               - action: light.turn_on
                 target:
-                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                  entity_id: "light.@@PREFIX@@_rfid_status_led"
                 data:
                   rgb_color: [128, 0, 255]
                   brightness: 255
@@ -398,7 +247,7 @@ script:
             sequence:
               - action: light.turn_on
                 target:
-                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                  entity_id: "light.@@PREFIX@@_rfid_status_led"
                 data:
                   rgb_color: [0, 255, 255]
                   brightness: 255
@@ -409,14 +258,14 @@ script:
             sequence:
               - action: light.turn_on
                 target:
-                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                  entity_id: "light.@@PREFIX@@_rfid_status_led"
                 data:
                   rgb_color: [255, 255, 255]
                   brightness: 255
                 continue_on_error: true
 
-  jukeslot_set_slot:
-    alias: "Jukeslot: set cartridge slot"
+  @@PREFIX@@_set_slot:
+    alias: "@@DISPLAY@@: set cartridge slot"
     fields:
       slot:
         required: true
@@ -427,7 +276,7 @@ script:
     sequence:
       - action: text.set_value
         target:
-          entity_id: "text.jukeslot_34_slot_{{ '%02d' | format(slot | int) }}"
+          entity_id: "text.@@PREFIX@@_slot_{{ '%02d' | format(slot | int) }}"
         data:
           value: "{{ value }}"
 
@@ -436,77 +285,56 @@ script:
 # =====================================================================
 
 automation:
-  - alias: "Jukeslot"
-    id: jukeslot
+  - alias: "Jukeslot @@DEVICE@@"
+    id: @@AUTOMATION_ID@@
     mode: parallel
     max: 10
     variables:
-      spotify_players:
-        - media_player.spotify_user_a
-        - media_player.spotify_user_b
-      jukeboxes:
-        - jukeslot_34
-        - jukeslot_2
+      spotify_players: [@@PLAYERS@@]
     triggers:
       - id: ha_start
         trigger: homeassistant
         event: start
       - id: tag_placed
         trigger: state
-        entity_id:
-          - sensor.jukeslot_34_active_rfid_tag
-          - sensor.jukeslot_2_active_rfid_tag
+        entity_id: sensor.@@PREFIX@@_active_rfid_tag
         not_to:
           - "none"
           - "unknown"
           - "unavailable"
       - id: tag_removed
         trigger: state
-        entity_id:
-          - sensor.jukeslot_34_active_rfid_tag
-          - sensor.jukeslot_2_active_rfid_tag
+        entity_id: sensor.@@PREFIX@@_active_rfid_tag
         to: "none"
         for: "00:00:02"
       - id: btn_play_stop
         trigger: state
-        entity_id:
-          - binary_sensor.jukeslot_34_play_stop_button
-          - binary_sensor.jukeslot_2_play_stop_button
+        entity_id: binary_sensor.@@PREFIX@@_play_stop_button
         from: "off"
         to: "on"
       - id: btn_next
         trigger: state
-        entity_id:
-          - binary_sensor.jukeslot_34_next_button
-          - binary_sensor.jukeslot_2_next_button
+        entity_id: binary_sensor.@@PREFIX@@_next_button
         from: "off"
         to: "on"
       - id: btn_prev
         trigger: state
-        entity_id:
-          - binary_sensor.jukeslot_34_previous_button
-          - binary_sensor.jukeslot_2_previous_button
+        entity_id: binary_sensor.@@PREFIX@@_previous_button
         from: "off"
         to: "on"
       - id: btn_shuffle
         trigger: state
-        entity_id:
-          - binary_sensor.jukeslot_34_shuffle_button
-          - binary_sensor.jukeslot_2_shuffle_button
+        entity_id: binary_sensor.@@PREFIX@@_shuffle_button
         from: "off"
         to: "on"
       - id: btn_repeat
         trigger: state
-        entity_id:
-          - binary_sensor.jukeslot_34_repeat_button
-          - binary_sensor.jukeslot_2_repeat_button
+        entity_id: binary_sensor.@@PREFIX@@_repeat_button
         from: "off"
         to: "on"
       - id: mode_changed
         trigger: state
-        entity_id:
-          - select.jukeslot_34_play_mode
-          - select.jukeslot_2_play_mode
+        entity_id: select.@@PREFIX@@_play_mode
         not_from:
           - "unknown"
           - "unavailable"
@@ -515,15 +343,11 @@ automation:
           - "unavailable"
       - id: playback_started
         trigger: state
-        entity_id:
-          - media_player.spotify_user_a
-          - media_player.spotify_user_b
+        entity_id: [@@PLAYERS@@]
         to: "playing"
       - id: playback_stopped
         trigger: state
-        entity_id:
-          - media_player.spotify_user_a
-          - media_player.spotify_user_b
+        entity_id: [@@PLAYERS@@]
         from: "playing"
 
     actions:
@@ -536,33 +360,28 @@ automation:
                 id: ha_start
             sequence:
               - delay: "00:00:30"
-              - repeat:
-                  for_each: "{{ jukeboxes }}"
-                  sequence:
-                    - variables:
-                        speaker: "{{ states('text.' ~ repeat.item ~ '_target_speaker') }}"
-                        playing: >-
-                          {{ spotify_players | select('is_state', 'playing')
-                             | select('is_state_attr', 'source', speaker)
-                             | list | first | default('', true) }}
-                        mode: "{{ states('select.' ~ repeat.item ~ '_play_mode') }}"
-                    - if:
-                        - condition: template
-                          value_template: "{{ speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}"
-                      then:
-                        - if:
-                            - condition: template
-                              value_template: "{{ playing != '' }}"
-                          then:
-                            - action: script.jukeslot_set_led
-                              data:
-                                prefix: "{{ repeat.item }}"
-                                color: "{{ mode }}"
-                          else:
-                            - action: script.jukeslot_set_led
-                              data:
-                                prefix: "{{ repeat.item }}"
-                                color: "White"
+              - variables:
+                  speaker: "{{ states('text.@@PREFIX@@_target_speaker') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+                  mode: "{{ states('select.@@PREFIX@@_play_mode') }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ playing != '' }}"
+                    then:
+                      - action: script.@@PREFIX@@_set_led
+                        data:
+                          color: "{{ mode }}"
+                    else:
+                      - action: script.@@PREFIX@@_set_led
+                        data:
+                          color: "White"
 
           # -----------------------------------------------------------
           # 1. Tag placed: retain the mapping, then optionally start.
@@ -607,7 +426,7 @@ automation:
                       - condition: template
                         value_template: "{{ free_slot != '' }}"
                     then:
-                      - action: input_text.set_value
+                      - action: text.set_value
                         target:
                           entity_id: "{{ free_slot }}"
                         data:
@@ -742,9 +561,8 @@ automation:
                       - action: media_player.media_pause
                         target:
                           entity_id: "{{ playing }}"
-                  - action: script.jukeslot_set_led
+                  - action: script.@@PREFIX@@_set_led
                     data:
-                      prefix: "{{ prefix }}"
                       color: "White"
 
           # -----------------------------------------------------------
@@ -1043,9 +861,8 @@ automation:
                       entity_id: "{{ playing }}"
                     data:
                       shuffle: "{{ mode != 'Normal' }}"
-                  - action: script.jukeslot_set_led
+                  - action: script.@@PREFIX@@_set_led
                     data:
-                      prefix: "{{ prefix }}"
                       color: "{{ mode }}"
                 else:
                   - if:
@@ -1061,7 +878,7 @@ automation:
                           shuffle: "{{ mode != 'Normal' }}"
 
           # -----------------------------------------------------------
-          # 9. Playback started: show the mode colour on the owning box.
+          # 9. Playback started: show the mode colour on this box.
           # -----------------------------------------------------------
           - conditions:
               - condition: trigger
@@ -1071,25 +888,16 @@ automation:
                   src: "{{ state_attr(trigger.entity_id, 'source') }}"
               - if:
                   - condition: template
-                    value_template: "{{ src not in [none, '', 'unknown', 'unavailable'] }}"
+                    value_template: >-
+                      {{ src not in [none, '', 'unknown', 'unavailable']
+                         and states('text.@@PREFIX@@_target_speaker') == src }}
                 then:
-                  - repeat:
-                      for_each: "{{ jukeboxes }}"
-                      sequence:
-                        - if:
-                            - condition: template
-                              value_template: >-
-                                {{ states('text.' ~ repeat.item ~ '_target_speaker') == src }}
-                          then:
-                            - variables:
-                                mode: "{{ states('select.' ~ repeat.item ~ '_play_mode') }}"
-                            - action: script.jukeslot_set_led
-                              data:
-                                prefix: "{{ repeat.item }}"
-                                color: "{{ mode }}"
+                  - action: script.@@PREFIX@@_set_led
+                    data:
+                      color: "{{ states('select.@@PREFIX@@_play_mode') }}"
 
           # -----------------------------------------------------------
-          # 10. Playback stopped: white on the owning box.
+          # 10. Playback stopped: white on this box.
           # -----------------------------------------------------------
           - conditions:
               - condition: trigger
@@ -1102,17 +910,10 @@ automation:
                        else trigger.from_state.attributes.get('source') }}
               - if:
                   - condition: template
-                    value_template: "{{ src not in [none, '', 'unknown', 'unavailable'] }}"
+                    value_template: >-
+                      {{ src not in [none, '', 'unknown', 'unavailable']
+                         and states('text.@@PREFIX@@_target_speaker') == src }}
                 then:
-                  - repeat:
-                      for_each: "{{ jukeboxes }}"
-                      sequence:
-                        - if:
-                            - condition: template
-                              value_template: >-
-                                {{ states('text.' ~ repeat.item ~ '_target_speaker') == src }}
-                          then:
-                            - action: script.jukeslot_set_led
-                              data:
-                                prefix: "{{ repeat.item }}"
-                                color: "White"
+                  - action: script.@@PREFIX@@_set_led
+                    data:
+                      color: "White"

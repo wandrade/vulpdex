@@ -9,8 +9,10 @@ A physical jukebox: place a 13.56 MHz RFID cartridge on a reader, and a mapped S
 | `README_.md` | This build guide |
 | `ARCHITECTURE_.md` | Design, decisions, and open questions |
 | `firmware/` | ESPHome firmware, split into a required core and optional packages |
-| `homeassistant/packages/` | Home Assistant helpers, tag mapping, and automation |
-| `homeassistant/dashboards/` | Ready-to-paste Lovelace dashboards |
+| `homeassistant/packages/` | Generated package for one box, ready to copy into HA |
+| `homeassistant/dashboards/` | Generated Lovelace dashboard for one box |
+| `homeassistant/templates/` | Source templates the generator fills |
+| `tools/` | `new_box.py`, renders a package and dashboard per box |
 | `hardware/3d-models/` | Enclosure, cartridge, and bracket 3D models |
 | `hardware/wiring/` | Wiring diagrams, pinouts, and photos |
 | `hardware/bom/` | Bill of materials and sourcing notes |
@@ -26,7 +28,7 @@ The only required peripheral is the RC522 reader. The controller, power, speaker
 
 | Component | Purpose | Notes |
 |---|---|---|
-| ESP32-C3 SuperMini | Controller and Wi-Fi | One per box. Pin map uses 10 non-strapping GPIOs. |
+| ESP32-C3 SuperMini | Controller and Wi-Fi | One per box. Pin map uses 9 GPIOs, with RC522 RST tied to 3.3 V. |
 | Mini RC522 RFID reader | Reads the cartridge tag | **The only required peripheral.** 3.3 V only, SPI, 13.56 MHz. Never 5 V. |
 | 13.56 MHz tags, one per playlist | The cartridge | MIFARE Classic, MIFARE Ultralight, or NTAG. A 125 kHz EM4100 tag will not read. |
 | 5 V USB power supply | Power | |
@@ -108,39 +110,65 @@ Verify this against the exact SuperMini revision before wiring.
 | RC522 SCK | GPIO6 | |
 | RC522 MOSI | GPIO7 | |
 | RC522 MISO | GPIO20 | UART0 pin, free because the logger uses USB-Serial/JTAG |
-| RC522 CS | GPIO10 | |
-| RC522 RST | GPIO3 | Can be tied to 3.3 V to save a pin, at the cost of a controlled reset |
+| RC522 CS | GPIO10 | Must stay on a GPIO. It is toggled for every SPI transaction and cannot be tied high. |
+| RC522 RST | tied to 3.3 V | **Wire this to 3.3 V, not to a GPIO.** See the note below. |
 | RGB red | GPIO0 | PWM |
 | RGB green | GPIO1 | PWM |
 | RGB blue | GPIO21 | PWM |
 | Buttons | PCF8574 P0–P4 | Play/Stop, Next, Previous, Shuffle, Repeat |
 
+### RC522 reset tied to 3.3 V
+
+Tie the RC522 `RST` pin directly to 3.3 V so the reader is always enabled. This frees GPIO3 and is the recommended wiring, because the spare pins on a C3 SuperMini are scarce and every one matters.
+
+The chip self-resets on power-up, so the reader works normally. The only loss is the ability to reset a hung reader from software without power-cycling the board. If a reader ever stops responding, reboot the box.
+
+This also requires removing the pin from the firmware. In `firmware/jukeslot.yaml`, delete the `rc522_rst` substitution, and in `firmware/jukeslot-core.yaml` delete the `reset_pin:` line from the `rc522_spi:` block.
+
+**Free GPIOs with RST tied to 3.3 V: four — GPIO2, GPIO3, GPIO8, and GPIO9.** All four are strapping pins, so treat them as the last resort: an input pulled low at boot can change the boot mode. GPIO8 carries the onboard LED, and GPIO9 is the BOOT button. For more than one button, prefer the PCF8574 expander.
+
 Pin budget:
 
 | Build | Pins |
 |---|---:|
-| Minimal: RC522 + I2C bus | 7 |
-| RC522 + RGB + I2C | 10 |
-| RC522 + RGB + OLED + PCF8574 buttons | 10 (OLED and buttons share the I2C bus) |
-| Direct five buttons instead of the expander | 15, which does not fit the C3 |
+| Minimal: RC522 + I2C bus | 6 |
+| RC522 + RGB + I2C | 9 |
+| RC522 + RGB + OLED + PCF8574 buttons | 9 (OLED and buttons share the I2C bus) |
+| Direct five buttons instead of the expander | 14, which does not fit the C3 |
 
 The I2C bus is compiled in the core even when no OLED or expander is installed, so GPIO4 and GPIO5 are always reserved.
 
 ## Home Assistant
 
-1. Copy `homeassistant/packages/jukeslot.yaml` into your HA packages directory.
-2. Ensure `homeassistant: packages:` is enabled in `configuration.yaml`.
-3. The mapping lives in 32 editable slot entities on each device:
+Home Assistant has no substitution system, so each box gets its own generated package.
+
+1. Generate the files for the box:
+   ```
+   python3 -I tools/new_box.py --name jukeslot-34
+   ```
+   This writes `homeassistant/packages/jukeslot_34.yaml` and `homeassistant/dashboards/jukeslot_34_dashboard.yaml`. The name must match the ESPHome `device_name` exactly, hyphen for hyphen.
+2. Copy the package into your HA packages directory.
+3. Enable packages in `configuration.yaml`:
+   ```yaml
+   homeassistant:
+     packages: !include_dir_named packages
+   ```
+4. Restart Home Assistant. Packages are read at startup, and the reload services do not pick them up.
+5. For an additional box, repeat step 1 and 2 with its own `--name`. Nothing else needs editing. Use `--display-name` to change the label and `--players` to set the Spotify `media_player` entity ids. The defaults are `media_player.spotify_user_a` and `media_player.spotify_user_b`, so set the real ones.
+
+The generated package holds the mapping, the helpers, the LED script, and one automation dedicated to that box.
+
+6. The mapping lives in 32 editable slot entities on each device:
    - `text.jukeslot_34_slot_01` through `_slot_32`
    - Edit them on the device page at `http://jukeslot-34.local/` or in Home Assistant.
    - Each slot format: `rfid|name|user|playlist`
    - `name` is the human-readable name shown on the OLED, `user` is the Spotify `media_player`, and `playlist` is the Spotify URI.
    - An unrecognized tag is written into the next empty slot with the name, user, and playlist empty. Fill the slot to enable playback.
-   - Edit a slot from HA with Developer Tools → Actions → `script.jukeslot_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_config.yaml`.
+   - Edit a slot from HA with Developer Tools → Actions → `script.jukeslot_34_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_34_dashboard.yaml`.
    - The optional OLED shows `Unconfigured` when a tag is present but its slot has no name.
-4. Set each box's Target Speaker text entity to the exact Spotify Connect source name.
-5. Set each box's Play Mode and Auto Play/Stop.
-6. Restart Home Assistant and check the automation log.
+7. Set each box's Target Speaker text entity to the exact Spotify Connect source name.
+8. Set each box's Play Mode and Auto Play/Stop.
+9. Check the automation log.
 
 ## Device web page
 
@@ -172,6 +200,6 @@ These were open questions in the architecture. The code uses these choices and m
 
 - The RC522 is 3.3 V only. Powering it from 5 V will damage it.
 - The OLED and PCF8574 share the I2C bus. Confirm the expander address is not 0x3C.
-- The C3 SuperMini has no spare non-strapping pins once the full build is wired. Do not move signals onto GPIO2, GPIO8, or GPIO9 without checking the boot strapping.
+- The C3 SuperMini has no spare non-strapping pins once the full build is wired. Tying RC522 RST to 3.3 V frees GPIO3, but the only remaining pins, GPIO2, GPIO3, GPIO8, and GPIO9, are all strapping pins. Do not move signals onto them without checking the boot strapping.
 - The Spotify integration may not expose the paused queue's playlist or support `repeat_set`. The automation degrades to starting the selected playlist and logging the repeat failure.
 - Use ESPHome 2026.x or newer. The OLED lambda uses `Select::state`, which is stable across recent releases.

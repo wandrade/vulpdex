@@ -1,7 +1,16 @@
-title: Jukeslot
+# Jukeslot — Home Assistant dashboard for one jukebox box
+#
+# GENERATED FILE. Do not edit by hand.
+#   Source:     homeassistant/templates/jukeslot_dashboard.yaml.tmpl
+#   Regenerate: python -I tools/new_box.py --name jukeslot-34
+#
+# Paste into a Lovelace dashboard as raw config, or save under
+# homeassistant/dashboards/ and add it as a dashboard resource.
+
+title: Jukeslot 34
 views:
   - title: Cartridge Config
-    path: jukeslot-config
+    path: jukeslot-jukeslot-34-config
     icon: mdi:music-box-multiple
     cards:
       - type: markdown
@@ -17,7 +26,7 @@ views:
 
           An unrecognized tag is added to the next empty slot with the last three fields empty. Fill the slot to enable playback.
 
-          **To set a slot reliably:** Developer Tools → Actions → `script.jukeslot_set_slot`
+          **To set a slot reliably:** Developer Tools → Actions → `script.jukeslot_34_set_slot`
           - `slot`: `3`
           - `value`: `74-10-37-94|Friday Night|media_player.spotify_user_a|spotify:playlist:...`
 
@@ -29,6 +38,14 @@ views:
           - sensor.jukeslot_34_playback_state
           - sensor.jukeslot_34_repeat_state
           - sensor.jukeslot_34_shuffle_state
+
+      - type: entities
+        title: Player
+        entities:
+          - select.jukeslot_34_play_mode
+          - switch.jukeslot_34_auto_play_stop
+          - text.jukeslot_34_target_speaker
+          - sensor.jukeslot_34_active_rfid_tag
 
       - type: entities
         title: Slots 01–16

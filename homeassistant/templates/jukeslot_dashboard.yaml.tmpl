@@ -1,0 +1,88 @@
+# Jukeslot — Home Assistant dashboard for one jukebox box
+#
+# GENERATED FILE. Do not edit by hand.
+#   Source:     homeassistant/templates/jukeslot_dashboard.yaml.tmpl
+#   Regenerate: python -I tools/new_box.py --name @@DEVICE@@
+#
+# Paste into a Lovelace dashboard as raw config, or save under
+# homeassistant/dashboards/ and add it as a dashboard resource.
+
+title: @@DISPLAY@@
+views:
+  - title: Cartridge Config
+    path: jukeslot-@@DEVICE@@-config
+    icon: mdi:music-box-multiple
+    cards:
+      - type: markdown
+        content: |
+          ## Cartridge slots
+
+          Each slot is `rfid|name|user|playlist`.
+
+          - `rfid` — the tag UID exactly as the reader publishes it, for example `74-10-37-94`
+          - `name` — the human-readable name shown on the OLED
+          - `user` — the Spotify `media_player` entity, for example `media_player.spotify_user_a`
+          - `playlist` — the Spotify URI, for example `spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`
+
+          An unrecognized tag is added to the next empty slot with the last three fields empty. Fill the slot to enable playback.
+
+          **To set a slot reliably:** Developer Tools → Actions → `script.@@PREFIX@@_set_slot`
+          - `slot`: `3`
+          - `value`: `74-10-37-94|Friday Night|media_player.spotify_user_a|spotify:playlist:...`
+
+      - type: entities
+        title: Status
+        entities:
+          - sensor.@@PREFIX@@_matched_name
+          - sensor.@@PREFIX@@_tag_slot
+          - sensor.@@PREFIX@@_playback_state
+          - sensor.@@PREFIX@@_repeat_state
+          - sensor.@@PREFIX@@_shuffle_state
+
+      - type: entities
+        title: Player
+        entities:
+          - select.@@PREFIX@@_play_mode
+          - switch.@@PREFIX@@_auto_play_stop
+          - text.@@PREFIX@@_target_speaker
+          - sensor.@@PREFIX@@_active_rfid_tag
+
+      - type: entities
+        title: Slots 01–16
+        entities:
+          - text.@@PREFIX@@_slot_01
+          - text.@@PREFIX@@_slot_02
+          - text.@@PREFIX@@_slot_03
+          - text.@@PREFIX@@_slot_04
+          - text.@@PREFIX@@_slot_05
+          - text.@@PREFIX@@_slot_06
+          - text.@@PREFIX@@_slot_07
+          - text.@@PREFIX@@_slot_08
+          - text.@@PREFIX@@_slot_09
+          - text.@@PREFIX@@_slot_10
+          - text.@@PREFIX@@_slot_11
+          - text.@@PREFIX@@_slot_12
+          - text.@@PREFIX@@_slot_13
+          - text.@@PREFIX@@_slot_14
+          - text.@@PREFIX@@_slot_15
+          - text.@@PREFIX@@_slot_16
+
+      - type: entities
+        title: Slots 17–32
+        entities:
+          - text.@@PREFIX@@_slot_17
+          - text.@@PREFIX@@_slot_18
+          - text.@@PREFIX@@_slot_19
+          - text.@@PREFIX@@_slot_20
+          - text.@@PREFIX@@_slot_21
+          - text.@@PREFIX@@_slot_22
+          - text.@@PREFIX@@_slot_23
+          - text.@@PREFIX@@_slot_24
+          - text.@@PREFIX@@_slot_25
+          - text.@@PREFIX@@_slot_26
+          - text.@@PREFIX@@_slot_27
+          - text.@@PREFIX@@_slot_28
+          - text.@@PREFIX@@_slot_29
+          - text.@@PREFIX@@_slot_30
+          - text.@@PREFIX@@_slot_31
+          - text.@@PREFIX@@_slot_32
