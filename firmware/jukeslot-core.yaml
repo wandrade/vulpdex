@@ -140,9 +140,11 @@ script:
             // cannot repopulate the fields from the old value.
             id(slot_edit_until) = millis() + 1000;
             // Control (not publish_state) so the raw slot is saved to flash.
+            id(slot_internal_write) = true;
             auto call = raw_slots[slot - 1]->make_call();
             call.set_value(composed);
             call.perform();
+            id(slot_internal_write) = false;
           }
 
   # Mirror the raw slot into the two editable fields. Only write when the
@@ -191,6 +193,7 @@ script:
             parts[count++] = raw.substr(start, bar - start);
             start = bar + 1;
           }
+          id(slot_internal_write) = true;
           if (names[slot - 1]->state != parts[1]) {
             auto call = names[slot - 1]->make_call();
             call.set_value(parts[1]);
@@ -201,6 +204,101 @@ script:
             call.set_value(parts[3]);
             call.perform();
           }
+          id(slot_internal_write) = false;
+
+  # Drop an incoming write that arrived during the boot window, during the
+  # post-edit window, or that would empty a field the raw slot still holds.
+  # The text entity state already changed before on_value runs, so schedule a
+  # repair from the cached good raw value. Logs once per boot per entity.
+  - id: slot_reject_write
+    parameters:
+      slot: int
+      kind: int
+    then:
+      - lambda: |-
+          if (slot < 1 || slot > 32) return;
+          uint32_t bit = 1u << (slot - 1);
+          if (kind == 0) {
+            if (!(id(slot_warn_raw_mask) & bit)) {
+              ESP_LOGW("jukeslot.slots", "Dropped incoming write to raw slot %d", slot);
+              id(slot_warn_raw_mask) |= bit;
+            }
+          } else if (kind == 1) {
+            if (!(id(slot_warn_name_mask) & bit)) {
+              ESP_LOGW("jukeslot.slots", "Dropped incoming write to slot %d name", slot);
+              id(slot_warn_name_mask) |= bit;
+            }
+          } else {
+            if (!(id(slot_warn_link_mask) & bit)) {
+              ESP_LOGW("jukeslot.slots", "Dropped incoming write to slot %d link", slot);
+              id(slot_warn_link_mask) |= bit;
+            }
+          }
+          std::string *caches[] = {
+              &id(slot_raw_cache_01), &id(slot_raw_cache_02), &id(slot_raw_cache_03), &id(slot_raw_cache_04),
+              &id(slot_raw_cache_05), &id(slot_raw_cache_06), &id(slot_raw_cache_07), &id(slot_raw_cache_08),
+              &id(slot_raw_cache_09), &id(slot_raw_cache_10), &id(slot_raw_cache_11), &id(slot_raw_cache_12),
+              &id(slot_raw_cache_13), &id(slot_raw_cache_14), &id(slot_raw_cache_15), &id(slot_raw_cache_16),
+              &id(slot_raw_cache_17), &id(slot_raw_cache_18), &id(slot_raw_cache_19), &id(slot_raw_cache_20),
+              &id(slot_raw_cache_21), &id(slot_raw_cache_22), &id(slot_raw_cache_23), &id(slot_raw_cache_24),
+              &id(slot_raw_cache_25), &id(slot_raw_cache_26), &id(slot_raw_cache_27), &id(slot_raw_cache_28),
+              &id(slot_raw_cache_29), &id(slot_raw_cache_30), &id(slot_raw_cache_31), &id(slot_raw_cache_32),
+          };
+          std::string raw = *caches[slot - 1];
+          std::string parts[4] = {"", "", "", ""};
+          int count = 0;
+          size_t start = 0;
+          while (count < 4) {
+            size_t bar = raw.find('|', start);
+            if (bar == std::string::npos) {
+              parts[count++] = raw.substr(start);
+              break;
+            }
+            parts[count++] = raw.substr(start, bar - start);
+            start = bar + 1;
+          }
+          std::string good = (kind == 0) ? raw : (kind == 1 ? parts[1] : parts[3]);
+          esphome::text::Text *raw_slots[] = {
+              slot_01, slot_02, slot_03, slot_04,
+              slot_05, slot_06, slot_07, slot_08,
+              slot_09, slot_10, slot_11, slot_12,
+              slot_13, slot_14, slot_15, slot_16,
+              slot_17, slot_18, slot_19, slot_20,
+              slot_21, slot_22, slot_23, slot_24,
+              slot_25, slot_26, slot_27, slot_28,
+              slot_29, slot_30, slot_31, slot_32,
+          };
+          esphome::text::Text *names[] = {
+              slot_01_name, slot_02_name, slot_03_name, slot_04_name,
+              slot_05_name, slot_06_name, slot_07_name, slot_08_name,
+              slot_09_name, slot_10_name, slot_11_name, slot_12_name,
+              slot_13_name, slot_14_name, slot_15_name, slot_16_name,
+              slot_17_name, slot_18_name, slot_19_name, slot_20_name,
+              slot_21_name, slot_22_name, slot_23_name, slot_24_name,
+              slot_25_name, slot_26_name, slot_27_name, slot_28_name,
+              slot_29_name, slot_30_name, slot_31_name, slot_32_name,
+          };
+          esphome::text::Text *links[] = {
+              slot_01_link, slot_02_link, slot_03_link, slot_04_link,
+              slot_05_link, slot_06_link, slot_07_link, slot_08_link,
+              slot_09_link, slot_10_link, slot_11_link, slot_12_link,
+              slot_13_link, slot_14_link, slot_15_link, slot_16_link,
+              slot_17_link, slot_18_link, slot_19_link, slot_20_link,
+              slot_21_link, slot_22_link, slot_23_link, slot_24_link,
+              slot_25_link, slot_26_link, slot_27_link, slot_28_link,
+              slot_29_link, slot_30_link, slot_31_link, slot_32_link,
+          };
+          esphome::text::Text *target = (kind == 0) ? raw_slots[slot - 1]
+                                      : (kind == 1 ? names[slot - 1] : links[slot - 1]);
+          // The target doubles as the scheduler key, so writes to different
+          // entities cannot cancel each other's repair.
+          App.scheduler.set_timeout((const void *) target, 50, [target, good]() {
+            id(slot_internal_write) = true;
+            auto call = target->make_call();
+            call.set_value(good);
+            call.perform();
+            id(slot_internal_write) = false;
+          });
 
 ota:
   - platform: esphome
@@ -322,6 +420,155 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # True while the firmware itself writes a slot entity, so the write
+  # guards let internal populate, recompose and repair writes through.
+  - id: slot_internal_write
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  # Last good raw value per slot. Only accepted or internal writes update
+  # it, so a dropped write can be repaired from known-good data.
+  - id: slot_raw_cache_01
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_02
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_03
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_04
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_05
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_06
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_07
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_08
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_09
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_10
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_11
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_12
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_13
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_14
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_15
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_16
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_17
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_18
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_19
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_20
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_21
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_22
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_23
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_24
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_25
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_26
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_27
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_28
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_29
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_30
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_31
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: slot_raw_cache_32
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  # One-shot masks: at most one WARN per boot per entity.
+  - id: slot_warn_raw_mask
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: slot_warn_name_mask
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: slot_warn_link_mask
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
 
 rc522_spi:
   id: rc522_reader
@@ -501,10 +748,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 1
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_01)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 1
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 1
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_01) = x;
+
   - platform: template
     name: "Slot 01 Name"
     id: slot_01_name
@@ -514,11 +777,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 1
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_01);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 1
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 1
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 01 Link"
     id: slot_01_link
@@ -528,11 +822,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 1
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_01);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 1
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 1
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 02"
@@ -543,10 +867,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 2
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_02)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 2
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 2
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_02) = x;
+
   - platform: template
     name: "Slot 02 Name"
     id: slot_02_name
@@ -556,11 +896,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 2
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_02);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 2
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 2
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 02 Link"
     id: slot_02_link
@@ -570,11 +941,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 2
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_02);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 2
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 2
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 03"
@@ -585,10 +986,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 3
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_03)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 3
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 3
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_03) = x;
+
   - platform: template
     name: "Slot 03 Name"
     id: slot_03_name
@@ -598,11 +1015,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 3
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_03);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 3
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 3
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 03 Link"
     id: slot_03_link
@@ -612,11 +1060,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 3
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_03);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 3
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 3
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 04"
@@ -627,10 +1105,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 4
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_04)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 4
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 4
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_04) = x;
+
   - platform: template
     name: "Slot 04 Name"
     id: slot_04_name
@@ -640,11 +1134,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 4
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_04);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 4
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 4
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 04 Link"
     id: slot_04_link
@@ -654,11 +1179,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 4
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_04);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 4
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 4
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 05"
@@ -669,10 +1224,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 5
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_05)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 5
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 5
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_05) = x;
+
   - platform: template
     name: "Slot 05 Name"
     id: slot_05_name
@@ -682,11 +1253,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 5
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_05);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 5
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 5
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 05 Link"
     id: slot_05_link
@@ -696,11 +1298,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 5
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_05);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 5
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 5
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 06"
@@ -711,10 +1343,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 6
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_06)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 6
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 6
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_06) = x;
+
   - platform: template
     name: "Slot 06 Name"
     id: slot_06_name
@@ -724,11 +1372,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 6
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_06);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 6
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 6
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 06 Link"
     id: slot_06_link
@@ -738,11 +1417,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 6
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_06);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 6
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 6
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 07"
@@ -753,10 +1462,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 7
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_07)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 7
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 7
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_07) = x;
+
   - platform: template
     name: "Slot 07 Name"
     id: slot_07_name
@@ -766,11 +1491,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 7
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_07);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 7
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 7
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 07 Link"
     id: slot_07_link
@@ -780,11 +1536,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 7
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_07);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 7
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 7
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 08"
@@ -795,10 +1581,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 8
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_08)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 8
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 8
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_08) = x;
+
   - platform: template
     name: "Slot 08 Name"
     id: slot_08_name
@@ -808,11 +1610,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 8
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_08);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 8
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 8
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 08 Link"
     id: slot_08_link
@@ -822,11 +1655,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 8
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_08);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 8
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 8
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 09"
@@ -837,10 +1700,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 9
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_09)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 9
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 9
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_09) = x;
+
   - platform: template
     name: "Slot 09 Name"
     id: slot_09_name
@@ -850,11 +1729,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 9
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_09);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 9
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 9
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 09 Link"
     id: slot_09_link
@@ -864,11 +1774,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 9
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_09);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 9
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 9
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 10"
@@ -879,10 +1819,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 10
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_10)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 10
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 10
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_10) = x;
+
   - platform: template
     name: "Slot 10 Name"
     id: slot_10_name
@@ -892,11 +1848,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 10
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_10);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 10
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 10
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 10 Link"
     id: slot_10_link
@@ -906,11 +1893,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 10
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_10);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 10
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 10
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 11"
@@ -921,10 +1938,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 11
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_11)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 11
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 11
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_11) = x;
+
   - platform: template
     name: "Slot 11 Name"
     id: slot_11_name
@@ -934,11 +1967,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 11
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_11);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 11
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 11
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 11 Link"
     id: slot_11_link
@@ -948,11 +2012,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 11
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_11);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 11
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 11
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 12"
@@ -963,10 +2057,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 12
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_12)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 12
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 12
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_12) = x;
+
   - platform: template
     name: "Slot 12 Name"
     id: slot_12_name
@@ -976,11 +2086,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 12
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_12);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 12
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 12
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 12 Link"
     id: slot_12_link
@@ -990,11 +2131,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 12
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_12);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 12
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 12
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 13"
@@ -1005,10 +2176,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 13
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_13)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 13
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 13
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_13) = x;
+
   - platform: template
     name: "Slot 13 Name"
     id: slot_13_name
@@ -1018,11 +2205,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 13
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_13);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 13
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 13
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 13 Link"
     id: slot_13_link
@@ -1032,11 +2250,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 13
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_13);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 13
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 13
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 14"
@@ -1047,10 +2295,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 14
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_14)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 14
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 14
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_14) = x;
+
   - platform: template
     name: "Slot 14 Name"
     id: slot_14_name
@@ -1060,11 +2324,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 14
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_14);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 14
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 14
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 14 Link"
     id: slot_14_link
@@ -1074,11 +2369,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 14
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_14);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 14
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 14
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 15"
@@ -1089,10 +2414,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 15
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_15)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 15
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 15
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_15) = x;
+
   - platform: template
     name: "Slot 15 Name"
     id: slot_15_name
@@ -1102,11 +2443,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 15
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_15);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 15
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 15
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 15 Link"
     id: slot_15_link
@@ -1116,11 +2488,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 15
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_15);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 15
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 15
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 16"
@@ -1131,10 +2533,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 16
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_16)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 16
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 16
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_16) = x;
+
   - platform: template
     name: "Slot 16 Name"
     id: slot_16_name
@@ -1144,11 +2562,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 16
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_16);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 16
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 16
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 16 Link"
     id: slot_16_link
@@ -1158,11 +2607,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 16
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_16);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 16
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 16
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 17"
@@ -1173,10 +2652,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 17
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_17)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 17
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 17
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_17) = x;
+
   - platform: template
     name: "Slot 17 Name"
     id: slot_17_name
@@ -1186,11 +2681,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 17
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_17);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 17
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 17
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 17 Link"
     id: slot_17_link
@@ -1200,11 +2726,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 17
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_17);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 17
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 17
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 18"
@@ -1215,10 +2771,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 18
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_18)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 18
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 18
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_18) = x;
+
   - platform: template
     name: "Slot 18 Name"
     id: slot_18_name
@@ -1228,11 +2800,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 18
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_18);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 18
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 18
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 18 Link"
     id: slot_18_link
@@ -1242,11 +2845,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 18
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_18);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 18
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 18
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 19"
@@ -1257,10 +2890,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 19
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_19)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 19
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 19
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_19) = x;
+
   - platform: template
     name: "Slot 19 Name"
     id: slot_19_name
@@ -1270,11 +2919,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 19
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_19);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 19
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 19
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 19 Link"
     id: slot_19_link
@@ -1284,11 +2964,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 19
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_19);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 19
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 19
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 20"
@@ -1299,10 +3009,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 20
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_20)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 20
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 20
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_20) = x;
+
   - platform: template
     name: "Slot 20 Name"
     id: slot_20_name
@@ -1312,11 +3038,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 20
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_20);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 20
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 20
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 20 Link"
     id: slot_20_link
@@ -1326,11 +3083,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 20
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_20);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 20
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 20
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 21"
@@ -1341,10 +3128,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 21
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_21)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 21
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 21
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_21) = x;
+
   - platform: template
     name: "Slot 21 Name"
     id: slot_21_name
@@ -1354,11 +3157,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 21
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_21);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 21
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 21
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 21 Link"
     id: slot_21_link
@@ -1368,11 +3202,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 21
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_21);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 21
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 21
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 22"
@@ -1383,10 +3247,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 22
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_22)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 22
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 22
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_22) = x;
+
   - platform: template
     name: "Slot 22 Name"
     id: slot_22_name
@@ -1396,11 +3276,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 22
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_22);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 22
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 22
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 22 Link"
     id: slot_22_link
@@ -1410,11 +3321,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 22
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_22);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 22
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 22
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 23"
@@ -1425,10 +3366,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 23
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_23)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 23
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 23
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_23) = x;
+
   - platform: template
     name: "Slot 23 Name"
     id: slot_23_name
@@ -1438,11 +3395,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 23
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_23);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 23
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 23
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 23 Link"
     id: slot_23_link
@@ -1452,11 +3440,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 23
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_23);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 23
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 23
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 24"
@@ -1467,10 +3485,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 24
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_24)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 24
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 24
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_24) = x;
+
   - platform: template
     name: "Slot 24 Name"
     id: slot_24_name
@@ -1480,11 +3514,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 24
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_24);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 24
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 24
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 24 Link"
     id: slot_24_link
@@ -1494,11 +3559,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 24
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_24);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 24
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 24
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 25"
@@ -1509,10 +3604,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 25
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_25)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 25
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 25
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_25) = x;
+
   - platform: template
     name: "Slot 25 Name"
     id: slot_25_name
@@ -1522,11 +3633,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 25
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_25);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 25
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 25
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 25 Link"
     id: slot_25_link
@@ -1536,11 +3678,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 25
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_25);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 25
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 25
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 26"
@@ -1551,10 +3723,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 26
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_26)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 26
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 26
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_26) = x;
+
   - platform: template
     name: "Slot 26 Name"
     id: slot_26_name
@@ -1564,11 +3752,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 26
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_26);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 26
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 26
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 26 Link"
     id: slot_26_link
@@ -1578,11 +3797,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 26
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_26);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 26
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 26
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 27"
@@ -1593,10 +3842,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 27
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_27)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 27
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 27
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_27) = x;
+
   - platform: template
     name: "Slot 27 Name"
     id: slot_27_name
@@ -1606,11 +3871,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 27
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_27);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 27
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 27
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 27 Link"
     id: slot_27_link
@@ -1620,11 +3916,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 27
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_27);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 27
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 27
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 28"
@@ -1635,10 +3961,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 28
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_28)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 28
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 28
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_28) = x;
+
   - platform: template
     name: "Slot 28 Name"
     id: slot_28_name
@@ -1648,11 +3990,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 28
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_28);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 28
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 28
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 28 Link"
     id: slot_28_link
@@ -1662,11 +4035,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 28
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_28);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 28
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 28
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 29"
@@ -1677,10 +4080,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 29
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_29)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 29
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 29
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_29) = x;
+
   - platform: template
     name: "Slot 29 Name"
     id: slot_29_name
@@ -1690,11 +4109,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 29
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_29);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 29
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 29
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 29 Link"
     id: slot_29_link
@@ -1704,11 +4154,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 29
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_29);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 29
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 29
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 30"
@@ -1719,10 +4199,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 30
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_30)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 30
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 30
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_30) = x;
+
   - platform: template
     name: "Slot 30 Name"
     id: slot_30_name
@@ -1732,11 +4228,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 30
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_30);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 30
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 30
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 30 Link"
     id: slot_30_link
@@ -1746,11 +4273,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 30
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_30);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 30
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 30
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 31"
@@ -1761,10 +4318,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 31
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_31)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 31
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 31
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_31) = x;
+
   - platform: template
     name: "Slot 31 Name"
     id: slot_31_name
@@ -1774,11 +4347,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 31
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_31);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 31
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 31
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 31 Link"
     id: slot_31_link
@@ -1788,11 +4392,41 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 31
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_31);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 31
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 31
+                field: 1
+                value: !lambda 'return x;'
 
   - platform: template
     name: "Slot 32"
@@ -1803,10 +4437,26 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_populate
-          slot: 32
-          raw_value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (millis() < id(slot_edit_until) && x != id(slot_raw_cache_32)) return true;
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 32
+                kind: 0
+          else:
+            - script.execute:
+                id: slot_populate
+                slot: 32
+                raw_value: !lambda 'return x;'
+            - lambda: |-
+                id(slot_raw_cache_32) = x;
+
   - platform: template
     name: "Slot 32 Name"
     id: slot_32_name
@@ -1816,11 +4466,42 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 32
-          field: 0
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_32);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[1].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 32
+                kind: 1
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 32
+                field: 0
+                value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 32 Link"
     id: slot_32_link
@@ -1830,8 +4511,38 @@ text:
     mode: TEXT
     restore_value: true
     on_value:
-      - script.execute:
-          id: slot_recompose
-          slot: 32
-          field: 1
-          value: !lambda 'return x;'
+      - if:
+          condition:
+            lambda: |-
+              if (id(slot_internal_write)) return false;
+              if (id(slot_ready) && millis() < 5000) return true;
+              if (x.empty()) {
+              std::string raw = id(slot_raw_cache_32);
+              if (raw != "unknown" && raw != "unavailable" && raw != "none") {
+                std::string parts[4] = {"", "", "", ""};
+                int count = 0;
+                size_t start = 0;
+                while (count < 4) {
+                  size_t bar = raw.find('|', start);
+                  if (bar == std::string::npos) {
+                    parts[count++] = raw.substr(start);
+                    break;
+                  }
+                  parts[count++] = raw.substr(start, bar - start);
+                  start = bar + 1;
+                }
+                if (!parts[3].empty()) return true;
+              }
+              }
+              return false;
+          then:
+            - script.execute:
+                id: slot_reject_write
+                slot: 32
+                kind: 2
+          else:
+            - script.execute:
+                id: slot_recompose
+                slot: 32
+                field: 1
+                value: !lambda 'return x;'

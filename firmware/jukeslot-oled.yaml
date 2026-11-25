@@ -112,7 +112,7 @@ display:
             name = "Unconfigured";
           }
         } else {
-          name = "No cartridge";
+          name = "Choose your cartridge";
         }
         // Long names marquee right-to-left at ~25 px/s (40 ms per pixel).
         int tx, ty, tw, th;
