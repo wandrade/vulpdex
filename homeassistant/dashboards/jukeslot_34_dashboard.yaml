@@ -44,6 +44,7 @@ views:
         entities:
           - select.jukeslot_34_play_mode
           - switch.jukeslot_34_auto_play_stop
+          - input_select.jukeslot_34_speakers
           - text.jukeslot_34_target_speaker
           - sensor.jukeslot_34_active_rfid_tag
 

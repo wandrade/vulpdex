@@ -60,10 +60,26 @@ input_text:
     name: "Jukeslot 34 Last User"
     max: 255
     initial: ""
+  # Type a playlist here and the slot for the cartridge on the reader is
+  # written automatically. Format: "Name|link" or just the link.
+  jukeslot_34_playlist_input:
+    name: "Jukeslot 34 Playlist"
+    max: 255
+    initial: ""
   jukeslot_34_repeat_mode:
     name: "Jukeslot 34 Repeat Mode"
     max: 4
     initial: "off"
+
+# Populated from the Spotify players' source_list, so the dashboard shows a
+# dropdown of available Connect devices instead of a free-text field.
+# "--" is a sentinel so the initial value is not written to the box.
+input_select:
+  jukeslot_34_speakers:
+    name: "Jukeslot 34 Target Speaker"
+    options:
+      - "--"
+    icon: mdi:speaker-wireless
 
 # =====================================================================
 # Tag mapping
@@ -874,3 +890,146 @@ automation:
                   - action: script.jukeslot_34_set_led
                     data:
                       color: "White"
+
+  # Populate the Target Speaker dropdown from the source list of every
+  # configured Spotify account. Skips empty lists so a box with no active
+  # session keeps its previous options.
+  - alias: "Jukeslot 34: refresh target speakers"
+    id: jukeslot_34_refresh_speakers
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: [media_player.spotify_user_a, media_player.spotify_user_b]
+        attribute: source_list
+      - trigger: homeassistant
+        event: start
+    actions:
+      - variables:
+          speakers_json: >-
+            {% set ns = namespace(list=[]) %}
+            {% for p in ['media_player.spotify_user_a', 'media_player.spotify_user_b'] %}
+              {% for s in state_attr(p, 'source_list') or [] %}
+                {% if s not in ns.list %}
+                  {% set ns.list = ns.list + [s] %}
+                {% endif %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.list | sort | tojson }}
+      - if:
+          - condition: template
+            value_template: "{{ speakers_json not in ['[]', '', 'unknown', 'unavailable'] }}"
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.jukeslot_34_speakers
+            data:
+              options: "{{ speakers_json }}"
+
+  # Write the dropdown selection into the text entity the box reads.
+  - alias: "Jukeslot 34: apply target speaker"
+    id: jukeslot_34_apply_speaker
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.jukeslot_34_speakers
+        not_from:
+          - "unknown"
+          - "unavailable"
+        not_to:
+          - "unknown"
+          - "unavailable"
+    actions:
+      - if:
+          - condition: template
+            value_template: >-
+              {{ trigger.to_state.state not in ['--', '', 'unknown', 'unavailable'] }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.jukeslot_34_target_speaker
+            data:
+              value: "{{ trigger.to_state.state }}"
+
+  # Turn the playlist field into a slot write for the cartridge on the
+  # reader. The RFID comes from the detected tag, the user from the slot
+  # being updated or from the last cartridge seen.
+  - alias: "Jukeslot 34: set slot from playlist"
+    id: jukeslot_34_slot_from_playlist
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_text.jukeslot_34_playlist_input
+        not_from:
+          - "unknown"
+          - "unavailable"
+        not_to:
+          - "unknown"
+          - "unavailable"
+          - ""
+    actions:
+      - variables:
+          raw: "{{ trigger.to_state.state | trim }}"
+          tag: "{{ states('sensor.jukeslot_34_active_rfid_tag') }}"
+          slots: "{{ state_attr('sensor.jukeslot_34_slot_map', 'slots') or {} }}"
+          known: "{{ states('sensor.jukeslot_34_tag_slot') }}"
+          slot: >-
+            {% set ns = namespace(s='') %}
+            {% if known not in ['none', 'unknown', 'unavailable', ''] %}
+              {% set ns.s = known %}
+            {% else %}
+              {% for k, v in slots.items() %}
+                {% if ns.s == '' and (v or '') | trim in ['', 'unknown', 'unavailable'] %}
+                  {% set ns.s = k %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.s }}
+          existing: "{{ slots.get(slot) or '' }}"
+          user: >-
+            {% set parts = existing.split('|') %}
+            {% if parts | length > 2 and parts[2] not in ['', 'unknown', 'unavailable'] %}
+              {{ parts[2] }}
+            {% else %}
+              {{ states('input_text.jukeslot_34_last_user') }}
+            {% endif %}
+          name: "{{ raw.split('|')[0] | trim if '|' in raw else '' }}"
+          playlist: >-
+            {% set p = raw.split('|')[-1] | trim %}
+            {% if p.startswith('https://open.spotify.com/') or p.startswith('http://open.spotify.com/') %}
+              {% set parts = p.split('?')[0].rstrip('/').split('/') %}
+              {% set kind = parts[-2] if parts | length > 2 else 'playlist' %}
+              {{ 'spotify:' ~ kind ~ ':' ~ parts[-1] }}
+            {% elif p.startswith('spotify:') %}
+              {{ p }}
+            {% else %}
+              {{ 'spotify:playlist:' ~ p }}
+            {% endif %}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ tag not in ['none', '', 'unknown', 'unavailable']
+                 and slot != ''
+                 and playlist not in ['', 'spotify:playlist:']
+                 and user not in ['', 'unknown', 'unavailable', 'none'] }}
+        then:
+          - action: script.jukeslot_34_set_slot
+            data:
+              slot: "{{ slot }}"
+              value: >-
+                {{ tag }}|{{ name if name else playlist.split(':')[-1] }}|{{ user }}|{{ playlist }}
+          - action: input_text.set_value
+            target:
+              entity_id: input_text.jukeslot_34_playlist_input
+            data:
+              value: ""
+          - action: persistent_notification.create
+            data:
+              title: "Jukeslot: slot {{ slot }} configured"
+              message: "{{ tag }} now plays {{ name if name else playlist }} for {{ user }}."
+        else:
+          - action: persistent_notification.create
+            data:
+              title: "Jukeslot: playlist not applied"
+              message: >-
+                Put a cartridge on the reader and make sure a user is known.
+                Tag {{ tag }}, slot {{ slot }}, user {{ user }}.
