@@ -12,6 +12,17 @@ esphome:
           state: "none"
       - lambda: |-
           id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
+      # Decisive reader probe. Runs after component setup but before normal
+      # polling. Reads the MFRC522 VersionReg (0x37) at the 1 MHz bus rate.
+      # 0x91/0x92 means the chip is alive on the bus. 0x00/0xFF means no
+      # usable communication. This never aborts or marks the component failed.
+      - lambda: |-
+          id(rc522_reader).enable();
+          id(rc522_reader).transfer_byte(0x80 | 0x37);
+          uint8_t version = id(rc522_reader).read_byte();
+          id(rc522_reader).disable();
+          id(reader_version) = version;
+          ESP_LOGW("rc522_probe", "VersionReg (0x37) raw byte: 0x%02X", version);
 
 esp32:
   board: ${board}
@@ -19,7 +30,7 @@ esp32:
     type: esp-idf
 
 logger:
-  level: INFO
+  level: WARN
   # Keep boot-time errors so a log client that connects after boot can see
   # whether the RC522 reset succeeded.
   boot_log_buffer_size: 8192
@@ -29,6 +40,16 @@ logger:
 api:
   encryption:
     key: !secret api_encryption_key
+  on_client_connected:
+    # Replay the captured boot logs (including the VersionReg probe) after the
+    # client has had time to subscribe to logs.
+    - script.execute: replay_boot_logs
+
+script:
+  - id: replay_boot_logs
+    then:
+      - delay: 500ms
+      - logger.replay_boot_logs:
 
 ota:
   - platform: esphome
@@ -41,6 +62,16 @@ wifi:
     ssid: "${device_name}"
     password: !secret ap_password
     ap_timeout: 5s
+  on_connect:
+    # Show the status screen and start the once-per-boot self-test as soon as
+    # Wi-Fi is up. The self-test deadline is not restarted on reconnect.
+    - lambda: |-
+        id(wifi_provisioned) = true;
+        id(wifi_screen) = 2;
+        if (!id(self_test_done)) {
+          id(self_test_done) = true;
+          id(self_test_start) = millis();
+        }
 
 captive_portal:
 
@@ -97,19 +128,52 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # Optimistic UI: local expected values with a 5 s safety expiry. The imported
+  # state clears them as soon as the real value changes.
+  - id: optimistic_playback
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: optimistic_playback_start
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: reading_name_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: reading_name_start
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: led_optimistic_color
+    type: int
+    restore_value: false
+    initial_value: "0"
+  # Boot self-test. reader_version is set by the boot SPI probe.
+  - id: reader_version
+    type: int
+    restore_value: false
+    initial_value: "-1"
+  - id: self_test_start
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: self_test_done
+    type: bool
+    restore_value: false
+    initial_value: "false"
 
 rc522_spi:
+  id: rc522_reader
   cs_pin: ${rc522_cs}
-  # The MFRC522 supports up to 10 MHz. Without this the SPI device uses the
-  # 1 MHz default, which makes each poll slow enough that the next update
-  # tick arrives mid-scan and logs "Communication takes longer than update
-  # interval".
-  data_rate: 8MHz
   update_interval: 200ms
   on_tag:
     then:
       - lambda: |-
           id(last_tag_ms) = millis();
+          id(reading_name_active) = true;
+          id(reading_name_start) = millis();
       - text_sensor.template.publish:
           id: active_tag
           state: !lambda 'return x;'
@@ -124,6 +188,8 @@ rc522_spi:
             - text_sensor.template.publish:
                 id: active_tag
                 state: "none"
+            - lambda: |-
+                id(reading_name_active) = false;
 
 text_sensor:
   - platform: template
@@ -136,6 +202,11 @@ text_sensor:
     id: matched_name
     entity_id: sensor.${device_slug}_matched_name
     internal: true
+    on_value:
+      # The real name for the new cartridge has arrived. Drop the Reading...
+      # placeholder at once instead of waiting for the safety expiry.
+      - lambda: |-
+          id(reading_name_active) = false;
   - platform: wifi_info
     ip_address:
       id: wifi_ip
@@ -144,6 +215,10 @@ text_sensor:
     id: playback_state
     entity_id: sensor.${device_slug}_playback_state
     internal: true
+    on_value:
+      # The real playback state won. Drop the optimistic expectation at once.
+      - lambda: |-
+          id(optimistic_playback) = 0;
   - platform: homeassistant
     id: repeat_state
     entity_id: sensor.${device_slug}_repeat_state
@@ -168,13 +243,21 @@ text_sensor:
                   entity_id: !lambda 'return x.c_str();'
                   volume_level: !lambda 'return id(stored_volume);'
   - platform: homeassistant
-    # Last user detected from a cartridge. Read-only, exposed on the device
-    # web page so the current user can be inspected without HA. The explicit
-    # name is required: a nameless entity is forced internal by ESPHome.
-    name: "Last User"
+    # Imported last user. Keep it internal: the HA sensor already owns
+    # sensor.jukeslot_34_last_user.
     id: last_user
     entity_id: sensor.${device_slug}_last_user
-    internal: false
+    internal: true
+    on_value:
+      - text_sensor.template.publish:
+          id: last_user_readback
+          state: !lambda 'return x;'
+  - platform: template
+    # Read-only mirror exposed on the device web page with a distinct id:
+    # sensor.jukeslot_34_last_user_readback.
+    name: "Last User Readback"
+    id: last_user_readback
+    update_interval: never
 
 interval:
   - interval: 5s

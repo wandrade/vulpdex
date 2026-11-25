@@ -65,8 +65,8 @@ entity exists, because the package needs the real player entity id.
    network, open
    [the device page at jukeslot-34.local](http://jukeslot-34.local/). The device
    web page loads with
-   Play Mode, Auto Play/Stop, Target Speaker, Active RFID Tag, Status LED, and
-   Slot 01 through Slot 32.
+   Play Mode, Auto Play/Stop, Target Speaker, Active RFID Tag, and Slot 01
+   through Slot 32.
 
    **If this does not work:** `.local` needs mDNS. If it does not resolve, find
    the device IP in the ESPHome log or in your router's client list and open
@@ -394,13 +394,11 @@ The four direct buttons:
 - **Backward:** tap for the previous track. Hold to ramp the volume down by 1%
   per second. Release to stop.
 - **Config:** single press cycles Play Mode Normal → Random → Random Enhanced.
-  Double press cycles repeat off → all → one. Hold toggles Auto Play/Stop.
+  Double press cycles repeat off → all → one. Hold turns Auto Play/Stop on or
+  off.
 
-Holding Play/Stop for 0.6 seconds cycles the status LED manually through off,
-blue, purple, cyan, and white. The next automatic update from Home Assistant
-overrides it.
-
-LED colours:
+The LED colour is automatic, chosen by the box from playback state and Play
+Mode:
 
 - Blue: Play Mode Normal.
 - Purple: Play Mode Random.
@@ -431,9 +429,14 @@ use and **Advanced** for raw repair work. The generator writes it to
 `homeassistant/dashboards/jukeslot_34_dashboard.yaml`. You paste its contents
 into a dashboard you create in the Home Assistant interface.
 
-This dashboard is separate from the ESPHome device page and from the
-auto-generated Overview and area views. Editing or deleting it does not touch
-the device page.
+This dashboard is separate from the ESPHome device page and from the generated
+Overview, Home, and area views. Editing or deleting it does not touch the
+device page.
+
+There are several ways to reach the same controls, and they differ in how much
+of the presentation you give up. The dedicated dashboard is the curated path.
+The generated views are the automatic path. The rest of this section covers
+both, the cost of each, and the traps in between.
 
 ### Generate the file
 
@@ -481,41 +484,32 @@ add the dashboard through `configuration.yaml` and point `filename` at a YAML
 file, per the official dashboard documentation. YAML-mode dashboards cannot be
 edited from the UI.
 
-### Put it in the sidebar
-
-- During creation, the **Add to sidebar** checkbox does this.
-- Later, go to **Settings → Dashboards**, open the three-dot menu on the
-  dashboard row, select **Edit**, turn on **Add to sidebar**, then select
-  **Update**.
-- To change the order or hide it for one user, open that user's profile, find
-  **Change the order and hide items from the sidebar**, select **Edit**, drag
-  or toggle, then select **Save**. That order is stored per user and synced to
-  all of that user's devices.
-
-### Make it a default page
-
-Home Assistant supports both a system default and a per-user default.
-
-- **System default, administrator:** go to **Settings → Dashboards**, open the
-  three-dot menu, select **Set as default**, and confirm. This applies to every
-  user who has not chosen a personal default.
-- A dashboard marked **Admin-only** cannot be set as default. Turn that
-  restriction off first.
-- **Per-user default:** open your user profile, find the **Dashboard**
-  dropdown, and pick the Jukeslot dashboard. Users who choose a personal
-  dashboard are not affected by the system default.
-
 ### What each card shows
 
-**Main** is the everyday page and has three cards.
+**Main** is the everyday page and has six cards.
 
-- **Add or change cartridge:** the **Target speaker** dropdown and the
-  **Playlist** text field, plus a short hint about the `Name|link` format.
+- **Add or change cartridge:** the **Playlist** text field, plus a short hint
+  about the `Name|link` format.
 - **Now playing:** playback state, repeat, shuffle, the matched cartridge
-  name, the current user, the play mode control, and the auto play/stop
-  switch.
-- **Cartridges:** a markdown table of slot number, name, and playlist ID only.
-  It never prints the RFID or the `media_player` entity.
+  name, and the current user.
+- **Config:** the LED brightness slider, play mode, auto play/stop, and the
+  target speaker dropdown. Brightness is the only LED control: it runs from 0
+  to 100, and 0 means off. The LED colour is automatic, chosen by the box from
+  the playback state and Play Mode, so there is nothing to set. Play mode and
+  auto play/stop live here now, not in Now playing, so each control has one
+  home. Config is the only place with the target speaker dropdown. The raw
+  `text.jukeslot_34_target_speaker` entity remains in Advanced for
+  troubleshooting.
+- **Slots 01–16** and **Slots 17–32:** each slot has a **Name** field and a
+  **Link** field, shown side by side in the Names and Links cards, in slot
+  order so the rows line up. The name is what appears on the OLED. The link
+  accepts a full Spotify link, a Spotify URI, or a bare playlist ID. A link
+  without a name is refused. Setting the fields writes only the name and link
+  into that slot. It leaves the RFID and user already in the slot untouched. It
+  also works for a slot with no cartridge yet, so you can pre-fill a name and
+  link before the cartridge is first read.
+- **Cartridges:** a read-only markdown table of slot number, name, and playlist
+  ID only. It never prints the RFID or the `media_player` entity.
 
 **Advanced** has two cards.
 
@@ -558,6 +552,12 @@ in Advanced and is used for repairs, debugging, and bulk pastes.
 
 The name is optional. Without a `|name`, the playlist ID becomes the OLED name.
 The `?si=` parameters are stripped before the slot is written.
+
+The per-slot editor in **Slots 01–16** and **Slots 17–32** is different. It
+uses separate **Name** and **Link** fields, not the `Name|link` format. The
+link accepts a full Spotify link, a Spotify URI, or a bare playlist ID, and a
+link without a name is refused. It writes into that numbered slot and leaves
+the slot's RFID and user in place.
 
 **To copy a playlist link from Spotify:** open the playlist, open its three-dot
 menu, choose **Share**, then **Copy link to playlist**. Paste that into the
@@ -649,10 +649,100 @@ an empty value for that person. Link the person to the user in
 the map, the automation falls back to the slot's existing user, then to the
 last user.
 
-### Optional access from the Overview
+### Access options
 
-A dashboard cannot be embedded inside another dashboard. To get a shortcut from
-your Overview, add a **Button** card:
+The dedicated dashboard is one option among several. These subsections cover
+each way to reach the controls, in order, with the cost of each.
+
+#### Its own dashboard in the sidebar
+
+Create it with **Settings → Dashboards → Add dashboard → New dashboard from
+scratch**. Fill in the **Title**, the **URL** (it must contain a hyphen, for
+example `jukeslot-34`), and an **Icon**. Turn on **Add to sidebar**, then select
+**Create**.
+
+If you missed the checkbox, go to **Settings → Dashboards**, open the three-dot
+menu on the dashboard row, select **Edit**, turn on **Add to sidebar**, then
+select **Update**.
+
+To change the order or hide it for one user, open that user's profile, find
+**Change the order and hide items from the sidebar**, select **Edit**, drag or
+toggle, then select **Save**. The order is stored per user and synced to all of
+that user's devices.
+
+#### Make it the default page
+
+Home Assistant supports a system default and a per-user default.
+
+- **System default, administrator:** go to **Settings → Dashboards**, open the
+  three-dot menu, select **Set as default**, and confirm. This applies to every
+  user who has not chosen a personal default.
+- A dashboard marked **Admin-only** cannot be set as default. Turn that
+  restriction off first.
+- **Per-user default:** open your user profile, find the **Dashboard**
+  dropdown, and pick the Jukeslot dashboard. Users who choose a personal
+  dashboard are not affected by the system default.
+
+#### Generated dashboards and Take control
+
+The built-in dashboards, including the Home dashboard and the legacy Overview,
+are generated and maintained by Home Assistant. They update themselves when
+you add new devices or areas, cannot be deleted, and are largely read-only.
+They allow a few built-in choices, such as which areas appear, but they do not
+accept custom cards. Home Assistant blocks the attempt and reports that the
+view cannot be changed because the dashboard is auto-generated.
+
+To add your own card, including a single Button card, you must take control of
+the dashboard. Enter edit mode and select **Take control**. Home Assistant
+explains:
+
+> This dashboard is currently being maintained by Home Assistant. It is
+> automatically updated when new entities or dashboard components become
+> available. If you take control, this dashboard will no longer be
+> automatically updated. You can always create a new dashboard in settings to
+> play around with.
+
+There is no partial edit. Taking control converts the whole dashboard to a
+manual one and stops automatic updates, so new devices and areas no longer
+appear on their own. The official documentation states that once you have
+taken control, you cannot get that specific dashboard back to update
+automatically. You can create a new dashboard, or use the dedicated Jukeslot
+dashboard instead.
+
+#### Add the Jukeslot cards to an existing view
+
+If you already have a room or overview dashboard and want one of the Jukeslot
+cards there, add the card, not the file:
+
+1. Open the dashboard and select **Edit dashboard** (the pencil icon).
+2. Select **Add card**, then find or scroll to **Manual** in the card picker.
+3. Paste one card's YAML. Add one card at a time.
+4. Select **Save**, then **Done** to leave edit mode.
+
+The generated file is a whole dashboard. It starts with `title:` and a
+`views:` array, so it is not valid input for the Manual card. Copy only the
+card you want:
+
+- **Add or change cartridge** is a `vertical-stack` card with an `entities`
+  card and a `markdown` card inside it.
+- **Now playing** is an `entities` card.
+- **Config** is an `entities` card.
+- **Slots 01–16** and **Slots 17–32** are `horizontal-stack` cards, each with a
+  **Names** entities card and a **Links** entities card.
+- **Cartridges** is a `markdown` card.
+
+Home Assistant also offers **Edit in YAML** on a single view. That editor
+replaces the entire view and expects one view object (`title`, `path`, and
+`cards` or `sections`), not the dashboard wrapper. If you use it, extract only
+the view you need. Do not paste the whole file.
+
+If the target view belongs to a generated dashboard, you cannot add the card
+until you take control, as described above.
+
+#### Add a Button card that opens the Jukeslot dashboard
+
+A dashboard cannot be embedded inside another dashboard. A Button card that
+navigates to it is the practical shortcut:
 
 ```yaml
 type: button
@@ -667,15 +757,80 @@ Replace `jukeslot-34` with the URL you chose when creating the dashboard. The
 `main` segment is the Main view path. The dashboard path without a view opens
 the first view.
 
-### Restart and independence
+Adding this card to a generated Overview needs Take control first. Adding it to
+a dashboard you created does not.
 
-- The package's input helpers, sensors, scripts, and automations appear only
-  after a Home Assistant restart. Reload actions do not create them. If you
-  paste the dashboard before restarting, its rows show as unavailable.
-- This dashboard is independent of the ESPHome device page under
-  **Settings → Devices & Services** and of the generated Overview and area
-  views. It is a normal Lovelace dashboard, so packages never overwrite it and
-  deleting it leaves the device page untouched.
+#### Use a generated area page instead
+
+Home Assistant can show the box on an area page that it generates for you.
+This is the automatic path, and it behaves very differently from the dedicated
+dashboard.
+
+**Put the device in an area:** go to **Settings → Devices & Services →
+Devices**, select the Jukeslot device, select the edit button in the top-right
+corner, choose the **Area**, then select **Update**. The device and its
+entities inherit that area.
+
+**Put a device-less entity in an area:** the template sensors and the YAML
+input helpers are not attached to the ESPHome device, so they do not inherit
+its area. For the template sensors, which have unique IDs, go to
+**Settings → Devices & Services → Entities**, select the entity, select the
+settings button, choose **Change area**, then select **Update**. For an entity
+that belongs to a device, turn off **Use device area** before choosing an
+area.
+
+One limit matters here. The package's `input_select` and `input_text` helpers
+are defined in YAML and have no unique ID, so Home Assistant does not offer
+area assignment or a visibility toggle for them. The template sensors do have
+unique IDs and can be assigned. If you need the input helpers on an area page,
+use a manual card that names them explicitly on a dashboard you control, or
+recreate the helpers in the UI.
+
+The generated area page shows every entity assigned to the area. That is the
+opposite of the curated Main view: you get the raw helpers, sensors, and
+device entities, not the curated cards. Use it when you want automatic
+coverage, not when you want a tidy jukebox page.
+
+#### Hide entities from generated views
+
+If an area page or another generated view is cluttered, hide the entities you
+do not want:
+
+1. Open the entity's settings. From the Entities page, select the entity, then
+   the settings button.
+2. Turn off **Visible** (the eye icon).
+3. Select **Update**.
+
+Hidden entities are excluded from auto-populated dashboards and from views
+that reference their area, device, or label. They are not removed, their
+history keeps recording, and actions can still target them. Explicit cards
+still show them, so hiding does not change the dedicated Jukeslot dashboard.
+
+The change is reversible. Open the entity settings again and turn **Visible**
+back on. Hiding is the cleaner option for generated views because it does not
+require Take control.
+
+The same unique-ID rule applies here. The template sensors and the ESPHome
+entities can be hidden. The YAML `input_select` and `input_text` helpers
+cannot, because they have no settings to open.
+
+### Restart prerequisite
+
+New package entities need a restart before any of this works. The input
+helpers, sensors, scripts, and automations appear only after Home Assistant
+restarts. Reload actions do not create them. If you paste a dashboard before
+the restart, its rows show as unavailable.
+
+The same applies after you edit the package, for example to add a second
+Spotify account. Restart again, then test the flow.
+
+The generated dashboard file itself needs no restart. Re-pasting its YAML in
+the raw configuration editor takes effect when you select **Save**.
+
+The dedicated dashboard is independent of the ESPHome device page under
+**Settings → Devices & Services** and of the generated Overview, Home, and area
+views. It is a normal Lovelace dashboard, so packages never overwrite it and
+deleting it leaves the device page untouched.
 
 ---
 

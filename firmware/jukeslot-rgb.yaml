@@ -1,26 +1,110 @@
 # Jukeslot — optional discrete RGB status LED
-# Include this only if the three-channel RGB LED is wired.
+# Include this only if the three-channel RGB status LED is wired.
 # The pins come from jukeslot.yaml.
 #
-# The fitted LED is common anode. The anodes tie to 3.3 V and each channel
-# sinks through the ESP32, so all three ledc outputs are inverted: a level of
-# 0 leaves the pin high and the channel dark, a level of 1 sinks the channel
-# on. Off therefore means all three channels dark, including ALWAYS_OFF at
-# boot.
+# The fitted LED on this box is driven active-high. The ledc outputs are not
+# inverted: a level of 1 drives the pin high and lights the channel, and 0 is
+# dark. The polarity is a single substitution, led_invert, in jukeslot.yaml.
+# Flip that one value if the LED is rewired to true common anode.
 #
-# The Play/Stop hold requests a manual LED override. The request flag lives
-# in jukeslot-core.yaml so the button package can set it without depending
-# on this package. The next automatic LED update from Home Assistant wins.
+# The LED is owned entirely by the firmware. The only exposed control is the
+# LED Brightness number (0-100). The light entity is internal and acts as the
+# actuator. Home Assistant does not call the light.
+#
+# Derived colour:
+#   playback_state != playing  -> white
+#   playing, Play Mode Normal  -> blue
+#   playing, Play Mode Random  -> purple
+#   playing, Random Enhanced   -> cyan
+# Brightness always comes from the number. Zero means off, not dim.
+#
+# The Play/Stop hold cycles the colour locally, and a short press sets the
+# optimistic colour. The next derived recompute wins.
 
 globals:
   - id: led_override_index
     type: int
     restore_value: false
     initial_value: "0"
+  # Last derived inputs, used to recompute only when something changes.
+  - id: led_derived_valid
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: led_derived_playing
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: led_derived_mode
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: led_derived_brightness
+    type: float
+    restore_value: false
+    initial_value: "-1.0f"
+
+script:
+  - id: led_apply_derived
+    then:
+      - lambda: |-
+          bool playing = id(playback_state).state == "playing";
+          std::string mode = id(play_mode).current_option();
+          int mode_code = (mode == "Normal") ? 0 : (mode == "Random") ? 1 : 2;
+          id(led_derived_valid) = true;
+          id(led_derived_playing) = playing;
+          id(led_derived_mode) = mode_code;
+          id(led_derived_brightness) = id(led_brightness).state;
+          float b = id(led_brightness).state / 100.0f;
+          auto call = id(status_led).make_call();
+          if (b <= 0.0f) {
+            call.set_state(false);
+            call.set_brightness(0.0f);
+          } else if (!playing) {
+            call.set_state(true).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(b);
+          } else if (mode_code == 0) {
+            call.set_state(true).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(b);
+          } else if (mode_code == 1) {
+            call.set_state(true).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(b);
+          } else {
+            call.set_state(true).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(b);
+          }
+          call.perform();
+
+number:
+  - platform: template
+    name: "LED Brightness"
+    id: led_brightness
+    min_value: 0
+    max_value: 100
+    step: 1
+    optimistic: true
+    restore_value: true
+    initial_value: 100
+    unit_of_measurement: "%"
+    mode: SLIDER
+    on_value:
+      # Apply the new brightness immediately using the derived colour.
+      - script.execute: led_apply_derived
 
 interval:
   - interval: 100ms
     then:
+      # Recompute the derived colour when playback, mode or brightness changes.
+      - if:
+          condition:
+            lambda: |-
+              std::string mode = id(play_mode).current_option();
+              int mode_code = (mode == "Normal") ? 0 : (mode == "Random") ? 1 : 2;
+              bool playing = id(playback_state).state == "playing";
+              return !id(led_derived_valid) ||
+                     playing != id(led_derived_playing) ||
+                     mode_code != id(led_derived_mode) ||
+                     id(led_brightness).state != id(led_derived_brightness);
+          then:
+            - script.execute: led_apply_derived
+      # Play/Stop hold: local manual colour override. Uses the number
+      # brightness, and the next derived recompute wins.
       - if:
           condition:
             lambda: 'return id(led_cycle_request);'
@@ -28,22 +112,49 @@ interval:
             - lambda: |-
                 id(led_cycle_request) = false;
                 id(led_override_index) = (id(led_override_index) + 1) % 5;
+                float b = id(led_brightness).state / 100.0f;
                 auto call = id(status_led).make_call();
                 switch (id(led_override_index)) {
                   case 0:  // off
-                    call.set_state(false);
+                    call.set_state(false).set_brightness(0.0f);
                     break;
                   case 1:  // Normal blue
-                    call.set_state(true).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(1.0f);
+                    call.set_state(b > 0.0f).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(b);
                     break;
                   case 2:  // Random purple
-                    call.set_state(true).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(1.0f);
+                    call.set_state(b > 0.0f).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(b);
                     break;
                   case 3:  // Random Enhanced cyan
-                    call.set_state(true).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(1.0f);
+                    call.set_state(b > 0.0f).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(b);
                     break;
                   case 4:  // white
-                    call.set_state(true).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(1.0f);
+                    call.set_state(b > 0.0f).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(b);
+                    break;
+                }
+                call.perform();
+      # Play/Stop short press: optimistic colour, one-shot. The real
+      # playback_state change triggers the derived recompute and wins.
+      - if:
+          condition:
+            lambda: 'return id(led_optimistic_color) != 0;'
+          then:
+            - lambda: |-
+                int color = id(led_optimistic_color);
+                id(led_optimistic_color) = 0;
+                float b = id(led_brightness).state / 100.0f;
+                auto call = id(status_led).make_call();
+                switch (color) {
+                  case 1:  // Normal blue
+                    call.set_state(b > 0.0f).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(b);
+                    break;
+                  case 2:  // Random purple
+                    call.set_state(b > 0.0f).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(b);
+                    break;
+                  case 3:  // Random Enhanced cyan
+                    call.set_state(b > 0.0f).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(b);
+                    break;
+                  case 4:  // white (pause)
+                    call.set_state(b > 0.0f).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(b);
                     break;
                 }
                 call.perform();
@@ -53,17 +164,17 @@ output:
     id: rgb_red_out
     pin: ${rgb_red}
     frequency: 1000Hz
-    inverted: true
+    inverted: ${led_invert}
   - platform: ledc
     id: rgb_green_out
     pin: ${rgb_green}
     frequency: 1000Hz
-    inverted: true
+    inverted: ${led_invert}
   - platform: ledc
     id: rgb_blue_out
     pin: ${rgb_blue}
     frequency: 1000Hz
-    inverted: true
+    inverted: ${led_invert}
 
 light:
   - platform: rgb
@@ -74,3 +185,5 @@ light:
     blue: rgb_blue_out
     default_transition_length: 0s
     restore_mode: ALWAYS_OFF
+    # Internal actuator only. The LED Brightness number is the sole control.
+    internal: true

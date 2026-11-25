@@ -32,6 +32,9 @@ substitutions:
   rgb_red: GPIO0
   rgb_green: GPIO1
   rgb_blue: GPIO21
+  # LED polarity. This box's wiring is active-high: false gives 0 dark and
+  # 100 full. Flip to "true" only if the LED is rewired to true common anode.
+  led_invert: "false"
 
   # PCF8574 address (only used when the expander package is included)
   pcf_address: 0x21

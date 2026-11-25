@@ -21,8 +21,7 @@
 #   text.@@PREFIX@@_slot_01 .. _slot_32
 #   select.@@PREFIX@@_play_mode
 #   switch.@@PREFIX@@_auto_play_stop
-#   binary_sensor.@@PREFIX@@_{play_stop,next,previous,shuffle,repeat}_button
-#   light.@@PREFIX@@_rfid_status_led
+#   binary_sensor.@@PREFIX@@_{play_stop,next,previous}_button
 #
 # Template replaced at generation time:
 #   @@DEVICE@@         ESPHome device_name, for example jukeslot-34
@@ -70,6 +69,265 @@ input_text:
     name: "@@DISPLAY@@ Repeat Mode"
     max: 4
     initial: "off"
+  # Two fields per cartridge slot: a manual name and a playlist link.
+  # Names are only ever typed by hand; links are normalised like the
+  # single playlist field. A change writes that slot directly.
+  @@PREFIX@@_cart_01_name:
+    name: "@@DISPLAY@@ Cartridge 01 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_01_link:
+    name: "@@DISPLAY@@ Cartridge 01 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_02_name:
+    name: "@@DISPLAY@@ Cartridge 02 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_02_link:
+    name: "@@DISPLAY@@ Cartridge 02 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_03_name:
+    name: "@@DISPLAY@@ Cartridge 03 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_03_link:
+    name: "@@DISPLAY@@ Cartridge 03 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_04_name:
+    name: "@@DISPLAY@@ Cartridge 04 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_04_link:
+    name: "@@DISPLAY@@ Cartridge 04 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_05_name:
+    name: "@@DISPLAY@@ Cartridge 05 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_05_link:
+    name: "@@DISPLAY@@ Cartridge 05 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_06_name:
+    name: "@@DISPLAY@@ Cartridge 06 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_06_link:
+    name: "@@DISPLAY@@ Cartridge 06 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_07_name:
+    name: "@@DISPLAY@@ Cartridge 07 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_07_link:
+    name: "@@DISPLAY@@ Cartridge 07 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_08_name:
+    name: "@@DISPLAY@@ Cartridge 08 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_08_link:
+    name: "@@DISPLAY@@ Cartridge 08 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_09_name:
+    name: "@@DISPLAY@@ Cartridge 09 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_09_link:
+    name: "@@DISPLAY@@ Cartridge 09 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_10_name:
+    name: "@@DISPLAY@@ Cartridge 10 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_10_link:
+    name: "@@DISPLAY@@ Cartridge 10 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_11_name:
+    name: "@@DISPLAY@@ Cartridge 11 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_11_link:
+    name: "@@DISPLAY@@ Cartridge 11 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_12_name:
+    name: "@@DISPLAY@@ Cartridge 12 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_12_link:
+    name: "@@DISPLAY@@ Cartridge 12 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_13_name:
+    name: "@@DISPLAY@@ Cartridge 13 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_13_link:
+    name: "@@DISPLAY@@ Cartridge 13 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_14_name:
+    name: "@@DISPLAY@@ Cartridge 14 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_14_link:
+    name: "@@DISPLAY@@ Cartridge 14 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_15_name:
+    name: "@@DISPLAY@@ Cartridge 15 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_15_link:
+    name: "@@DISPLAY@@ Cartridge 15 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_16_name:
+    name: "@@DISPLAY@@ Cartridge 16 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_16_link:
+    name: "@@DISPLAY@@ Cartridge 16 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_17_name:
+    name: "@@DISPLAY@@ Cartridge 17 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_17_link:
+    name: "@@DISPLAY@@ Cartridge 17 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_18_name:
+    name: "@@DISPLAY@@ Cartridge 18 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_18_link:
+    name: "@@DISPLAY@@ Cartridge 18 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_19_name:
+    name: "@@DISPLAY@@ Cartridge 19 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_19_link:
+    name: "@@DISPLAY@@ Cartridge 19 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_20_name:
+    name: "@@DISPLAY@@ Cartridge 20 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_20_link:
+    name: "@@DISPLAY@@ Cartridge 20 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_21_name:
+    name: "@@DISPLAY@@ Cartridge 21 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_21_link:
+    name: "@@DISPLAY@@ Cartridge 21 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_22_name:
+    name: "@@DISPLAY@@ Cartridge 22 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_22_link:
+    name: "@@DISPLAY@@ Cartridge 22 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_23_name:
+    name: "@@DISPLAY@@ Cartridge 23 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_23_link:
+    name: "@@DISPLAY@@ Cartridge 23 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_24_name:
+    name: "@@DISPLAY@@ Cartridge 24 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_24_link:
+    name: "@@DISPLAY@@ Cartridge 24 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_25_name:
+    name: "@@DISPLAY@@ Cartridge 25 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_25_link:
+    name: "@@DISPLAY@@ Cartridge 25 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_26_name:
+    name: "@@DISPLAY@@ Cartridge 26 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_26_link:
+    name: "@@DISPLAY@@ Cartridge 26 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_27_name:
+    name: "@@DISPLAY@@ Cartridge 27 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_27_link:
+    name: "@@DISPLAY@@ Cartridge 27 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_28_name:
+    name: "@@DISPLAY@@ Cartridge 28 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_28_link:
+    name: "@@DISPLAY@@ Cartridge 28 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_29_name:
+    name: "@@DISPLAY@@ Cartridge 29 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_29_link:
+    name: "@@DISPLAY@@ Cartridge 29 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_30_name:
+    name: "@@DISPLAY@@ Cartridge 30 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_30_link:
+    name: "@@DISPLAY@@ Cartridge 30 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_31_name:
+    name: "@@DISPLAY@@ Cartridge 31 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_31_link:
+    name: "@@DISPLAY@@ Cartridge 31 link"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_32_name:
+    name: "@@DISPLAY@@ Cartridge 32 name"
+    max: 255
+    initial: ""
+  @@PREFIX@@_cart_32_link:
+    name: "@@DISPLAY@@ Cartridge 32 link"
+    max: 255
+    initial: ""
 
 # Populated from the Spotify players' source_list, so the dashboard shows a
 # dropdown of available Connect devices instead of a free-text field.
@@ -221,65 +479,10 @@ template:
           {{ state_attr(p, 'volume_level') | float(0) if p not in ['', 'unknown', 'unavailable', 'none'] else 0 }}
 
 # =====================================================================
-# LED helper
-#
-# Fixed colours only. Literal rgb_color lists avoid the risk of a
-# templated list arriving at the light schema as a string.
+# Scripts
 # =====================================================================
 
 script:
-  @@PREFIX@@_set_led:
-    mode: parallel
-    fields:
-      color:
-        required: true
-    sequence:
-      - choose:
-          - conditions:
-              - condition: template
-                value_template: "{{ color == 'Normal' }}"
-            sequence:
-              - action: light.turn_on
-                target:
-                  entity_id: "light.@@PREFIX@@_rfid_status_led"
-                data:
-                  rgb_color: [0, 0, 255]
-                  brightness: 255
-                continue_on_error: true
-          - conditions:
-              - condition: template
-                value_template: "{{ color == 'Random' }}"
-            sequence:
-              - action: light.turn_on
-                target:
-                  entity_id: "light.@@PREFIX@@_rfid_status_led"
-                data:
-                  rgb_color: [128, 0, 255]
-                  brightness: 255
-                continue_on_error: true
-          - conditions:
-              - condition: template
-                value_template: "{{ color == 'Random Enhanced' }}"
-            sequence:
-              - action: light.turn_on
-                target:
-                  entity_id: "light.@@PREFIX@@_rfid_status_led"
-                data:
-                  rgb_color: [0, 255, 255]
-                  brightness: 255
-                continue_on_error: true
-          - conditions:
-              - condition: template
-                value_template: "{{ color == 'White' }}"
-            sequence:
-              - action: light.turn_on
-                target:
-                  entity_id: "light.@@PREFIX@@_rfid_status_led"
-                data:
-                  rgb_color: [255, 255, 255]
-                  brightness: 255
-                continue_on_error: true
-
   @@PREFIX@@_set_slot:
     alias: "@@DISPLAY@@: set cartridge slot"
     fields:
@@ -308,9 +511,6 @@ automation:
     variables:
       spotify_players: [@@PLAYERS@@]
     triggers:
-      - id: ha_start
-        trigger: homeassistant
-        event: start
       - id: tag_placed
         trigger: state
         entity_id: sensor.@@PREFIX@@_active_rfid_tag
@@ -328,16 +528,6 @@ automation:
         entity_id: binary_sensor.@@PREFIX@@_play_stop_button
         from: "off"
         to: "on"
-      - id: btn_shuffle
-        trigger: state
-        entity_id: binary_sensor.@@PREFIX@@_shuffle_button
-        from: "off"
-        to: "on"
-      - id: btn_repeat
-        trigger: state
-        entity_id: binary_sensor.@@PREFIX@@_repeat_button
-        from: "off"
-        to: "on"
       - id: mode_changed
         trigger: state
         entity_id: select.@@PREFIX@@_play_mode
@@ -347,48 +537,9 @@ automation:
         not_to:
           - "unknown"
           - "unavailable"
-      - id: playback_started
-        trigger: state
-        entity_id: [@@PLAYERS@@]
-        to: "playing"
-      - id: playback_stopped
-        trigger: state
-        entity_id: [@@PLAYERS@@]
-        from: "playing"
 
     actions:
       - choose:
-          # -----------------------------------------------------------
-          # 0. Startup reconciliation.
-          # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: ha_start
-            sequence:
-              - delay: "00:00:30"
-              - variables:
-                  speaker: "{{ states('text.@@PREFIX@@_target_speaker') }}"
-                  playing: >-
-                    {{ spotify_players | select('is_state', 'playing')
-                       | select('is_state_attr', 'source', speaker)
-                       | list | first | default('', true) }}
-                  mode: "{{ states('select.@@PREFIX@@_play_mode') }}"
-              - if:
-                  - condition: template
-                    value_template: "{{ speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}"
-                then:
-                  - if:
-                      - condition: template
-                        value_template: "{{ playing != '' }}"
-                    then:
-                      - action: script.@@PREFIX@@_set_led
-                        data:
-                          color: "{{ mode }}"
-                    else:
-                      - action: script.@@PREFIX@@_set_led
-                        data:
-                          color: "White"
-
           # -----------------------------------------------------------
           # 1. Tag placed: retain the mapping, then optionally start.
           # -----------------------------------------------------------
@@ -441,13 +592,13 @@ automation:
                         data:
                           title: "Jukeslot: new cartridge"
                           message: >-
-                            {{ tag }} was added to {{ free_slot }}.
+                            A cartridge was added to {{ free_slot }}.
                             Set it to rfid|name|user|playlist to enable playback.
                     else:
                       - action: persistent_notification.create
                         data:
                           title: "Jukeslot: no free slots"
-                          message: "{{ tag }} could not be added. All 32 slots are full."
+                          message: "A cartridge could not be added. All 32 slots are full."
                   - stop: "Unrecognized tag added to the next free slot"
               - if:
                   - condition: template
@@ -574,9 +725,6 @@ automation:
                       - action: media_player.media_pause
                         target:
                           entity_id: "{{ playing }}"
-                  - action: script.@@PREFIX@@_set_led
-                    data:
-                      color: "White"
 
           # -----------------------------------------------------------
           # 3. Play/Stop: pause, cartridge wins, otherwise last-played.
@@ -743,7 +891,7 @@ automation:
                         data:
                           title: "Jukeslot tag sensor unavailable"
                           message: >-
-                            {{ prefix }}: the RFID tag sensor is {{ tag }}.
+                            {{ prefix }}: the RFID tag sensor is unavailable.
                             Play/Stop was ignored rather than guessing.
 
           # Forward, Backward and the Config button are handled on the
@@ -751,62 +899,7 @@ automation:
           # there is no button trigger here for them.
 
           # -----------------------------------------------------------
-          # 6. Shuffle: write the select, which drives mode_changed.
-          # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: btn_shuffle
-            sequence:
-              - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_shuffle_button', '') }}"
-                  current: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
-                  next: "{{ 'Normal' if current in ['Random', 'Random Enhanced'] else 'Random' }}"
-              - action: select.select_option
-                target:
-                  entity_id: "select.{{ prefix }}_play_mode"
-                data:
-                  option: "{{ next }}"
-
-          # -----------------------------------------------------------
-          # 7. Repeat: cycle off, all, one on a single owned player.
-          # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: btn_repeat
-            sequence:
-              - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_repeat_button', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
-                  playing: >-
-                    {{ spotify_players | select('is_state', 'playing')
-                       | select('is_state_attr', 'source', speaker)
-                       | list | first | default('', true) }}
-                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
-                  target: "{{ playing if playing != '' else last }}"
-                  attr_repeat: >-
-                    {{ state_attr(target, 'repeat') if target not in ['', 'unknown', 'unavailable', 'none'] else none }}
-                  current: >-
-                    {{ attr_repeat if attr_repeat is not none else states('input_text.' ~ prefix ~ '_repeat_mode') }}
-                  next: >-
-                    {{ 'all' if current in ['off', none, ''] else ('one' if current == 'all' else 'off') }}
-              - if:
-                  - condition: template
-                    value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
-                then:
-                  - action: media_player.repeat_set
-                    target:
-                      entity_id: "{{ target }}"
-                    data:
-                      repeat: "{{ next }}"
-                    continue_on_error: true
-                  - action: input_text.set_value
-                    target:
-                      entity_id: "input_text.{{ prefix }}_repeat_mode"
-                    data:
-                      value: "{{ next }}"
-
-          # -----------------------------------------------------------
-          # 8. Mode changed: apply shuffle and update the LED.
+          # 8. Mode changed: apply shuffle.
           # -----------------------------------------------------------
           - conditions:
               - condition: trigger
@@ -830,9 +923,6 @@ automation:
                       entity_id: "{{ playing }}"
                     data:
                       shuffle: "{{ mode != 'Normal' }}"
-                  - action: script.@@PREFIX@@_set_led
-                    data:
-                      color: "{{ mode }}"
                 else:
                   - if:
                       - condition: template
@@ -846,50 +936,12 @@ automation:
                         data:
                           shuffle: "{{ mode != 'Normal' }}"
 
-          # -----------------------------------------------------------
-          # 9. Playback started: show the mode colour on this box.
-          # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: playback_started
-            sequence:
-              - variables:
-                  src: "{{ state_attr(trigger.entity_id, 'source') }}"
-              - if:
-                  - condition: template
-                    value_template: >-
-                      {{ src not in [none, '', 'unknown', 'unavailable']
-                         and states('text.@@PREFIX@@_target_speaker') == src }}
-                then:
-                  - action: script.@@PREFIX@@_set_led
-                    data:
-                      color: "{{ states('select.@@PREFIX@@_play_mode') }}"
-
-          # -----------------------------------------------------------
-          # 10. Playback stopped: white on this box.
-          # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: playback_stopped
-            sequence:
-              - variables:
-                  src: >-
-                    {{ state_attr(trigger.entity_id, 'source')
-                       if state_attr(trigger.entity_id, 'source') not in [none, '', 'unknown', 'unavailable']
-                       else trigger.from_state.attributes.get('source') }}
-              - if:
-                  - condition: template
-                    value_template: >-
-                      {{ src not in [none, '', 'unknown', 'unavailable']
-                         and states('text.@@PREFIX@@_target_speaker') == src }}
-                then:
-                  - action: script.@@PREFIX@@_set_led
-                    data:
-                      color: "White"
-
   # Populate the Target Speaker dropdown from the source list of every
-  # configured Spotify account. Skips empty lists so a box with no active
-  # session keeps its previous options.
+  # configured Spotify account plus the speaker already stored on the box.
+  # A stored speaker stays selectable even when it is not in any source
+  # list, and after a restart the helper follows the stored value instead
+  # of sitting on "--". Empty source lists do not wipe the options. The
+  # 30-second timer converges when Spotify fills source_list after startup.
   - alias: "@@DISPLAY@@: refresh target speakers"
     id: @@PREFIX@@_refresh_speakers
     mode: single
@@ -899,9 +951,11 @@ automation:
         attribute: source_list
       - trigger: homeassistant
         event: start
+      - trigger: time_pattern
+        seconds: "/30"
     actions:
       - variables:
-          speakers_json: >-
+          source_names: >-
             {% set ns = namespace(list=[]) %}
             {% for p in [@@PLAYERS_JINJA@@] %}
               {% for s in state_attr(p, 'source_list') or [] %}
@@ -911,15 +965,49 @@ automation:
               {% endfor %}
             {% endfor %}
             {{ ns.list | sort | tojson }}
+          target_speaker: "{{ states('text.@@PREFIX@@_target_speaker') }}"
+          text_is_real: >-
+            {{ target_speaker not in [none, '', 'None', 'none', 'unknown', 'unavailable', '--'] }}
+          speaker_options: >-
+            {% set names = source_names %}
+            {% if text_is_real and target_speaker not in names %}
+              {% set names = names + [target_speaker] %}
+            {% endif %}
+            {{ (['--'] + (names | sort)) | tojson }}
       - if:
+          # Rewrite only when the list actually changed, so the timer does
+          # not churn the helper every 30 seconds.
           - condition: template
-            value_template: "{{ speakers_json not in [[], '[]', '', 'unknown', 'unavailable'] }}"
+            value_template: >-
+              {{ speaker_options
+                 != (state_attr('input_select.@@PREFIX@@_speakers', 'options') or []) }}
+          # With no source lists, keep the previous options unless the stored
+          # speaker is missing from them and must be made selectable.
+          - condition: template
+            value_template: >-
+              {{ source_names != []
+                 or (text_is_real
+                     and target_speaker
+                         not in (state_attr('input_select.@@PREFIX@@_speakers', 'options') or [])) }}
         then:
           - action: input_select.set_options
             target:
               entity_id: input_select.@@PREFIX@@_speakers
             data:
-              options: "{{ ['--'] + speakers_json }}"
+              options: "{{ speaker_options }}"
+      # After a restart the helper rests on "--" while the box still has a
+      # speaker. Make them agree, but never overwrite a real selection.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ states('input_select.@@PREFIX@@_speakers') == '--'
+                 and text_is_real }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_speakers
+            data:
+              option: "{{ target_speaker }}"
 
   # Write the dropdown selection into the text entity the box reads.
   - alias: "@@DISPLAY@@: apply target speaker"
@@ -945,6 +1033,275 @@ automation:
               entity_id: text.@@PREFIX@@_target_speaker
             data:
               value: "{{ trigger.to_state.state }}"
+
+  # Two fields per slot: a name field and a link field. A name edit keeps
+  # the slot's playlist; a link edit keeps the slot's name. The value is
+  # recomposed and compared with the slot so the populate step cannot loop.
+  - alias: "@@DISPLAY@@: apply cartridge field"
+    id: @@PREFIX@@_apply_cartridge_field
+    mode: queued
+    max: 10
+    variables:
+      # HA user id -> the Spotify player that user owns. Add a second
+      # account here when it gets its own player.
+      user_players:
+        "9531888aa2e641d7a5f95c442ea2de6b": media_player.dungeon_spotify_werner
+    triggers:
+      - trigger: state
+        entity_id:
+          - input_text.@@PREFIX@@_cart_01_name
+          - input_text.@@PREFIX@@_cart_01_link
+          - input_text.@@PREFIX@@_cart_02_name
+          - input_text.@@PREFIX@@_cart_02_link
+          - input_text.@@PREFIX@@_cart_03_name
+          - input_text.@@PREFIX@@_cart_03_link
+          - input_text.@@PREFIX@@_cart_04_name
+          - input_text.@@PREFIX@@_cart_04_link
+          - input_text.@@PREFIX@@_cart_05_name
+          - input_text.@@PREFIX@@_cart_05_link
+          - input_text.@@PREFIX@@_cart_06_name
+          - input_text.@@PREFIX@@_cart_06_link
+          - input_text.@@PREFIX@@_cart_07_name
+          - input_text.@@PREFIX@@_cart_07_link
+          - input_text.@@PREFIX@@_cart_08_name
+          - input_text.@@PREFIX@@_cart_08_link
+          - input_text.@@PREFIX@@_cart_09_name
+          - input_text.@@PREFIX@@_cart_09_link
+          - input_text.@@PREFIX@@_cart_10_name
+          - input_text.@@PREFIX@@_cart_10_link
+          - input_text.@@PREFIX@@_cart_11_name
+          - input_text.@@PREFIX@@_cart_11_link
+          - input_text.@@PREFIX@@_cart_12_name
+          - input_text.@@PREFIX@@_cart_12_link
+          - input_text.@@PREFIX@@_cart_13_name
+          - input_text.@@PREFIX@@_cart_13_link
+          - input_text.@@PREFIX@@_cart_14_name
+          - input_text.@@PREFIX@@_cart_14_link
+          - input_text.@@PREFIX@@_cart_15_name
+          - input_text.@@PREFIX@@_cart_15_link
+          - input_text.@@PREFIX@@_cart_16_name
+          - input_text.@@PREFIX@@_cart_16_link
+          - input_text.@@PREFIX@@_cart_17_name
+          - input_text.@@PREFIX@@_cart_17_link
+          - input_text.@@PREFIX@@_cart_18_name
+          - input_text.@@PREFIX@@_cart_18_link
+          - input_text.@@PREFIX@@_cart_19_name
+          - input_text.@@PREFIX@@_cart_19_link
+          - input_text.@@PREFIX@@_cart_20_name
+          - input_text.@@PREFIX@@_cart_20_link
+          - input_text.@@PREFIX@@_cart_21_name
+          - input_text.@@PREFIX@@_cart_21_link
+          - input_text.@@PREFIX@@_cart_22_name
+          - input_text.@@PREFIX@@_cart_22_link
+          - input_text.@@PREFIX@@_cart_23_name
+          - input_text.@@PREFIX@@_cart_23_link
+          - input_text.@@PREFIX@@_cart_24_name
+          - input_text.@@PREFIX@@_cart_24_link
+          - input_text.@@PREFIX@@_cart_25_name
+          - input_text.@@PREFIX@@_cart_25_link
+          - input_text.@@PREFIX@@_cart_26_name
+          - input_text.@@PREFIX@@_cart_26_link
+          - input_text.@@PREFIX@@_cart_27_name
+          - input_text.@@PREFIX@@_cart_27_link
+          - input_text.@@PREFIX@@_cart_28_name
+          - input_text.@@PREFIX@@_cart_28_link
+          - input_text.@@PREFIX@@_cart_29_name
+          - input_text.@@PREFIX@@_cart_29_link
+          - input_text.@@PREFIX@@_cart_30_name
+          - input_text.@@PREFIX@@_cart_30_link
+          - input_text.@@PREFIX@@_cart_31_name
+          - input_text.@@PREFIX@@_cart_31_link
+          - input_text.@@PREFIX@@_cart_32_name
+          - input_text.@@PREFIX@@_cart_32_link
+        not_from:
+          - "unknown"
+          - "unavailable"
+        not_to:
+          - "unknown"
+          - "unavailable"
+    actions:
+      - variables:
+          suffix: "{{ trigger.entity_id.split('_cart_')[-1] }}"
+          # The "cart_" prefix keeps a bare "10" from parsing to an int.
+          slot_key: "{{ 'cart_' ~ suffix.split('_')[0] }}"
+          field: "{{ suffix.split('_')[-1] }}"
+          typed: "{{ trigger.to_state.state | trim }}"
+          slot: "{{ slot_key[5:] }}"
+          slots: "{{ state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} }}"
+          existing: >-
+            {% set key = slot_key[5:] %}
+            {{ slots.get(key) or '' }}
+          existing_raw: >-
+            {{ existing if existing not in ['unknown', 'unavailable', 'none'] else '' }}
+          slot_rfid: >-
+            {% set parts = existing_raw.split('|') %}
+            {% set value = parts[0] | trim if parts | length > 0 else '' %}
+            {{ value if value not in ['', 'unknown', 'unavailable', 'none'] else '' }}
+          slot_name: >-
+            {% set parts = existing_raw.split('|') %}
+            {{ parts[1] | trim if parts | length > 1 else '' }}
+          slot_user: >-
+            {% set parts = existing_raw.split('|') %}
+            {{ parts[2] | trim if parts | length > 2 else '' }}
+          slot_playlist: >-
+            {% set parts = existing_raw.split('|') %}
+            {{ parts[3] | trim if parts | length > 3 else '' }}
+          last_user: "{{ states('input_text.@@PREFIX@@_last_user') }}"
+          caller_player: >-
+            {{ user_players.get(trigger.to_state.context.user_id, '')
+               if trigger.to_state.context.user_id else '' }}
+          # Slot user first, then the caller mapping, then the last cartridge.
+          user: >-
+            {% if slot_user not in ['', 'unknown', 'unavailable', 'none'] %}
+              {{ slot_user }}
+            {% elif caller_player not in ['', 'unknown', 'unavailable', 'none'] %}
+              {{ caller_player }}
+            {% else %}
+              {{ last_user if last_user not in ['unknown', 'unavailable', 'none'] else '' }}
+            {% endif %}
+          name: "{{ typed if field == 'name' else slot_name }}"
+          link_input: "{{ typed if field == 'link' else slot_playlist }}"
+          link_kind: >-
+            {% set p = link_input %}
+            {% if p.startswith('https://open.spotify.com/') or p.startswith('http://open.spotify.com/') %}
+              {% set parts = p.split('?')[0].rstrip('/').split('/') %}
+              {{ parts[-2] if parts | length > 2 else 'playlist' }}
+            {% elif p.startswith('spotify:') %}
+              {% set parts = p.split(':') %}
+              {{ parts[1] if parts | length > 1 else '' }}
+            {% else %}
+              playlist
+            {% endif %}
+          playlist: >-
+            {% set p = link_input %}
+            {% if p == '' %}
+              {{ '' }}
+            {% elif p.startswith('https://open.spotify.com/') or p.startswith('http://open.spotify.com/') %}
+              {% set parts = p.split('?')[0].rstrip('/').split('/') %}
+              {{ 'spotify:' ~ link_kind ~ ':' ~ parts[-1] }}
+            {% elif p.startswith('spotify:') %}
+              {{ p }}
+            {% else %}
+              {{ 'spotify:playlist:' ~ p }}
+            {% endif %}
+          value: "{{ slot_rfid }}|{{ name }}|{{ user }}|{{ playlist }}"
+      - choose:
+          # Idempotent: the populate step writes fields back from the slot,
+          # so a value that already matches must do nothing.
+          - conditions:
+              - condition: template
+                value_template: "{{ value == existing_raw }}"
+            sequence:
+              - stop: "Slot {{ slot }} already matches"
+          # Clearing both fields of an empty slot must not write a user-only
+          # value.
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ name == '' and playlist == ''
+                     and slot_name == '' and slot_playlist == '' }}
+            sequence:
+              - stop: "Nothing to write for slot {{ slot }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ link_kind != 'playlist' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: unsupported link"
+                  message: >-
+                    Only Spotify playlist links are supported for slot {{ slot }}.
+                    Nothing was written.
+          - conditions:
+              - condition: template
+                value_template: "{{ name == '' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: name required"
+                  message: >-
+                    Slot {{ slot }} needs a name in its name field.
+                    Nothing was written.
+          - conditions:
+              - condition: template
+                value_template: "{{ field == 'link' and playlist == '' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: playlist required"
+                  message: >-
+                    Slot {{ slot }} needs a playlist link in its link field.
+                    Nothing was written.
+          - conditions:
+              - condition: template
+                value_template: "{{ field in ['name', 'link'] }}"
+            sequence:
+              - action: script.@@PREFIX@@_set_slot
+                data:
+                  slot: "{{ slot }}"
+                  value: "{{ value }}"
+        default:
+          - action: persistent_notification.create
+            data:
+              title: "Jukeslot: cartridge not applied"
+              message: >-
+                Slot {{ slot }} needs a name and a playlist to be saved.
+
+  # Fill both editor fields from the slot map so the dashboard shows what
+  # each slot currently holds. A field touched in the last 10 seconds is
+  # left alone so a populate never overwrites an in-progress edit. The
+  # apply automation's value comparison swallows the resulting triggers.
+  - alias: "@@DISPLAY@@: populate cartridge fields"
+    id: @@PREFIX@@_populate_cartridge_fields
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id: sensor.@@PREFIX@@_slot_map
+        attribute: slots
+    actions:
+      - variables:
+          slots: "{{ state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} }}"
+      - repeat:
+          for_each: "{{ range(1, 33) | list }}"
+          sequence:
+            - variables:
+                # "k" prefix keeps a bare "10" from parsing to an int.
+                key: "{{ 'k%02d' | format(repeat.item) }}"
+                raw: >-
+                  {% set value = slots.get(key[1:]) or '' %}
+                  {{ value if value not in ['unknown', 'unavailable', 'none'] else '' }}
+                parts: "{{ raw.split('|') }}"
+                target_name: "{{ parts[1] | trim if parts | length > 1 else '' }}"
+                target_link: "{{ parts[3] | trim if parts | length > 3 else '' }}"
+                name_entity: "input_text.@@PREFIX@@_cart_{{ key[1:] }}_name"
+                link_entity: "input_text.@@PREFIX@@_cart_{{ key[1:] }}_link"
+                name_state: "{{ states(name_entity) }}"
+                link_state: "{{ states(link_entity) }}"
+                name_fresh: >-
+                  {% set st = states[name_entity] %}
+                  {{ st is none or (now() - st.last_updated).total_seconds() > 10 }}
+                link_fresh: >-
+                  {% set st = states[link_entity] %}
+                  {{ st is none or (now() - st.last_updated).total_seconds() > 10 }}
+            - if:
+                - condition: template
+                  value_template: "{{ name_fresh and target_name != name_state }}"
+              then:
+                - action: input_text.set_value
+                  target:
+                    entity_id: "{{ name_entity }}"
+                  data:
+                    value: "{{ target_name }}"
+            - if:
+                - condition: template
+                  value_template: "{{ link_fresh and target_link != link_state }}"
+              then:
+                - action: input_text.set_value
+                  target:
+                    entity_id: "{{ link_entity }}"
+                  data:
+                    value: "{{ target_link }}"
 
   # Turn the playlist field into a slot write for the cartridge on the
   # reader. The RFID comes from the detected tag, the user from the slot
@@ -1038,8 +1395,19 @@ automation:
                     Nothing was written. Paste a playlist link, URI, or ID.
           - conditions:
               - condition: template
+                value_template: "{{ name == '' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: name required"
+                  message: >-
+                    Add a name before the link: use Name|link.
+                    Nothing was written; your text is still in the field.
+          - conditions:
+              - condition: template
                 value_template: >-
-                  {{ tag not in ['none', '', 'unknown', 'unavailable']
+                  {{ name != ''
+                     and tag not in ['none', '', 'unknown', 'unavailable']
                      and slot != ''
                      and playlist not in ['', 'spotify:playlist:']
                      and user not in ['', 'unknown', 'unavailable', 'none'] }}
@@ -1047,8 +1415,7 @@ automation:
               - action: script.@@PREFIX@@_set_slot
                 data:
                   slot: "{{ slot }}"
-                  value: >-
-                    {{ tag }}|{{ name if name else playlist.split(':')[-1] }}|{{ user }}|{{ playlist }}
+                  value: "{{ tag }}|{{ name }}|{{ user }}|{{ playlist }}"
               - action: input_text.set_value
                 target:
                   entity_id: input_text.@@PREFIX@@_playlist_input
@@ -1057,11 +1424,11 @@ automation:
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: slot {{ slot }} configured"
-                  message: "{{ tag }} now plays {{ name if name else playlist }} for {{ user }}."
+                  message: "Slot {{ slot }} now plays {{ name }} for {{ user }}."
         default:
           - action: persistent_notification.create
             data:
               title: "Jukeslot: playlist not applied"
               message: >-
                 Put a cartridge on the reader and make sure a user is known.
-                Tag {{ tag }}, slot {{ slot }}, user {{ user }}.
+                Slot {{ slot }}, user {{ user }}.

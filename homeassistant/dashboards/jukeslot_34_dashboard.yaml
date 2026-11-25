@@ -18,8 +18,6 @@ views:
           - type: entities
             title: Add or change cartridge
             entities:
-              - entity: input_select.jukeslot_34_speakers
-                name: Target speaker
               - entity: input_text.jukeslot_34_playlist_input
                 name: Playlist
           - type: markdown
@@ -40,10 +38,164 @@ views:
             name: Cartridge
           - entity: sensor.jukeslot_34_last_user
             name: User
+
+      - type: entities
+        title: Config
+        entities:
+          - entity: number.jukeslot_34_led_brightness
+            name: Brightness
           - entity: select.jukeslot_34_play_mode
             name: Play mode
           - entity: switch.jukeslot_34_auto_play_stop
             name: Auto play/stop
+          - entity: input_select.jukeslot_34_speakers
+            name: Target speaker
+
+      - type: horizontal-stack
+        cards:
+          - type: entities
+            title: Names
+            entities:
+              - entity: input_text.jukeslot_34_cart_01_name
+                name: Slot 01
+              - entity: input_text.jukeslot_34_cart_02_name
+                name: Slot 02
+              - entity: input_text.jukeslot_34_cart_03_name
+                name: Slot 03
+              - entity: input_text.jukeslot_34_cart_04_name
+                name: Slot 04
+              - entity: input_text.jukeslot_34_cart_05_name
+                name: Slot 05
+              - entity: input_text.jukeslot_34_cart_06_name
+                name: Slot 06
+              - entity: input_text.jukeslot_34_cart_07_name
+                name: Slot 07
+              - entity: input_text.jukeslot_34_cart_08_name
+                name: Slot 08
+              - entity: input_text.jukeslot_34_cart_09_name
+                name: Slot 09
+              - entity: input_text.jukeslot_34_cart_10_name
+                name: Slot 10
+              - entity: input_text.jukeslot_34_cart_11_name
+                name: Slot 11
+              - entity: input_text.jukeslot_34_cart_12_name
+                name: Slot 12
+              - entity: input_text.jukeslot_34_cart_13_name
+                name: Slot 13
+              - entity: input_text.jukeslot_34_cart_14_name
+                name: Slot 14
+              - entity: input_text.jukeslot_34_cart_15_name
+                name: Slot 15
+              - entity: input_text.jukeslot_34_cart_16_name
+                name: Slot 16
+          - type: entities
+            title: Links
+            entities:
+              - entity: input_text.jukeslot_34_cart_01_link
+                name: Slot 01
+              - entity: input_text.jukeslot_34_cart_02_link
+                name: Slot 02
+              - entity: input_text.jukeslot_34_cart_03_link
+                name: Slot 03
+              - entity: input_text.jukeslot_34_cart_04_link
+                name: Slot 04
+              - entity: input_text.jukeslot_34_cart_05_link
+                name: Slot 05
+              - entity: input_text.jukeslot_34_cart_06_link
+                name: Slot 06
+              - entity: input_text.jukeslot_34_cart_07_link
+                name: Slot 07
+              - entity: input_text.jukeslot_34_cart_08_link
+                name: Slot 08
+              - entity: input_text.jukeslot_34_cart_09_link
+                name: Slot 09
+              - entity: input_text.jukeslot_34_cart_10_link
+                name: Slot 10
+              - entity: input_text.jukeslot_34_cart_11_link
+                name: Slot 11
+              - entity: input_text.jukeslot_34_cart_12_link
+                name: Slot 12
+              - entity: input_text.jukeslot_34_cart_13_link
+                name: Slot 13
+              - entity: input_text.jukeslot_34_cart_14_link
+                name: Slot 14
+              - entity: input_text.jukeslot_34_cart_15_link
+                name: Slot 15
+              - entity: input_text.jukeslot_34_cart_16_link
+                name: Slot 16
+
+      - type: horizontal-stack
+        cards:
+          - type: entities
+            title: Names
+            entities:
+              - entity: input_text.jukeslot_34_cart_17_name
+                name: Slot 17
+              - entity: input_text.jukeslot_34_cart_18_name
+                name: Slot 18
+              - entity: input_text.jukeslot_34_cart_19_name
+                name: Slot 19
+              - entity: input_text.jukeslot_34_cart_20_name
+                name: Slot 20
+              - entity: input_text.jukeslot_34_cart_21_name
+                name: Slot 21
+              - entity: input_text.jukeslot_34_cart_22_name
+                name: Slot 22
+              - entity: input_text.jukeslot_34_cart_23_name
+                name: Slot 23
+              - entity: input_text.jukeslot_34_cart_24_name
+                name: Slot 24
+              - entity: input_text.jukeslot_34_cart_25_name
+                name: Slot 25
+              - entity: input_text.jukeslot_34_cart_26_name
+                name: Slot 26
+              - entity: input_text.jukeslot_34_cart_27_name
+                name: Slot 27
+              - entity: input_text.jukeslot_34_cart_28_name
+                name: Slot 28
+              - entity: input_text.jukeslot_34_cart_29_name
+                name: Slot 29
+              - entity: input_text.jukeslot_34_cart_30_name
+                name: Slot 30
+              - entity: input_text.jukeslot_34_cart_31_name
+                name: Slot 31
+              - entity: input_text.jukeslot_34_cart_32_name
+                name: Slot 32
+          - type: entities
+            title: Links
+            entities:
+              - entity: input_text.jukeslot_34_cart_17_link
+                name: Slot 17
+              - entity: input_text.jukeslot_34_cart_18_link
+                name: Slot 18
+              - entity: input_text.jukeslot_34_cart_19_link
+                name: Slot 19
+              - entity: input_text.jukeslot_34_cart_20_link
+                name: Slot 20
+              - entity: input_text.jukeslot_34_cart_21_link
+                name: Slot 21
+              - entity: input_text.jukeslot_34_cart_22_link
+                name: Slot 22
+              - entity: input_text.jukeslot_34_cart_23_link
+                name: Slot 23
+              - entity: input_text.jukeslot_34_cart_24_link
+                name: Slot 24
+              - entity: input_text.jukeslot_34_cart_25_link
+                name: Slot 25
+              - entity: input_text.jukeslot_34_cart_26_link
+                name: Slot 26
+              - entity: input_text.jukeslot_34_cart_27_link
+                name: Slot 27
+              - entity: input_text.jukeslot_34_cart_28_link
+                name: Slot 28
+              - entity: input_text.jukeslot_34_cart_29_link
+                name: Slot 29
+              - entity: input_text.jukeslot_34_cart_30_link
+                name: Slot 30
+              - entity: input_text.jukeslot_34_cart_31_link
+                name: Slot 31
+              - entity: input_text.jukeslot_34_cart_32_link
+                name: Slot 32
 
       - type: markdown
         title: Cartridges

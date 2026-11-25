@@ -10,8 +10,9 @@
 | 1 Connecting | The device has saved credentials and is trying to reach that network |
 | 2 Status | Connected to the saved network |
 | 3 Volume | Transient: a Forward or Backward hold is ramping the volume |
+| 4 Boot self-test | Once per boot, for 2 s after Wi-Fi connects |
 
-Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it.
+Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it. Screen 4 likewise is not a `wifi_screen` value.
 
 ## Screen 0 — Provisioning / AP mode
 
@@ -176,6 +177,15 @@ Source: `sensor.jukeslot_34_repeat_state`, from the player's `repeat` attribute 
 
 If Home Assistant is unreachable, the imported transport and repeat states are empty, so those two icons show stop and repeat-off. This is deliberate: the display never claims playback when it cannot verify it. The auto-mode and shuffle icons do not depend on Home Assistant: they read the device-local switch and select directly and stay accurate even when the API connection is down.
 
+## Optimistic display
+
+The status screen reacts before Home Assistant confirms an action. Each optimistic value has a 5 s safety expiry and is cleared the moment the matching imported state changes.
+
+- Play/Stop short press: the transport icon flips immediately to the opposite of what the screen currently shows (playing becomes paused, otherwise playing). The imported `playback_state` clears it when it changes. If no real state arrives, the icon returns to the imported or neutral state after 5 s.
+- Tag appearance: the playlist line reads `Reading...` immediately instead of the old cartridge name or `No cartridge`. The imported `matched_name` clears it when it changes. If no name arrives, the line falls back to the normal `Unconfigured` or current-name logic after 5 s.
+- Volume: already local and immediate. The bar reads the stored device volume and never waits for Home Assistant.
+- If Home Assistant is disconnected, every optimistic value expires after 5 s and the screen returns to the neutral fallback rather than pretending.
+
 ## Screen 3 — Volume (transient, button-driven)
 
 Shown in place of the status screen only while a Forward or Backward hold is ramping the volume. It is hidden on release. The provisioning and connecting screens keep priority. The level is the device-owned stored volume, restored across reboots and held in the `stored_volume` global. The bar and the ramp read and write that value only, so the bar moves with the 0.01 per second step and never waits for a Home Assistant round trip. A fresh device starts at 0.5. The device pushes the stored value to the target player whenever a real target appears or changes.
@@ -197,6 +207,31 @@ Shown in place of the status screen only while a Forward or Backward hold is ram
 - Bar outline: x=8 to x=119, y=34 to y=47.
 - Fill: inset 2 px, x=10 to x=117, y=36 to y=45, width proportional to the level and clamped to the 108 px inner width.
 - Percentage: `font_small`, centred at y=51, rounded to the nearest whole percent.
+
+## Screen 4 — Boot self-test
+
+Shown once per boot, for 2 seconds, after Wi-Fi connects. It is not shown again on reconnect. The provisioning and connecting screens take priority, so it appears only once the status screen would have appeared.
+
+```
+┌──────────────────────────────┐
+│     jukeslot-34.local        │
+│ ──────────────────────────── │
+│ Reader            OK         │
+│ Buttons           OK         │
+│ LED               OK         │
+│ OLED              OK         │
+│ Wi-Fi       OK 10.55.41.57   │
+└──────────────────────────────┘
+```
+
+- Title bar: identical to the status screen.
+- Rows in `font_tiny` at y=16, 24, 32, 40, 48. Label left, status right.
+- Reader: `OK` when the MFRC522 VersionReg reads `0x91` or `0x92`. Otherwise `FAIL` plus the raw hex byte, for example `FAIL 00`.
+- Buttons: `OK` when `USE_BINARY_SENSOR` is compiled, `N/A` when the button package is not in the build.
+- LED: `OK` when `USE_LIGHT` is compiled, `N/A` otherwise.
+- OLED: always `OK`.
+- Wi-Fi: `OK` plus the IPv4 address when it fits, otherwise just `OK`.
+- The reader failure does not block anything. The normal status screen takes over after the 2 seconds.
 
 ## Icon font
 

@@ -40,7 +40,7 @@ The only required peripheral is the RC522 reader. The controller, power, speaker
 | Component | Purpose | Notes |
 |---|---|---|
 | SSD1306 128×64 I2C OLED | Status display | 2 pins, I2C address 0x3C. GME12864-11 is one such module. |
-| Discrete RGB LED, 3 channels | Status colour | 3 PWM pins plus 3 current-limiting resistors. Common-anode needs inverted outputs. |
+| Discrete RGB LED, 3 channels | Status colour | 3 PWM pins plus 3 current-limiting resistors. The fitted LED is wired active-high. Polarity is one substitution, `led_invert`, in `firmware/jukeslot.yaml`. |
 | Play/Stop button | Manual play, pause, resume | 1 direct GPIO or 1 PCF8574 pin. |
 | Next button | Skip forward | |
 | Previous button | Skip back | |
@@ -124,7 +124,14 @@ Verify this against the exact SuperMini revision before wiring.
 
 Tie the RC522 `RST` pin directly to 3.3 V so the reader is always enabled. This frees GPIO3 and is the recommended wiring, because the spare pins on a C3 SuperMini are scarce and every one matters.
 
-The chip self-resets on power-up, so the reader works normally. The only loss is the ability to reset a hung reader from software without power-cycling the board. If a reader ever stops responding, reboot the box.
+The chip self-resets on power-up, so the reader works normally. The only loss is the ability to reset a hung reader from software without power-cycling the board. If a reader ever stops responding, unplug the box to power-cycle it. A software reboot of the ESP32 does not power-cycle the RC522 while RST is tied to 3.3 V.
+
+### Reader timing
+
+- SPI clock: 1 MHz. The MFRC522 chip supports up to 10 MHz, but this module and wiring fail the reader's soft reset at 2 MHz and above. The firmware leaves the SPI device at the 1 MHz default. Do not raise it until the wiring is improved and a reset at the higher rate is verified.
+- Poll interval: 200 ms, the RC522 `update_interval`.
+- Removal hold: 750 ms. This is the pre-tuning value, restored until the reader hardware is sorted. It rides out several missed 200 ms polls.
+- Display refresh: 250 ms, unchanged. It is close enough to the poll that the status screen does not visibly lag the reader.
 
 This also requires removing the pin from the firmware. In `firmware/jukeslot.yaml`, delete the `rc522_rst` substitution, and in `firmware/jukeslot-core.yaml` delete the `reset_pin:` line from the `rc522_spi:` block.
 
@@ -202,7 +209,8 @@ The firmware serves a local configuration page at `http://jukeslot-34.local/` or
 - Auto Play/Stop
 - Target Speaker
 - Active RFID Tag
-- Status LED
+- Last User Readback
+- LED Brightness
 - Slot 01 through Slot 32
 
 The same entities appear in Home Assistant. The slot values are stored on the device, so editing them from either place updates the same slot. The page is optional; Home Assistant remains the primary configuration surface. The ESP is reachable directly at `jukeslot-34.local` and as the AP `jukeslot-34` during provisioning.
@@ -212,8 +220,9 @@ The same entities appear in Home Assistant. The slot values are stored on the de
 These were open questions in the architecture. The code uses these choices and marks them in comments:
 
 - Random Enhanced is treated as shuffle-on, the same as Random, until its extra behaviour is defined.
-- LED colours are solid: blue for Normal, purple for Random, cyan for Random Enhanced, white whenever no music is playing.
-- The Play/Stop long press manually cycles the LED through off, blue, purple, cyan, white, then off. The override is not sticky: the next automatic LED update wins.
+- LED colours are derived on the device: white whenever `playback_state` is not playing, otherwise the Play Mode colour (Normal blue, Random purple, Random Enhanced cyan). The only LED control is `number.jukeslot_34_led_brightness` (0-100). The `light.jukeslot_34_rfid_status_led` entity is internal and acts only as the actuator. Zero brightness means off.
+- The Play/Stop long press cycles the LED locally through off, blue, purple, cyan, white, then off. The next derived colour wins.
+- A Play/Stop short press sets the optimistic colour immediately, then the real playback state overwrites it.
 - The box owns its volume. A `restore_value` global starts at 0.5 on a fresh device, survives reboots, and is pushed to the target player whenever the target appears or changes.
 - Errors go to a persistent notification, never the LED.
 - Playback started outside the automation does not update the last-started mapping.

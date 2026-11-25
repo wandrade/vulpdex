@@ -79,6 +79,31 @@ binary_sensor:
           - ON for at most 0.6s
           - OFF for at least 0.3s
         then:
+          - lambda: |-
+              const uint32_t expiry = 5000;
+              bool fresh = id(optimistic_playback) != 0 &&
+                           (millis() - id(optimistic_playback_start) < expiry);
+              std::string current;
+              if (fresh) {
+                current = (id(optimistic_playback) == 1) ? "playing" : "paused";
+              } else {
+                current = id(playback_state).state;
+              }
+              bool next_playing = current != "playing";
+              id(optimistic_playback) = next_playing ? 1 : 2;
+              id(optimistic_playback_start) = millis();
+              if (next_playing) {
+                std::string mode = id(play_mode).current_option();
+                if (mode == "Normal") {
+                  id(led_optimistic_color) = 1;
+                } else if (mode == "Random") {
+                  id(led_optimistic_color) = 2;
+                } else {
+                  id(led_optimistic_color) = 3;
+                }
+              } else {
+                id(led_optimistic_color) = 4;
+              }
           - binary_sensor.template.publish:
               id: btn_play_stop
               state: ON
