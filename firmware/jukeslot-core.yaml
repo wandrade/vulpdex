@@ -123,14 +123,6 @@ globals:
     type: uint32_t
     restore_value: false
     initial_value: "0"
-  - id: reading_name_active
-    type: bool
-    restore_value: false
-    initial_value: "false"
-  - id: reading_name_start
-    type: uint32_t
-    restore_value: false
-    initial_value: "0"
   - id: led_optimistic_color
     type: int
     restore_value: false
@@ -146,8 +138,6 @@ rc522_spi:
     then:
       - lambda: |-
           id(last_tag_ms) = millis();
-          id(reading_name_active) = true;
-          id(reading_name_start) = millis();
       - text_sensor.template.publish:
           id: active_tag
           state: !lambda 'return x;'
@@ -162,8 +152,6 @@ rc522_spi:
             - text_sensor.template.publish:
                 id: active_tag
                 state: "none"
-            - lambda: |-
-                id(reading_name_active) = false;
 
 text_sensor:
   - platform: template
@@ -171,16 +159,6 @@ text_sensor:
     id: active_tag
     # State is published by the RC522 triggers and the boot sequence.
     update_interval: never
-  - platform: homeassistant
-    # Human-readable playlist name from the HA mapping, shown on the OLED.
-    id: matched_name
-    entity_id: sensor.${device_slug}_matched_name
-    internal: true
-    on_value:
-      # The real name for the new cartridge has arrived. Drop the Reading...
-      # placeholder at once instead of waiting for the safety expiry.
-      - lambda: |-
-          id(reading_name_active) = false;
   - platform: wifi_info
     ip_address:
       id: wifi_ip
