@@ -92,7 +92,7 @@ display:
           id(reading_name_active) = false;
         }
         if (reading) {
-          name = "Reading...";
+          name = "Loading...";
         } else if (name.empty()) {
           if (tag != "none" && !tag.empty() && tag != "unknown" && tag != "unavailable") {
             name = "Unconfigured";
