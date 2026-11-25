@@ -25,6 +25,7 @@ font:
       - "\U000F0457"  # repeat-off
       - "\U000F049D"  # shuffle
       - "\U000F049E"  # shuffle-disabled
+      - "\U000F0068"  # auto-fix (Smart Shuffle / Random Enhanced)
 
 display:
   - platform: ssd1306_i2c
@@ -85,6 +86,8 @@ display:
         std::string ss = id(shuffle_state).state.c_str();
         if (ss == "on") {
           it.print(91, 38, id(font_icons), "\U000F049D");
+        } else if (ss == "enhanced") {
+          it.print(91, 38, id(font_icons), "\U000F0068");
         } else {
           it.print(91, 38, id(font_icons), "\U000F049E");
         }

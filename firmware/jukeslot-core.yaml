@@ -11,7 +11,7 @@ esphome:
           id: active_tag
           state: "none"
       - lambda: |-
-          id(wifi_screen) = id(ever_connected) ? 1 : 0;
+          id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
 
 esp32:
   board: ${board}
@@ -32,13 +32,12 @@ ota:
     password: !secret ota_password
 
 wifi:
-  ssid: !secret wifi_ssid
-  password: !secret wifi_password
-  post_connect_roaming: false
+  # Standard fallback access point for provisioning. The captive portal scans
+  # nearby networks for the SSID list and saves the chosen credentials.
   ap:
     ssid: "${device_name}"
     password: !secret ap_password
-    ap_mode: always_on
+    ap_timeout: 5s
 
 captive_portal:
 
@@ -64,7 +63,7 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-  - id: ever_connected
+  - id: wifi_provisioned
     type: bool
     restore_value: true
     initial_value: "false"
@@ -127,10 +126,10 @@ interval:
           const char *ip = id(wifi_ip).state.c_str();
           bool connected = ip != nullptr && ip[0] != '\0' && std::string(ip) != "0.0.0.0";
           if (connected) {
-            id(ever_connected) = true;
+            id(wifi_provisioned) = true;
             id(wifi_screen) = 2;
           } else {
-            id(wifi_screen) = id(ever_connected) ? 1 : 0;
+            id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
           }
 
 select:

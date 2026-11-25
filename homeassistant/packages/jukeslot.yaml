@@ -170,15 +170,21 @@ template:
       - name: "Jukeslot 64e833878534 Shuffle State"
         unique_id: jukeslot_64e833878534_shuffle_state
         state: >-
+          {% set mode = states('select.jukeslot_64e833878534_play_mode') %}
           {% set p = states('sensor.jukeslot_64e833878534_matched_player') %}
           {% if p in ['', 'unknown', 'unavailable', 'none'] %}
             {% set p = states('input_text.jukeslot_64e833878534_last_player') %}
           {% endif %}
           {% set s = state_attr(p, 'shuffle') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
-          {% if s is none %}
-            {% set s = is_state('select.jukeslot_64e833878534_play_mode', 'Random') or is_state('select.jukeslot_64e833878534_play_mode', 'Random Enhanced') %}
+          {% if mode == 'Random Enhanced' %}
+            enhanced
+          {% elif s is not none %}
+            {{ 'on' if s else 'off' }}
+          {% elif mode == 'Random' %}
+            on
+          {% else %}
+            off
           {% endif %}
-          {{ 'on' if s else 'off' }}
 
       - name: "Jukeslot 2 Playback State"
         unique_id: jukeslot_2_playback_state
@@ -204,15 +210,21 @@ template:
       - name: "Jukeslot 2 Shuffle State"
         unique_id: jukeslot_2_shuffle_state
         state: >-
+          {% set mode = states('select.jukeslot_2_play_mode') %}
           {% set p = states('sensor.jukeslot_2_matched_player') %}
           {% if p in ['', 'unknown', 'unavailable', 'none'] %}
             {% set p = states('input_text.jukeslot_2_last_player') %}
           {% endif %}
           {% set s = state_attr(p, 'shuffle') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
-          {% if s is none %}
-            {% set s = is_state('select.jukeslot_2_play_mode', 'Random') or is_state('select.jukeslot_2_play_mode', 'Random Enhanced') %}
+          {% if mode == 'Random Enhanced' %}
+            enhanced
+          {% elif s is not none %}
+            {{ 'on' if s else 'off' }}
+          {% elif mode == 'Random' %}
+            on
+          {% else %}
+            off
           {% endif %}
-          {{ 'on' if s else 'off' }}
 
 # =====================================================================
 # LED helper
