@@ -6,13 +6,18 @@ and what it would touch. Nothing here is scheduled.
 
 ---
 
-## 1. Reserved playlist IDs: `blank` and `random`
+## 1. Reserved playlist commands: `blank`, `random`, `user:`, and `device:`
 
 The `NN_playlist` field normally takes a Spotify link, a `type:id` value, or a
-bare ID. Two literal values are reserved as commands rather than URIs. Both
-must be recognised before the normalisation runs and must be rejected by it, so
-neither is ever rewritten into `playlist:blank` or `playlist:random` and sent
-to Spotify as a type.
+bare ID. Four forms are reserved as commands rather than URIs: the literals
+`blank` and `random`, `user:<name or number>`, and `device:<name or number>`.
+None is ever sent to Spotify as a playlist.
+
+`blank` and `random` must be recognised before the normalisation runs and must
+be rejected by it, so neither is rewritten into `playlist:blank` or
+`playlist:random`. The `user:` and `device:` forms take the opposite path: the
+guard must pass them through unchanged, because the normalisation would
+otherwise reject `user` and `device` as unknown Spotify types.
 
 ### `blank`
 
@@ -29,10 +34,39 @@ three-field playlist. A slot with a name but no playlist is not a candidate, and
 neither is a slot whose playlist is itself a reserved value. When no candidate
 exists, raise a notification and start no playback.
 
+### `user:<name or number>`
+
+Placing a cartridge whose playlist is `user:...` selects that person as the
+current user and does nothing else. No playlist starts and no source changes.
+If playback is already running, the existing follow-current-user rule applies,
+so it moves to the new account.
+
+Resolution: a two-digit number maps straight to the `user_NN` index. A name is
+matched case-insensitively against the labels in `user_01`…`user_12`, then
+against the entity id tail as a second attempt. No match means a notification
+and no change.
+
+### `device:<name or number>`
+
+Placing a cartridge whose playlist is `device:...` selects that playback device
+and does nothing else. No playlist starts.
+
+If playback is already running and a cartridge with a playlist is present, the
+sensible behaviour is to continue on the newly selected device rather than leave
+it alone. The command exists to say "play here," so ignoring the running stream
+would make the placement look broken. The new `device:` value does not change
+the account, the queue, or the position. It only moves the active stream to the
+chosen device.
+
+Resolution: a two-digit number maps straight to the `device_NN` index.
+Otherwise the value is matched case-insensitively against the source names in
+`device_01`…`device_12`. No match means a notification and no change.
+
 ### Behaviour
 
-Both are per-slot values, stored like any other playlist. A cartridge carrying
-`blank` or `random` behaves that way every time it is placed.
+All four are per-slot values, stored like any other playlist. A cartridge
+carrying `blank`, `random`, `user:...`, or `device:...` behaves that way every
+time it is placed.
 
 ### Special cartridge icons
 
@@ -53,11 +87,14 @@ hand uses, or a shape drawn with display primitives, as the cartridge uses.
 ### Touches
 
 - The firmware playlist guard in `firmware/jukeslot-core.yaml`, which must
-  accept the two literals and keep them out of `slot_normalize`.
+  accept the two literals and keep them out of `slot_normalize`, and must pass
+  `user:` and `device:` through unchanged.
 - The Home Assistant playback path in `homeassistant/packages/jukeslot_887360.yaml`,
-  which currently requires a valid Spotify type and URI before playing.
+  which currently requires a valid Spotify type and URI before playing. The
+  `user:` and `device:` values need their own branch in the tag-start path,
+  since they select an account or a source rather than a playlist.
 - The Cartridges table in `homeassistant/templates/jukeslot_dashboard.yaml.tmpl`,
-  which should display the two values as commands rather than as playlist IDs.
+  which should display all four values as commands rather than as playlist IDs.
 - The status screen in `firmware/jukeslot-oled.yaml`, for the two special
   icons.
 

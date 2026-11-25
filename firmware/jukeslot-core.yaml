@@ -21,7 +21,6 @@ esphome:
             id(slot_cache)->execute(i);
           }
           id(slot_ready) = true;
-          id(current_user_update)->execute();
 
 esp32:
   board: ${board}
@@ -48,6 +47,10 @@ api:
             ESP_LOGW("jukeslot.link", "Home Assistant connected (%s)", client_info.c_str());
           }
           id(ha_connected) = true;
+          if (!id(splash_shown)) {
+            id(splash_shown) = true;
+            id(splash_until) = millis() + 4000;
+          }
         }
     # Replay the captured boot logs (including the VersionReg probe) after the
     # client has had time to subscribe to logs.
@@ -61,28 +64,84 @@ api:
           id(ha_connected) = false;
         }
 
+  actions:
+    - action: remove_slot
+      variables:
+        slot: int
+      then:
+        - lambda: |-
+            if (slot < 1 || slot > 32) return;
+            esphome::text::Text *rfids[] = {
+              id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
+              id(slot_05_rfid), id(slot_06_rfid), id(slot_07_rfid), id(slot_08_rfid),
+              id(slot_09_rfid), id(slot_10_rfid), id(slot_11_rfid), id(slot_12_rfid),
+              id(slot_13_rfid), id(slot_14_rfid), id(slot_15_rfid), id(slot_16_rfid),
+              id(slot_17_rfid), id(slot_18_rfid), id(slot_19_rfid), id(slot_20_rfid),
+              id(slot_21_rfid), id(slot_22_rfid), id(slot_23_rfid), id(slot_24_rfid),
+              id(slot_25_rfid), id(slot_26_rfid), id(slot_27_rfid), id(slot_28_rfid),
+              id(slot_29_rfid), id(slot_30_rfid), id(slot_31_rfid), id(slot_32_rfid),
+            };
+            esphome::text::Text *names[] = {
+              id(slot_01_name), id(slot_02_name), id(slot_03_name), id(slot_04_name),
+              id(slot_05_name), id(slot_06_name), id(slot_07_name), id(slot_08_name),
+              id(slot_09_name), id(slot_10_name), id(slot_11_name), id(slot_12_name),
+              id(slot_13_name), id(slot_14_name), id(slot_15_name), id(slot_16_name),
+              id(slot_17_name), id(slot_18_name), id(slot_19_name), id(slot_20_name),
+              id(slot_21_name), id(slot_22_name), id(slot_23_name), id(slot_24_name),
+              id(slot_25_name), id(slot_26_name), id(slot_27_name), id(slot_28_name),
+              id(slot_29_name), id(slot_30_name), id(slot_31_name), id(slot_32_name),
+            };
+            esphome::text::Text *playlists[] = {
+              id(slot_01_playlist), id(slot_02_playlist), id(slot_03_playlist), id(slot_04_playlist),
+              id(slot_05_playlist), id(slot_06_playlist), id(slot_07_playlist), id(slot_08_playlist),
+              id(slot_09_playlist), id(slot_10_playlist), id(slot_11_playlist), id(slot_12_playlist),
+              id(slot_13_playlist), id(slot_14_playlist), id(slot_15_playlist), id(slot_16_playlist),
+              id(slot_17_playlist), id(slot_18_playlist), id(slot_19_playlist), id(slot_20_playlist),
+              id(slot_21_playlist), id(slot_22_playlist), id(slot_23_playlist), id(slot_24_playlist),
+              id(slot_25_playlist), id(slot_26_playlist), id(slot_27_playlist), id(slot_28_playlist),
+              id(slot_29_playlist), id(slot_30_playlist), id(slot_31_playlist), id(slot_32_playlist),
+            };
+            id(slot_internal_write) = true;
+            auto c1 = rfids[slot - 1]->make_call();
+            c1.set_value("");
+            c1.perform();
+            auto c2 = names[slot - 1]->make_call();
+            c2.set_value("");
+            c2.perform();
+            auto c3 = playlists[slot - 1]->make_call();
+            c3.set_value("");
+            c3.perform();
+            id(slot_internal_write) = false;
+            id(slot_cache)->execute(slot);
+            ESP_LOGW("jukeslot.slots", "Removed slot %d by command", slot);
+    - action: remove_user
+      variables:
+        user: int
+      then:
+        - lambda: |-
+            if (user < 1 || user > 12) return;
+            esphome::text::Text *users[] = {
+              id(user_01), id(user_02), id(user_03), id(user_04),
+              id(user_05), id(user_06), id(user_07), id(user_08),
+              id(user_09), id(user_10), id(user_11), id(user_12),
+            };
+            auto c = users[user - 1]->make_call();
+            c.set_value("");
+            c.perform();
+            char canon[4];
+            snprintf(canon, sizeof(canon), "%02d", user);
+            if (id(user_number)->state == canon) {
+              auto sel = id(user_number)->make_call();
+              sel.set_value("");
+              sel.perform();
+            }
+            ESP_LOGW("jukeslot.users", "Removed user %d by command", user);
+
 script:
   - id: replay_boot_logs
     then:
       - delay: 500ms
       - logger.replay_boot_logs:
-  - id: current_user_update
-    then:
-      - lambda: |-
-          esphome::text::Text *users[] = {
-              id(user_01), id(user_02), id(user_03), id(user_04),
-              id(user_05), id(user_06), id(user_07), id(user_08),
-              id(user_09), id(user_10), id(user_11), id(user_12),
-          };
-          int idx = id(selected_user_index);
-          if (idx < 0 || idx > 11) {
-            id(current_user).publish_state("");
-            return;
-          }
-          std::string entry = users[idx]->state;
-          size_t bar = entry.find('|');
-          std::string entity = (bar == std::string::npos) ? entry : entry.substr(0, bar);
-          id(current_user).publish_state(entity);
   # Move the menu selection to the next populated user entry, wrapping.
   # Empty, unknown and unavailable entries are skipped.
   - id: user_menu_move
@@ -105,6 +164,29 @@ script:
               continue;
             }
             id(user_menu_index) = idx;
+            break;
+          }
+  # Move the device menu selection to the next populated device entry.
+  - id: device_menu_move
+    parameters:
+      dir: int
+    then:
+      - lambda: |-
+          esphome::text::Text *devices[] = {
+              id(device_01), id(device_02), id(device_03), id(device_04),
+              id(device_05), id(device_06), id(device_07), id(device_08),
+              id(device_09), id(device_10), id(device_11), id(device_12),
+          };
+          int from = id(device_menu_index);
+          if (from < 0 || from > 11) from = 0;
+          for (int step = 1; step <= 12; step++) {
+            int idx = ((from + dir * step) % 12 + 12) % 12;
+            std::string entry = devices[idx]->state;
+            if (entry.empty() || entry == "unknown" || entry == "unavailable" ||
+                entry == "none") {
+              continue;
+            }
+            id(device_menu_index) = idx;
             break;
           }
   # Refresh the transient last-known-good snapshot from the four fields.
@@ -387,6 +469,15 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # One boot splash: starts when Home Assistant first connects and lasts 4 s.
+  - id: splash_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: splash_shown
+    type: bool
+    restore_value: false
+    initial_value: "false"
   # Consecutive heartbeat failures. Two in a row mark HA disconnected, so a
   # single dropped packet does not flash the screen.
   - id: ha_heartbeat_fails
@@ -439,11 +530,17 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-  # Selected user in user_01..user_12, persisted across reboots.
-  - id: selected_user_index
-    type: int
-    restore_value: true
-    initial_value: "0"
+  # Last accepted two-digit selection numbers, used to repair an invalid
+  # write to text.user / text.device. The text entities themselves are the
+  # persisted selection.
+  - id: user_number_cache
+    type: std::string
+    restore_value: false
+    initial_value: ""
+  - id: device_number_cache
+    type: std::string
+    restore_value: false
+    initial_value: ""
   # User menu state while Play is held.
   - id: user_menu_open
     type: bool
@@ -453,20 +550,17 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-  # Config + Forward/Backward brightness mode.
-  - id: config_held
+  # Brightness screen deadline for the Play double-tap readout.
+  - id: brightness_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # Device menu state while Config is held.
+  - id: device_menu_open
     type: bool
     restore_value: false
     initial_value: "false"
-  - id: config_modifier_used
-    type: bool
-    restore_value: false
-    initial_value: "false"
-  - id: brightness_mode
-    type: bool
-    restore_value: false
-    initial_value: "false"
-  - id: brightness_dir
+  - id: device_menu_index
     type: int
     restore_value: false
     initial_value: "0"
@@ -680,6 +774,11 @@ text_sensor:
       - lambda: |-
           id(optimistic_playback) = 0;
   - platform: homeassistant
+    # Song title for the status screen. Supplied by the HA package.
+    id: now_playing
+    entity_id: sensor.${device_slug}_now_playing
+    internal: true
+  - platform: homeassistant
     id: repeat_state
     entity_id: sensor.${device_slug}_repeat_state
     internal: true
@@ -702,11 +801,6 @@ text_sensor:
                 data:
                   entity_id: !lambda 'return x.c_str();'
                   volume_level: !lambda 'return id(stored_volume);'
-  - platform: template
-    # Selected user's full entity id. Home Assistant targets this.
-    name: "Current User"
-    id: current_user
-    update_interval: never
 
 interval:
   - interval: 5s
@@ -749,23 +843,6 @@ interval:
                   ESP_LOGW("jukeslot.heartbeat",
                            "HA heartbeat failed twice; marking disconnected");
                 }
-  - interval: 50ms
-    then:
-      # Config held + Forward/Backward: five brightness points per tick, so
-      # 100 points per second (a full 0-100 sweep in one second). Clamped.
-      - if:
-          condition:
-            lambda: |-
-              return id(config_held) && id(brightness_mode) &&
-                     id(brightness_dir) != 0;
-          then:
-            - lambda: |-
-                float v = id(led_brightness).state + 5.0f * (float) id(brightness_dir);
-                v = std::min(100.0f, std::max(0.0f, v));
-                auto call = id(led_brightness).make_call();
-                call.set_value(v);
-                call.perform();
-
 sensor:
   - platform: homeassistant
     # Volume as reported by the player currently routed to this box. Adopt
@@ -816,40 +893,50 @@ text:
     mode: TEXT
     restore_value: true
   - platform: template
-    # Home Assistant writes a full entity id here to select a registered
-    # user. Empty clears the selection. It updates the same persisted index
-    # the Play-hold menu commits.
-    name: "Select User"
-    id: select_user
+    # Selected user entry number, 01..12, empty when none. This entity is
+    # both the readout and the setter, and it is the persisted selection.
+    name: "User"
+    id: user_number
     optimistic: true
     initial_value: ""
-    max_length: 128
+    max_length: 2
     mode: TEXT
-    restore_value: false
+    restore_value: true
     on_value:
       - lambda: |-
-          if (x.empty()) {
-            id(selected_user_index) = -1;
-            id(current_user_update)->execute();
+          std::string v = x;
+          if (v.empty()) {
+            id(user_number_cache) = "";
             return;
           }
-          esphome::text::Text *users[] = {
-              id(user_01), id(user_02), id(user_03), id(user_04),
-              id(user_05), id(user_06), id(user_07), id(user_08),
-              id(user_09), id(user_10), id(user_11), id(user_12),
-          };
-          for (int i = 0; i < 12; i++) {
-            std::string entry = users[i]->state;
-            size_t bar = entry.find('|');
-            std::string entity = (bar == std::string::npos) ? entry : entry.substr(0, bar);
-            if (entity == x) {
-              id(selected_user_index) = i;
-              id(current_user_update)->execute();
-              return;
-            }
+          int n = -1;
+          if (v.size() == 1 && v[0] >= '1' && v[0] <= '9') {
+            n = v[0] - '0';
+          } else if (v.size() == 2 && v[0] == '0' && v[1] >= '1' && v[1] <= '9') {
+            n = v[1] - '0';
+          } else if (v.size() == 2 && v[0] == '1' && v[1] >= '0' && v[1] <= '2') {
+            n = 10 + (v[1] - '0');
           }
-          ESP_LOGW("jukeslot.users",
-                   "Ignoring select_user write; no registry entry for %s", x.c_str());
+          if (n < 1 || n > 12) {
+            ESP_LOGW("jukeslot.user", "Ignoring invalid user number '%s'", v.c_str());
+            std::string good = id(user_number_cache);
+            App.scheduler.set_timeout((const void *) id(user_number), 50, [good]() {
+              auto call = id(user_number)->make_call();
+              call.set_value(good);
+              call.perform();
+            });
+            return;
+          }
+          char canon[4];
+          snprintf(canon, sizeof(canon), "%02d", n);
+          id(user_number_cache) = canon;
+          if (v != canon) {
+            App.scheduler.set_timeout((const void *) id(user_number), 50, [canon]() {
+              auto call = id(user_number)->make_call();
+              call.set_value(canon);
+              call.perform();
+            });
+          }
   - platform: template
     name: "User 01"
     id: user_01
@@ -958,6 +1045,158 @@ text:
     mode: TEXT
     restore_value: true
 
+  - platform: template
+    name: "Device 01"
+    id: device_01
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 02"
+    id: device_02
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 03"
+    id: device_03
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 04"
+    id: device_04
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 05"
+    id: device_05
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 06"
+    id: device_06
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 07"
+    id: device_07
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 08"
+    id: device_08
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 09"
+    id: device_09
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 10"
+    id: device_10
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 11"
+    id: device_11
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 12"
+    id: device_12
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+  - platform: template
+    # Selected device entry number, 01..12, empty when none. This entity is
+    # both the readout and the setter, and it is the persisted selection.
+    name: "Device"
+    id: device
+    optimistic: true
+    initial_value: ""
+    max_length: 2
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - lambda: |-
+          std::string v = x;
+          if (v.empty()) {
+            id(device_number_cache) = "";
+            return;
+          }
+          int n = -1;
+          if (v.size() == 1 && v[0] >= '1' && v[0] <= '9') {
+            n = v[0] - '0';
+          } else if (v.size() == 2 && v[0] == '0' && v[1] >= '1' && v[1] <= '9') {
+            n = v[1] - '0';
+          } else if (v.size() == 2 && v[0] == '1' && v[1] >= '0' && v[1] <= '2') {
+            n = 10 + (v[1] - '0');
+          }
+          if (n < 1 || n > 12) {
+            ESP_LOGW("jukeslot.device", "Ignoring invalid device number '%s'", v.c_str());
+            std::string good = id(device_number_cache);
+            App.scheduler.set_timeout((const void *) id(device), 50, [good]() {
+              auto call = id(device)->make_call();
+              call.set_value(good);
+              call.perform();
+            });
+            return;
+          }
+          char canon[4];
+          snprintf(canon, sizeof(canon), "%02d", n);
+          id(device_number_cache) = canon;
+          if (v != canon) {
+            App.scheduler.set_timeout((const void *) id(device), 50, [canon]() {
+              auto call = id(device)->make_call();
+              call.set_value(canon);
+              call.perform();
+            });
+          }
   - platform: template
     name: "01 rfid"
     id: slot_01_rfid

@@ -59,6 +59,12 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
+  # True once brightness 0 has been written as an explicit off, so the
+  # animation does not re-write it every tick.
+  - id: led_is_off
+    type: bool
+    restore_value: false
+    initial_value: "false"
 
 script:
   - id: led_apply_derived
@@ -75,6 +81,16 @@ script:
           // A change in derived inputs wins over a manual colour.
           id(led_manual_active) = false;
           id(led_manual_family) = 0;
+          // Zero brightness is an explicit off, not a skipped frame.
+          if (id(led_brightness).state <= 0.0f) {
+            auto call = id(status_led).make_call();
+            call.set_state(false);
+            call.set_brightness(0.0f);
+            call.perform();
+            id(led_is_off) = true;
+          } else {
+            id(led_is_off) = false;
+          }
 
 number:
   - platform: template
@@ -127,13 +143,25 @@ interval:
   # wave reads as a gentle breath rather than a slow pulse; 2 s feels right
   # at these amplitudes. Cyan, purple and blue also drift through three tones
   # on a 6 s cross-fade. White breathes but does not drift. A manual Play/Stop
-  # family uses the same animation. At brightness 0 the interval returns
-  # without touching the light.
+  # family uses the same animation. At brightness 0 the light is explicitly
+  # turned off once and kept off until the number rises above 0.
   - interval: 50ms
     then:
       - lambda: |-
           float knob = id(led_brightness).state;
-          if (knob <= 0.0f) return;
+          if (knob <= 0.0f) {
+            // Do not rely on skipping: drive off once so no PWM duty stays
+            // latched from the last animated frame.
+            if (!id(led_is_off)) {
+              auto call = id(status_led).make_call();
+              call.set_state(false);
+              call.set_brightness(0.0f);
+              call.perform();
+              id(led_is_off) = true;
+            }
+            return;
+          }
+          id(led_is_off) = false;
           int family = id(led_manual_active) ? id(led_manual_family) : id(led_derived_family);
           if (family == 0) {
             auto call = id(status_led).make_call();

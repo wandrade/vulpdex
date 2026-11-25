@@ -160,9 +160,93 @@ display:
             }
           }
         }
-      } else if (id(config_held) && id(brightness_mode)) {
-        // Config brightness mode. Same title bar and bar geometry as the
-        // volume screen so the two read as one family.
+      } else if (id(device_menu_open)) {
+        // Device menu: populated device_NN source names only. Same five-row
+        // typography and alignment as the user menu.
+        esphome::text::Text *devices[] = {
+            id(device_01), id(device_02), id(device_03), id(device_04),
+            id(device_05), id(device_06), id(device_07), id(device_08),
+            id(device_09), id(device_10), id(device_11), id(device_12),
+        };
+        int populated[12];
+        int count = 0;
+        for (int i = 0; i < 12; i++) {
+          std::string e = devices[i]->state;
+          if (e.empty() || e == "unknown" || e == "unavailable" || e == "none") {
+            continue;
+          }
+          populated[count++] = i;
+        }
+        int row_idx[5] = {-1, -1, -1, -1, -1};
+        if (count > 0) {
+          int p = 0;
+          for (int k = 0; k < count; k++) {
+            if (populated[k] == id(device_menu_index)) {
+              p = k;
+              break;
+            }
+          }
+          if (count >= 5) {
+            for (int row = 0; row < 5; row++) {
+              row_idx[row] = populated[(p - 2 + row + count) % count];
+            }
+          } else {
+            bool used[12] = {false};
+            row_idx[2] = populated[p];
+            used[p] = true;
+            for (int d = 1; d <= 2; d++) {
+              int q = ((p - d) % count + count) % count;
+              if (!used[q]) {
+                row_idx[2 - d] = populated[q];
+                used[q] = true;
+              }
+            }
+            for (int d = 1; d <= 2; d++) {
+              int q = (p + d) % count;
+              if (!used[q]) {
+                row_idx[2 + d] = populated[q];
+                used[q] = true;
+              }
+            }
+          }
+        }
+        const int row_y[5] = {3, 12, 23, 38, 49};
+        for (int row = 0; row < 5; row++) {
+          int idx = row_idx[row];
+          if (idx < 0) {
+            if (row == 2) {
+              it.print(10, row_y[row], id(font_menu_selected), "-");
+            } else if (row == 1 || row == 3) {
+              it.print(10, row_y[row], id(font_tiny), "-");
+            } else {
+              it.print(10, row_y[row], id(font_menu_outer), "-");
+            }
+            continue;
+          }
+          std::string label = devices[idx]->state;
+          char num[4];
+          snprintf(num, sizeof(num), "%02d", idx + 1);
+          if (row == 2) {
+            it.print(10, row_y[row], id(font_menu_selected), num);
+            if (!label.empty()) {
+              it.print(26, row_y[row], id(font_menu_selected), label.c_str());
+            }
+            it.filled_circle(4, row_y[row] + 6, 2);
+          } else if (row == 1 || row == 3) {
+            it.print(10, row_y[row], id(font_tiny), num);
+            if (!label.empty()) {
+              it.print(26, row_y[row], id(font_tiny), label.c_str());
+            }
+          } else {
+            it.print(10, row_y[row], id(font_menu_outer), num);
+            if (!label.empty()) {
+              it.print(26, row_y[row], id(font_menu_outer), label.c_str());
+            }
+          }
+        }
+      } else if (millis() < id(brightness_until)) {
+        // Play double-tap brightness readout. Same title bar and bar geometry
+        // as the volume screen so the two read as one family.
         std::string title = App.get_name();
         title += ".local";
         it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());
@@ -209,6 +293,14 @@ display:
         char pct[8];
         snprintf(pct, sizeof(pct), "%d%%", (int) (level * 100.0f + 0.5f));
         it.print(64, 51, id(font_small), display::TextAlign::TOP_CENTER, pct);
+      } else if (millis() < id(splash_until)) {
+        // One boot splash: device URL and IPv4 address, shown once after the
+        // first Home Assistant connection of this boot.
+        std::string url = App.get_name();
+        url += ".local";
+        it.print(64, 20, id(font_small), display::TextAlign::TOP_CENTER, url.c_str());
+        it.print(64, 38, id(font_small), display::TextAlign::TOP_CENTER,
+                 id(wifi_ip).state.c_str());
       } else if (!id(ha_connected)) {
         // Wi-Fi is up but no Home Assistant API client is connected. The
         // Wi-Fi and volume screens above keep priority. One revolution per
@@ -230,16 +322,13 @@ display:
         it.print(64, 50, id(font_tiny), display::TextAlign::TOP_CENTER,
                  "Connecting to Home Assistant");
       } else {
-        std::string title = App.get_name();
-        title += ".local";
-        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());
-        it.line(0, 13, 127, 13);
-
         // Resolve the playlist name from the locally persisted slot table.
         // No Home Assistant round trip, so it is ready the moment the tag is.
         std::string tag = id(active_tag).state.c_str();
+        bool cartridge_present = tag != "none" && !tag.empty() &&
+                                 tag != "unknown" && tag != "unavailable";
         std::string name;
-        if (tag != "none" && !tag.empty() && tag != "unknown" && tag != "unavailable") {
+        if (cartridge_present) {
           esphome::text::Text *rfids[] = {
               id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
               id(slot_05_rfid), id(slot_06_rfid), id(slot_07_rfid), id(slot_08_rfid),
@@ -281,9 +370,21 @@ display:
             id(user_05), id(user_06), id(user_07), id(user_08),
             id(user_09), id(user_10), id(user_11), id(user_12),
         };
-        int user_idx = id(selected_user_index);
+        int user_idx = -1;
+        std::string user_num = id(user_number)->state;
+        int user_n = -1;
+        if (user_num.size() == 2 && user_num[0] == '0' && user_num[1] >= '1' &&
+            user_num[1] <= '9') {
+          user_n = user_num[1] - '0';
+        } else if (user_num.size() == 2 && user_num[0] == '1' && user_num[1] >= '0' &&
+                   user_num[1] <= '2') {
+          user_n = 10 + (user_num[1] - '0');
+        } else if (user_num.size() == 1 && user_num[0] >= '1' && user_num[0] <= '9') {
+          user_n = user_num[0] - '0';
+        }
+        if (user_n >= 1 && user_n <= 12) user_idx = user_n - 1;
         std::string user_entry;
-        if (user_idx >= 0 && user_idx < 12) {
+        if (user_idx >= 0) {
           user_entry = registry[user_idx]->state;
         }
         if (!user_entry.empty()) {
@@ -298,31 +399,105 @@ display:
               user_label = user_label.substr(prefix.size());
             }
           }
-          // Keep one line: trim from the left until it fits 128 px.
-          int ubx, uby, ubw, ubh;
-          it.get_text_bounds(0, 28, user_label.c_str(), id(font_small), display::TextAlign::TOP_LEFT,
-                             &ubx, &uby, &ubw, &ubh);
-          while (ubw > 128 && !user_label.empty()) {
-            user_label.erase(0, 1);
-            it.get_text_bounds(0, 28, user_label.c_str(), id(font_small), display::TextAlign::TOP_LEFT,
-                               &ubx, &uby, &ubw, &ubh);
+        }
+
+        // Line 1: cartridge name, centred, right-truncated with ".." to fit.
+        std::string shown_name = name;
+        int tx, ty, tw, th;
+        while (true) {
+          std::string candidate = shown_name;
+          if (shown_name.size() < name.size()) {
+            candidate += "..";
+          }
+          it.get_text_bounds(0, 0, candidate.c_str(), id(font_small),
+                             display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
+          if (tw <= 128 || shown_name.empty()) {
+            shown_name = candidate;
+            break;
+          }
+          shown_name.pop_back();
+        }
+        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER,
+                 shown_name.c_str());
+
+        // Target device line: text.device number -> device_NN source name.
+        esphome::text::Text *devices[] = {
+            id(device_01), id(device_02), id(device_03), id(device_04),
+            id(device_05), id(device_06), id(device_07), id(device_08),
+            id(device_09), id(device_10), id(device_11), id(device_12),
+        };
+        int device_idx = -1;
+        std::string device_num = id(device)->state;
+        int device_n = -1;
+        if (device_num.size() == 2 && device_num[0] == '0' && device_num[1] >= '1' &&
+            device_num[1] <= '9') {
+          device_n = device_num[1] - '0';
+        } else if (device_num.size() == 2 && device_num[0] == '1' &&
+                   device_num[1] >= '0' && device_num[1] <= '2') {
+          device_n = 10 + (device_num[1] - '0');
+        } else if (device_num.size() == 1 && device_num[0] >= '1' && device_num[0] <= '9') {
+          device_n = device_num[0] - '0';
+        }
+        if (device_n >= 1 && device_n <= 12) device_idx = device_n - 1;
+        std::string device_label;
+        if (device_idx >= 0) {
+          device_label = devices[device_idx]->state;
+        }
+        // Line 2: now-playing title and artist. Centred if it fits; if it
+        // is wider than 128 px it scrolls at 20 px/s, holds 1 s at each end,
+        // and reverses so the whole text is readable. No truncation.
+        std::string song;
+        if (cartridge_present) {
+          song = id(now_playing).state.c_str();
+          if (song == "unknown" || song == "unavailable" || song == "none") {
+            song = "";
+          }
+        }
+        if (!song.empty()) {
+          int sx, sy, sw, sh;
+          it.get_text_bounds(0, 13, song.c_str(), id(font_small),
+                             display::TextAlign::TOP_LEFT, &sx, &sy, &sw, &sh);
+          if (sw <= 128) {
+            it.print(64, 13, id(font_small), display::TextAlign::TOP_CENTER,
+                     song.c_str());
+          } else {
+            const int distance = sw - 128;
+            const uint32_t speed = 20;  // px per second
+            const uint32_t travel_ms = (uint32_t) distance * 1000 / speed;
+            const uint32_t pause_ms = 1000;
+            const uint32_t cycle = 2 * (travel_ms + pause_ms);
+            uint32_t phase = millis() % cycle;
+            int offset = 0;
+            if (phase < pause_ms) {
+              offset = 0;
+            } else if (phase < pause_ms + travel_ms) {
+              offset = (int) ((phase - pause_ms) * speed / 1000);
+            } else if (phase < 2 * pause_ms + travel_ms) {
+              offset = distance;
+            } else {
+              offset = distance - (int) ((phase - (2 * pause_ms + travel_ms)) * speed / 1000);
+            }
+            if (offset < 0) offset = 0;
+            if (offset > distance) offset = distance;
+            it.start_clipping(0, 13, 128, 26);
+            it.print(-offset, 13, id(font_small), song.c_str());
+            it.end_clipping();
           }
         }
 
-        // Long names marquee right-to-left at ~25 px/s (40 ms per pixel).
-        int tx, ty, tw, th;
-        it.get_text_bounds(0, 15, name.c_str(), id(font_small), display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
-        if (tw > 128) {
-          const uint32_t travel = 128 + static_cast<uint32_t>(tw);
-          const int x = 128 - static_cast<int>((millis() / 40) % travel);
-          it.print(x, 15, id(font_small), name.c_str());
-        } else {
-          it.print(0, 15, id(font_small), name.c_str());
-        }
-
+        // Line 3: user in the left half, device in the right half, each
+        // clipped to its own half so neither can spill into the other.
+        it.start_clipping(0, 26, 62, 39);
         if (!user_label.empty()) {
-          it.print(64, 28, id(font_small), display::TextAlign::TOP_CENTER, user_label.c_str());
+          it.print(0, 26, id(font_small), user_label.c_str());
         }
+        it.end_clipping();
+        it.start_clipping(66, 26, 128, 39);
+        if (!device_label.empty()) {
+          it.print(127, 26, id(font_small), display::TextAlign::TOP_RIGHT,
+                   device_label.c_str());
+        }
+        it.end_clipping();
 
         it.line(0, 41, 127, 41);
 

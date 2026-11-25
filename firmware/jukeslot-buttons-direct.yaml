@@ -81,7 +81,17 @@ binary_sensor:
                   id(user_09), id(user_10), id(user_11), id(user_12),
               };
               int first = -1;
-              int sel = id(selected_user_index);
+              int sel = -1;
+              std::string num = id(user_number)->state;
+              int n = -1;
+              if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
+                n = num[1] - '0';
+              } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '2') {
+                n = 10 + (num[1] - '0');
+              } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
+                n = num[0] - '0';
+              }
+              if (n >= 1 && n <= 12) sel = n - 1;
               bool sel_ok = false;
               for (int i = 0; i < 12; i++) {
                 std::string e = users[i]->state;
@@ -96,8 +106,24 @@ binary_sensor:
               if (first < 0) return;
               id(user_menu_index) = sel_ok ? sel : first;
               id(user_menu_open) = true;
+      # Double tap: cycle LED brightness 0 -> 50 -> 100 -> 0 and show the
+      # Brightness screen for about one second.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at most 0.4s
+          - ON for at most 0.6s
+          - OFF for at least 0.1s
+        then:
+          - lambda: |-
+              float cur = id(led_brightness).state;
+              float next = (cur < 25.0f) ? 50.0f : (cur < 75.0f ? 100.0f : 0.0f);
+              auto call = id(led_brightness).make_call();
+              call.set_value(next);
+              call.perform();
+              id(brightness_until) = millis() + 1000;
       # Short press: pulse the exposed template sensor so Home Assistant runs
-      # the normal Play/Stop action. A hold never reaches this branch.
+      # the normal Play/Stop action. A hold or double tap never reaches this
+      # branch.
       - timing:
           - ON for at most 0.6s
           - OFF for at least 0.3s
@@ -141,8 +167,11 @@ binary_sensor:
           then:
             - lambda: |-
                 id(user_menu_open) = false;
-                id(selected_user_index) = id(user_menu_index);
-                id(current_user_update)->execute();
+                char num[4];
+                snprintf(num, sizeof(num), "%02d", id(user_menu_index) + 1);
+                auto call = id(user_number)->make_call();
+                call.set_value(num);
+                call.perform();
 
   - platform: template
     name: "Play/Stop Button"
@@ -159,24 +188,21 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
-      # Config is held: Forward raises LED brightness. Otherwise, while the
-      # user menu is open, Forward moves the selection. Neither may skip a
-      # track or start the volume ramp.
+      # Forward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
-            lambda: 'return id(config_held);'
+            lambda: 'return id(user_menu_open);'
           then:
-            - lambda: |-
-                id(config_modifier_used) = true;
-                id(brightness_mode) = true;
-                id(brightness_dir) = 1;
+            - script.execute:
+                id: user_menu_move
+                dir: 1
           else:
             - if:
                 condition:
-                  lambda: 'return id(user_menu_open);'
+                  lambda: 'return id(device_menu_open);'
                 then:
                   - script.execute:
-                      id: user_menu_move
+                      id: device_menu_move
                       dir: 1
     on_multi_click:
       # Hold: ramp the stored box volume up every 200 ms until on_release
@@ -188,7 +214,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: 'return !id(user_menu_open) && !id(config_held);'
+                lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
               then:
                 - lambda: |-
                     id(volume_ramp_direction) = 1;
@@ -201,7 +227,7 @@ binary_sensor:
           - if:
               condition:
                 and:
-                  - lambda: 'return !id(user_menu_open) && !id(config_held);'
+                  - lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
                   - lambda: |-
                       std::string p = id(target_player).state;
                       return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
@@ -213,7 +239,6 @@ binary_sensor:
     on_release:
       - lambda: |-
           id(volume_ramp_active) = false;
-          id(brightness_dir) = 0;
 
   - platform: gpio
     name: "Backward Button"
@@ -226,24 +251,21 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
-      # Config is held: Backward lowers LED brightness. Otherwise, while the
-      # user menu is open, Backward moves the selection. Neither may change
-      # track or start the volume ramp.
+      # Backward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
-            lambda: 'return id(config_held);'
+            lambda: 'return id(user_menu_open);'
           then:
-            - lambda: |-
-                id(config_modifier_used) = true;
-                id(brightness_mode) = true;
-                id(brightness_dir) = -1;
+            - script.execute:
+                id: user_menu_move
+                dir: -1
           else:
             - if:
                 condition:
-                  lambda: 'return id(user_menu_open);'
+                  lambda: 'return id(device_menu_open);'
                 then:
                   - script.execute:
-                      id: user_menu_move
+                      id: device_menu_move
                       dir: -1
     on_multi_click:
       # Hold: ramp the stored box volume down every 200 ms until release.
@@ -253,7 +275,7 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: 'return !id(user_menu_open) && !id(config_held);'
+                lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
               then:
                 - lambda: |-
                     id(volume_ramp_direction) = -1;
@@ -266,7 +288,7 @@ binary_sensor:
           - if:
               condition:
                 and:
-                  - lambda: 'return !id(user_menu_open) && !id(config_held);'
+                  - lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
                   - lambda: |-
                       std::string p = id(target_player).state;
                       return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
@@ -278,7 +300,6 @@ binary_sensor:
     on_release:
       - lambda: |-
           id(volume_ramp_active) = false;
-          id(brightness_dir) = 0;
 
   - platform: gpio
     name: "Config Button"
@@ -290,21 +311,22 @@ binary_sensor:
     filters:
       - delayed_on: 10ms
       - delayed_off: 10ms
-    on_press:
-      - lambda: |-
-          id(config_held) = true;
-          id(config_modifier_used) = false;
-          id(brightness_mode) = false;
-          id(brightness_dir) = 0;
     on_release:
-      - lambda: |-
-          id(config_held) = false;
-          id(brightness_mode) = false;
+      - if:
+          condition:
+            lambda: 'return id(device_menu_open);'
+          then:
+            - lambda: |-
+                id(device_menu_open) = false;
+                char num[4];
+                snprintf(num, sizeof(num), "%02d", id(device_menu_index) + 1);
+                auto call = id(device)->make_call();
+                call.set_value(num);
+                call.perform();
     on_multi_click:
       # Double press: cycle repeat off -> all -> one -> off on the device,
       # then send repeat_set for the imported target player. Listed before
-      # the single press so a double is not swallowed as a single. Suppressed
-      # when Config was used as the brightness modifier.
+      # the single press so a double is not swallowed as a single.
       - timing:
           - ON for at most 0.6s
           - OFF for at most 0.4s
@@ -313,49 +335,67 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: 'return !id(config_modifier_used);'
+                lambda: |-
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
               then:
-                - if:
-                    condition:
-                      lambda: |-
-                        std::string p = id(target_player).state;
-                        return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
-                    then:
-                      - homeassistant.action:
-                          action: media_player.repeat_set
-                          data:
-                            entity_id: !lambda 'return id(target_player).state.c_str();'
-                            repeat: !lambda |-
-                              std::string rs = id(repeat_state).state;
-                              if (rs == "off") return "all";
-                              if (rs == "all") return "one";
-                              return "off";
+                - homeassistant.action:
+                    action: media_player.repeat_set
+                    data:
+                      entity_id: !lambda 'return id(target_player).state.c_str();'
+                      repeat: !lambda |-
+                        std::string rs = id(repeat_state).state;
+                        if (rs == "off") return "all";
+                        if (rs == "all") return "one";
+                        return "off";
       # Single press: cycle the local Play Mode select Normal <-> Random.
-      # No HA round trip. Suppressed when Config was used as the brightness
-      # modifier.
+      # No HA round trip.
       - timing:
           - ON for at most 0.6s
           - OFF for at least 0.4s
         then:
-          - if:
-              condition:
-                lambda: 'return !id(config_modifier_used);'
-              then:
-                - lambda: |-
-                    std::string mode = id(play_mode).current_option();
-                    std::string next = "Normal";
-                    if (mode == "Normal") {
-                      next = "Random";
-                    }
-                    auto call = id(play_mode).make_call();
-                    call.set_option(next);
-                    call.perform();
-      # Hold: modifier only. Show the brightness screen as soon as the hold
-      # is recognised; with no direction press it changes nothing. The old
-      # Auto Play/Stop toggle has been removed.
+          - lambda: |-
+              std::string mode = id(play_mode).current_option();
+              std::string next = "Normal";
+              if (mode == "Normal") {
+                next = "Random";
+              }
+              auto call = id(play_mode).make_call();
+              call.set_option(next);
+              call.perform();
+      # Hold: open the device menu, populated-only and wrapping. If no
+      # device is registered the menu does not open.
       - timing:
           - ON for at least 0.6s
         then:
           - lambda: |-
-              id(config_modifier_used) = true;
-              id(brightness_mode) = true;
+              esphome::text::Text *devices[] = {
+                  id(device_01), id(device_02), id(device_03), id(device_04),
+                  id(device_05), id(device_06), id(device_07), id(device_08),
+                  id(device_09), id(device_10), id(device_11), id(device_12),
+              };
+              int first = -1;
+              int sel = -1;
+              std::string num = id(device)->state;
+              int n = -1;
+              if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
+                n = num[1] - '0';
+              } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '2') {
+                n = 10 + (num[1] - '0');
+              } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
+                n = num[0] - '0';
+              }
+              if (n >= 1 && n <= 12) sel = n - 1;
+              bool sel_ok = false;
+              for (int i = 0; i < 12; i++) {
+                std::string e = devices[i]->state;
+                if (e.empty() || e == "unknown" || e == "unavailable" ||
+                    e == "none") {
+                  continue;
+                }
+                if (first < 0) first = i;
+                if (i == sel) sel_ok = true;
+              }
+              if (first < 0) return;
+              id(device_menu_index) = sel_ok ? sel : first;
+              id(device_menu_open) = true;

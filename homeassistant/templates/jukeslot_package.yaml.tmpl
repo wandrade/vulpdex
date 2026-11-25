@@ -17,9 +17,10 @@
 #
 # Entity contract (all of these are provided by the ESPHome device):
 #   sensor.@@PREFIX@@_active_rfid_tag
-#   text.@@PREFIX@@_target_speaker
-#   sensor.@@PREFIX@@_current_user
+#   text.@@PREFIX@@_user
+#   text.@@PREFIX@@_device
 #   text.@@PREFIX@@_user_01 .. _user_12
+#   text.@@PREFIX@@_device_01 .. _device_12
 #   text.@@PREFIX@@_01_rfid .. _32_rfid
 #   text.@@PREFIX@@_01_name .. _32_name
 #   text.@@PREFIX@@_01_playlist .. _32_playlist
@@ -64,15 +65,35 @@ input_text:
     max: 4
     initial: "off"
 
-# Populated from the Spotify players' source_list, so the dashboard shows a
-# dropdown of available Connect devices instead of a free-text field.
-# "--" is a sentinel so the initial value is not written to the box.
+# Populated from the device registries by the refresh automations.
+# Options are "NN label" / "NN name"; a change writes the leading number.
+# "--" is the empty sentinel when the registry has no entries.
 input_select:
+  @@PREFIX@@_users:
+    name: "@@DISPLAY@@ User"
+    options:
+      - "--"
+    icon: mdi:account
   @@PREFIX@@_speakers:
-    name: "@@DISPLAY@@ Target Speaker"
+    name: "@@DISPLAY@@ Device"
     options:
       - "--"
     icon: mdi:speaker-wireless
+  @@PREFIX@@_remove_slot:
+    name: "@@DISPLAY@@ Slot to remove"
+    options:
+      - "--"
+    icon: mdi:delete
+  @@PREFIX@@_remove_user:
+    name: "@@DISPLAY@@ User to remove"
+    options:
+      - "--"
+    icon: mdi:account-remove
+  @@PREFIX@@_slot_pick:
+    name: "@@DISPLAY@@ Slot"
+    options:
+      - "--"
+    icon: mdi:tag
 
 # =====================================================================
 # Tag mapping
@@ -81,7 +102,7 @@ input_select:
 #   rfid     the tag UID exactly as the reader publishes it
 #   name     human-readable name shown on the OLED
 #   playlist Spotify URI, for example spotify:playlist:37i9dQZF1DXcBWIGoYBM5M
-# The selected user is separate: sensor.<prefix>_current_user.
+# The selected user is text.<prefix>_user (a two-digit number).
 # =====================================================================
 
 template:
@@ -109,32 +130,46 @@ template:
         unique_id: @@PREFIX@@_matched_player
         state: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
-          {% set current = states('sensor.@@PREFIX@@_current_user') | trim %}
-          {{ '' if current in blank else current }}
+          {% set num = states('text.@@PREFIX@@_user') | trim %}
+          {% if num in blank %}
+            {{ '' }}
+          {% else %}
+            {% set raw = states('text.@@PREFIX@@_user_' ~ num) | trim %}
+            {% set parts = raw.split('|', 1) %}
+            {{ '' if raw in blank else (parts[0] | trim) }}
+          {% endif %}
       - name: "@@DISPLAY@@ User Label"
         unique_id: @@PREFIX@@_user_label
         state: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
-          {% set player = states('sensor.@@PREFIX@@_current_user') | trim %}
-          {% if player in blank %}
+          {% set num = states('text.@@PREFIX@@_user') | trim %}
+          {% if num in blank %}
             {{ '' }}
           {% else %}
-            {% set match = namespace(label='') %}
-            {% for i in range(1, 13) %}
-              {% set key = '%02d' | format(i) %}
-              {% set raw = states('text.@@PREFIX@@_user_' ~ key) | trim %}
-              {% set parts = raw.split('|', 1) %}
-              {% if match.label == '' and raw not in blank and parts[0] | trim == player %}
-                {% set match.label = parts[1] | trim if parts | length > 1 else '' %}
-              {% endif %}
-            {% endfor %}
-            {% if match.label != '' %}
-              {{ match.label }}
+            {% set raw = states('text.@@PREFIX@@_user_' ~ num) | trim %}
+            {% set parts = raw.split('|', 1) %}
+            {% if raw in blank %}
+              {{ '' }}
+            {% elif parts | length > 1 and (parts[1] | trim) != '' %}
+              {{ parts[1] | trim }}
             {% else %}
+              {% set player = parts[0] | trim %}
               {% set fn = state_attr(player, 'friendly_name') %}
               {{ fn if fn not in [none, '', 'unknown', 'unavailable'] else player.split('media_player.')[-1] }}
             {% endif %}
           {% endif %}
+      - name: "@@DISPLAY@@ Registered Users"
+        unique_id: @@PREFIX@@_registered_users
+        state: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set ns = namespace(count=0) %}
+          {% for i in range(1, 13) %}
+            {% set key = '%02d' | format(i) %}
+            {% if states('text.@@PREFIX@@_user_' ~ key) | trim not in blank %}
+              {% set ns.count = ns.count + 1 %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.count }}
       - name: "@@DISPLAY@@ Playback State"
         unique_id: @@PREFIX@@_playback_state
         state: >-
@@ -174,18 +209,36 @@ template:
           {% else %}
             off
           {% endif %}
+      # Song title for the status screen. Rides the fast playback refresh:
+      # the player's state and media_title attributes are watched directly.
+      - name: "@@DISPLAY@@ Now Playing"
+        unique_id: @@PREFIX@@_now_playing
+        state: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set p = states('sensor.@@PREFIX@@_matched_player') %}
+          {% if p not in blank and is_state(p, 'playing') %}
+            {% set title = (state_attr(p, 'media_title') or '') | trim %}
+            {% set artist = (state_attr(p, 'media_artist') or '') | trim %}
+            {% if title and artist %}
+              {{ title }} - {{ artist }}
+            {% elif title %}
+              {{ title }}
+            {% elif artist %}
+              {{ artist }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          {% else %}
+            {{ '' }}
+          {% endif %}
       # Consumed by the firmware so the device can decide what the buttons
       # do and only tell Home Assistant the outcome.
       - name: "@@DISPLAY@@ Target Player"
         unique_id: @@PREFIX@@_target_player
         state: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
-          {% set current = states('sensor.@@PREFIX@@_current_user') | trim %}
-          {% if current not in blank %}
-            {{ current }}
-          {% else %}
-            {{ states('input_text.@@PREFIX@@_last_player') }}
-          {% endif %}
+          {% set p = states('sensor.@@PREFIX@@_matched_player') %}
+          {{ p if p not in blank else states('input_text.@@PREFIX@@_last_player') }}
       - name: "@@DISPLAY@@ Volume Level"
         unique_id: @@PREFIX@@_volume_level
         state: >-
@@ -235,8 +288,10 @@ script:
     sequence:
       - variables:
           # Home Assistant user id -> the Spotify player that user owns and
-          # the HA display name used as the registered label. The names come
-          # from config/auth/list; no template helper resolves them.
+          # the HA display name used for the short registered label. The
+          # names come from config/auth/list; no template helper resolves
+          # them. `short` is optional and overrides the first word when two
+          # people share a first name.
           user_players:
             "9531888aa2e641d7a5f95c442ea2de6b":
               player: media_player.dungeon_spotify_werner
@@ -255,24 +310,44 @@ script:
             {% else %}
               {{ '' }}
             {% endif %}
-          # The caller's own HA name wins, then the name mapped to the
-          # resolved player, then the player's friendly_name, then the id.
-          caller_name: >-
+          # The registered label is the first word of the HA user's name, or
+          # an explicit `short` override. The caller's own name wins, then
+          # the name mapped to the resolved player. Friendly-name and id-tail
+          # fallbacks apply only when the HA name is missing entirely.
+          caller_short: >-
             {% set info = user_players.get(context.user_id, {}) if context.user_id else {} %}
-            {{ info.get('name', '') if info is mapping else '' }}
-          player_name: >-
-            {% set ns = namespace(name='') %}
+            {% if info is mapping %}
+              {% set s = info.get('short', '') %}
+              {% set n = info.get('name', '') %}
+              {% if s not in blank %}
+                {{ s }}
+              {% elif n not in blank %}
+                {{ n.split()[0] }}
+              {% else %}
+                {{ '' }}
+              {% endif %}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          player_short: >-
+            {% set ns = namespace(label='') %}
             {% for uid, info in user_players.items() %}
-              {% if ns.name == '' and info is mapping and info.get('player', '') == resolved %}
-                {% set ns.name = info.get('name', '') %}
+              {% if ns.label == '' and info is mapping and info.get('player', '') == resolved %}
+                {% set s = info.get('short', '') %}
+                {% set n = info.get('name', '') %}
+                {% if s not in blank %}
+                  {% set ns.label = s %}
+                {% elif n not in blank %}
+                  {% set ns.label = n.split()[0] %}
+                {% endif %}
               {% endif %}
             {% endfor %}
-            {{ ns.name }}
+            {{ ns.label }}
           label: >-
-            {% if caller_name not in blank %}
-              {{ caller_name }}
-            {% elif player_name not in blank %}
-              {{ player_name }}
+            {% if caller_short not in blank %}
+              {{ caller_short }}
+            {% elif player_short not in blank %}
+              {{ player_short }}
             {% else %}
               {% set fn = state_attr(resolved, 'friendly_name') if resolved not in blank else none %}
               {% if fn not in [none, '', 'unknown', 'unavailable'] %}
@@ -329,9 +404,9 @@ script:
                       value: "{{ resolved }}|{{ label }}"
               - action: text.set_value
                 target:
-                  entity_id: "text.@@PREFIX@@_select_user"
+                  entity_id: "text.@@PREFIX@@_user"
                 data:
-                  value: "{{ resolved }}"
+                  value: "{{ existing_slot }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
@@ -348,9 +423,9 @@ script:
               # One press registers and activates the account.
               - action: text.set_value
                 target:
-                  entity_id: "text.@@PREFIX@@_select_user"
+                  entity_id: "text.@@PREFIX@@_user"
                 data:
-                  value: "{{ resolved }}"
+                  value: "{{ free_slot }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
@@ -361,6 +436,146 @@ script:
               title: "Jukeslot: user list full"
               message: >-
                 All 12 user slots are in use. {{ label }} ({{ resolved }}) was not added.
+
+  # Explicit removal actions. The device commands bypass its empty-write
+  # guard: write the two-digit number and the firmware clears the entry.
+  @@PREFIX@@_remove_slot:
+    alias: "@@DISPLAY@@: remove slot"
+    fields:
+      slot:
+        required: true
+        example: "03"
+    sequence:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          valid: >-
+            {% set s = slot | string | trim %}
+            {{ s.isdigit() and 1 <= s | int <= 32 }}
+          num: >-
+            {% set s = slot | string | trim %}
+            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 32 else '' }}
+          rfid: >-
+            {% if valid %}{{ states('text.@@PREFIX@@_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not valid }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: invalid slot"
+                  message: "'{{ slot }}' is not a slot number 01-32. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and rfid == 'unavailable' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device unavailable"
+                  message: "Slot {{ num }} could not be cleared because the device is unavailable."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and rfid in blank }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: slot already empty"
+                  message: "Slot {{ num }} has no cartridge. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and rfid not in blank }}"
+            sequence:
+              - action: esphome.@@PREFIX@@_remove_slot
+                data:
+                  slot: "{{ num | int }}"
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: slot removed"
+                  message: "Slot {{ num }} is now empty."
+
+  @@PREFIX@@_remove_user:
+    alias: "@@DISPLAY@@: remove user"
+    fields:
+      user:
+        required: true
+        example: "02"
+    sequence:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          valid: >-
+            {% set s = user | string | trim %}
+            {{ s.isdigit() and 1 <= s | int <= 12 }}
+          num: >-
+            {% set s = user | string | trim %}
+            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 12 else '' }}
+          raw: >-
+            {% if valid %}{{ states('text.@@PREFIX@@_user_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not valid }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: invalid user"
+                  message: "'{{ user }}' is not a user number 01-12. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw == 'unavailable' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device unavailable"
+                  message: "User {{ num }} could not be removed because the device is unavailable."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw in blank }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: user already empty"
+                  message: "User {{ num }} is not registered. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw not in blank }}"
+            sequence:
+              # The firmware clears the entry and, if it was selected, clears
+              # the selection; select_first_user then picks the next one.
+              - action: esphome.@@PREFIX@@_remove_user
+                data:
+                  user: "{{ num | int }}"
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: user removed"
+                  message: "User {{ num }} was removed."
+
+  # Standard Lovelace buttons cannot template service data, so the dashboard
+  # buttons call these no-field wrappers, which read the Remove dropdowns.
+  @@PREFIX@@_remove_selected_slot:
+    alias: "@@DISPLAY@@: remove selected slot"
+    sequence:
+      - variables:
+          slot: "{{ states('input_select.@@PREFIX@@_remove_slot') | trim }}"
+      - if:
+          - condition: template
+            value_template: "{{ slot not in ['', '--', 'unknown', 'unavailable', 'none'] }}"
+        then:
+          - action: script.@@PREFIX@@_remove_slot
+            data:
+              slot: "{{ slot }}"
+
+  @@PREFIX@@_remove_selected_user:
+    alias: "@@DISPLAY@@: remove selected user"
+    sequence:
+      - variables:
+          user: "{{ states('input_select.@@PREFIX@@_remove_user') | trim }}"
+      - if:
+          - condition: template
+            value_template: "{{ user not in ['', '--', 'unknown', 'unavailable', 'none'] }}"
+        then:
+          - action: script.@@PREFIX@@_remove_user
+            data:
+              user: "{{ user }}"
 
 # =====================================================================
 # Automation
@@ -417,9 +632,22 @@ automation:
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
                   blank: ['', 'unknown', 'unavailable', 'none']
                   player: >-
-                    {% set v = states('sensor.' ~ prefix ~ '_current_user') | trim %}
-                    {{ '' if v in blank else v }}
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                    {% set num = states('text.' ~ prefix ~ '_user') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
+                      {% set parts = raw.split('|', 1) %}
+                      {{ '' if raw in blank else (parts[0] | trim) }}
+                    {% endif %}
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
               # A person-initiated tag start (a claim action) has a user
               # context; a device tag trigger does not. Only the former adds
@@ -644,7 +872,15 @@ automation:
             sequence:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  blank: ['', 'unknown', 'unavailable', 'none']
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   playing: >-
                     {{ spotify_players | select('is_state', 'playing')
                        | select('is_state_attr', 'source', speaker)
@@ -675,7 +911,14 @@ automation:
             sequence:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_stop_button', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   tag: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim }}"
                   tag_norm: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim | upper }}"
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
@@ -697,8 +940,14 @@ automation:
                     {% endfor %}
                     {{ ns.slot }}
                   player: >-
-                    {% set v = states('sensor.' ~ prefix ~ '_current_user') | trim %}
-                    {{ '' if v in blank else v }}
+                    {% set num = states('text.' ~ prefix ~ '_user') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
+                      {% set parts = raw.split('|', 1) %}
+                      {{ '' if raw in blank else (parts[0] | trim) }}
+                    {% endif %}
                   playlist: >-
                     {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_playlist') | trim) if slot != 'none' else '' %}
                     {{ '' if v in blank else v }}
@@ -824,8 +1073,14 @@ automation:
                           # The selected device user wins; fall back to the
                           # last player when no user is selected.
                           player: >-
-                            {% set current = states('sensor.' ~ prefix ~ '_current_user') | trim %}
-                            {{ current if current not in blank else states('input_text.' ~ prefix ~ '_last_player') }}
+                            {% set num = states('text.' ~ prefix ~ '_user') | trim %}
+                            {% if num in blank %}
+                              {{ states('input_text.' ~ prefix ~ '_last_player') }}
+                            {% else %}
+                              {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
+                              {% set parts = raw.split('|', 1) %}
+                              {{ '' if raw in blank else (parts[0] | trim) }}
+                            {% endif %}
                           playlist: "{{ states('input_text.' ~ prefix ~ '_last_playlist') }}"
                           playlist_types: ['playlist', 'album', 'artist', 'track', 'show', 'episode']
                           playlist_type: >-
@@ -932,7 +1187,15 @@ automation:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_mode', '') }}"
                   mode: "{{ trigger.to_state.state }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  blank: ['', 'unknown', 'unavailable', 'none']
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   playing: >-
                     {{ spotify_players | select('is_state', 'playing')
                        | select('is_state_attr', 'source', speaker)
@@ -973,7 +1236,7 @@ automation:
       spotify_players: [@@PLAYERS@@]
     triggers:
       - trigger: state
-        entity_id: sensor.@@PREFIX@@_current_user
+        entity_id: text.@@PREFIX@@_user
         not_to:
           - ""
           - "unknown"
@@ -982,12 +1245,27 @@ automation:
           - "None"
     actions:
       - variables:
-          player: "{{ trigger.to_state.state }}"
-          speaker: "{{ states('text.@@PREFIX@@_target_speaker') }}"
+          blank: ['', 'unknown', 'unavailable', 'none']
+          player: >-
+            {% set num = states('text.@@PREFIX@@_user') | trim %}
+            {% if num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set raw = states('text.@@PREFIX@@_user_' ~ num) | trim %}
+              {% set parts = raw.split('|', 1) %}
+              {{ '' if raw in blank else (parts[0] | trim) }}
+            {% endif %}
+          speaker: >-
+            {% set num = states('text.@@PREFIX@@_device') | trim %}
+            {% if num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set raw = states('text.@@PREFIX@@_device_' ~ num) | trim %}
+              {{ '' if raw in blank else raw }}
+            {% endif %}
           tag: "{{ states('sensor.@@PREFIX@@_active_rfid_tag') | trim }}"
           tag_norm: "{{ states('sensor.@@PREFIX@@_active_rfid_tag') | trim | upper }}"
           tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
-          blank: ['', 'unknown', 'unavailable', 'none']
           slot: >-
             {% set ns = namespace(slot='none') %}
             {% for i in range(1, 33) %}
@@ -1031,6 +1309,7 @@ automation:
           - condition: template
             value_template: >-
               {{ playing != ''
+                 and player not in blank
                  and slot != 'none'
                  and playlist not in blank
                  and playlist_type in playlist_types
@@ -1061,13 +1340,83 @@ automation:
               media_content_type: "{{ playlist_type }}"
               media_content_id: "{{ playlist_uri }}"
 
-  # Populate the Target Speaker dropdown from the source list of every
-  # configured Spotify account plus the speaker already stored on the box.
-  # A stored speaker stays selectable even when it is not in any source
-  # list, and after a restart the helper follows the stored value instead
-  # of sitting on "--". Empty source lists do not wipe the options. The
-  # 30-second timer converges when Spotify fills source_list after startup.
-  - alias: "@@DISPLAY@@: refresh target speakers"
+  # Keep a current user selected whenever at least one user is registered.
+  # An empty text.user, or a number whose entry is blank, selects the first
+  # populated user_NN. With no users it clears the number and playback keeps
+  # refusing. A valid selection is never overridden.
+  - alias: "@@DISPLAY@@: select first user"
+    id: @@PREFIX@@_select_first_user
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: text.@@PREFIX@@_user
+      - trigger: state
+        entity_id:
+          - text.@@PREFIX@@_user_01
+          - text.@@PREFIX@@_user_02
+          - text.@@PREFIX@@_user_03
+          - text.@@PREFIX@@_user_04
+          - text.@@PREFIX@@_user_05
+          - text.@@PREFIX@@_user_06
+          - text.@@PREFIX@@_user_07
+          - text.@@PREFIX@@_user_08
+          - text.@@PREFIX@@_user_09
+          - text.@@PREFIX@@_user_10
+          - text.@@PREFIX@@_user_11
+          - text.@@PREFIX@@_user_12
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          user_ready: >-
+            {{ states('text.@@PREFIX@@_user') not in ['unavailable']
+               and states('text.@@PREFIX@@_user_01') not in ['unavailable'] }}
+          current_num: >-
+            {% set v = states('text.@@PREFIX@@_user') | trim %}
+            {{ '' if v in blank else v }}
+          current_raw: >-
+            {% if current_num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set v = states('text.@@PREFIX@@_user_' ~ current_num) | trim %}
+              {{ '' if v in blank else v }}
+            {% endif %}
+          first_num: >-
+            {% set ns = namespace(num='') %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set v = states('text.@@PREFIX@@_user_' ~ key) | trim %}
+              {% if ns.num == '' and v not in blank %}
+                {% set ns.num = key %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.num }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and current_raw == '' and first_num != '' }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.@@PREFIX@@_user
+            data:
+              value: "{{ first_num }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and first_num == '' and current_num != '' }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.@@PREFIX@@_user
+            data:
+              value: ""
+
+  # Keep the device registry (device_01..device_12) aligned with the union of
+  # every configured player's source_list, then keep the selected device valid.
+  # This extends the existing source_list poll; there is no second poller.
+  - alias: "@@DISPLAY@@: refresh devices"
     id: @@PREFIX@@_refresh_speakers
     mode: single
     triggers:
@@ -1076,6 +1425,23 @@ automation:
         attribute: source_list
       - trigger: homeassistant
         event: start
+      # Refill the selection immediately when it is cleared.
+      - trigger: state
+        entity_id: text.@@PREFIX@@_device
+      - trigger: state
+        entity_id:
+          - text.@@PREFIX@@_device_01
+          - text.@@PREFIX@@_device_02
+          - text.@@PREFIX@@_device_03
+          - text.@@PREFIX@@_device_04
+          - text.@@PREFIX@@_device_05
+          - text.@@PREFIX@@_device_06
+          - text.@@PREFIX@@_device_07
+          - text.@@PREFIX@@_device_08
+          - text.@@PREFIX@@_device_09
+          - text.@@PREFIX@@_device_10
+          - text.@@PREFIX@@_device_11
+          - text.@@PREFIX@@_device_12
       - trigger: time_pattern
         seconds: "/30"
     actions:
@@ -1084,58 +1450,157 @@ automation:
             {% set ns = namespace(list=[]) %}
             {% for p in [@@PLAYERS_JINJA@@] %}
               {% for s in state_attr(p, 'source_list') or [] %}
-                {% if s not in ns.list %}
+                {% set s = s | trim %}
+                {% if s not in ['', 'unknown', 'unavailable', 'none'] and s not in ns.list %}
                   {% set ns.list = ns.list + [s] %}
                 {% endif %}
               {% endfor %}
             {% endfor %}
             {{ ns.list | sort | tojson }}
-          target_speaker: "{{ states('text.@@PREFIX@@_target_speaker') }}"
-          text_is_real: >-
-            {{ target_speaker not in [none, '', 'None', 'none', 'unknown', 'unavailable', '--'] }}
-          speaker_options: >-
-            {% set names = source_names %}
-            {% if text_is_real and target_speaker not in names %}
-              {% set names = names + [target_speaker] %}
+          devices: "{{ source_names[:12] }}"
+          # The selection before the registry is rewritten, used to keep the
+          # same device by name across list shifts.
+          previous_num: >-
+            {% set v = states('text.@@PREFIX@@_device') | trim %}
+            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+          previous_name: >-
+            {% if previous_num in ['', 'unknown', 'unavailable', 'none'] %}
+              {{ '' }}
+            {% else %}
+              {% set v = states('text.@@PREFIX@@_device_' ~ previous_num) | trim %}
+              {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
             {% endif %}
-            {{ (['--'] + (names | sort)) | tojson }}
+          device_ready: "{{ states('text.@@PREFIX@@_device_01') not in ['unavailable'] }}"
+
+      # 1. Populate the registry. Entries beyond the count are cleared, and a
+      # write is skipped when the value would not change.
       - if:
-          # Rewrite only when the list actually changed, so the timer does
-          # not churn the helper every 30 seconds.
+          - condition: template
+            value_template: "{{ device_ready }}"
+        then:
+          - repeat:
+              for_each: "{{ range(1, 13) | list }}"
+              sequence:
+                - variables:
+                    key: "{{ '%02d' | format(repeat.item) }}"
+                    target: "{{ devices[repeat.item - 1] if repeat.item <= devices | length else '' }}"
+                    entity: "text.@@PREFIX@@_device_{{ key }}"
+                    current: >-
+                      {% set v = states(entity) | trim %}
+                      {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+                - if:
+                    - condition: template
+                      value_template: "{{ current != target }}"
+                  then:
+                    - action: text.set_value
+                      target:
+                        entity_id: "{{ entity }}"
+                      data:
+                        value: "{{ target }}"
+      # 2. After populating, resolve the selection: keep the same device by
+      # name when it is still listed, otherwise use the first populated entry.
+      # If the list is empty, clear the selection instead of inventing one.
+      - variables:
+          first_num: >-
+            {% set ns = namespace(num='') %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set v = states('text.@@PREFIX@@_device_' ~ key) | trim %}
+              {% if ns.num == '' and v not in ['', 'unknown', 'unavailable', 'none'] %}
+                {% set ns.num = key %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.num }}
+          selected_num: >-
+            {% set ns = namespace(num='') %}
+            {% if devices | length > 0 %}
+              {% if previous_name not in ['', 'unknown', 'unavailable', 'none']
+                    and previous_name in devices %}
+                {% for i in range(1, 13) %}
+                  {% set key = '%02d' | format(i) %}
+                  {% if ns.num == '' and states('text.@@PREFIX@@_device_' ~ key) | trim == previous_name %}
+                    {% set ns.num = key %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+              {% if ns.num == '' %}
+                {% set ns.num = first_num %}
+              {% endif %}
+            {% endif %}
+            {{ ns.num }}
+          device_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set name = states('text.@@PREFIX@@_device_' ~ key) | trim %}
+              {% if name not in ['', 'unknown', 'unavailable', 'none'] %}
+                {% set ns.opts = ns.opts + [key ~ ' ' ~ name] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          selected_option: >-
+            {% set ns = namespace(option='') %}
+            {% if selected_num not in ['', 'unknown', 'unavailable', 'none'] %}
+              {% for o in device_options %}
+                {% if ns.option == '' and o != '--' and o.split(' ')[0] == selected_num %}
+                  {% set ns.option = o %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.option }}
+      # 3. Write the number only when the selection changed. An empty
+      # selected_num with no devices clears it.
+      - if:
           - condition: template
             value_template: >-
-              {{ speaker_options
-                 != (state_attr('input_select.@@PREFIX@@_speakers', 'options') or []) }}
-          # With no source lists, keep the previous options unless the stored
-          # speaker is missing from them and must be made selectable.
+              {{ device_ready and selected_num != previous_num }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.@@PREFIX@@_device
+            data:
+              value: "{{ selected_num }}"
+      # 4. Keep the dashboard helper in step with the registry and selection.
+      - if:
           - condition: template
             value_template: >-
-              {{ source_names != []
-                 or (text_is_real
-                     and target_speaker
-                         not in (state_attr('input_select.@@PREFIX@@_speakers', 'options') or [])) }}
+              {{ device_ready
+                 and device_options
+                     != (state_attr('input_select.@@PREFIX@@_speakers', 'options') or []) }}
         then:
           - action: input_select.set_options
             target:
               entity_id: input_select.@@PREFIX@@_speakers
             data:
-              options: "{{ speaker_options }}"
-      # After a restart the helper rests on "--" while the box still has a
-      # speaker. Make them agree, but never overwrite a real selection.
+              options: "{{ device_options }}"
       - if:
           - condition: template
             value_template: >-
-              {{ states('input_select.@@PREFIX@@_speakers') == '--'
-                 and text_is_real }}
+              {{ device_ready
+                 and selected_option != ''
+                 and states('input_select.@@PREFIX@@_speakers') != selected_option }}
         then:
           - action: input_select.select_option
             target:
               entity_id: input_select.@@PREFIX@@_speakers
             data:
-              option: "{{ target_speaker }}"
+              option: "{{ selected_option }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready
+                 and selected_option == ''
+                 and states('input_select.@@PREFIX@@_speakers') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_speakers
+            data:
+              option: "--"
 
-  # Write the dropdown selection into the text entity the box reads.
-  - alias: "@@DISPLAY@@: apply target speaker"
+  # Write the dashboard device choice into the box as its two-digit number.
+  - alias: "@@DISPLAY@@: apply device"
     id: @@PREFIX@@_apply_speaker
     mode: single
     triggers:
@@ -1148,16 +1613,389 @@ automation:
           - "unknown"
           - "unavailable"
     actions:
+      - variables:
+          target_num: >-
+            {% set s = trigger.to_state.state | trim %}
+            {% set n = s[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+          current_num: >-
+            {% set v = states('text.@@PREFIX@@_device') | trim %}
+            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
       - if:
           - condition: template
             value_template: >-
-              {{ trigger.to_state.state not in ['--', '', 'unknown', 'unavailable'] }}
+              {{ target_num != ''
+                 and target_num != current_num
+                 and states('text.@@PREFIX@@_device') not in ['unavailable'] }}
         then:
           - action: text.set_value
             target:
-              entity_id: text.@@PREFIX@@_target_speaker
+              entity_id: text.@@PREFIX@@_device
             data:
-              value: "{{ trigger.to_state.state }}"
+              value: "{{ target_num }}"
+
+  # Rebuild the user dropdown from the numbered registry and keep it on the
+  # selected number.
+  - alias: "@@DISPLAY@@: refresh users"
+    id: @@PREFIX@@_refresh_users
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: text.@@PREFIX@@_user
+      - trigger: state
+        entity_id:
+          - text.@@PREFIX@@_user_01
+          - text.@@PREFIX@@_user_02
+          - text.@@PREFIX@@_user_03
+          - text.@@PREFIX@@_user_04
+          - text.@@PREFIX@@_user_05
+          - text.@@PREFIX@@_user_06
+          - text.@@PREFIX@@_user_07
+          - text.@@PREFIX@@_user_08
+          - text.@@PREFIX@@_user_09
+          - text.@@PREFIX@@_user_10
+          - text.@@PREFIX@@_user_11
+          - text.@@PREFIX@@_user_12
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          user_ready: >-
+            {{ states('text.@@PREFIX@@_user') not in ['unavailable']
+               and states('text.@@PREFIX@@_user_01') not in ['unavailable'] }}
+          user_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set raw = states('text.@@PREFIX@@_user_' ~ key) | trim %}
+              {% if raw not in blank %}
+                {% set parts = raw.split('|', 1) %}
+                {% set entity = parts[0] | trim %}
+                {% set label = parts[1] | trim if parts | length > 1 and (parts[1] | trim) != '' else '' %}
+                {% if label == '' %}
+                  {% set fn = state_attr(entity, 'friendly_name') %}
+                  {% set label = fn if fn not in [none, '', 'unknown', 'unavailable'] else entity.split('media_player.')[-1] %}
+                {% endif %}
+                {% set ns.opts = ns.opts + [key ~ ' ' ~ label] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          current_num: >-
+            {% set v = states('text.@@PREFIX@@_user') | trim %}
+            {{ '' if v in blank else v }}
+          current_option: >-
+            {% set ns = namespace(option='') %}
+            {% if current_num not in blank %}
+              {% for o in user_options %}
+                {% if ns.option == '' and o != '--' and o.split(' ')[0] == current_num %}
+                  {% set ns.option = o %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.option }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready
+                 and user_options
+                     != (state_attr('input_select.@@PREFIX@@_users', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.@@PREFIX@@_users
+            data:
+              options: "{{ user_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready
+                 and current_option != ''
+                 and states('input_select.@@PREFIX@@_users') != current_option }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_users
+            data:
+              option: "{{ current_option }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready
+                 and current_option == ''
+                 and states('input_select.@@PREFIX@@_users') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_users
+            data:
+              option: "--"
+
+  # Write the dashboard user choice into the box as its two-digit number.
+  - alias: "@@DISPLAY@@: apply user"
+    id: @@PREFIX@@_apply_user
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.@@PREFIX@@_users
+        not_from:
+          - "unknown"
+          - "unavailable"
+        not_to:
+          - "unknown"
+          - "unavailable"
+    actions:
+      - variables:
+          target_num: >-
+            {% set s = trigger.to_state.state | trim %}
+            {% set n = s[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+          current_num: >-
+            {% set v = states('text.@@PREFIX@@_user') | trim %}
+            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ target_num != ''
+                 and target_num != current_num
+                 and states('text.@@PREFIX@@_user') not in ['unavailable'] }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.@@PREFIX@@_user
+            data:
+              value: "{{ target_num }}"
+
+  # Feed the Remove card's slot picker from populated _rfid entries.
+  - alias: "@@DISPLAY@@: refresh remove slots"
+    id: @@PREFIX@@_refresh_remove_slots
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - text.@@PREFIX@@_01_rfid
+          - text.@@PREFIX@@_02_rfid
+          - text.@@PREFIX@@_03_rfid
+          - text.@@PREFIX@@_04_rfid
+          - text.@@PREFIX@@_05_rfid
+          - text.@@PREFIX@@_06_rfid
+          - text.@@PREFIX@@_07_rfid
+          - text.@@PREFIX@@_08_rfid
+          - text.@@PREFIX@@_09_rfid
+          - text.@@PREFIX@@_10_rfid
+          - text.@@PREFIX@@_11_rfid
+          - text.@@PREFIX@@_12_rfid
+          - text.@@PREFIX@@_13_rfid
+          - text.@@PREFIX@@_14_rfid
+          - text.@@PREFIX@@_15_rfid
+          - text.@@PREFIX@@_16_rfid
+          - text.@@PREFIX@@_17_rfid
+          - text.@@PREFIX@@_18_rfid
+          - text.@@PREFIX@@_19_rfid
+          - text.@@PREFIX@@_20_rfid
+          - text.@@PREFIX@@_21_rfid
+          - text.@@PREFIX@@_22_rfid
+          - text.@@PREFIX@@_23_rfid
+          - text.@@PREFIX@@_24_rfid
+          - text.@@PREFIX@@_25_rfid
+          - text.@@PREFIX@@_26_rfid
+          - text.@@PREFIX@@_27_rfid
+          - text.@@PREFIX@@_28_rfid
+          - text.@@PREFIX@@_29_rfid
+          - text.@@PREFIX@@_30_rfid
+          - text.@@PREFIX@@_31_rfid
+          - text.@@PREFIX@@_32_rfid
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          slot_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 33) %}
+              {% set key = '%02d' | format(i) %}
+              {% set rfid = states('text.@@PREFIX@@_' ~ key ~ '_rfid') | trim %}
+              {% if rfid not in blank %}
+                {% set ns.opts = ns.opts + [key] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          current_option: "{{ states('input_select.@@PREFIX@@_remove_slot') | trim }}"
+          chosen: >-
+            {% if current_option in slot_options and current_option != '--' %}
+              {{ current_option }}
+            {% elif slot_options[0] != '--' %}
+              {{ slot_options[0] }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          pick_option: "{{ states('input_select.@@PREFIX@@_slot_pick') | trim }}"
+          pick_chosen: >-
+            {% if pick_option in slot_options and pick_option != '--' %}
+              {{ pick_option }}
+            {% elif slot_options[0] != '--' %}
+              {{ slot_options[0] }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          device_ready: "{{ states('text.@@PREFIX@@_01_rfid') not in ['unavailable'] }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and slot_options
+                 != (state_attr('input_select.@@PREFIX@@_remove_slot', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.@@PREFIX@@_remove_slot
+            data:
+              options: "{{ slot_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and chosen != ''
+                 and states('input_select.@@PREFIX@@_remove_slot') != chosen }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_remove_slot
+            data:
+              option: "{{ chosen }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and chosen == ''
+                 and states('input_select.@@PREFIX@@_remove_slot') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_remove_slot
+            data:
+              option: "--"
+
+      # Same options for the cartridge config card's Slot picker.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and slot_options
+                 != (state_attr('input_select.@@PREFIX@@_slot_pick', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.@@PREFIX@@_slot_pick
+            data:
+              options: "{{ slot_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and pick_chosen != ''
+                 and states('input_select.@@PREFIX@@_slot_pick') != pick_chosen }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_slot_pick
+            data:
+              option: "{{ pick_chosen }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and pick_chosen == ''
+                 and states('input_select.@@PREFIX@@_slot_pick') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_slot_pick
+            data:
+              option: "--"
+
+  # Feed the Remove card's user picker from populated user_NN entries.
+  - alias: "@@DISPLAY@@: refresh remove users"
+    id: @@PREFIX@@_refresh_remove_users
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - text.@@PREFIX@@_user_01
+          - text.@@PREFIX@@_user_02
+          - text.@@PREFIX@@_user_03
+          - text.@@PREFIX@@_user_04
+          - text.@@PREFIX@@_user_05
+          - text.@@PREFIX@@_user_06
+          - text.@@PREFIX@@_user_07
+          - text.@@PREFIX@@_user_08
+          - text.@@PREFIX@@_user_09
+          - text.@@PREFIX@@_user_10
+          - text.@@PREFIX@@_user_11
+          - text.@@PREFIX@@_user_12
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          user_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set raw = states('text.@@PREFIX@@_user_' ~ key) | trim %}
+              {% if raw not in blank %}
+                {% set ns.opts = ns.opts + [key] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          current_option: "{{ states('input_select.@@PREFIX@@_remove_user') | trim }}"
+          chosen: >-
+            {% if current_option in user_options and current_option != '--' %}
+              {{ current_option }}
+            {% elif user_options[0] != '--' %}
+              {{ user_options[0] }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          user_ready: >-
+            {{ states('text.@@PREFIX@@_user') not in ['unavailable']
+               and states('text.@@PREFIX@@_user_01') not in ['unavailable'] }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and user_options
+                 != (state_attr('input_select.@@PREFIX@@_remove_user', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.@@PREFIX@@_remove_user
+            data:
+              options: "{{ user_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and chosen != ''
+                 and states('input_select.@@PREFIX@@_remove_user') != chosen }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_remove_user
+            data:
+              option: "{{ chosen }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and chosen == ''
+                 and states('input_select.@@PREFIX@@_remove_user') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.@@PREFIX@@_remove_user
+            data:
+              option: "--"
 
   # Poll on an average 2.5 s cadence while music plays instead of waiting for
   # the Spotify integration's 30 s interval. time_pattern cannot express a

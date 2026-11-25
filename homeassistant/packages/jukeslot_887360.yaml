@@ -17,9 +17,10 @@
 #
 # Entity contract (all of these are provided by the ESPHome device):
 #   sensor.jukeslot_887360_active_rfid_tag
-#   text.jukeslot_887360_target_speaker
-#   sensor.jukeslot_887360_current_user
+#   text.jukeslot_887360_user
+#   text.jukeslot_887360_device
 #   text.jukeslot_887360_user_01 .. _user_12
+#   text.jukeslot_887360_device_01 .. _device_12
 #   text.jukeslot_887360_01_rfid .. _32_rfid
 #   text.jukeslot_887360_01_name .. _32_name
 #   text.jukeslot_887360_01_playlist .. _32_playlist
@@ -64,15 +65,35 @@ input_text:
     max: 4
     initial: "off"
 
-# Populated from the Spotify players' source_list, so the dashboard shows a
-# dropdown of available Connect devices instead of a free-text field.
-# "--" is a sentinel so the initial value is not written to the box.
+# Populated from the device registries by the refresh automations.
+# Options are "NN label" / "NN name"; a change writes the leading number.
+# "--" is the empty sentinel when the registry has no entries.
 input_select:
+  jukeslot_887360_users:
+    name: "Jukeslot 887360 User"
+    options:
+      - "--"
+    icon: mdi:account
   jukeslot_887360_speakers:
-    name: "Jukeslot 887360 Target Speaker"
+    name: "Jukeslot 887360 Device"
     options:
       - "--"
     icon: mdi:speaker-wireless
+  jukeslot_887360_remove_slot:
+    name: "Jukeslot 887360 Slot to remove"
+    options:
+      - "--"
+    icon: mdi:delete
+  jukeslot_887360_remove_user:
+    name: "Jukeslot 887360 User to remove"
+    options:
+      - "--"
+    icon: mdi:account-remove
+  jukeslot_887360_slot_pick:
+    name: "Jukeslot 887360 Slot"
+    options:
+      - "--"
+    icon: mdi:tag
 
 # =====================================================================
 # Tag mapping
@@ -81,7 +102,7 @@ input_select:
 #   rfid     the tag UID exactly as the reader publishes it
 #   name     human-readable name shown on the OLED
 #   playlist Spotify URI, for example spotify:playlist:37i9dQZF1DXcBWIGoYBM5M
-# The selected user is separate: sensor.<prefix>_current_user.
+# The selected user is text.<prefix>_user (a two-digit number).
 # =====================================================================
 
 template:
@@ -109,32 +130,46 @@ template:
         unique_id: jukeslot_887360_matched_player
         state: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
-          {% set current = states('sensor.jukeslot_887360_current_user') | trim %}
-          {{ '' if current in blank else current }}
+          {% set num = states('text.jukeslot_887360_user') | trim %}
+          {% if num in blank %}
+            {{ '' }}
+          {% else %}
+            {% set raw = states('text.jukeslot_887360_user_' ~ num) | trim %}
+            {% set parts = raw.split('|', 1) %}
+            {{ '' if raw in blank else (parts[0] | trim) }}
+          {% endif %}
       - name: "Jukeslot 887360 User Label"
         unique_id: jukeslot_887360_user_label
         state: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
-          {% set player = states('sensor.jukeslot_887360_current_user') | trim %}
-          {% if player in blank %}
+          {% set num = states('text.jukeslot_887360_user') | trim %}
+          {% if num in blank %}
             {{ '' }}
           {% else %}
-            {% set match = namespace(label='') %}
-            {% for i in range(1, 13) %}
-              {% set key = '%02d' | format(i) %}
-              {% set raw = states('text.jukeslot_887360_user_' ~ key) | trim %}
-              {% set parts = raw.split('|', 1) %}
-              {% if match.label == '' and raw not in blank and parts[0] | trim == player %}
-                {% set match.label = parts[1] | trim if parts | length > 1 else '' %}
-              {% endif %}
-            {% endfor %}
-            {% if match.label != '' %}
-              {{ match.label }}
+            {% set raw = states('text.jukeslot_887360_user_' ~ num) | trim %}
+            {% set parts = raw.split('|', 1) %}
+            {% if raw in blank %}
+              {{ '' }}
+            {% elif parts | length > 1 and (parts[1] | trim) != '' %}
+              {{ parts[1] | trim }}
             {% else %}
+              {% set player = parts[0] | trim %}
               {% set fn = state_attr(player, 'friendly_name') %}
               {{ fn if fn not in [none, '', 'unknown', 'unavailable'] else player.split('media_player.')[-1] }}
             {% endif %}
           {% endif %}
+      - name: "Jukeslot 887360 Registered Users"
+        unique_id: jukeslot_887360_registered_users
+        state: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set ns = namespace(count=0) %}
+          {% for i in range(1, 13) %}
+            {% set key = '%02d' | format(i) %}
+            {% if states('text.jukeslot_887360_user_' ~ key) | trim not in blank %}
+              {% set ns.count = ns.count + 1 %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.count }}
       - name: "Jukeslot 887360 Playback State"
         unique_id: jukeslot_887360_playback_state
         state: >-
@@ -174,18 +209,36 @@ template:
           {% else %}
             off
           {% endif %}
+      # Song title for the status screen. Rides the fast playback refresh:
+      # the player's state and media_title attributes are watched directly.
+      - name: "Jukeslot 887360 Now Playing"
+        unique_id: jukeslot_887360_now_playing
+        state: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set p = states('sensor.jukeslot_887360_matched_player') %}
+          {% if p not in blank and is_state(p, 'playing') %}
+            {% set title = (state_attr(p, 'media_title') or '') | trim %}
+            {% set artist = (state_attr(p, 'media_artist') or '') | trim %}
+            {% if title and artist %}
+              {{ title }} - {{ artist }}
+            {% elif title %}
+              {{ title }}
+            {% elif artist %}
+              {{ artist }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          {% else %}
+            {{ '' }}
+          {% endif %}
       # Consumed by the firmware so the device can decide what the buttons
       # do and only tell Home Assistant the outcome.
       - name: "Jukeslot 887360 Target Player"
         unique_id: jukeslot_887360_target_player
         state: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
-          {% set current = states('sensor.jukeslot_887360_current_user') | trim %}
-          {% if current not in blank %}
-            {{ current }}
-          {% else %}
-            {{ states('input_text.jukeslot_887360_last_player') }}
-          {% endif %}
+          {% set p = states('sensor.jukeslot_887360_matched_player') %}
+          {{ p if p not in blank else states('input_text.jukeslot_887360_last_player') }}
       - name: "Jukeslot 887360 Volume Level"
         unique_id: jukeslot_887360_volume_level
         state: >-
@@ -235,8 +288,10 @@ script:
     sequence:
       - variables:
           # Home Assistant user id -> the Spotify player that user owns and
-          # the HA display name used as the registered label. The names come
-          # from config/auth/list; no template helper resolves them.
+          # the HA display name used for the short registered label. The
+          # names come from config/auth/list; no template helper resolves
+          # them. `short` is optional and overrides the first word when two
+          # people share a first name.
           user_players:
             "9531888aa2e641d7a5f95c442ea2de6b":
               player: media_player.dungeon_spotify_werner
@@ -255,24 +310,44 @@ script:
             {% else %}
               {{ '' }}
             {% endif %}
-          # The caller's own HA name wins, then the name mapped to the
-          # resolved player, then the player's friendly_name, then the id.
-          caller_name: >-
+          # The registered label is the first word of the HA user's name, or
+          # an explicit `short` override. The caller's own name wins, then
+          # the name mapped to the resolved player. Friendly-name and id-tail
+          # fallbacks apply only when the HA name is missing entirely.
+          caller_short: >-
             {% set info = user_players.get(context.user_id, {}) if context.user_id else {} %}
-            {{ info.get('name', '') if info is mapping else '' }}
-          player_name: >-
-            {% set ns = namespace(name='') %}
+            {% if info is mapping %}
+              {% set s = info.get('short', '') %}
+              {% set n = info.get('name', '') %}
+              {% if s not in blank %}
+                {{ s }}
+              {% elif n not in blank %}
+                {{ n.split()[0] }}
+              {% else %}
+                {{ '' }}
+              {% endif %}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          player_short: >-
+            {% set ns = namespace(label='') %}
             {% for uid, info in user_players.items() %}
-              {% if ns.name == '' and info is mapping and info.get('player', '') == resolved %}
-                {% set ns.name = info.get('name', '') %}
+              {% if ns.label == '' and info is mapping and info.get('player', '') == resolved %}
+                {% set s = info.get('short', '') %}
+                {% set n = info.get('name', '') %}
+                {% if s not in blank %}
+                  {% set ns.label = s %}
+                {% elif n not in blank %}
+                  {% set ns.label = n.split()[0] %}
+                {% endif %}
               {% endif %}
             {% endfor %}
-            {{ ns.name }}
+            {{ ns.label }}
           label: >-
-            {% if caller_name not in blank %}
-              {{ caller_name }}
-            {% elif player_name not in blank %}
-              {{ player_name }}
+            {% if caller_short not in blank %}
+              {{ caller_short }}
+            {% elif player_short not in blank %}
+              {{ player_short }}
             {% else %}
               {% set fn = state_attr(resolved, 'friendly_name') if resolved not in blank else none %}
               {% if fn not in [none, '', 'unknown', 'unavailable'] %}
@@ -329,9 +404,9 @@ script:
                       value: "{{ resolved }}|{{ label }}"
               - action: text.set_value
                 target:
-                  entity_id: "text.jukeslot_887360_select_user"
+                  entity_id: "text.jukeslot_887360_user"
                 data:
-                  value: "{{ resolved }}"
+                  value: "{{ existing_slot }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
@@ -348,9 +423,9 @@ script:
               # One press registers and activates the account.
               - action: text.set_value
                 target:
-                  entity_id: "text.jukeslot_887360_select_user"
+                  entity_id: "text.jukeslot_887360_user"
                 data:
-                  value: "{{ resolved }}"
+                  value: "{{ free_slot }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
@@ -361,6 +436,146 @@ script:
               title: "Jukeslot: user list full"
               message: >-
                 All 12 user slots are in use. {{ label }} ({{ resolved }}) was not added.
+
+  # Explicit removal actions. The device commands bypass its empty-write
+  # guard: write the two-digit number and the firmware clears the entry.
+  jukeslot_887360_remove_slot:
+    alias: "Jukeslot 887360: remove slot"
+    fields:
+      slot:
+        required: true
+        example: "03"
+    sequence:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          valid: >-
+            {% set s = slot | string | trim %}
+            {{ s.isdigit() and 1 <= s | int <= 32 }}
+          num: >-
+            {% set s = slot | string | trim %}
+            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 32 else '' }}
+          rfid: >-
+            {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not valid }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: invalid slot"
+                  message: "'{{ slot }}' is not a slot number 01-32. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and rfid == 'unavailable' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device unavailable"
+                  message: "Slot {{ num }} could not be cleared because the device is unavailable."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and rfid in blank }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: slot already empty"
+                  message: "Slot {{ num }} has no cartridge. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and rfid not in blank }}"
+            sequence:
+              - action: esphome.jukeslot_887360_remove_slot
+                data:
+                  slot: "{{ num | int }}"
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: slot removed"
+                  message: "Slot {{ num }} is now empty."
+
+  jukeslot_887360_remove_user:
+    alias: "Jukeslot 887360: remove user"
+    fields:
+      user:
+        required: true
+        example: "02"
+    sequence:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          valid: >-
+            {% set s = user | string | trim %}
+            {{ s.isdigit() and 1 <= s | int <= 12 }}
+          num: >-
+            {% set s = user | string | trim %}
+            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 12 else '' }}
+          raw: >-
+            {% if valid %}{{ states('text.jukeslot_887360_user_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not valid }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: invalid user"
+                  message: "'{{ user }}' is not a user number 01-12. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw == 'unavailable' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device unavailable"
+                  message: "User {{ num }} could not be removed because the device is unavailable."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw in blank }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: user already empty"
+                  message: "User {{ num }} is not registered. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw not in blank }}"
+            sequence:
+              # The firmware clears the entry and, if it was selected, clears
+              # the selection; select_first_user then picks the next one.
+              - action: esphome.jukeslot_887360_remove_user
+                data:
+                  user: "{{ num | int }}"
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: user removed"
+                  message: "User {{ num }} was removed."
+
+  # Standard Lovelace buttons cannot template service data, so the dashboard
+  # buttons call these no-field wrappers, which read the Remove dropdowns.
+  jukeslot_887360_remove_selected_slot:
+    alias: "Jukeslot 887360: remove selected slot"
+    sequence:
+      - variables:
+          slot: "{{ states('input_select.jukeslot_887360_remove_slot') | trim }}"
+      - if:
+          - condition: template
+            value_template: "{{ slot not in ['', '--', 'unknown', 'unavailable', 'none'] }}"
+        then:
+          - action: script.jukeslot_887360_remove_slot
+            data:
+              slot: "{{ slot }}"
+
+  jukeslot_887360_remove_selected_user:
+    alias: "Jukeslot 887360: remove selected user"
+    sequence:
+      - variables:
+          user: "{{ states('input_select.jukeslot_887360_remove_user') | trim }}"
+      - if:
+          - condition: template
+            value_template: "{{ user not in ['', '--', 'unknown', 'unavailable', 'none'] }}"
+        then:
+          - action: script.jukeslot_887360_remove_user
+            data:
+              user: "{{ user }}"
 
 # =====================================================================
 # Automation
@@ -417,9 +632,22 @@ automation:
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
                   blank: ['', 'unknown', 'unavailable', 'none']
                   player: >-
-                    {% set v = states('sensor.' ~ prefix ~ '_current_user') | trim %}
-                    {{ '' if v in blank else v }}
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                    {% set num = states('text.' ~ prefix ~ '_user') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
+                      {% set parts = raw.split('|', 1) %}
+                      {{ '' if raw in blank else (parts[0] | trim) }}
+                    {% endif %}
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
               # A person-initiated tag start (a claim action) has a user
               # context; a device tag trigger does not. Only the former adds
@@ -644,7 +872,15 @@ automation:
             sequence:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  blank: ['', 'unknown', 'unavailable', 'none']
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   playing: >-
                     {{ spotify_players | select('is_state', 'playing')
                        | select('is_state_attr', 'source', speaker)
@@ -675,7 +911,14 @@ automation:
             sequence:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_stop_button', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   tag: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim }}"
                   tag_norm: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim | upper }}"
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
@@ -697,8 +940,14 @@ automation:
                     {% endfor %}
                     {{ ns.slot }}
                   player: >-
-                    {% set v = states('sensor.' ~ prefix ~ '_current_user') | trim %}
-                    {{ '' if v in blank else v }}
+                    {% set num = states('text.' ~ prefix ~ '_user') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
+                      {% set parts = raw.split('|', 1) %}
+                      {{ '' if raw in blank else (parts[0] | trim) }}
+                    {% endif %}
                   playlist: >-
                     {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_playlist') | trim) if slot != 'none' else '' %}
                     {{ '' if v in blank else v }}
@@ -824,8 +1073,14 @@ automation:
                           # The selected device user wins; fall back to the
                           # last player when no user is selected.
                           player: >-
-                            {% set current = states('sensor.' ~ prefix ~ '_current_user') | trim %}
-                            {{ current if current not in blank else states('input_text.' ~ prefix ~ '_last_player') }}
+                            {% set num = states('text.' ~ prefix ~ '_user') | trim %}
+                            {% if num in blank %}
+                              {{ states('input_text.' ~ prefix ~ '_last_player') }}
+                            {% else %}
+                              {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
+                              {% set parts = raw.split('|', 1) %}
+                              {{ '' if raw in blank else (parts[0] | trim) }}
+                            {% endif %}
                           playlist: "{{ states('input_text.' ~ prefix ~ '_last_playlist') }}"
                           playlist_types: ['playlist', 'album', 'artist', 'track', 'show', 'episode']
                           playlist_type: >-
@@ -932,7 +1187,15 @@ automation:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_mode', '') }}"
                   mode: "{{ trigger.to_state.state }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  blank: ['', 'unknown', 'unavailable', 'none']
+                  speaker: >-
+                    {% set num = states('text.' ~ prefix ~ '_device') | trim %}
+                    {% if num in blank %}
+                      {{ '' }}
+                    {% else %}
+                      {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
+                      {{ '' if raw in blank else raw }}
+                    {% endif %}
                   playing: >-
                     {{ spotify_players | select('is_state', 'playing')
                        | select('is_state_attr', 'source', speaker)
@@ -973,7 +1236,7 @@ automation:
       spotify_players: [media_player.dungeon_spotify_werner]
     triggers:
       - trigger: state
-        entity_id: sensor.jukeslot_887360_current_user
+        entity_id: text.jukeslot_887360_user
         not_to:
           - ""
           - "unknown"
@@ -982,12 +1245,27 @@ automation:
           - "None"
     actions:
       - variables:
-          player: "{{ trigger.to_state.state }}"
-          speaker: "{{ states('text.jukeslot_887360_target_speaker') }}"
+          blank: ['', 'unknown', 'unavailable', 'none']
+          player: >-
+            {% set num = states('text.jukeslot_887360_user') | trim %}
+            {% if num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set raw = states('text.jukeslot_887360_user_' ~ num) | trim %}
+              {% set parts = raw.split('|', 1) %}
+              {{ '' if raw in blank else (parts[0] | trim) }}
+            {% endif %}
+          speaker: >-
+            {% set num = states('text.jukeslot_887360_device') | trim %}
+            {% if num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set raw = states('text.jukeslot_887360_device_' ~ num) | trim %}
+              {{ '' if raw in blank else raw }}
+            {% endif %}
           tag: "{{ states('sensor.jukeslot_887360_active_rfid_tag') | trim }}"
           tag_norm: "{{ states('sensor.jukeslot_887360_active_rfid_tag') | trim | upper }}"
           tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
-          blank: ['', 'unknown', 'unavailable', 'none']
           slot: >-
             {% set ns = namespace(slot='none') %}
             {% for i in range(1, 33) %}
@@ -1031,6 +1309,7 @@ automation:
           - condition: template
             value_template: >-
               {{ playing != ''
+                 and player not in blank
                  and slot != 'none'
                  and playlist not in blank
                  and playlist_type in playlist_types
@@ -1061,13 +1340,83 @@ automation:
               media_content_type: "{{ playlist_type }}"
               media_content_id: "{{ playlist_uri }}"
 
-  # Populate the Target Speaker dropdown from the source list of every
-  # configured Spotify account plus the speaker already stored on the box.
-  # A stored speaker stays selectable even when it is not in any source
-  # list, and after a restart the helper follows the stored value instead
-  # of sitting on "--". Empty source lists do not wipe the options. The
-  # 30-second timer converges when Spotify fills source_list after startup.
-  - alias: "Jukeslot 887360: refresh target speakers"
+  # Keep a current user selected whenever at least one user is registered.
+  # An empty text.user, or a number whose entry is blank, selects the first
+  # populated user_NN. With no users it clears the number and playback keeps
+  # refusing. A valid selection is never overridden.
+  - alias: "Jukeslot 887360: select first user"
+    id: jukeslot_887360_select_first_user
+    mode: restart
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: text.jukeslot_887360_user
+      - trigger: state
+        entity_id:
+          - text.jukeslot_887360_user_01
+          - text.jukeslot_887360_user_02
+          - text.jukeslot_887360_user_03
+          - text.jukeslot_887360_user_04
+          - text.jukeslot_887360_user_05
+          - text.jukeslot_887360_user_06
+          - text.jukeslot_887360_user_07
+          - text.jukeslot_887360_user_08
+          - text.jukeslot_887360_user_09
+          - text.jukeslot_887360_user_10
+          - text.jukeslot_887360_user_11
+          - text.jukeslot_887360_user_12
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          user_ready: >-
+            {{ states('text.jukeslot_887360_user') not in ['unavailable']
+               and states('text.jukeslot_887360_user_01') not in ['unavailable'] }}
+          current_num: >-
+            {% set v = states('text.jukeslot_887360_user') | trim %}
+            {{ '' if v in blank else v }}
+          current_raw: >-
+            {% if current_num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set v = states('text.jukeslot_887360_user_' ~ current_num) | trim %}
+              {{ '' if v in blank else v }}
+            {% endif %}
+          first_num: >-
+            {% set ns = namespace(num='') %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set v = states('text.jukeslot_887360_user_' ~ key) | trim %}
+              {% if ns.num == '' and v not in blank %}
+                {% set ns.num = key %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.num }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and current_raw == '' and first_num != '' }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.jukeslot_887360_user
+            data:
+              value: "{{ first_num }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and first_num == '' and current_num != '' }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.jukeslot_887360_user
+            data:
+              value: ""
+
+  # Keep the device registry (device_01..device_12) aligned with the union of
+  # every configured player's source_list, then keep the selected device valid.
+  # This extends the existing source_list poll; there is no second poller.
+  - alias: "Jukeslot 887360: refresh devices"
     id: jukeslot_887360_refresh_speakers
     mode: single
     triggers:
@@ -1076,6 +1425,23 @@ automation:
         attribute: source_list
       - trigger: homeassistant
         event: start
+      # Refill the selection immediately when it is cleared.
+      - trigger: state
+        entity_id: text.jukeslot_887360_device
+      - trigger: state
+        entity_id:
+          - text.jukeslot_887360_device_01
+          - text.jukeslot_887360_device_02
+          - text.jukeslot_887360_device_03
+          - text.jukeslot_887360_device_04
+          - text.jukeslot_887360_device_05
+          - text.jukeslot_887360_device_06
+          - text.jukeslot_887360_device_07
+          - text.jukeslot_887360_device_08
+          - text.jukeslot_887360_device_09
+          - text.jukeslot_887360_device_10
+          - text.jukeslot_887360_device_11
+          - text.jukeslot_887360_device_12
       - trigger: time_pattern
         seconds: "/30"
     actions:
@@ -1084,58 +1450,157 @@ automation:
             {% set ns = namespace(list=[]) %}
             {% for p in ['media_player.dungeon_spotify_werner'] %}
               {% for s in state_attr(p, 'source_list') or [] %}
-                {% if s not in ns.list %}
+                {% set s = s | trim %}
+                {% if s not in ['', 'unknown', 'unavailable', 'none'] and s not in ns.list %}
                   {% set ns.list = ns.list + [s] %}
                 {% endif %}
               {% endfor %}
             {% endfor %}
             {{ ns.list | sort | tojson }}
-          target_speaker: "{{ states('text.jukeslot_887360_target_speaker') }}"
-          text_is_real: >-
-            {{ target_speaker not in [none, '', 'None', 'none', 'unknown', 'unavailable', '--'] }}
-          speaker_options: >-
-            {% set names = source_names %}
-            {% if text_is_real and target_speaker not in names %}
-              {% set names = names + [target_speaker] %}
+          devices: "{{ source_names[:12] }}"
+          # The selection before the registry is rewritten, used to keep the
+          # same device by name across list shifts.
+          previous_num: >-
+            {% set v = states('text.jukeslot_887360_device') | trim %}
+            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+          previous_name: >-
+            {% if previous_num in ['', 'unknown', 'unavailable', 'none'] %}
+              {{ '' }}
+            {% else %}
+              {% set v = states('text.jukeslot_887360_device_' ~ previous_num) | trim %}
+              {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
             {% endif %}
-            {{ (['--'] + (names | sort)) | tojson }}
+          device_ready: "{{ states('text.jukeslot_887360_device_01') not in ['unavailable'] }}"
+
+      # 1. Populate the registry. Entries beyond the count are cleared, and a
+      # write is skipped when the value would not change.
       - if:
-          # Rewrite only when the list actually changed, so the timer does
-          # not churn the helper every 30 seconds.
+          - condition: template
+            value_template: "{{ device_ready }}"
+        then:
+          - repeat:
+              for_each: "{{ range(1, 13) | list }}"
+              sequence:
+                - variables:
+                    key: "{{ '%02d' | format(repeat.item) }}"
+                    target: "{{ devices[repeat.item - 1] if repeat.item <= devices | length else '' }}"
+                    entity: "text.jukeslot_887360_device_{{ key }}"
+                    current: >-
+                      {% set v = states(entity) | trim %}
+                      {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+                - if:
+                    - condition: template
+                      value_template: "{{ current != target }}"
+                  then:
+                    - action: text.set_value
+                      target:
+                        entity_id: "{{ entity }}"
+                      data:
+                        value: "{{ target }}"
+      # 2. After populating, resolve the selection: keep the same device by
+      # name when it is still listed, otherwise use the first populated entry.
+      # If the list is empty, clear the selection instead of inventing one.
+      - variables:
+          first_num: >-
+            {% set ns = namespace(num='') %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set v = states('text.jukeslot_887360_device_' ~ key) | trim %}
+              {% if ns.num == '' and v not in ['', 'unknown', 'unavailable', 'none'] %}
+                {% set ns.num = key %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.num }}
+          selected_num: >-
+            {% set ns = namespace(num='') %}
+            {% if devices | length > 0 %}
+              {% if previous_name not in ['', 'unknown', 'unavailable', 'none']
+                    and previous_name in devices %}
+                {% for i in range(1, 13) %}
+                  {% set key = '%02d' | format(i) %}
+                  {% if ns.num == '' and states('text.jukeslot_887360_device_' ~ key) | trim == previous_name %}
+                    {% set ns.num = key %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+              {% if ns.num == '' %}
+                {% set ns.num = first_num %}
+              {% endif %}
+            {% endif %}
+            {{ ns.num }}
+          device_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set name = states('text.jukeslot_887360_device_' ~ key) | trim %}
+              {% if name not in ['', 'unknown', 'unavailable', 'none'] %}
+                {% set ns.opts = ns.opts + [key ~ ' ' ~ name] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          selected_option: >-
+            {% set ns = namespace(option='') %}
+            {% if selected_num not in ['', 'unknown', 'unavailable', 'none'] %}
+              {% for o in device_options %}
+                {% if ns.option == '' and o != '--' and o.split(' ')[0] == selected_num %}
+                  {% set ns.option = o %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.option }}
+      # 3. Write the number only when the selection changed. An empty
+      # selected_num with no devices clears it.
+      - if:
           - condition: template
             value_template: >-
-              {{ speaker_options
-                 != (state_attr('input_select.jukeslot_887360_speakers', 'options') or []) }}
-          # With no source lists, keep the previous options unless the stored
-          # speaker is missing from them and must be made selectable.
+              {{ device_ready and selected_num != previous_num }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.jukeslot_887360_device
+            data:
+              value: "{{ selected_num }}"
+      # 4. Keep the dashboard helper in step with the registry and selection.
+      - if:
           - condition: template
             value_template: >-
-              {{ source_names != []
-                 or (text_is_real
-                     and target_speaker
-                         not in (state_attr('input_select.jukeslot_887360_speakers', 'options') or [])) }}
+              {{ device_ready
+                 and device_options
+                     != (state_attr('input_select.jukeslot_887360_speakers', 'options') or []) }}
         then:
           - action: input_select.set_options
             target:
               entity_id: input_select.jukeslot_887360_speakers
             data:
-              options: "{{ speaker_options }}"
-      # After a restart the helper rests on "--" while the box still has a
-      # speaker. Make them agree, but never overwrite a real selection.
+              options: "{{ device_options }}"
       - if:
           - condition: template
             value_template: >-
-              {{ states('input_select.jukeslot_887360_speakers') == '--'
-                 and text_is_real }}
+              {{ device_ready
+                 and selected_option != ''
+                 and states('input_select.jukeslot_887360_speakers') != selected_option }}
         then:
           - action: input_select.select_option
             target:
               entity_id: input_select.jukeslot_887360_speakers
             data:
-              option: "{{ target_speaker }}"
+              option: "{{ selected_option }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready
+                 and selected_option == ''
+                 and states('input_select.jukeslot_887360_speakers') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_speakers
+            data:
+              option: "--"
 
-  # Write the dropdown selection into the text entity the box reads.
-  - alias: "Jukeslot 887360: apply target speaker"
+  # Write the dashboard device choice into the box as its two-digit number.
+  - alias: "Jukeslot 887360: apply device"
     id: jukeslot_887360_apply_speaker
     mode: single
     triggers:
@@ -1148,16 +1613,389 @@ automation:
           - "unknown"
           - "unavailable"
     actions:
+      - variables:
+          target_num: >-
+            {% set s = trigger.to_state.state | trim %}
+            {% set n = s[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+          current_num: >-
+            {% set v = states('text.jukeslot_887360_device') | trim %}
+            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
       - if:
           - condition: template
             value_template: >-
-              {{ trigger.to_state.state not in ['--', '', 'unknown', 'unavailable'] }}
+              {{ target_num != ''
+                 and target_num != current_num
+                 and states('text.jukeslot_887360_device') not in ['unavailable'] }}
         then:
           - action: text.set_value
             target:
-              entity_id: text.jukeslot_887360_target_speaker
+              entity_id: text.jukeslot_887360_device
             data:
-              value: "{{ trigger.to_state.state }}"
+              value: "{{ target_num }}"
+
+  # Rebuild the user dropdown from the numbered registry and keep it on the
+  # selected number.
+  - alias: "Jukeslot 887360: refresh users"
+    id: jukeslot_887360_refresh_users
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id: text.jukeslot_887360_user
+      - trigger: state
+        entity_id:
+          - text.jukeslot_887360_user_01
+          - text.jukeslot_887360_user_02
+          - text.jukeslot_887360_user_03
+          - text.jukeslot_887360_user_04
+          - text.jukeslot_887360_user_05
+          - text.jukeslot_887360_user_06
+          - text.jukeslot_887360_user_07
+          - text.jukeslot_887360_user_08
+          - text.jukeslot_887360_user_09
+          - text.jukeslot_887360_user_10
+          - text.jukeslot_887360_user_11
+          - text.jukeslot_887360_user_12
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          user_ready: >-
+            {{ states('text.jukeslot_887360_user') not in ['unavailable']
+               and states('text.jukeslot_887360_user_01') not in ['unavailable'] }}
+          user_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set raw = states('text.jukeslot_887360_user_' ~ key) | trim %}
+              {% if raw not in blank %}
+                {% set parts = raw.split('|', 1) %}
+                {% set entity = parts[0] | trim %}
+                {% set label = parts[1] | trim if parts | length > 1 and (parts[1] | trim) != '' else '' %}
+                {% if label == '' %}
+                  {% set fn = state_attr(entity, 'friendly_name') %}
+                  {% set label = fn if fn not in [none, '', 'unknown', 'unavailable'] else entity.split('media_player.')[-1] %}
+                {% endif %}
+                {% set ns.opts = ns.opts + [key ~ ' ' ~ label] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          current_num: >-
+            {% set v = states('text.jukeslot_887360_user') | trim %}
+            {{ '' if v in blank else v }}
+          current_option: >-
+            {% set ns = namespace(option='') %}
+            {% if current_num not in blank %}
+              {% for o in user_options %}
+                {% if ns.option == '' and o != '--' and o.split(' ')[0] == current_num %}
+                  {% set ns.option = o %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.option }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready
+                 and user_options
+                     != (state_attr('input_select.jukeslot_887360_users', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.jukeslot_887360_users
+            data:
+              options: "{{ user_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready
+                 and current_option != ''
+                 and states('input_select.jukeslot_887360_users') != current_option }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_users
+            data:
+              option: "{{ current_option }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready
+                 and current_option == ''
+                 and states('input_select.jukeslot_887360_users') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_users
+            data:
+              option: "--"
+
+  # Write the dashboard user choice into the box as its two-digit number.
+  - alias: "Jukeslot 887360: apply user"
+    id: jukeslot_887360_apply_user
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.jukeslot_887360_users
+        not_from:
+          - "unknown"
+          - "unavailable"
+        not_to:
+          - "unknown"
+          - "unavailable"
+    actions:
+      - variables:
+          target_num: >-
+            {% set s = trigger.to_state.state | trim %}
+            {% set n = s[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+          current_num: >-
+            {% set v = states('text.jukeslot_887360_user') | trim %}
+            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ target_num != ''
+                 and target_num != current_num
+                 and states('text.jukeslot_887360_user') not in ['unavailable'] }}
+        then:
+          - action: text.set_value
+            target:
+              entity_id: text.jukeslot_887360_user
+            data:
+              value: "{{ target_num }}"
+
+  # Feed the Remove card's slot picker from populated _rfid entries.
+  - alias: "Jukeslot 887360: refresh remove slots"
+    id: jukeslot_887360_refresh_remove_slots
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - text.jukeslot_887360_01_rfid
+          - text.jukeslot_887360_02_rfid
+          - text.jukeslot_887360_03_rfid
+          - text.jukeslot_887360_04_rfid
+          - text.jukeslot_887360_05_rfid
+          - text.jukeslot_887360_06_rfid
+          - text.jukeslot_887360_07_rfid
+          - text.jukeslot_887360_08_rfid
+          - text.jukeslot_887360_09_rfid
+          - text.jukeslot_887360_10_rfid
+          - text.jukeslot_887360_11_rfid
+          - text.jukeslot_887360_12_rfid
+          - text.jukeslot_887360_13_rfid
+          - text.jukeslot_887360_14_rfid
+          - text.jukeslot_887360_15_rfid
+          - text.jukeslot_887360_16_rfid
+          - text.jukeslot_887360_17_rfid
+          - text.jukeslot_887360_18_rfid
+          - text.jukeslot_887360_19_rfid
+          - text.jukeslot_887360_20_rfid
+          - text.jukeslot_887360_21_rfid
+          - text.jukeslot_887360_22_rfid
+          - text.jukeslot_887360_23_rfid
+          - text.jukeslot_887360_24_rfid
+          - text.jukeslot_887360_25_rfid
+          - text.jukeslot_887360_26_rfid
+          - text.jukeslot_887360_27_rfid
+          - text.jukeslot_887360_28_rfid
+          - text.jukeslot_887360_29_rfid
+          - text.jukeslot_887360_30_rfid
+          - text.jukeslot_887360_31_rfid
+          - text.jukeslot_887360_32_rfid
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          slot_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 33) %}
+              {% set key = '%02d' | format(i) %}
+              {% set rfid = states('text.jukeslot_887360_' ~ key ~ '_rfid') | trim %}
+              {% if rfid not in blank %}
+                {% set ns.opts = ns.opts + [key] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          current_option: "{{ states('input_select.jukeslot_887360_remove_slot') | trim }}"
+          chosen: >-
+            {% if current_option in slot_options and current_option != '--' %}
+              {{ current_option }}
+            {% elif slot_options[0] != '--' %}
+              {{ slot_options[0] }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          pick_option: "{{ states('input_select.jukeslot_887360_slot_pick') | trim }}"
+          pick_chosen: >-
+            {% if pick_option in slot_options and pick_option != '--' %}
+              {{ pick_option }}
+            {% elif slot_options[0] != '--' %}
+              {{ slot_options[0] }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          device_ready: "{{ states('text.jukeslot_887360_01_rfid') not in ['unavailable'] }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and slot_options
+                 != (state_attr('input_select.jukeslot_887360_remove_slot', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.jukeslot_887360_remove_slot
+            data:
+              options: "{{ slot_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and chosen != ''
+                 and states('input_select.jukeslot_887360_remove_slot') != chosen }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_remove_slot
+            data:
+              option: "{{ chosen }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and chosen == ''
+                 and states('input_select.jukeslot_887360_remove_slot') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_remove_slot
+            data:
+              option: "--"
+
+      # Same options for the cartridge config card's Slot picker.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and slot_options
+                 != (state_attr('input_select.jukeslot_887360_slot_pick', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.jukeslot_887360_slot_pick
+            data:
+              options: "{{ slot_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and pick_chosen != ''
+                 and states('input_select.jukeslot_887360_slot_pick') != pick_chosen }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_slot_pick
+            data:
+              option: "{{ pick_chosen }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ device_ready and pick_chosen == ''
+                 and states('input_select.jukeslot_887360_slot_pick') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_slot_pick
+            data:
+              option: "--"
+
+  # Feed the Remove card's user picker from populated user_NN entries.
+  - alias: "Jukeslot 887360: refresh remove users"
+    id: jukeslot_887360_refresh_remove_users
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+      - trigger: state
+        entity_id:
+          - text.jukeslot_887360_user_01
+          - text.jukeslot_887360_user_02
+          - text.jukeslot_887360_user_03
+          - text.jukeslot_887360_user_04
+          - text.jukeslot_887360_user_05
+          - text.jukeslot_887360_user_06
+          - text.jukeslot_887360_user_07
+          - text.jukeslot_887360_user_08
+          - text.jukeslot_887360_user_09
+          - text.jukeslot_887360_user_10
+          - text.jukeslot_887360_user_11
+          - text.jukeslot_887360_user_12
+      - trigger: time_pattern
+        seconds: "/30"
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          user_options: >-
+            {% set ns = namespace(opts=[]) %}
+            {% for i in range(1, 13) %}
+              {% set key = '%02d' | format(i) %}
+              {% set raw = states('text.jukeslot_887360_user_' ~ key) | trim %}
+              {% if raw not in blank %}
+                {% set ns.opts = ns.opts + [key] %}
+              {% endif %}
+            {% endfor %}
+            {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
+            {{ ns.opts | tojson }}
+          current_option: "{{ states('input_select.jukeslot_887360_remove_user') | trim }}"
+          chosen: >-
+            {% if current_option in user_options and current_option != '--' %}
+              {{ current_option }}
+            {% elif user_options[0] != '--' %}
+              {{ user_options[0] }}
+            {% else %}
+              {{ '' }}
+            {% endif %}
+          user_ready: >-
+            {{ states('text.jukeslot_887360_user') not in ['unavailable']
+               and states('text.jukeslot_887360_user_01') not in ['unavailable'] }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and user_options
+                 != (state_attr('input_select.jukeslot_887360_remove_user', 'options') or []) }}
+        then:
+          - action: input_select.set_options
+            target:
+              entity_id: input_select.jukeslot_887360_remove_user
+            data:
+              options: "{{ user_options }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and chosen != ''
+                 and states('input_select.jukeslot_887360_remove_user') != chosen }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_remove_user
+            data:
+              option: "{{ chosen }}"
+      - if:
+          - condition: template
+            value_template: >-
+              {{ user_ready and chosen == ''
+                 and states('input_select.jukeslot_887360_remove_user') != '--' }}
+        then:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.jukeslot_887360_remove_user
+            data:
+              option: "--"
 
   # Poll on an average 2.5 s cadence while music plays instead of waiting for
   # the Spotify integration's 30 s interval. time_pattern cannot express a
