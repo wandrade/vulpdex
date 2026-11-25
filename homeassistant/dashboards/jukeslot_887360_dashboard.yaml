@@ -13,18 +13,6 @@ views:
     path: main
     icon: mdi:music-box
     cards:
-      - type: vertical-stack
-        cards:
-          - type: entities
-            title: Add or change cartridge
-            entities:
-              - entity: input_text.jukeslot_887360_playlist_input
-                name: Playlist
-          - type: markdown
-            content: |
-              Type `Name|link`, or paste a Spotify playlist link or ID on its own.
-              The cartridge and user are filled in automatically.
-
       - type: entities
         title: Now playing
         entities:

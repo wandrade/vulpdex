@@ -1449,15 +1449,19 @@ automation:
                 Put a cartridge on the reader and make sure a user is known.
                 Slot {{ slot }}, user {{ user }}.
 
-  # Poll every 5 s instead of the Spotify integration's 30 s interval.
-  # One coordinator refresh per player per tick stays inside the Web API
-  # rate limits.
+  # Poll every 5 s while music plays instead of waiting for the Spotify
+  # integration's 30 s interval. One refresh per player per tick stays
+  # inside the Web API rate limits.
   - alias: "Jukeslot 887360: fast playback refresh"
     id: jukeslot_887360_fast_refresh
     mode: single
     triggers:
       - trigger: time_pattern
         seconds: "/5"
+    conditions:
+      - condition: template
+        value_template: >-
+          {{ ['media_player.dungeon_spotify_werner'] | select('is_state', 'playing') | list | count > 0 }}
     actions:
       - action: homeassistant.update_entity
         target:
