@@ -459,9 +459,9 @@ Mode:
 - Blue: Play Mode Random Enhanced.
 - White: nothing is playing.
 
-The light breathes on a 4 second brightness wave, and cyan, purple and blue
-drift through three tones on a 6 second cycle. White breathes without
-drifting.
+The light breathes on a 2 second brightness wave between 70% and 100%, and
+cyan, purple and blue drift through three tones on a 6 second cycle. White
+breathes without drifting.
 
 Errors go to persistent notifications, never the LED.
 

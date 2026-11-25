@@ -53,6 +53,7 @@ views:
                   {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
                   {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
                     {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
+                    {%- set user = (parts[2] | trim) if parts | length > 2 else '' -%}
                     {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
                     {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
                     {%- if 'playlist:' in playlist -%}
@@ -69,12 +70,12 @@ views:
                       {%- set row_name = name if name else 'Needs a name' -%}
                       {%- set row_playlist = playlist if playlist else 'Needs a playlist' -%}
                     {%- endif -%}
-                    {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ row_playlist ~ ' |'] -%}
+                    {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ (user if user else '—') ~ ' | ' ~ row_playlist ~ ' |'] -%}
                   {%- endif -%}
                 {%- endif -%}
               {%- endfor -%}
-              | Slot | Name | Playlist |
-              | :--- | :--- | :--- |
+              | Slot | Name | User | Playlist |
+              | :--- | :--- | :--- | :--- |
               {% for row in ns.rows %}{{ row }}
               {% endfor %}
               {% if ns.rows | length == 0 %}_No cartridges configured._{% endif %}

@@ -18,8 +18,8 @@
 #   playing, Random Enhanced   -> blue
 # Brightness always comes from the number. Zero means off, not dim.
 #
-# A 50 ms interval animates the light: a 4 s sine breathes brightness between
-# 30% and 100% of the number, and cyan, purple and blue drift through three
+# A 50 ms interval animates the light: a 2 s sine breathes brightness between
+# 70% and 100% of the number, and cyan, purple and blue drift through three
 # tones on a 6 s cycle. White breathes without drifting.
 #
 # The Play/Stop hold cycles the colour locally, and a short press sets the
@@ -140,11 +140,13 @@ interval:
                 // Colour codes match the family numbering.
                 id(led_manual_family) = color;
 
-  # 20 fps animation. Brightness breathes on a 4 s sine between 30% and 100%
-  # of the number value, so nothing steps visibly. Cyan, purple and blue also
-  # drift through three tones on a 6 s cross-fade. White breathes but does not
-  # drift. A manual Play/Stop family uses the same animation. At brightness 0
-  # the interval returns without touching the light.
+  # 20 fps animation. Brightness breathes on a 2 s sine between 70% and 100%
+  # of the number value, so nothing steps visibly. The shallower, quicker
+  # wave reads as a gentle breath rather than a slow pulse; 2 s feels right
+  # at these amplitudes. Cyan, purple and blue also drift through three tones
+  # on a 6 s cross-fade. White breathes but does not drift. A manual Play/Stop
+  # family uses the same animation. At brightness 0 the interval returns
+  # without touching the light.
   - interval: 50ms
     then:
       - lambda: |-
@@ -157,9 +159,9 @@ interval:
             call.perform();
             return;
           }
-          // 4 s sine, 0.30 .. 1.00.
-          float wave = 0.65f + 0.35f * std::sin(2.0f * 3.14159265f *
-                                               ((float) (millis() % 4000) / 4000.0f));
+          // 2 s sine, 0.70 .. 1.00.
+          float wave = 0.85f + 0.15f * std::sin(2.0f * 3.14159265f *
+                                               ((float) (millis() % 2000) / 2000.0f));
           float brightness = (knob / 100.0f) * wave;
           float r = 1.0f, g = 1.0f, b = 1.0f;
           if (family != 4) {
