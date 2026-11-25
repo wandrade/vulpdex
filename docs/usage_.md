@@ -680,7 +680,7 @@ The dashboard file needs no restart. Re-pasting its YAML in the raw configuratio
 - **User dropdown shows `--`:** no user is registered. Use Register me or the registration script.
 - **Device dropdown shows `--`:** `source_list` is empty. Start playback on the speaker from the Spotify app, then reopen the dashboard.
 - **OLED shows `Unconfigured`:** the tag is on the reader but its slot has no name. Fill the name field.
-- **OLED shows `Choose your cartridge`:** the reader does not see a tag. Check placement and the RC522 wiring.
+- **OLED shows `Insert cartridge`:** the reader does not see a tag. Check placement and the RC522 wiring.
 - **Tag UID does not match:** copy it from `sensor.<prefix>_active_rfid_tag`. The package compares the UID trimmed and case-insensitively, in uppercase. The `set_slot` script and the auto-add path store the uppercase form.
 - **Cartridge config shows no rows:** the selected slot has no RFID. Choose a slot that holds a cartridge or write the RFID field in Advanced.
 - **A slot write is ignored:** the write arrived during the first five seconds after boot, tried to empty a non-empty field, or used an unknown playlist type. Check the ESPHome log.

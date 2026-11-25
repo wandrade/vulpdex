@@ -377,7 +377,7 @@ display:
             name = "Unconfigured";
           }
         } else {
-          name = "Choose your cartridge";
+          name = "Insert cartridge";
         }
 
         // Line 1 for command cartridges. random shows "random: <chosen>"

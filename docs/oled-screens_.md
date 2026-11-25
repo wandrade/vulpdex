@@ -303,7 +303,7 @@ The device resolves the name locally from the slot table. It does not wait for H
 - If a tag is on the reader, the device scans the 32 `NN_rfid` fields for an exact match.
 - When the matching slot has a name, that name is shown.
 - When the matching slot has no name, the line reads `Unconfigured`.
-- When no tag is present, the line reads `Choose your cartridge`.
+- When no tag is present, the line reads `Insert cartridge`.
 - A slot name wider than 128 px is shortened from the right and ends with `..`. Any cartridge line that is not a `Random:` or `Resume:` line stays centred under this rule and never scrolls.
 - A `random` cartridge replaces the line with `Random: <chosen name>` from `sensor.<prefix>_random_pick`. If the sensor is empty, the slot name is used and is shortened, not scrolled.
 - A `resume` cartridge replaces the line with `Resume: <context>` from `sensor.<prefix>_resume_context` when the combined text fits 128 px. When it does not fit, the prefix is dropped and the context is shown alone. The context is the first non-empty of the matched player's `media_playlist`, `media_album_name`, `media_artist`, and `media_title`. If the sensor is empty, the slot name is used and is shortened, not scrolled.
