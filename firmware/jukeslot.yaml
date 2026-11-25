@@ -16,6 +16,10 @@ substitutions:
   ap_password_text: !secret ap_password
   wifi_ssid_text: !secret wifi_ssid
 
+  # Home Assistant heartbeat target for the OLED link screen. Override with
+  # -s ha_heartbeat_url ... to test the failure path against an unused port.
+  ha_heartbeat_url: http://10.55.41.6:8123/
+
   # ESP32-C3 SuperMini. The direct-button package is written for this board.
   board: esp32-c3-devkitm-1
 

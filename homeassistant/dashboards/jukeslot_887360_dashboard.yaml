@@ -35,6 +35,13 @@ views:
           - entity: input_select.jukeslot_887360_speakers
             name: Target speaker
 
+      - type: button
+        name: Register me
+        icon: mdi:account-plus
+        tap_action:
+          action: perform-action
+          perform_action: script.jukeslot_887360_register_user
+
       - type: vertical-stack
         cards:
           - type: markdown
@@ -49,7 +56,7 @@ views:
                   {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
                   {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
                     {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
-                    {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
+                    {%- set playlist = (parts[2] | trim) if parts | length > 2 else '' -%}
                     {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
                     {%- if 'playlist:' in playlist -%}
                       {%- set playlist = playlist.split('playlist:')[-1] -%}
@@ -85,20 +92,24 @@ views:
                   template: |
                     {% set slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} %}
                     {% for key, raw in slots.items() | sort %}
-                    {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
-                    text.jukeslot_887360_slot_{{ '%02d' | format(key | int) }}_name
+                    {% set parts = raw.split('|') if raw is string else [] %}
+                    {% set rfid = (parts[0] | trim) if parts | length > 0 else '' %}
+                    {% if rfid not in ['', 'unknown', 'unavailable', 'none'] %}
+                    text.jukeslot_887360_{{ '%02d' | format(key | int) }}_name
                     {% endif %}
                     {% endfor %}
               - type: custom:auto-entities
                 card:
                   type: entities
-                  title: Links
+                  title: Playlist
                 filter:
                   template: |
                     {% set slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} %}
                     {% for key, raw in slots.items() | sort %}
-                    {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
-                    text.jukeslot_887360_slot_{{ '%02d' | format(key | int) }}_link
+                    {% set parts = raw.split('|') if raw is string else [] %}
+                    {% set rfid = (parts[0] | trim) if parts | length > 0 else '' %}
+                    {% if rfid not in ['', 'unknown', 'unavailable', 'none'] %}
+                    text.jukeslot_887360_{{ '%02d' | format(key | int) }}_playlist
                     {% endif %}
                     {% endfor %}
 
@@ -108,42 +119,56 @@ views:
     cards:
       - type: markdown
         content: |
-          A slot is `rfid|name|user|playlist`. Empty fields mean the slot is not configured.
+          A slot is `rfid|name|playlist`. Empty fields mean the slot is not configured.
+          The selected user is separate: `sensor.jukeslot_887360_current_user`.
           Edit these only when you need the raw string.
 
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: RFID 01–32
+        filter:
+          template: |
+            {% for n in range(1, 33) %}
+            text.jukeslot_887360_{{ '%02d' | format(n) }}_rfid
+            {% endfor %}
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Name 01–32
+        filter:
+          template: |
+            {% for n in range(1, 33) %}
+            text.jukeslot_887360_{{ '%02d' | format(n) }}_name
+            {% endfor %}
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Users 01–12
+        filter:
+          template: |
+            {% for n in range(1, 13) %}
+            text.jukeslot_887360_user_{{ '%02d' | format(n) }}
+            {% endfor %}
+
       - type: entities
-        title: Raw entities
+        title: Current user
+        entities:
+          - sensor.jukeslot_887360_current_user
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Playlist 01–32
+        filter:
+          template: |
+            {% for n in range(1, 33) %}
+            text.jukeslot_887360_{{ '%02d' | format(n) }}_playlist
+            {% endfor %}
+
+      - type: entities
+        title: Target speaker
         entities:
           - text.jukeslot_887360_target_speaker
-          - text.jukeslot_887360_slot_01
-          - text.jukeslot_887360_slot_02
-          - text.jukeslot_887360_slot_03
-          - text.jukeslot_887360_slot_04
-          - text.jukeslot_887360_slot_05
-          - text.jukeslot_887360_slot_06
-          - text.jukeslot_887360_slot_07
-          - text.jukeslot_887360_slot_08
-          - text.jukeslot_887360_slot_09
-          - text.jukeslot_887360_slot_10
-          - text.jukeslot_887360_slot_11
-          - text.jukeslot_887360_slot_12
-          - text.jukeslot_887360_slot_13
-          - text.jukeslot_887360_slot_14
-          - text.jukeslot_887360_slot_15
-          - text.jukeslot_887360_slot_16
-          - text.jukeslot_887360_slot_17
-          - text.jukeslot_887360_slot_18
-          - text.jukeslot_887360_slot_19
-          - text.jukeslot_887360_slot_20
-          - text.jukeslot_887360_slot_21
-          - text.jukeslot_887360_slot_22
-          - text.jukeslot_887360_slot_23
-          - text.jukeslot_887360_slot_24
-          - text.jukeslot_887360_slot_25
-          - text.jukeslot_887360_slot_26
-          - text.jukeslot_887360_slot_27
-          - text.jukeslot_887360_slot_28
-          - text.jukeslot_887360_slot_29
-          - text.jukeslot_887360_slot_30
-          - text.jukeslot_887360_slot_31
-          - text.jukeslot_887360_slot_32

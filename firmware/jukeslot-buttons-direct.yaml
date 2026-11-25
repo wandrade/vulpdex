@@ -68,13 +68,15 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_multi_click:
-      # Hold: manual LED override. The RGB package consumes the request.
-      # No pulse is sent, so the normal Play/Stop action is not run.
+      # Hold: open the device user menu while the button stays down. No pulse
+      # is sent, so the normal Play/Stop action is not run.
       - timing:
           - ON for at least 0.6s
         then:
           - lambda: |-
-              id(led_cycle_request) = true;
+              id(volume_ramp_active) = false;
+              id(user_menu_index) = id(selected_user_index);
+              id(user_menu_open) = true;
       # Short press: pulse the exposed template sensor so Home Assistant runs
       # the normal Play/Stop action. A hold never reaches this branch.
       - timing:
@@ -113,6 +115,15 @@ binary_sensor:
           - binary_sensor.template.publish:
               id: btn_play_stop
               state: OFF
+    on_release:
+      - if:
+          condition:
+            lambda: 'return id(user_menu_open);'
+          then:
+            - lambda: |-
+                id(user_menu_open) = false;
+                id(selected_user_index) = id(user_menu_index);
+                id(current_user_update)->execute();
 
   - platform: template
     name: "Play/Stop Button"
@@ -128,16 +139,39 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
+    on_press:
+      # Config is held: Forward raises LED brightness. Otherwise, while the
+      # user menu is open, Forward moves the selection. Neither may skip a
+      # track or start the volume ramp.
+      - if:
+          condition:
+            lambda: 'return id(config_held);'
+          then:
+            - lambda: |-
+                id(config_modifier_used) = true;
+                id(brightness_mode) = true;
+                id(brightness_dir) = 1;
+          else:
+            - if:
+                condition:
+                  lambda: 'return id(user_menu_open);'
+                then:
+                  - lambda: 'id(user_menu_index) = (id(user_menu_index) + 1) % 12;'
     on_multi_click:
       # Hold: ramp the stored box volume up every 200 ms until on_release
       # stops it. Listed first so the ramp starts at the 0.6 s threshold
-      # instead of waiting for the release.
+      # instead of waiting for the release. Ignored while the user menu is
+      # open or Config is held.
       - timing:
           - ON for at least 0.6s
         then:
-          - lambda: |-
-              id(volume_ramp_direction) = 1;
-              id(volume_ramp_active) = true;
+          - if:
+              condition:
+                lambda: 'return !id(user_menu_open) && !id(config_held);'
+              then:
+                - lambda: |-
+                    id(volume_ramp_direction) = 1;
+                    id(volume_ramp_active) = true;
       # Tap: next track on the imported target player.
       - timing:
           - ON for at most 0.6s
@@ -145,9 +179,11 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: |-
-                  std::string p = id(target_player).state;
-                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+                and:
+                  - lambda: 'return !id(user_menu_open) && !id(config_held);'
+                  - lambda: |-
+                      std::string p = id(target_player).state;
+                      return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
               then:
                 - homeassistant.action:
                     action: media_player.media_next_track
@@ -156,6 +192,7 @@ binary_sensor:
     on_release:
       - lambda: |-
           id(volume_ramp_active) = false;
+          id(brightness_dir) = 0;
 
   - platform: gpio
     name: "Backward Button"
@@ -167,14 +204,37 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
+    on_press:
+      # Config is held: Backward lowers LED brightness. Otherwise, while the
+      # user menu is open, Backward moves the selection. Neither may change
+      # track or start the volume ramp.
+      - if:
+          condition:
+            lambda: 'return id(config_held);'
+          then:
+            - lambda: |-
+                id(config_modifier_used) = true;
+                id(brightness_mode) = true;
+                id(brightness_dir) = -1;
+          else:
+            - if:
+                condition:
+                  lambda: 'return id(user_menu_open);'
+                then:
+                  - lambda: 'id(user_menu_index) = (id(user_menu_index) - 1 + 12) % 12;'
     on_multi_click:
       # Hold: ramp the stored box volume down every 200 ms until release.
+      # Ignored while the user menu is open or Config is held.
       - timing:
           - ON for at least 0.6s
         then:
-          - lambda: |-
-              id(volume_ramp_direction) = -1;
-              id(volume_ramp_active) = true;
+          - if:
+              condition:
+                lambda: 'return !id(user_menu_open) && !id(config_held);'
+              then:
+                - lambda: |-
+                    id(volume_ramp_direction) = -1;
+                    id(volume_ramp_active) = true;
       # Tap: previous track on the imported target player.
       - timing:
           - ON for at most 0.6s
@@ -182,9 +242,11 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: |-
-                  std::string p = id(target_player).state;
-                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+                and:
+                  - lambda: 'return !id(user_menu_open) && !id(config_held);'
+                  - lambda: |-
+                      std::string p = id(target_player).state;
+                      return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
               then:
                 - homeassistant.action:
                     action: media_player.media_previous_track
@@ -193,6 +255,7 @@ binary_sensor:
     on_release:
       - lambda: |-
           id(volume_ramp_active) = false;
+          id(brightness_dir) = 0;
 
   - platform: gpio
     name: "Config Button"
@@ -204,10 +267,21 @@ binary_sensor:
     filters:
       - delayed_on: 10ms
       - delayed_off: 10ms
+    on_press:
+      - lambda: |-
+          id(config_held) = true;
+          id(config_modifier_used) = false;
+          id(brightness_mode) = false;
+          id(brightness_dir) = 0;
+    on_release:
+      - lambda: |-
+          id(config_held) = false;
+          id(brightness_mode) = false;
     on_multi_click:
       # Double press: cycle repeat off -> all -> one -> off on the device,
       # then send repeat_set for the imported target player. Listed before
-      # the single press so a double is not swallowed as a single.
+      # the single press so a double is not swallowed as a single. Suppressed
+      # when Config was used as the brightness modifier.
       - timing:
           - ON for at most 0.6s
           - OFF for at most 0.4s
@@ -216,36 +290,42 @@ binary_sensor:
         then:
           - if:
               condition:
-                lambda: |-
-                  std::string p = id(target_player).state;
-                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+                lambda: 'return !id(config_modifier_used);'
               then:
-                - homeassistant.action:
-                    action: media_player.repeat_set
-                    data:
-                      entity_id: !lambda 'return id(target_player).state.c_str();'
-                      repeat: !lambda |-
-                        std::string rs = id(repeat_state).state;
-                        if (rs == "off") return "all";
-                        if (rs == "all") return "one";
-                        return "off";
-      # Single press: cycle the local Play Mode select. No HA round trip.
+                - if:
+                    condition:
+                      lambda: |-
+                        std::string p = id(target_player).state;
+                        return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+                    then:
+                      - homeassistant.action:
+                          action: media_player.repeat_set
+                          data:
+                            entity_id: !lambda 'return id(target_player).state.c_str();'
+                            repeat: !lambda |-
+                              std::string rs = id(repeat_state).state;
+                              if (rs == "off") return "all";
+                              if (rs == "all") return "one";
+                              return "off";
+      # Single press: cycle the local Play Mode select Normal <-> Random.
+      # No HA round trip. Suppressed when Config was used as the brightness
+      # modifier.
       - timing:
           - ON for at most 0.6s
           - OFF for at least 0.4s
         then:
-          - lambda: |-
-              std::string mode = id(play_mode).current_option();
-              std::string next = "Normal";
-              if (mode == "Normal") {
-                next = "Random";
-              }
-              auto call = id(play_mode).make_call();
-              call.set_option(next);
-              call.perform();
-      # Long press: toggle the local Auto Play Stop switch. No HA round trip.
-      - timing:
-          - ON for at least 0.6s
-        then:
-          - lambda: |-
-              id(auto_play_stop).toggle();
+          - if:
+              condition:
+                lambda: 'return !id(config_modifier_used);'
+              then:
+                - lambda: |-
+                    std::string mode = id(play_mode).current_option();
+                    std::string next = "Normal";
+                    if (mode == "Normal") {
+                      next = "Random";
+                    }
+                    auto call = id(play_mode).make_call();
+                    call.set_option(next);
+                    call.perform();
+      # Hold: modifier only. On its own it does nothing; the old Auto
+      # Play/Stop toggle has been removed.

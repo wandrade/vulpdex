@@ -35,6 +35,13 @@ views:
           - entity: input_select.@@PREFIX@@_speakers
             name: Target speaker
 
+      - type: button
+        name: Register me
+        icon: mdi:account-plus
+        tap_action:
+          action: perform-action
+          perform_action: script.@@PREFIX@@_register_user
+
       - type: vertical-stack
         cards:
           - type: markdown
@@ -49,7 +56,7 @@ views:
                   {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
                   {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
                     {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
-                    {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
+                    {%- set playlist = (parts[2] | trim) if parts | length > 2 else '' -%}
                     {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
                     {%- if 'playlist:' in playlist -%}
                       {%- set playlist = playlist.split('playlist:')[-1] -%}
@@ -85,20 +92,24 @@ views:
                   template: |
                     {% set slots = state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} %}
                     {% for key, raw in slots.items() | sort %}
-                    {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
-                    text.@@PREFIX@@_slot_{{ '%02d' | format(key | int) }}_name
+                    {% set parts = raw.split('|') if raw is string else [] %}
+                    {% set rfid = (parts[0] | trim) if parts | length > 0 else '' %}
+                    {% if rfid not in ['', 'unknown', 'unavailable', 'none'] %}
+                    text.@@PREFIX@@_{{ '%02d' | format(key | int) }}_name
                     {% endif %}
                     {% endfor %}
               - type: custom:auto-entities
                 card:
                   type: entities
-                  title: Links
+                  title: Playlist
                 filter:
                   template: |
                     {% set slots = state_attr('sensor.@@PREFIX@@_slot_map', 'slots') or {} %}
                     {% for key, raw in slots.items() | sort %}
-                    {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
-                    text.@@PREFIX@@_slot_{{ '%02d' | format(key | int) }}_link
+                    {% set parts = raw.split('|') if raw is string else [] %}
+                    {% set rfid = (parts[0] | trim) if parts | length > 0 else '' %}
+                    {% if rfid not in ['', 'unknown', 'unavailable', 'none'] %}
+                    text.@@PREFIX@@_{{ '%02d' | format(key | int) }}_playlist
                     {% endif %}
                     {% endfor %}
 
@@ -108,42 +119,56 @@ views:
     cards:
       - type: markdown
         content: |
-          A slot is `rfid|name|user|playlist`. Empty fields mean the slot is not configured.
+          A slot is `rfid|name|playlist`. Empty fields mean the slot is not configured.
+          The selected user is separate: `sensor.@@PREFIX@@_current_user`.
           Edit these only when you need the raw string.
 
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: RFID 01–32
+        filter:
+          template: |
+            {% for n in range(1, 33) %}
+            text.@@PREFIX@@_{{ '%02d' | format(n) }}_rfid
+            {% endfor %}
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Name 01–32
+        filter:
+          template: |
+            {% for n in range(1, 33) %}
+            text.@@PREFIX@@_{{ '%02d' | format(n) }}_name
+            {% endfor %}
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Users 01–12
+        filter:
+          template: |
+            {% for n in range(1, 13) %}
+            text.@@PREFIX@@_user_{{ '%02d' | format(n) }}
+            {% endfor %}
+
       - type: entities
-        title: Raw entities
+        title: Current user
+        entities:
+          - sensor.@@PREFIX@@_current_user
+
+      - type: custom:auto-entities
+        card:
+          type: entities
+          title: Playlist 01–32
+        filter:
+          template: |
+            {% for n in range(1, 33) %}
+            text.@@PREFIX@@_{{ '%02d' | format(n) }}_playlist
+            {% endfor %}
+
+      - type: entities
+        title: Target speaker
         entities:
           - text.@@PREFIX@@_target_speaker
-          - text.@@PREFIX@@_slot_01
-          - text.@@PREFIX@@_slot_02
-          - text.@@PREFIX@@_slot_03
-          - text.@@PREFIX@@_slot_04
-          - text.@@PREFIX@@_slot_05
-          - text.@@PREFIX@@_slot_06
-          - text.@@PREFIX@@_slot_07
-          - text.@@PREFIX@@_slot_08
-          - text.@@PREFIX@@_slot_09
-          - text.@@PREFIX@@_slot_10
-          - text.@@PREFIX@@_slot_11
-          - text.@@PREFIX@@_slot_12
-          - text.@@PREFIX@@_slot_13
-          - text.@@PREFIX@@_slot_14
-          - text.@@PREFIX@@_slot_15
-          - text.@@PREFIX@@_slot_16
-          - text.@@PREFIX@@_slot_17
-          - text.@@PREFIX@@_slot_18
-          - text.@@PREFIX@@_slot_19
-          - text.@@PREFIX@@_slot_20
-          - text.@@PREFIX@@_slot_21
-          - text.@@PREFIX@@_slot_22
-          - text.@@PREFIX@@_slot_23
-          - text.@@PREFIX@@_slot_24
-          - text.@@PREFIX@@_slot_25
-          - text.@@PREFIX@@_slot_26
-          - text.@@PREFIX@@_slot_27
-          - text.@@PREFIX@@_slot_28
-          - text.@@PREFIX@@_slot_29
-          - text.@@PREFIX@@_slot_30
-          - text.@@PREFIX@@_slot_31
-          - text.@@PREFIX@@_slot_32

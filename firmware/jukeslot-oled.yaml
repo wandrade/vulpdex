@@ -56,6 +56,60 @@ display:
         it.print(0, 16, id(font_tiny), "SSID");
         it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
         it.print(0, 42, id(font_tiny), "Please wait");
+      } else if (id(user_menu_open)) {
+        // User menu: five rows, the selected one in the middle and larger.
+        // Explicit y positions keep the 10 px middle row from squashing the
+        // 8 px rows around it: 0, 11, 22, 36, 47 (last row ends at y=55).
+        esphome::text::Text *users[] = {
+            id(user_01), id(user_02), id(user_03), id(user_04),
+            id(user_05), id(user_06), id(user_07), id(user_08),
+            id(user_09), id(user_10), id(user_11), id(user_12),
+        };
+        const int row_y[5] = {0, 11, 22, 36, 47};
+        for (int row = 0; row < 5; row++) {
+          int idx = (id(user_menu_index) - 2 + row + 12) % 12;
+          std::string entry = users[idx]->state;
+          std::string label;
+          size_t bar = entry.find('|');
+          if (bar != std::string::npos) {
+            label = entry.substr(bar + 1);
+          }
+          if (!label.empty()) {
+            if (row == 2) {
+              it.print(12, row_y[row], id(font_small), label.c_str());
+            } else {
+              it.print(12, row_y[row], id(font_tiny), label.c_str());
+            }
+          }
+          if (row == 2) {
+            // Dot column: names in every row start at x=12, selected row
+            // gets a filled circle around x=2..6, vertically centred.
+            it.filled_circle(4, row_y[row] + 5, 2);
+          }
+        }
+      } else if (id(config_held) && id(brightness_mode)) {
+        // Config brightness mode. Same title bar and bar geometry as the
+        // volume screen so the two read as one family.
+        std::string title = App.get_name();
+        title += ".local";
+        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());
+        it.line(0, 13, 127, 13);
+
+        it.print(64, 18, id(font_small), display::TextAlign::TOP_CENTER, "Brightness");
+
+        // Outline x=8..119, y=34..47. Fill is inset 2 px: x=10..117, y=36..45.
+        it.rectangle(8, 34, 112, 14);
+        float level = id(led_brightness).state / 100.0f;
+        level = std::min(1.0f, std::max(0.0f, level));
+        const int inner_w = 108;
+        int fill_w = (int) (level * inner_w + 0.5f);
+        if (fill_w > 0) {
+          it.filled_rectangle(10, 36, fill_w, 10);
+        }
+
+        char pct[8];
+        snprintf(pct, sizeof(pct), "%d%%", (int) (id(led_brightness).state + 0.5f));
+        it.print(64, 51, id(font_small), display::TextAlign::TOP_CENTER, pct);
       } else if (id(volume_ramp_active) || millis() < id(volume_screen_until)) {
         // Transient volume screen: while a Forward/Backward hold ramps, or
         // briefly after an external volume change is adopted.
@@ -145,24 +199,63 @@ display:
         } else {
           name = "Choose your cartridge";
         }
+
+        // Status user line: the selected user from the registry, not the
+        // slot. Each entry is entity_id|display name; split on the first '|'.
+        std::string user_label;
+        esphome::text::Text *registry[] = {
+            id(user_01), id(user_02), id(user_03), id(user_04),
+            id(user_05), id(user_06), id(user_07), id(user_08),
+            id(user_09), id(user_10), id(user_11), id(user_12),
+        };
+        int user_idx = id(selected_user_index);
+        if (user_idx < 0 || user_idx > 11) user_idx = 0;
+        std::string user_entry = registry[user_idx]->state;
+        if (!user_entry.empty()) {
+          size_t bar = user_entry.find('|');
+          std::string entity = (bar == std::string::npos) ? user_entry : user_entry.substr(0, bar);
+          user_label = (bar == std::string::npos) ? "" : user_entry.substr(bar + 1);
+          if (user_label.empty()) {
+            // Fallback: the id tail without the media_player. prefix.
+            const std::string prefix = "media_player.";
+            user_label = entity;
+            if (user_label.compare(0, prefix.size(), prefix) == 0) {
+              user_label = user_label.substr(prefix.size());
+            }
+          }
+          // Keep one line: trim from the left until it fits 128 px.
+          int ubx, uby, ubw, ubh;
+          it.get_text_bounds(0, 27, user_label.c_str(), id(font_tiny), display::TextAlign::TOP_LEFT,
+                             &ubx, &uby, &ubw, &ubh);
+          while (ubw > 128 && !user_label.empty()) {
+            user_label.erase(0, 1);
+            it.get_text_bounds(0, 27, user_label.c_str(), id(font_tiny), display::TextAlign::TOP_LEFT,
+                               &ubx, &uby, &ubw, &ubh);
+          }
+        }
+
         // Long names marquee right-to-left at ~25 px/s (40 ms per pixel).
         int tx, ty, tw, th;
-        it.get_text_bounds(0, 17, name.c_str(), id(font_small), display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
+        it.get_text_bounds(0, 15, name.c_str(), id(font_small), display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
         if (tw > 128) {
           const uint32_t travel = 128 + static_cast<uint32_t>(tw);
           const int x = 128 - static_cast<int>((millis() / 40) % travel);
-          it.print(x, 17, id(font_small), name.c_str());
+          it.print(x, 15, id(font_small), name.c_str());
         } else {
-          it.print(0, 17, id(font_small), name.c_str());
+          it.print(0, 15, id(font_small), name.c_str());
         }
 
-        it.line(0, 32, 127, 32);
+        if (!user_label.empty()) {
+          it.print(64, 27, id(font_tiny), display::TextAlign::TOP_CENTER, user_label.c_str());
+        }
+
+        it.line(0, 36, 127, 36);
 
         // Four icons in one centered row: auto play/stop, transport, shuffle, repeat.
         // The auto switch is device-local, so read it directly instead of via HA.
         // Both auto-mode icons are drawn with primitives inside a 20x20 box.
         const int px = 6;
-        const int py = 38;
+        const int py = 41;
         if (id(auto_play_stop).state) {
           // Cartridge: black shell with a punched-out CD window.
           const int cx = px + 10;
@@ -202,30 +295,30 @@ display:
           ps = id(playback_state).state.c_str();
         }
         if (ps == "playing") {
-          it.print(38, 38, id(font_icons), "\U000F040A");
+          it.print(38, 41, id(font_icons), "\U000F040A");
         } else if (ps == "paused") {
-          it.print(38, 38, id(font_icons), "\U000F03E4");
+          it.print(38, 41, id(font_icons), "\U000F03E4");
         } else {
-          it.print(38, 38, id(font_icons), "\U000F04DB");
+          it.print(38, 41, id(font_icons), "\U000F04DB");
         }
 
         // Shuffle mirrors the device-local Play Mode select. Reading it here
         // avoids a round trip to Home Assistant and updates on the next frame.
         std::string mode = id(play_mode).current_option();
         if (mode == "Random") {
-          it.print(70, 38, id(font_icons), "\U000F049D");
+          it.print(70, 41, id(font_icons), "\U000F049D");
         } else if (mode == "Random Enhanced") {
-          it.print(70, 38, id(font_icons), "\U000F0068");
+          it.print(70, 41, id(font_icons), "\U000F0068");
         } else {
-          it.print(70, 38, id(font_icons), "\U000F049E");
+          it.print(70, 41, id(font_icons), "\U000F049E");
         }
 
         std::string rs = id(repeat_state).state.c_str();
         if (rs == "all") {
-          it.print(102, 38, id(font_icons), "\U000F0456");
+          it.print(102, 41, id(font_icons), "\U000F0456");
         } else if (rs == "one") {
-          it.print(102, 38, id(font_icons), "\U000F0458");
+          it.print(102, 41, id(font_icons), "\U000F0458");
         } else {
-          it.print(102, 38, id(font_icons), "\U000F0457");
+          it.print(102, 41, id(font_icons), "\U000F0457");
         }
       }

@@ -22,15 +22,11 @@
 # 70% and 100% of the number, and cyan, purple and blue drift through three
 # tones on a 6 s cycle. White breathes without drifting.
 #
-# The Play/Stop hold cycles the colour locally, and a short press sets the
-# optimistic colour. Both feed the manual family into the same animation. The
-# next derived recompute wins.
+# The Play/Stop short press sets the optimistic colour, which feeds the
+# manual family into the same animation. The next derived recompute wins. The
+# Play hold opens the device user menu and does not touch the LED.
 
 globals:
-  - id: led_override_index
-    type: int
-    restore_value: false
-    initial_value: "0"
   # Last derived inputs, used to recompute only when something changes.
   - id: led_derived_valid
     type: bool
@@ -53,8 +49,8 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-  # Manual family from the Play/Stop hold or the optimistic short press. While
-  # active, the animation uses this family instead of the derived one.
+  # Manual family from the optimistic short press. While active, the
+  # animation uses this family instead of the derived one.
   - id: led_manual_active
     type: bool
     restore_value: false
@@ -113,20 +109,6 @@ interval:
                      id(led_brightness).state != id(led_derived_brightness);
           then:
             - script.execute: led_apply_derived
-      # Play/Stop hold: local manual colour override. The chosen family is
-      # fed into the animation instead of being overwritten by the next tick.
-      # The next derived recompute wins.
-      - if:
-          condition:
-            lambda: 'return id(led_cycle_request);'
-          then:
-            - lambda: |-
-                id(led_cycle_request) = false;
-                id(led_override_index) = (id(led_override_index) + 1) % 5;
-                id(led_manual_active) = true;
-                // Same numbering as the cycle: 0 off, 1 cyan, 2 purple,
-                // 3 blue, 4 white.
-                id(led_manual_family) = id(led_override_index);
       # Play/Stop short press: optimistic colour, one-shot. The real
       # playback_state change triggers the derived recompute and wins.
       - if:
