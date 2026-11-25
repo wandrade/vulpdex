@@ -444,8 +444,8 @@ display:
           device_label = devices[device_idx]->state;
         }
         // Line 2: now-playing title and artist. Centred if it fits; if it
-        // is wider than 128 px it scrolls at 20 px/s, holds 1 s at each end,
-        // and reverses so the whole text is readable. No truncation.
+        // is wider than 128 px it loops continuously right-to-left at
+        // 20 px/s, entering at the right edge and leaving at the left.
         std::string song;
         if (cartridge_present) {
           song = id(now_playing).state.c_str();
@@ -461,26 +461,13 @@ display:
             it.print(64, 13, id(font_small), display::TextAlign::TOP_CENTER,
                      song.c_str());
           } else {
-            const int distance = sw - 128;
-            const uint32_t speed = 20;  // px per second
-            const uint32_t travel_ms = (uint32_t) distance * 1000 / speed;
-            const uint32_t pause_ms = 1000;
-            const uint32_t cycle = 2 * (travel_ms + pause_ms);
-            uint32_t phase = millis() % cycle;
-            int offset = 0;
-            if (phase < pause_ms) {
-              offset = 0;
-            } else if (phase < pause_ms + travel_ms) {
-              offset = (int) ((phase - pause_ms) * speed / 1000);
-            } else if (phase < 2 * pause_ms + travel_ms) {
-              offset = distance;
-            } else {
-              offset = distance - (int) ((phase - (2 * pause_ms + travel_ms)) * speed / 1000);
-            }
-            if (offset < 0) offset = 0;
-            if (offset > distance) offset = distance;
+            // Continuous right-to-left loop at 20 px/s: the text enters at
+            // the right edge, runs fully off the left edge, then restarts.
+            const uint32_t span = 128 + (uint32_t) sw;
+            uint32_t offset = (millis() / 50) % span;  // 20 px/s
+            int x = 128 - (int) offset;
             it.start_clipping(0, 13, 128, 26);
-            it.print(-offset, 13, id(font_small), song.c_str());
+            it.print(x, 13, id(font_small), song.c_str());
             it.end_clipping();
           }
         }

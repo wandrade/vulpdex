@@ -28,6 +28,80 @@
 # The volume_ramp_* globals live in jukeslot-core.yaml so the OLED volume
 # screen can read them even when this package is disabled.
 
+globals:
+  - id: play_press_start
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: play_press_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: play_hold_fired
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: play_tap_count
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: play_tap_deadline
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+
+script:
+  - id: play_pause_pulse
+    then:
+      - lambda: |-
+          const uint32_t expiry = 5000;
+          bool fresh = id(optimistic_playback) != 0 &&
+                       (millis() - id(optimistic_playback_start) < expiry);
+          std::string current;
+          if (fresh) {
+            current = (id(optimistic_playback) == 1) ? "playing" : "paused";
+          } else {
+            current = id(playback_state).state;
+          }
+          bool next_playing = current != "playing";
+          id(optimistic_playback) = next_playing ? 1 : 2;
+          id(optimistic_playback_start) = millis();
+          if (next_playing) {
+            std::string mode = id(play_mode).current_option();
+            if (mode == "Normal") {
+              id(led_optimistic_color) = 1;
+            } else if (mode == "Random") {
+              id(led_optimistic_color) = 2;
+            } else {
+              id(led_optimistic_color) = 3;
+            }
+          } else {
+            id(led_optimistic_color) = 4;
+          }
+      - binary_sensor.template.publish:
+          id: btn_play_stop
+          state: ON
+      - delay: 200ms
+      - binary_sensor.template.publish:
+          id: btn_play_stop
+          state: OFF
+  - id: play_tap_flush
+    then:
+      - lambda: |-
+          int taps = id(play_tap_count);
+          id(play_tap_count) = 0;
+          id(play_tap_deadline) = 0;
+          if (taps == 1) {
+            id(play_pause_pulse)->execute();
+          } else if (taps >= 2) {
+            float cur = id(led_brightness).state;
+            float next = (cur < 25.0f) ? 50.0f : (cur < 75.0f ? 100.0f : 0.0f);
+            auto call = id(led_brightness).make_call();
+            call.set_value(next);
+            call.perform();
+            id(brightness_until) = millis() + 1000;
+          }
+
 interval:
   # One volume step of 0.02 every 200 ms (about 10% per second, five calls per
   # second) while a Forward/Backward hold is active.
@@ -51,12 +125,34 @@ interval:
                 data:
                   entity_id: !lambda 'return id(target_player).state.c_str();'
                   volume_level: !lambda 'return id(stored_volume);'
+  - interval: 50ms
+    then:
+      # Play hold: 0.6 s while still pressed opens the user menu.
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(play_press_active) && !id(play_hold_fired);'
+              - lambda: 'return (millis() - id(play_press_start)) >= 600;'
+          then:
+            - lambda: |-
+                id(play_hold_fired) = true;
+                id(play_tap_count) = 0;
+                id(play_tap_deadline) = 0;
+                id(volume_ramp_active) = false;
+            - script.execute: user_menu_start
+      # Play tap deadline: 400 ms after the last short release.
+      - if:
+          condition:
+            lambda: 'return id(play_tap_count) > 0 && millis() >= id(play_tap_deadline);'
+          then:
+            - script.execute: play_tap_flush
+
 
 binary_sensor:
   - platform: gpio
     # Raw input, kept internal. The template sensor below is the entity Home
-    # Assistant sees, so a long press (LED override) never reaches the
-    # Play/Stop automation.
+    # Assistant sees, so a hold (user menu) never reaches the Play/Stop
+    # automation.
     name: "Play Stop Input"
     id: btn_play_stop_input
     internal: true
@@ -67,112 +163,40 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
-    on_multi_click:
-      # Hold: open the device user menu while the button stays down. No pulse
-      # is sent, so the normal Play/Stop action is not run.
-      - timing:
-          - ON for at least 0.6s
-        then:
-          - lambda: |-
-              id(volume_ramp_active) = false;
-              esphome::text::Text *users[] = {
-                  id(user_01), id(user_02), id(user_03), id(user_04),
-                  id(user_05), id(user_06), id(user_07), id(user_08),
-                  id(user_09), id(user_10), id(user_11), id(user_12),
-              };
-              int first = -1;
-              int sel = -1;
-              std::string num = id(user_number)->state;
-              int n = -1;
-              if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
-                n = num[1] - '0';
-              } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '2') {
-                n = 10 + (num[1] - '0');
-              } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
-                n = num[0] - '0';
-              }
-              if (n >= 1 && n <= 12) sel = n - 1;
-              bool sel_ok = false;
-              for (int i = 0; i < 12; i++) {
-                std::string e = users[i]->state;
-                if (e.empty() || e == "unknown" || e == "unavailable" ||
-                    e == "none") {
-                  continue;
-                }
-                if (first < 0) first = i;
-                if (i == sel) sel_ok = true;
-              }
-              // No registered users: the menu does not open.
-              if (first < 0) return;
-              id(user_menu_index) = sel_ok ? sel : first;
-              id(user_menu_open) = true;
-      # Double tap: cycle LED brightness 0 -> 50 -> 100 -> 0 and show the
-      # Brightness screen for about one second.
-      - timing:
-          - ON for at most 0.6s
-          - OFF for at most 0.4s
-          - ON for at most 0.6s
-          - OFF for at least 0.1s
-        then:
-          - lambda: |-
-              float cur = id(led_brightness).state;
-              float next = (cur < 25.0f) ? 50.0f : (cur < 75.0f ? 100.0f : 0.0f);
-              auto call = id(led_brightness).make_call();
-              call.set_value(next);
-              call.perform();
-              id(brightness_until) = millis() + 1000;
-      # Short press: pulse the exposed template sensor so Home Assistant runs
-      # the normal Play/Stop action. A hold or double tap never reaches this
-      # branch.
-      - timing:
-          - ON for at most 0.6s
-          - OFF for at least 0.3s
-        then:
-          - lambda: |-
-              const uint32_t expiry = 5000;
-              bool fresh = id(optimistic_playback) != 0 &&
-                           (millis() - id(optimistic_playback_start) < expiry);
-              std::string current;
-              if (fresh) {
-                current = (id(optimistic_playback) == 1) ? "playing" : "paused";
-              } else {
-                current = id(playback_state).state;
-              }
-              bool next_playing = current != "playing";
-              id(optimistic_playback) = next_playing ? 1 : 2;
-              id(optimistic_playback_start) = millis();
-              if (next_playing) {
-                std::string mode = id(play_mode).current_option();
-                if (mode == "Normal") {
-                  id(led_optimistic_color) = 1;
-                } else if (mode == "Random") {
-                  id(led_optimistic_color) = 2;
-                } else {
-                  id(led_optimistic_color) = 3;
-                }
-              } else {
-                id(led_optimistic_color) = 4;
-              }
-          - binary_sensor.template.publish:
-              id: btn_play_stop
-              state: ON
-          - delay: 200ms
-          - binary_sensor.template.publish:
-              id: btn_play_stop
-              state: OFF
+    on_press:
+      - lambda: |-
+          // A press after the deadline closes the previous tap cluster first.
+          if (id(play_tap_count) > 0 && millis() >= id(play_tap_deadline)) {
+            id(play_tap_flush)->execute();
+          }
+          id(play_press_start) = millis();
+          id(play_press_active) = true;
+          id(play_hold_fired) = false;
     on_release:
-      - if:
-          condition:
-            lambda: 'return id(user_menu_open);'
-          then:
-            - lambda: |-
-                id(user_menu_open) = false;
-                char num[4];
-                snprintf(num, sizeof(num), "%02d", id(user_menu_index) + 1);
-                auto call = id(user_number)->make_call();
-                call.set_value(num);
-                call.perform();
-
+      - lambda: |-
+          // A hold opens the menu while held; release commits the selection.
+          if (id(user_menu_open)) {
+            id(user_menu_open) = false;
+            char num[4];
+            snprintf(num, sizeof(num), "%02d", id(user_menu_index) + 1);
+            auto call = id(user_number)->make_call();
+            call.set_value(num);
+            call.perform();
+          }
+          if (!id(play_press_active)) return;
+          id(play_press_active) = false;
+          uint32_t held = millis() - id(play_press_start);
+          bool hold = id(play_hold_fired) || held >= 600;
+          id(play_hold_fired) = false;
+          if (hold) {
+            // Hold: menu already handled; never play/pause.
+            id(play_tap_count) = 0;
+            id(play_tap_deadline) = 0;
+            return;
+          }
+          // Short release: add to the current tap cluster.
+          id(play_tap_count)++;
+          id(play_tap_deadline) = millis() + 400;
   - platform: template
     name: "Play/Stop Button"
     id: btn_play_stop

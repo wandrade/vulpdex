@@ -32,7 +32,7 @@ Do this before adding the box to Home Assistant. The ESPHome name becomes the Ho
    esphome -s device_name jukeslot -s device_slug jukeslot_887360 upload firmware/jukeslot.yaml
    ```
 
-   `device_name` is the base name, without the MAC suffix. The suffix is added at runtime. `device_slug` is the final entity prefix, with underscores. The firmware imports `sensor.<device_slug>_playback_state`, `sensor.<device_slug>_repeat_state`, `sensor.<device_slug>_target_player`, and `sensor.<device_slug>_volume_level`, so `device_slug` must match the prefix Home Assistant creates.
+   `device_name` is the base name, without the MAC suffix. The suffix is added at runtime. `device_slug` is the final entity prefix, with underscores. The firmware imports `sensor.<device_slug>_playback_state`, `sensor.<device_slug>_now_playing`, `sensor.<device_slug>_repeat_state`, `sensor.<device_slug>_target_player`, and `sensor.<device_slug>_volume_level`, so `device_slug` must match the prefix Home Assistant creates.
 
    Add `--device <host or port>` to the upload command when ESPHome cannot pick the transport.
 
@@ -111,12 +111,12 @@ If working credentials are compiled into `secrets.yaml`, the box may connect wit
    | Entity | Purpose |
    |---|---|
    | `sensor.<prefix>_active_rfid_tag` | Tag UID on the reader |
-   | `text.<prefix>_target_speaker` | Spotify Connect source name |
    | `select.<prefix>_play_mode` | Normal, Random, Random Enhanced |
    | `switch.<prefix>_auto_play_stop` | Cartridge-driven playback |
-   | `sensor.<prefix>_current_user` | Selected user's player |
-   | `text.<prefix>_select_user` | Selects a registered user by entity id |
+   | `text.<prefix>_user` | Selected user number, `01`–`12` |
+   | `text.<prefix>_device` | Selected device number, `01`–`12` |
    | `text.<prefix>_user_01` … `_user_12` | User registry |
+   | `text.<prefix>_device_01` … `_device_12` | Device registry |
    | `text.<prefix>_01_rfid`, `_01_name`, `_01_playlist` … `_32_*` | Slot fields |
    | `binary_sensor.<prefix>_play_stop_button` | Momentary Play/Stop pulse |
 
@@ -130,7 +130,7 @@ If working credentials are compiled into `secrets.yaml`, the box may connect wit
 
 ## 3. Connect Spotify
 
-The box needs one Spotify account with Premium for playback. The complete account and user chain, including the developer app, the OAuth redirect, authorization, package installation, and registration, is in Users and accounts (section 4). Work through it in order, then continue with the target speaker in section 5.
+The box needs one Spotify account with Premium for playback. The complete account and user chain, including the developer app, the OAuth redirect, authorization, package installation, and registration, is in Users and accounts (section 4). Work through it in order, then continue with Devices (section 5).
 
 ---
 
@@ -205,23 +205,32 @@ The same app authorizes every account you add. Each account authorizes it separa
 5. Confirm the package loaded. **Developer Tools → States** should show these package sensors:
 
    - `sensor.<prefix>_slot_map`
-   - `sensor.<prefix>_target_player`
-   - `sensor.<prefix>_volume_level`
    - `sensor.<prefix>_matched_player`
    - `sensor.<prefix>_user_label`
+   - `sensor.<prefix>_registered_users`
+   - `sensor.<prefix>_now_playing`
+   - `sensor.<prefix>_target_player`
+   - `sensor.<prefix>_volume_level`
 
-   The device provides `sensor.<prefix>_current_user`. **Developer Tools → Actions** should offer `script.<prefix>_set_slot` and `script.<prefix>_register_user`.
+   **Developer Tools → Actions** should offer `script.<prefix>_set_slot`, `script.<prefix>_register_user`, `script.<prefix>_remove_slot`, and `script.<prefix>_remove_user`.
 
    If they are missing, the file is in the wrong directory, packages are not enabled, or Home Assistant was not restarted.
 
 ### The user_players map
 
-The `register_user` script in the generated package contains a `user_players` map. It maps a Home Assistant user id to that person's Spotify `media_player` entity:
+The `register_user` script in the generated package contains a `user_players` map. Each entry maps a Home Assistant user id to that person's Spotify player and display name:
 
 ```yaml
 user_players:
-  "<home-assistant-user-id>": media_player.spotify_<name>
+  "<home-assistant-user-id>":
+    player: media_player.spotify_<name>
+    name: "First Last"
+    # short: "First"
 ```
+
+- `player` is the Spotify `media_player` entity id for that person. Leave it empty only when the person has no account yet. A person with an empty player cannot register.
+- `name` is the Home Assistant account name. The registered label is the first word of `name`.
+- `short` is optional. It overrides the first word when two people share a first name.
 
 The **Register me** button passes no player id, so a person whose Home Assistant user id is not in this map cannot register with that button. The script raises **Jukeslot: user not registered**.
 
@@ -245,51 +254,89 @@ The dashboard's **Register me** button runs `script.<prefix>_register_user` with
 
 1. Resolves the player from the `user_players` map.
 2. Finds the first empty entry in `user_01` through `user_12`.
-3. Writes `entity_id|display label` into that entry.
-4. Writes the same entity id to `text.<prefix>_select_user`, which makes that person the current user.
+3. Writes `entity_id|label` into that entry. The label is the first name from the map.
+4. Writes the entry number to `text.<prefix>_user`, which selects that person as the current user.
 5. Raises **Jukeslot: user registered**.
 
-The button is visible only while `sensor.<prefix>_current_user` is empty. It disappears once any user is selected. The notification confirms the account is now selected.
+The button is visible only while `sensor.<prefix>_registered_users` is `0`. It disappears once at least one user is registered.
 
-If the player is already registered, the script stops without a change. If all twelve entries are full, it raises **Jukeslot: user list full**.
+If the player is already registered, the script refreshes the label in place, selects that entry, and raises the notification. If all twelve entries are full, it raises **Jukeslot: user list full**.
 
-After a user is selected, the button is hidden. Later people switch accounts with the Play-hold menu. To register an account after that point, call `script.<prefix>_register_user` with the `player` field, or add the caller's id to `user_players` and run the action as that user.
+After the button disappears, run **Developer Tools → Actions → `script.<prefix>_register_user`** while logged in as the person to add them. Use the User dropdown in Config to switch between registered people.
 
-### The device side
+### Users on the device
 
-The device stores twelve user entries, `user_01` through `user_12`, each `entity_id|display label`. They are empty by default. The selected current user is persisted across reboots.
+The device stores twelve user entries, `user_01` through `user_12`, each `entity_id|first name`. They are empty by default.
 
-- `sensor.<prefix>_current_user` publishes the selected entity id. It is empty when no user is selected.
-- `text.<prefix>_select_user` selects a registered user by entity id. An empty value clears the selection.
-- The Play-hold menu opens on the OLED after Play/Stop is held for 0.6 seconds. It lists the registered entries and skips empty, unknown, unavailable, and none values. If no entry is registered, the menu does not open. Forward and Backward move between registered entries. Release selects the highlighted entry and closes the menu.
+| Entity | Purpose |
+|---|---|
+| `text.<prefix>_user` | Selected user number, canonical two digits `01`–`12` |
+| `text.<prefix>_user_01` … `_user_12` | User registry |
+| `input_select.<prefix>_users` | Dropdown mirror, options `NN label` |
+| `sensor.<prefix>_user_label` | Label of the selected user |
 
-### Switching accounts
+- `text.<prefix>_user` is the persisted selection. An invalid write is repaired to the last valid number.
+- `input_select.<prefix>_users` shows the registered users as `NN label`. Choosing an option writes its number to `text.<prefix>_user`.
+- When no valid user is selected and at least one user is registered, the package selects the first registered user automatically. When no user is registered, the selection is cleared.
+- The Play-hold menu lists the populated entries only. It opens after Play/Stop is held for 0.6 seconds. The selected row shows `● 03 Werner`, the rows around it show `03 Bert`, and an empty row in the five-row window shows `-`. Forward and Backward move between entries. Release writes the selected number to `text.<prefix>_user`.
+- If no user is registered, the menu does not open.
 
-Hold Play/Stop for at least 0.6 seconds. Forward and Backward move between the registered entries. Release selects the highlighted user and closes the menu.
+### Removing a user
 
-`sensor.<prefix>_current_user` changes, and the package follows it. If a cartridge is on the reader and music is playing, the follow-user automation pauses the old player, selects the source on the new account's player, and starts the same playlist. If nothing is playing, the selection changes without starting playback.
+1. Open the dashboard's Config card.
+2. Choose the user in the **User** dropdown.
+3. Press **Remove selected user**.
+
+The button calls `script.<prefix>_remove_user`, which validates the number and calls the device action `esphome.<prefix>_remove_user`. The firmware clears that `user_NN` entry and, when it was the selected user, clears `text.<prefix>_user`. The first-user automation then selects the first remaining user.
+
+The script reports **Jukeslot: invalid user**, **Jukeslot: user already empty**, **Jukeslot: device unavailable**, or **Jukeslot: user removed**.
+
+### Switching users
+
+Hold Play/Stop for at least 0.6 seconds. Forward and Backward move through the registered users. Release selects the highlighted user and closes the menu.
+
+`text.<prefix>_user` changes, and the package follows it. If a cartridge is on the reader and music is playing, the follow-user automation pauses the player that was playing, selects the source on the new account's player, and starts the same playlist. If nothing is playing, the selection changes without starting playback.
+
+The User dropdown in Config changes the same selection.
 
 ---
 
-## 5. Set the target speaker
+## 5. Devices
 
-1. The **Target Speaker** must be the exact Spotify Connect source name. It is not the Bluetooth name and not the room name.
+Devices are the Spotify Connect speakers the box can start playback on.
 
-2. Start playback on the speaker once. In the Spotify app, open the device selector, choose the speaker, and play a track.
+### The device registry
 
-3. In Home Assistant, open `media_player.spotify_<name>` in **Developer Tools → States** and read the `source_list` attribute. Copy the speaker entry exactly.
+The package fills twelve entries, `device_01` through `device_12`, from the union of the `source_list` attribute of every Spotify player passed to `--players`. It trims, de-duplicates, sorts, and keeps the first twelve names.
 
-   `source_list` is populated only while the account has an active or recently active device. If it is empty, play something on the speaker again and recheck.
+| Entity | Purpose |
+|---|---|
+| `text.<prefix>_device` | Selected device number, canonical two digits `01`–`12` |
+| `text.<prefix>_device_01` … `_device_12` | Source names |
+| `input_select.<prefix>_speakers` | Dropdown mirror, options `NN name` |
 
-4. Set the speaker from the dashboard's Config card. The dropdown is `input_select.<prefix>_speakers`. It is filled from the `source_list` of every Spotify player passed to `--players`, plus the speaker already stored on the box.
+- `text.<prefix>_device` is the persisted selection. An invalid write is repaired to the last valid number.
+- `input_select.<prefix>_speakers` shows the registered devices as `NN name`. Choosing an option writes its number to `text.<prefix>_device`.
+- When the registry is populated and no device is selected, the first entry is selected automatically.
+- When the list changes, the box keeps the same device by name when it is still present. Otherwise it keeps the first entry.
+- When the list is empty, the selection clears.
 
-   The `--` entry is a sentinel and is never written to the box. Choosing a real speaker writes it to `text.<prefix>_target_speaker`.
+### Choosing a device
 
-   The raw `text.<prefix>_target_speaker` entity is in the dashboard's Advanced view. Use it when the dropdown has no entry for the speaker.
+Use either control:
 
-5. The dropdown refreshes on Home Assistant start, when a player's `source_list` changes, and every 30 seconds. A stored speaker stays selectable even when it is absent from `source_list`.
+- The **Device** dropdown in the dashboard's Config card.
+- Hold Config for at least 0.6 seconds. The device menu opens. It lists populated entries only, with the selected row as `● 03 Living Room`, other rows as `03 Kitchen`, and `-` for an empty row in the five-row window. Forward and Backward move between entries. Release writes the selected number to `text.<prefix>_device`.
 
-6. If playback starts on the wrong speaker or nowhere, compare Target Speaker with the player's `source` attribute. A near match routes nothing.
+If no device is registered, the menu does not open.
+
+Selecting a device sets the speaker for the next cartridge start or the next Play/Stop start. Running playback follows a new user, not a new device.
+
+### Source names
+
+- The device name must match the Spotify Connect source name exactly, including case and spacing. It is not the Bluetooth name and not the room name.
+- `source_list` is populated only while the account has an active or recently active device. If the list is empty, play something on the speaker and reopen the dashboard.
+- The device registry has no remove action. It follows `source_list` on the next refresh.
 
 ---
 
@@ -305,9 +352,7 @@ Each of the 32 slots holds three text fields:
 | Name | `text.<prefix>_NN_name` | 64 | Label shown on the OLED |
 | Playlist | `text.<prefix>_NN_playlist` | 255 | Spotify reference, stored as `<type>:<id>` |
 
-There is no user field. Playback uses the selected current user. User registration and account switching are in Users and accounts (section 4).
-
-The `set_slot` script uppercases the RFID value. The reader publishes uppercase hex with hyphens.
+There is no user field. Playback uses the selected user from section 4. The `set_slot` script and the auto-add path store the RFID value in uppercase.
 
 The playlist field accepts:
 
@@ -316,13 +361,13 @@ The playlist field accepts:
 - `<type>:<id>`, for example `album:4aawyAB9vmqN3uQ7FjRGTy`.
 - A bare ID, which becomes `playlist:<id>`.
 
-Accepted types are `playlist`, `album`, `artist`, `track`, `show`, and `episode`. The device rewrites an accepted value to `<type>:<id>`. An unknown type is rejected, and the field keeps its previous value.
+The device rewrites an accepted value to `<type>:<id>`, with no `spotify:` prefix. Accepted types are `playlist`, `album`, `artist`, `track`, `show`, and `episode`. An unknown type is rejected, and the field keeps its previous value.
 
 The firmware guards slot writes. A write during the first five seconds after boot is dropped. An empty write over a non-empty field is dropped. The last-good value is restored, and the device logs one warning per field per boot.
 
 ### Add a cartridge
 
-1. Set the Target Speaker and turn Auto Play/Stop on if the cartridge should start playback by itself.
+1. Set the Device in Config and turn Auto Play/Stop on if the cartridge should start playback by itself.
 
 2. Place an unmapped tag flat on the reader and hold it still.
 
@@ -330,7 +375,7 @@ The firmware guards slot writes. A write during the first five seconds after boo
 
 4. Fill the slot's name and playlist. There are three ways:
 
-   - Open the dashboard's Names and Playlist editors. They list every slot that holds an RFID. Tap a row and edit the text entity in the dialog.
+   - Open the dashboard's **Cartridge config** card. Choose the slot in the **Slot** picker, then edit the **name** and **playlist** rows that appear.
    - Open `text.<prefix>_NN_name` and `text.<prefix>_NN_playlist` directly in Home Assistant.
    - Run **Developer Tools → Actions → `script.<prefix>_set_slot`** with:
 
@@ -351,9 +396,28 @@ The firmware guards slot writes. A write during the first five seconds after boo
 
 6. A cartridge with no name shows `Unconfigured` on the OLED. A cartridge with a name but no playlist does not start, and the automation raises a mapping error.
 
-7. To test, lift the cartridge off the reader for at least two seconds, then place it again. With Auto Play/Stop on and the Target Speaker correct, the playlist starts and the OLED shows the slot name.
+7. To test, lift the cartridge off the reader for at least two seconds, then place it again. With Auto Play/Stop on and a valid Device selected, the playlist starts and the OLED shows the slot name.
 
 8. With Auto Play/Stop on, remove the cartridge and leave it off for two seconds. Playback pauses and the LED turns white.
+
+### The Cartridges table
+
+The dashboard's **Cartridges** card is a read-only table with Slot, Name, and Playlist columns.
+
+- A slot appears only when its RFID field is non-empty.
+- The playlist column shows the stored `<type>:<id>` value, for example `playlist:37i9dQZF1DXcBWIGoYBM5M`.
+- A row with no name and no playlist reads **Needs a name and playlist**. A row with a name but no playlist reads **Needs a playlist**. A row with a playlist but no name reads **Needs a name**.
+- Empty slots, `unknown`, `unavailable`, and `none` values are hidden.
+
+### Remove a cartridge
+
+1. Open the dashboard's **Cartridge config** card.
+2. Choose the slot in the **Slot** picker.
+3. Press **Remove selected cartridge**.
+
+The button calls `script.<prefix>_remove_slot`, which validates the slot and calls the device action `esphome.<prefix>_remove_slot`. The firmware clears the slot's RFID, name, and playlist fields.
+
+The script reports **Jukeslot: invalid slot**, **Jukeslot: slot already empty**, **Jukeslot: device unavailable**, or **Jukeslot: slot removed**.
 
 ---
 
@@ -361,26 +425,24 @@ The firmware guards slot writes. A write during the first five seconds after boo
 
 ### Buttons
 
-| Button | Tap | Hold |
-|---|---|---|
-| Play/Stop | Toggles playback. If a player is playing on this box's speaker, pause it. Otherwise start the cartridge's playlist, or resume the last-started mapping when there is no cartridge. | At least 0.6 s opens the user menu of registered entries. |
-| Forward | Next track on the target player. | At least 0.6 s ramps volume up by 0.02 every 200 ms, about 10 points per second. |
-| Backward | Previous track. | At least 0.6 s ramps volume down by 0.02 every 200 ms. |
-| Config | Single press cycles Play Mode Normal ↔ Random. Double press cycles repeat off → all → one → off. | A modifier. Holding it for at least 0.6 s shows the Brightness screen. Config plus Forward or Backward changes LED brightness by 100 points per second, a full 0-100 sweep in one second. Holding Config alone changes no value. |
+| Button | Tap | Double tap | Hold |
+|---|---|---|---|
+| Play/Stop | Play or pause. The box waits about 400 ms after release to confirm the tap was not part of a multi-tap gesture, then sends the action. | Cycles LED brightness 0 → 50 → 100 → 0 and shows the Brightness screen for about one second. | At least 0.6 s opens the user menu. |
+| Forward | Next track on the target player. | | At least 0.6 s ramps volume up by 0.02 every 200 ms, about 10 points per second. |
+| Backward | Previous track on the target player. | | At least 0.6 s ramps volume down by 0.02 every 200 ms. |
+| Config | Cycles Play Mode Normal ↔ Random. | Cycles repeat off → all → one → off. | At least 0.6 s opens the device menu. |
 
-The Play-hold user menu and account switching are described in Users and accounts (section 4).
+- While the user menu or device menu is open, Forward and Backward scroll the menu and do not change track or volume.
+- The user menu commits `text.user` on release. The device menu commits `text.device` on release.
+- The menus list populated entries only. If the relevant registry is empty, the menu does not open.
+- Play/Stop stays in Home Assistant for the play/pause action because it needs the cartridge mapping and the last-started playlist. The device exposes a momentary `Play/Stop Button` entity for a confirmed short tap.
+- Forward, Backward, and Config send their service calls from the device, which requires the ESPHome integration option **Allow the device to perform Home Assistant actions**.
 
-The volume ramps stop on release and are suppressed while the user menu is open or Config is held. Releasing Config ends brightness mode.
-
-Auto Play/Stop is changed from the dashboard. Random Enhanced is selected from the Play Mode select, not by the Config button.
-
-### Volume
-
-The box owns its volume. A fresh device starts at 0.5, and the value survives reboots. The stored value is pushed to the target player whenever the target appears or changes, including at boot. A change made from Spotify or the speaker is adopted back into the box when no ramp is active and at least 1.5 seconds have passed since the last ramp step. The volume screen shows while a ramp is active and for two seconds after an adopted external change.
+The box owns its volume. `stored_volume` is a device global with `restore_value: true`, so the level survives a reboot. A fresh device starts at 0.5. The volume screen and the Forward/Backward ramps read and write that global. Whenever a target player appears or changes, including at boot, the device pushes the stored value with `media_player.volume_set`. A change made from Spotify or the speaker is adopted back into the global when no ramp is active and at least 1.5 seconds have passed since the last ramp step. The volume screen shows for two seconds after an adopted change.
 
 ### LED
 
-The only LED control is the brightness number, 0–100. Zero means off. Colour is automatic:
+The only LED control is the brightness number, 0–100. Zero means off. A Play/Stop double tap cycles the number 0 → 50 → 100 → 0. Colour is automatic:
 
 | State | Colour |
 |---|---|
@@ -395,13 +457,17 @@ The LED breathes on a 2 second sine between 70% and 100% and drifts through thre
 
 - **Wi-Fi setup:** AP name, AP password, and the captive portal address.
 - **Connecting:** the saved SSID and `Please wait`.
-- **User menu:** up to five registered entries, selected row in the middle.
-- **Brightness:** bar and percentage while Config is held after 0.6 seconds. Forward and Backward change the level by five points every 50 ms.
-- **Volume:** bar and percentage while a ramp is active or an external change was just adopted.
+- **User menu:** five-row window over populated users, selected row in the middle, `-` for an empty row.
+- **Device menu:** five-row window over populated devices, selected row in the middle, `-` for an empty row.
+- **Brightness:** bar and percentage for about one second after a Play double tap.
+- **Volume:** bar and percentage while a volume ramp is active or an external change was just adopted.
+- **Boot splash:** the device `.local` address and IP for four seconds after Home Assistant first connects.
 - **Home Assistant link:** logo, spinner, and `Connecting to Home Assistant` when the API client is not connected.
-- **Status:** device name, playlist name, selected user label, and four icons for auto mode, transport, shuffle, and repeat.
+- **Status:** cartridge name, now-playing song and artist, user on the left, device on the right, then four icons for auto mode, transport, shuffle, and repeat.
 
 See `docs/oled-screens_.md` for the layout and icon reference.
+
+Tag polling runs every 50 ms. The OLED I2C frame at 250 ms is the main-loop load.
 
 ### Notifications
 
@@ -409,18 +475,25 @@ See `docs/oled-screens_.md` for the layout and icon reference.
 |---|---|
 | `Jukeslot: new cartridge` | An unknown tag was added to a slot. Fill its name and playlist. |
 | `Jukeslot: no free slots` | All 32 slots hold a tag. |
-| `Jukeslot mapping error` | The cartridge has no current user, playlist, speaker, or mode. |
+| `Jukeslot mapping error` | The cartridge has no selected user, playlist, device, or mode. |
 | `Jukeslot start failed` | The player did not reach `playing` within 30 seconds. |
 | `Jukeslot tag sensor unavailable` | Play/Stop was ignored because the tag sensor was unavailable. |
-| `Jukeslot: user registered` | The player was added to the user registry. |
+| `Jukeslot: user registered` | The player was added to the user registry and selected. |
 | `Jukeslot: user not registered` | No player was supplied and the caller has no `user_players` entry. |
-| `Jukeslot: user list full` | All 12 registry entries are in use. |
+| `Jukeslot: user list full` | All 12 user entries are in use. |
+| `Jukeslot: invalid user` | The remove action received a number outside `01`–`12`. |
+| `Jukeslot: user already empty` | The selected user entry is already empty. |
+| `Jukeslot: user removed` | The device removed the user. |
+| `Jukeslot: invalid slot` | The remove action received a number outside `01`–`32`. |
+| `Jukeslot: slot already empty` | The selected slot has no cartridge. |
+| `Jukeslot: slot removed` | The device cleared the slot. |
+| `Jukeslot: device unavailable` | The remove action could not reach the device. |
 
 Errors never go to the LED.
 
 ### Minimal box
 
-The core package works without an OLED, RGB LED, or buttons. With Auto Play/Stop on, the cartridge starts and pauses playback. Play Mode, Auto Play/Stop, Target Speaker, and slots are controlled from Home Assistant or the device web page.
+The core package works without an OLED, RGB LED, or buttons. With Auto Play/Stop on, the cartridge starts and pauses playback. Play Mode, Auto Play/Stop, users, devices, and slots are controlled from Home Assistant or the device web page.
 
 ---
 
@@ -428,7 +501,7 @@ The core package works without an OLED, RGB LED, or buttons. With Auto Play/Stop
 
 The generator writes one dashboard per box to `homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml`. It is a normal Lovelace dashboard and is separate from the ESPHome device page and from the generated Overview, Home, and area views.
 
-The Names and Playlist editors use the `auto-entities` custom Lovelace card. Version 1.16.1 is installed locally as a Lovelace module. Install it as a resource before using those cards.
+The Cartridge config rows and the Advanced editors use the `auto-entities` custom Lovelace card. The Cartridges table is a markdown card. Version 1.16.1 is installed locally as a Lovelace module. Install it as a resource before using those cards.
 
 ### Create the dashboard
 
@@ -450,36 +523,44 @@ If Home Assistant uses YAML-mode dashboards, add the dashboard through `configur
 
 ### Main view
 
-The Main view has four cards:
+The Main view has five cards:
 
 - **Now playing:** playback state, repeat state, and shuffle state.
-- **Config:** LED brightness, play mode, Auto Play/Stop, and the target speaker dropdown.
-- **Register me:** a button shown when no current user is selected. It runs `script.<prefix>_register_user` and selects the registered account.
-- **Cartridges:** a read-only table plus the Names and Playlist editors.
+- **Cartridges:** a read-only table of Slot, Name, and Playlist. The playlist column shows `<type>:<id>`.
+- **Cartridge config:** a Slot picker, the selected slot's name and playlist rows, and the **Remove selected cartridge** button.
+- **Config:** LED brightness, Play Mode, Auto Play/Stop, the **Device** dropdown, the **User** dropdown, and the **Remove selected user** button.
+- **Register me:** a button shown while `sensor.<prefix>_registered_users` is `0`. It runs `script.<prefix>_register_user` and selects the registered account.
 
-The Names and Playlist editors are `auto-entities` rows. They list only slots that hold an RFID. Tapping a row opens that slot's text entity in the dialog. The name is shown on the OLED. The playlist accepts a full link, a Spotify URI, a `<type>:<id>` value, or a bare playlist ID.
+The Cartridges table hides slots with no RFID. A row with no name and no playlist reads **Needs a name and playlist**. A row with a name but no playlist reads **Needs a playlist**. A row with a playlist but no name reads **Needs a name**.
 
-The Cartridges table shows slot number, name, and playlist ID. It hides slots with no RFID. Rows read **Needs a name and playlist**, **Needs a name**, or **Needs a playlist** when a field is empty. The playlist is reduced to its ID regardless of the stored form. The table never shows the RFID or the player entity.
+The Cartridge config card lists only slots that hold an RFID. Choosing a slot shows that slot's name and playlist text entities. Tapping a row opens the text entity in the dialog. The playlist accepts a full link, a Spotify URI, a `<type>:<id>` value, or a bare playlist ID. The device stores the canonical `<type>:<id>` form.
+
+The Device and User dropdowns show the registered devices and users as `NN name` and `NN label`. Choosing an entry writes its number to `text.<prefix>_device` or `text.<prefix>_user`.
 
 ### Advanced view
 
 The Advanced view has seven cards:
 
-- A note that a slot is `rfid|name|playlist`.
+- A note that a slot is `rfid|name|playlist`, the user selection is `text.<prefix>_user`, and the device selection is `text.<prefix>_device`.
 - RFID 01–32.
 - Name 01–32.
 - Users 01–12.
-- Current user.
+- Current user: `text.<prefix>_user` and `sensor.<prefix>_user_label`.
 - Playlist 01–32.
-- Target speaker.
+- Device registry: `text.<prefix>_device` and `text.<prefix>_device_01` through `_device_12`.
 
 Use Advanced for raw repairs and bulk inspection. The Main view is the everyday surface.
 
-### Speaker dropdown
+### Removal
 
-`input_select.<prefix>_speakers` is filled from the `source_list` attribute of every Spotify player passed to `--players`, plus the speaker already stored on the box. The sentinel `--` is never written to the device.
+Both removal buttons call package scripts, which validate the selection and call the device actions:
 
-The dropdown refreshes on Home Assistant start, when a player's `source_list` changes, and every 30 seconds. If it shows only `--`, start playback on the speaker from the Spotify app and reopen the dashboard. Empty source lists do not erase the previous options.
+| Dashboard control | Script | Device action |
+|---|---|---|
+| Remove selected cartridge | `script.<prefix>_remove_slot` | `esphome.<prefix>_remove_slot` |
+| Remove selected user | `script.<prefix>_remove_user` | `esphome.<prefix>_remove_user` |
+
+The scripts raise a persistent notification on success or failure.
 
 ### Restart and reload
 
@@ -493,13 +574,18 @@ The dashboard file needs no restart. Re-pasting its YAML in the raw configuratio
 
 - **No entities after adding the integration:** check the host, the encryption key, and the ESPHome log. Remove and re-add the integration after correcting a wrong name.
 - **Forward, Backward, or Config does nothing:** enable **Allow the device to perform Home Assistant actions** in the integration options.
-- **Cartridge is detected but nothing plays:** check the current user, the slot playlist, the Target Speaker, and Spotify Premium. Read the persistent notification for the specific failure.
+- **Play does not respond immediately:** the box waits about 400 ms to confirm a single tap. A second tap within that window cycles LED brightness instead.
+- **Cartridge is detected but nothing plays:** check the selected user, the selected device, the slot playlist, and Spotify Premium. Read the persistent notification for the specific failure.
+- **Register me is missing:** at least one user is already registered. Run `script.<prefix>_register_user` from Developer Tools → Actions while logged in as the person to add.
+- **User dropdown shows `--`:** no user is registered. Use Register me or the registration script.
+- **Device dropdown shows `--`:** `source_list` is empty. Start playback on the speaker from the Spotify app, then reopen the dashboard.
 - **OLED shows `Unconfigured`:** the tag is on the reader but its slot has no name. Fill the name field.
 - **OLED shows `Choose your cartridge`:** the reader does not see a tag. Check placement and the RC522 wiring.
 - **Tag UID does not match:** copy it from `sensor.<prefix>_active_rfid_tag`. The package compares the UID trimmed and case-insensitively, in uppercase. The `set_slot` script and the auto-add path store the uppercase form.
-- **Speaker is wrong or silent:** make Target Speaker identical to the player's `source` attribute. Play a track first so `source_list` is populated.
-- **Names or Playlist editors are empty:** the slot has no RFID yet. Place the cartridge first, or write the RFID field in Advanced.
+- **Cartridge config shows no rows:** the selected slot has no RFID. Choose a slot that holds a cartridge or write the RFID field in Advanced.
 - **A slot write is ignored:** the write arrived during the first five seconds after boot, tried to empty a non-empty field, or used an unknown playlist type. Check the ESPHome log.
+- **A user or slot removal reports an invalid number:** choose a real entry in the User dropdown or the Slot picker before pressing the remove button.
+- **RC522 timing:** tag polling is 50 ms. The OLED I2C frame at 250 ms is the main-loop load, not the reader poll.
 
 ---
 

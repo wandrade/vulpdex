@@ -166,6 +166,41 @@ script:
             id(user_menu_index) = idx;
             break;
           }
+  # Open the user menu from the Play hold, starting at the text.user number
+  # when it points to a populated entry, otherwise at the first populated one.
+  - id: user_menu_start
+    then:
+      - lambda: |-
+          esphome::text::Text *users[] = {
+              id(user_01), id(user_02), id(user_03), id(user_04),
+              id(user_05), id(user_06), id(user_07), id(user_08),
+              id(user_09), id(user_10), id(user_11), id(user_12),
+          };
+          int first = -1;
+          int sel = -1;
+          std::string num = id(user_number)->state;
+          int n = -1;
+          if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
+            n = num[1] - '0';
+          } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '2') {
+            n = 10 + (num[1] - '0');
+          } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
+            n = num[0] - '0';
+          }
+          if (n >= 1 && n <= 12) sel = n - 1;
+          bool sel_ok = false;
+          for (int i = 0; i < 12; i++) {
+            std::string e = users[i]->state;
+            if (e.empty() || e == "unknown" || e == "unavailable" ||
+                e == "none") {
+              continue;
+            }
+            if (first < 0) first = i;
+            if (i == sel) sel_ok = true;
+          }
+          if (first < 0) return;
+          id(user_menu_index) = sel_ok ? sel : first;
+          id(user_menu_open) = true;
   # Move the device menu selection to the next populated device entry.
   - id: device_menu_move
     parameters:
@@ -884,14 +919,6 @@ switch:
     restore_mode: RESTORE_DEFAULT_ON
 
 text:
-  - platform: template
-    name: "Target Speaker"
-    id: target_speaker
-    optimistic: true
-    initial_value: "None"
-    max_length: 64
-    mode: TEXT
-    restore_value: true
   - platform: template
     # Selected user entry number, 01..12, empty when none. This entity is
     # both the readout and the setter, and it is the persisted selection.

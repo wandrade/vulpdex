@@ -1244,6 +1244,9 @@ automation:
           - "none"
           - "None"
     actions:
+      # Let a near-simultaneous text.device change land first, so this run
+      # resolves the final device and stays the last actor.
+      - delay: "00:00:01"
       - variables:
           blank: ['', 'unknown', 'unavailable', 'none']
           player: >-
@@ -1339,6 +1342,64 @@ automation:
             data:
               media_content_type: "{{ playlist_type }}"
               media_content_id: "{{ playlist_uri }}"
+
+  # A device change while the current user's player is playing transfers the
+  # active Spotify session to the new source. It never pauses or starts.
+  - alias: "@@DISPLAY@@: follow device"
+    id: @@PREFIX@@_follow_device
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: text.@@PREFIX@@_device
+        not_to:
+          - ""
+          - "unknown"
+          - "unavailable"
+          - "none"
+          - "None"
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set new_num = trigger.to_state.state | string | trim %}
+          {% set prev_num = trigger.from_state.state | string | trim if trigger.from_state else '' %}
+          {% set valid = new_num.isdigit() and 1 <= new_num | int <= 12 %}
+          {% set new_name = states('text.@@PREFIX@@_device_' ~ new_num) | trim if valid else '' %}
+          {% set prev_name = '' %}
+          {% if prev_num.isdigit() and 1 <= prev_num | int <= 12 %}
+            {% set prev_name = states('text.@@PREFIX@@_device_' ~ prev_num) | trim %}
+          {% endif %}
+          {{ valid
+             and new_name not in blank
+             and new_name != prev_name }}
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          new_num: "{{ trigger.to_state.state | string | trim }}"
+          new_name: >-
+            {% set v = states('text.@@PREFIX@@_device_' ~ new_num) | trim %}
+            {{ '' if v in blank else v }}
+          player: >-
+            {% set num = states('text.@@PREFIX@@_user') | trim %}
+            {% if num in blank %}
+              {{ '' }}
+            {% else %}
+              {% set raw = states('text.@@PREFIX@@_user_' ~ num) | trim %}
+              {% set parts = raw.split('|', 1) %}
+              {{ '' if raw in blank else (parts[0] | trim) }}
+            {% endif %}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ player not in blank
+                 and new_name not in blank
+                 and is_state(player, 'playing') }}
+        then:
+          - action: media_player.select_source
+            target:
+              entity_id: "{{ player }}"
+            data:
+              source: "{{ new_name }}"
 
   # Keep a current user selected whenever at least one user is registered.
   # An empty text.user, or a number whose entry is blank, selects the first

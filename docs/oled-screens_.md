@@ -4,8 +4,10 @@
 
 | Font | Size | Use |
 |---|---:|---|
-| `font_small` | 10 px | Titles, screen headings, selected user row |
-| `font_tiny` | 8 px | Labels, SSID, password, user rows, caption |
+| `font_small` | 10 px | Titles, screen headings, status lines |
+| `font_tiny` | 8 px | Labels, SSID, password, inner menu rows |
+| `font_menu_selected` | 12 px | Selected menu row |
+| `font_menu_outer` | 7 px | Outer menu rows |
 | `font_icons` | 20 px | Status icons |
 | `font_logo` | 36 px | Home Assistant logo |
 
@@ -18,12 +20,14 @@ The display lambda checks the screens in this order. The first match wins.
 | 1 | Provisioning | `wifi_screen == 0` |
 | 2 | Connecting | `wifi_screen == 1` |
 | 3 | User menu | `user_menu_open` |
-| 4 | Brightness | `config_held && brightness_mode` |
-| 5 | Volume | `volume_ramp_active || millis() < volume_screen_until` |
-| 6 | Home Assistant link | `!ha_connected` |
-| 7 | Status | All other cases |
+| 4 | Device menu | `device_menu_open` |
+| 5 | Brightness | `millis() < brightness_until` |
+| 6 | Volume | `volume_ramp_active || millis() < volume_screen_until` |
+| 7 | Boot splash | `millis() < splash_until` |
+| 8 | Home Assistant link | `!ha_connected` |
+| 9 | Status | All other cases |
 
-`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The user menu, brightness, volume, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
+`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The menus, brightness, volume, splash, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
 
 ## Provisioning
 
@@ -82,28 +86,49 @@ Shown while Play/Stop is held for at least 0.6 seconds, when at least one user e
 
 ```
 ┌──────────────────────────────┐
-│   ●  01  Ada                 │
+│      01  Ada                 │
 │      02  Bert                │
-│      03  Cora                │
+│   ●  03  Cora                │
 │      04  Dev                 │
 │      05  Eli                 │
 └──────────────────────────────┘
 ```
 
 - The menu lists populated entries from `user_01` through `user_12`. Empty, `unknown`, `unavailable`, and `none` entries are skipped.
-- The selected entry is the third row, printed in `font_small`. The rows around it use `font_tiny`.
-- Each row shows the two-digit entry number at x=10 and the display label at x=26.
-- A filled dot marks the selected row at x=4, vertically centred in that row. Radius 2.
-- Row y positions are 0, 11, 22, 36, and 47.
+- The selected entry is the middle row. It uses `font_menu_selected` and shows a filled dot at x=4, vertically centred at y+6, radius 2.
+- Each row shows the two-digit entry number at x=10 and the display label at x=26. The selected row shows `● 03 Cora`. Other rows show `03 Cora`.
 - The label is the text after the first `|` in `entity_id|display label`. An entry with an empty label shows its number only.
-- With fewer than five entries, each entry is shown once, the selected entry stays in the middle, and the rows fill outward.
+- Row y positions are 3, 12, 23, 38, and 49. The selected row uses `font_menu_selected`. The rows immediately above and below use `font_tiny`. The outer rows use `font_menu_outer`.
+- With fewer than five entries, each entry is shown once, the selected entry stays in the middle, and the rows fill outward. An empty row in the five-row window shows `-` at x=10.
 - The list wraps through the populated entries. Forward selects the next entry, Backward selects the previous entry.
 - If no entry is populated, the menu does not open and the hold has no effect.
-- Release selects the highlighted entry, publishes it through `sensor.current_user`, and closes the menu.
+- Release selects the highlighted entry, writes its number to `text.<prefix>_user`, and closes the menu.
+
+## Device menu
+
+Shown while Config is held for at least 0.6 seconds, when at least one device entry is populated.
+
+```
+┌──────────────────────────────┐
+│      01  Kitchen             │
+│      02  Office              │
+│   ●  03  Living Room         │
+│      04  Bedroom             │
+│      05  Patio               │
+└──────────────────────────────┘
+```
+
+- The layout, row positions, fonts, dot, number column, and label column match the user menu.
+- The menu lists populated entries from `device_01` through `device_12`, which hold Spotify Connect source names. Empty, `unknown`, `unavailable`, and `none` entries are skipped.
+- The selected row shows `● 03 Living Room`. Other rows show `03 Living Room`.
+- An empty row in the five-row window shows `-` at x=10.
+- Forward and Backward move through the populated entries, wrapping.
+- If no entry is populated, the menu does not open and the hold has no effect.
+- Release writes the selected number to `text.<prefix>_device` and closes the menu.
 
 ## Brightness
 
-Shown while Config is held. Holding Config alone enables the screen after 0.6 seconds. Pressing Forward or Backward while Config is held enables it immediately. Forward and Backward change the level by five points every 50 ms. Holding Config alone shows the current level without changing it.
+Shown for about one second after a Play/Stop double tap. The double tap cycles the LED brightness 0 → 50 → 100 → 0.
 
 ```
 ┌──────────────────────────────┐
@@ -113,7 +138,7 @@ Shown while Config is held. Holding Config alone enables the screen after 0.6 se
 │  ┌────────────────────────┐  │
 │  │██████████              │  │
 │  └────────────────────────┘  │
-│            48%               │
+│            50%               │
 └──────────────────────────────┘
 ```
 
@@ -126,7 +151,7 @@ Shown while Config is held. Holding Config alone enables the screen after 0.6 se
 | Bar fill | x=10 to 117, y=36 to 45 | rectangle | `led_brightness` percent of the 108 px inner width |
 | Percentage | centred at x=64, y=51 | `font_small` | `led_brightness`, rounded to a whole percent |
 
-The bar follows the `number.<prefix>_led_brightness` value. Releasing Config ends the mode. The screen gives way to the volume screen, the Home Assistant link screen, or the status screen on the next frame.
+The screen reads the `number.<prefix>_led_brightness` value after the double tap changes it. It gives way when `brightness_until` expires.
 
 ## Volume
 
@@ -154,6 +179,27 @@ Shown while a Forward or Backward hold is ramping the volume, and for two second
 | Percentage | centred at x=64, y=51 | `font_small` | `stored_volume`, rounded to a whole percent |
 
 The level is the device-owned stored volume, not a value read back from Home Assistant. A Forward or Backward hold changes it by 0.02 every 200 ms. A fresh device starts at 0.5. The device pushes the stored value to the target player whenever a real target appears or changes.
+
+## Boot splash
+
+Shown for four seconds after the first Home Assistant API client connects in a boot.
+
+```
+┌──────────────────────────────┐
+│                              │
+│     jukeslot-887360.local    │
+│                              │
+│         192.168.1.42         │
+│                              │
+└──────────────────────────────┘
+```
+
+| Element | Position | Font | Value |
+|---|---|---|---|
+| Device address | centred at x=64, y=20 | `font_small` | `App.get_name()` plus `.local` |
+| IPv4 address | centred at x=64, y=38 | `font_small` | The device's Wi-Fi IP address |
+
+The splash runs once per boot. `splash_shown` locks it after the first Home Assistant connection, and `splash_until` holds the deadline. If Home Assistant never connects, the splash does not appear.
 
 ## Home Assistant link
 
@@ -195,10 +241,9 @@ The normal screen.
 
 ```
 ┌──────────────────────────────┐
-│     jukeslot-887360.local    │
-│ ──────────────────────────── │
-│ Friday Night                 │
-│          Werner              │
+│        Friday Night          │
+│     Song Title - Artist      │
+│ Werner            Kitchen    │
 │ ──────────────────────────── │
 │   ▣     ▶      ⇄      ⟳     │
 └──────────────────────────────┘
@@ -206,14 +251,14 @@ The normal screen.
 
 | Element | Position | Font | Value |
 |---|---|---|---|
-| Title | centred at x=64, y=0 | `font_small` | `App.get_name()` plus `.local` |
-| Divider | y=13 | line | |
-| Playlist name | x=0, y=15 | `font_small` | Slot name for the active tag, marqueed when wider than 128 px |
-| User label | centred at x=64, y=27 | `font_tiny` | Selected user's display label, left-trimmed to fit 128 px |
-| Divider | y=38 | line | |
+| Cartridge name | centred at x=64, y=0 | `font_small` | Slot name for the active tag, right-truncated with `..` |
+| Now playing | centred at x=64, y=13, or scrolling | `font_small` | `song - artist` from `sensor.<prefix>_now_playing` |
+| User label | left at x=0, y=26 | `font_small` | Selected user entry label, clipped to the left half |
+| Device label | right at x=127, y=26 | `font_small` | Selected device source name, clipped to the right half |
+| Divider | y=41 | line | |
 | Icon row | y=44 | `font_icons` | Auto, transport, shuffle, repeat |
 
-### Playlist name
+### Cartridge name
 
 The device resolves the name locally from the slot table. It does not wait for Home Assistant.
 
@@ -221,17 +266,21 @@ The device resolves the name locally from the slot table. It does not wait for H
 - When the matching slot has a name, that name is shown.
 - When the matching slot has no name, the line reads `Unconfigured`.
 - When no tag is present, the line reads `Choose your cartridge`.
+- A name wider than 128 px is shortened from the right and ends with `..`.
 
-A name wider than 128 px marquees right to left at about 25 px per second. The x position is `128 - (millis() / 40) % (128 + text_width)`. A name that fits is printed at x=0.
+### Now playing
 
-### User label
+`<prefix>_now_playing` is the current song title and artist as `song - artist` while the matched player is playing. The line is blank when no cartridge is present, when nothing is playing, or when Home Assistant supplies no title or artist.
 
-The label comes from the selected entry in `user_01` through `user_12`, not from the cartridge slot.
+A line that fits is centred at y=13. A wider line scrolls continuously right to left at 20 px per second, entering at the right edge and leaving at the left edge, clipped to y=13 through y=26.
 
-- The entry is `entity_id|display label`. The label is the text after the first `|`.
-- When the label is empty, the entity id is used with the `media_player.` prefix removed.
-- If the selected entry is empty, no user line is printed.
-- The label is trimmed from the left until it fits within 128 px at `font_tiny`.
+### User and device labels
+
+- The user label comes from the selected entry in `user_01` through `user_12`, chosen by the two-digit number in `text.<prefix>_user`.
+- The label is the text after the first `|` in `entity_id|display label`. When the label is empty, the entity id is used with the `media_player.` prefix removed.
+- The device label comes from the selected entry in `device_01` through `device_12`, chosen by the two-digit number in `text.<prefix>_device`.
+- The user label is printed at the left edge and clipped to x=0 through x=62.
+- The device label is right-aligned at x=127 and clipped to x=66 through x=128.
 
 ## Status icons
 
@@ -285,9 +334,9 @@ The repeat state comes from the player's `repeat` attribute or the per-box repea
 
 ## Fallback behaviour
 
-When Home Assistant is unreachable, the imported transport and repeat states are unavailable or empty. The transport shows stop and repeat shows off. The display never claims playback it cannot verify.
+When Home Assistant is unreachable, the imported transport, repeat, and now-playing states are unavailable or empty. The transport shows stop, repeat shows off, and the song line is blank. The display never claims playback it cannot verify.
 
-The auto-mode and shuffle icons read device-local entities directly, so they stay accurate without Home Assistant. The volume screen reads the device-owned volume and also stays accurate.
+The auto-mode and shuffle icons read device-local entities directly, so they stay accurate without Home Assistant. The user and device labels come from the device registries and also stay accurate. The volume and brightness screens read device-owned values.
 
 ## Icon font
 

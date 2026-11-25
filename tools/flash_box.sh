@@ -6,13 +6,24 @@
 # entity ids when the integration entry is created. So the name has to be right
 # before the box is added to HA, not renamed afterwards.
 #
+# Naming rule: ESPHome's name_add_mac_suffix (jukeslot-core.yaml) appends the
+# last six hex digits of the chip MAC to the base name at runtime. So
+# device_name must be the bare base "jukeslot", never a suffixed name. Passing
+# jukeslot-<suffix> here makes ESPHome append its suffix a second time and the
+# device comes out as jukeslot-887360-887360. device_slug is not the device
+# name: the firmware only interpolates it into Home Assistant entity ids, so it
+# must be the final prefix jukeslot_<suffix>.
+#
+# If name_add_mac_suffix is ever turned off in the firmware, pass $DEVICE_NAME
+# (defined below) as device_name instead of $DEVICE_BASE. Nothing else moves.
+#
 # MAC suffix choice: the first three MAC bytes are the Espressif OUI and are
-# identical on every board from the same vendor/batch. The final two hex
-# characters are the last octet, the part that differs per chip on a bench
-# full of boards. One octet is 256 values: three boxes collide with probability
-# about 1.2% (1 in 85), and four boxes about 2.3% (1 in 43). That is fine for a
-# handful of boxes. If a collision ever happens, pass --suffix to disambiguate
-# the second board.
+# identical on every board from the same vendor/batch. The final three bytes,
+# six hex digits, are the part that differs per chip, and they are exactly what
+# ESPHome appends: a board whose MAC ends in 887360 is named jukeslot-887360.
+# 16.7 million values make a collision implausible on a bench of boards. If one
+# ever happens, pass --suffix to set the second board's suffix, which ESPHome
+# still appends on its own.
 #
 # ESPHome 2026.11.1 has no --substitution option on the compile/upload
 # subcommands, but it does have the global -s/--substitution KEY VALUE option,
@@ -36,7 +47,8 @@
 #   --serial              Force serial.
 #   --ota                 Force OTA. Uses --host, or the only Jukeslot found.
 #   --mac MAC             Skip discovery and use this MAC.
-#   --suffix HEX          Skip MAC discovery and use this suffix.
+#   --suffix HEX          Skip MAC discovery and use this suffix (the six hex
+#                         digits ESPHome appends to the base name).
 #   --players LIST        Spotify media_player ids for the printed HA command.
 #   --esphome PATH        esphome executable (default: esphome on PATH).
 #   --esptool PATH        esptool executable (default: esptool on PATH).
@@ -49,7 +61,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG="$ROOT/firmware/jukeslot.yaml"
 
-SUFFIX_LEN=2
+# ESPHome appends the last six hex digits of the MAC, so the script must
+# derive the same six. A shorter suffix would make device_slug disagree with
+# the entity prefix Home Assistant creates.
+SUFFIX_LEN=6
 PLAYERS="media_player.dungeon_spotify_werner"
 MODE=""
 PORT=""
@@ -303,13 +318,18 @@ else
   SUFFIX="$(printf '%s' "${MAC_HEX:START:SUFFIX_LEN}" | tr '[:upper:]' '[:lower:]')"
 fi
 
-DEVICE_NAME="jukeslot-$SUFFIX"
+# device_name is the base only. ESPHome appends "-<suffix>" at runtime
+# (name_add_mac_suffix: true). DEVICE_NAME is the name that will exist on the
+# board, used for display and for tools/new_box.py, but never passed as
+# device_name. DEVICE_SLUG is the resulting HA entity prefix.
+DEVICE_BASE="jukeslot"
+DEVICE_NAME="$DEVICE_BASE-$SUFFIX"
 DEVICE_SLUG="${DEVICE_NAME//-/_}"
-FRIENDLY_NAME="Jukeslot $(printf '%s' "$SUFFIX" | tr '[:lower:]' '[:upper:]')"
 
 printf '\n'
 printf 'MAC:           %s\n' "$MAC_DISPLAY"
-printf 'Suffix:        %s (last %s hex digits, one octet)\n' "$SUFFIX" "$SUFFIX_LEN"
+printf 'Suffix:        %s (last %s hex digits of the MAC, appended by ESPHome)\n' "$SUFFIX" "$SUFFIX_LEN"
+printf 'Base name:     %s\n' "$DEVICE_BASE"
 printf 'ESPHome name:  %s\n' "$DEVICE_NAME"
 printf 'Entity prefix: %s\n' "$DEVICE_SLUG"
 if [[ $MODE == "ota" ]]; then
@@ -320,11 +340,14 @@ fi
 printf '\n'
 
 # 3. Build and flash. The global -s options must precede the subcommand.
+# device_name is the base; ESPHome adds the MAC suffix itself. device_slug is
+# the final entity prefix the firmware imports. No friendly_name: the firmware
+# does not define that substitution, and ESPHome defaults the friendly name to
+# the runtime name anyway.
 ESPHOME_ARGS=(
   "$ESPHOME_BIN"
-  -s device_name "$DEVICE_NAME"
+  -s device_name "$DEVICE_BASE"
   -s device_slug "$DEVICE_SLUG"
-  -s friendly_name "$FRIENDLY_NAME"
 )
 COMPILE_CMD=("${ESPHOME_ARGS[@]}" compile "$CONFIG")
 if [[ $MODE == "ota" ]]; then
