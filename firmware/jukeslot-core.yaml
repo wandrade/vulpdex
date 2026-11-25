@@ -21,7 +21,6 @@ esphome:
           id(rc522_reader).transfer_byte(0x80 | 0x37);
           uint8_t version = id(rc522_reader).read_byte();
           id(rc522_reader).disable();
-          id(reader_version) = version;
           ESP_LOGW("rc522_probe", "VersionReg (0x37) raw byte: 0x%02X", version);
 
 esp32:
@@ -63,15 +62,10 @@ wifi:
     password: !secret ap_password
     ap_timeout: 5s
   on_connect:
-    # Show the status screen and start the once-per-boot self-test as soon as
-    # Wi-Fi is up. The self-test deadline is not restarted on reconnect.
+    # Show the status screen as soon as Wi-Fi is up.
     - lambda: |-
         id(wifi_provisioned) = true;
         id(wifi_screen) = 2;
-        if (!id(self_test_done)) {
-          id(self_test_done) = true;
-          id(self_test_start) = millis();
-        }
 
 captive_portal:
 
@@ -150,24 +144,13 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
-  # Boot self-test. reader_version is set by the boot SPI probe.
-  - id: reader_version
-    type: int
-    restore_value: false
-    initial_value: "-1"
-  - id: self_test_start
-    type: uint32_t
-    restore_value: false
-    initial_value: "0"
-  - id: self_test_done
-    type: bool
-    restore_value: false
-    initial_value: "false"
 
 rc522_spi:
   id: rc522_reader
   cs_pin: ${rc522_cs}
-  update_interval: 200ms
+  # RC522 handles up to 10 MHz. 4 MHz replaces the 1 MHz default.
+  data_rate: 4MHz
+  update_interval: 100ms
   on_tag:
     then:
       - lambda: |-
@@ -179,11 +162,11 @@ rc522_spi:
           state: !lambda 'return x;'
   on_tag_removed:
     then:
-      # Ignore a single missed poll. A stable tag is re-read every 200 ms.
-      - delay: 750ms
+      # Ignore a single missed poll. A stable tag is re-read every 100 ms.
+      - delay: 250ms
       - if:
           condition:
-            lambda: 'return (millis() - id(last_tag_ms)) > 750;'
+            lambda: 'return (millis() - id(last_tag_ms)) > 250;'
           then:
             - text_sensor.template.publish:
                 id: active_tag

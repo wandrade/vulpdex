@@ -10,9 +10,8 @@
 | 1 Connecting | The device has saved credentials and is trying to reach that network |
 | 2 Status | Connected to the saved network |
 | 3 Volume | Transient: a Forward or Backward hold is ramping the volume |
-| 4 Boot self-test | Once per boot, for 2 s after Wi-Fi connects |
 
-Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it. Screen 4 likewise is not a `wifi_screen` value.
+Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it.
 
 ## Screen 0 — Provisioning / AP mode
 
@@ -207,31 +206,6 @@ Shown in place of the status screen only while a Forward or Backward hold is ram
 - Bar outline: x=8 to x=119, y=34 to y=47.
 - Fill: inset 2 px, x=10 to x=117, y=36 to y=45, width proportional to the level and clamped to the 108 px inner width.
 - Percentage: `font_small`, centred at y=51, rounded to the nearest whole percent.
-
-## Screen 4 — Boot self-test
-
-Shown once per boot, for 2 seconds, after Wi-Fi connects. It is not shown again on reconnect. The provisioning and connecting screens take priority, so it appears only once the status screen would have appeared.
-
-```
-┌──────────────────────────────┐
-│     jukeslot-34.local        │
-│ ──────────────────────────── │
-│ Reader            OK         │
-│ Buttons           OK         │
-│ LED               OK         │
-│ OLED              OK         │
-│ Wi-Fi       OK 10.55.41.57   │
-└──────────────────────────────┘
-```
-
-- Title bar: identical to the status screen.
-- Rows in `font_tiny` at y=16, 24, 32, 40, 48. Label left, status right.
-- Reader: `OK` when the MFRC522 VersionReg reads `0x91` or `0x92`. Otherwise `FAIL` plus the raw hex byte, for example `FAIL 00`.
-- Buttons: `OK` when `USE_BINARY_SENSOR` is compiled, `N/A` when the button package is not in the build.
-- LED: `OK` when `USE_LIGHT` is compiled, `N/A` otherwise.
-- OLED: always `OK`.
-- Wi-Fi: `OK` plus the IPv4 address when it fits, otherwise just `OK`.
-- The reader failure does not block anything. The normal status screen takes over after the 2 seconds.
 
 ## Icon font
 

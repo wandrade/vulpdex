@@ -51,51 +51,6 @@ display:
         it.print(0, 16, id(font_tiny), "SSID");
         it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
         it.print(0, 42, id(font_tiny), "Please wait");
-      } else if (id(self_test_done) && (millis() - id(self_test_start) < 2000)) {
-        // Boot self-test: once per boot, for 2 s after Wi-Fi is up.
-        std::string title = App.get_name();
-        title += ".local";
-        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());
-        it.line(0, 13, 127, 13);
-
-        char reader_buf[16];
-        int rv = id(reader_version);
-        if (rv == 0x91 || rv == 0x92) {
-          snprintf(reader_buf, sizeof(reader_buf), "OK");
-        } else if (rv >= 0) {
-          snprintf(reader_buf, sizeof(reader_buf), "FAIL %02X", rv);
-        } else {
-          snprintf(reader_buf, sizeof(reader_buf), "FAIL --");
-        }
-        it.print(0, 16, id(font_tiny), "Reader");
-        it.print(127, 16, id(font_tiny), display::TextAlign::TOP_RIGHT, reader_buf);
-
-        it.print(0, 24, id(font_tiny), "Buttons");
-        #ifdef USE_BINARY_SENSOR
-        it.print(127, 24, id(font_tiny), display::TextAlign::TOP_RIGHT, "OK");
-        #else
-        it.print(127, 24, id(font_tiny), display::TextAlign::TOP_RIGHT, "N/A");
-        #endif
-
-        it.print(0, 32, id(font_tiny), "LED");
-        #ifdef USE_LIGHT
-        it.print(127, 32, id(font_tiny), display::TextAlign::TOP_RIGHT, "OK");
-        #else
-        it.print(127, 32, id(font_tiny), display::TextAlign::TOP_RIGHT, "N/A");
-        #endif
-
-        it.print(0, 40, id(font_tiny), "OLED");
-        it.print(127, 40, id(font_tiny), display::TextAlign::TOP_RIGHT, "OK");
-
-        std::string ip = id(wifi_ip).state.c_str();
-        char wifi_buf[24];
-        if (!ip.empty() && ip != "0.0.0.0" && ip != "unknown" && ip != "unavailable" && ip.size() <= 15) {
-          snprintf(wifi_buf, sizeof(wifi_buf), "OK %s", ip.c_str());
-        } else {
-          snprintf(wifi_buf, sizeof(wifi_buf), "OK");
-        }
-        it.print(0, 48, id(font_tiny), "Wi-Fi");
-        it.print(127, 48, id(font_tiny), display::TextAlign::TOP_RIGHT, wifi_buf);
       } else if (id(volume_ramp_active)) {
         // Transient volume screen: only while a Forward/Backward hold ramps.
         std::string title = App.get_name();
