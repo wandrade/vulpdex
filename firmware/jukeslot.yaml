@@ -1,15 +1,16 @@
 # Jukeslot — compile this file with ESPHome.
 #
 # Uncomment only the optional packages you actually installed.
-# Each box gets its own device_name and friendly_name.
+#
+# match it with underscores because it feeds the Home Assistant entity ids.
+# tools/flash_box.sh derives both and overrides them at flash time.
 
 substitutions:
-  device_name: jukeslot-34
-  # HA entity-id slug. Must match device_name with underscores.
-  device_slug: jukeslot_34
-  # Home Assistant entity prefix. Must stay unique per box, so it follows
-  # device_name and gives entity ids like text.jukeslot_34_slot_01.
-  friendly_name: ${device_name}
+  # jukeslot-<suffix> and jukeslot_<suffix>, suffix is the last two hex
+  # digits of the board's MAC. Supplied at build time by tools/flash_box.sh
+  # with -s, never written here.
+  device_name: jukeslot
+  device_slug: jukeslot
 
   # Shown on the OLED during provisioning. Keep in sync with secrets.yaml.
   ap_password_text: !secret ap_password

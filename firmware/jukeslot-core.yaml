@@ -3,7 +3,8 @@
 
 esphome:
   name: ${device_name}
-  friendly_name: ${friendly_name}
+  # Appends the last six hex digits of the chip's MAC at runtime.
+  name_add_mac_suffix: true
   on_boot:
     priority: -100
     then:
@@ -12,16 +13,6 @@ esphome:
           state: "none"
       - lambda: |-
           id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
-      # Decisive reader probe. Runs after component setup but before normal
-      # polling. Reads the MFRC522 VersionReg (0x37) at the 1 MHz bus rate.
-      # 0x91/0x92 means the chip is alive on the bus. 0x00/0xFF means no
-      # usable communication. This never aborts or marks the component failed.
-      - lambda: |-
-          id(rc522_reader).enable();
-          id(rc522_reader).transfer_byte(0x80 | 0x37);
-          uint8_t version = id(rc522_reader).read_byte();
-          id(rc522_reader).disable();
-          ESP_LOGW("rc522_probe", "VersionReg (0x37) raw byte: 0x%02X", version);
 
 esp32:
   board: ${board}
@@ -148,9 +139,9 @@ globals:
 rc522_spi:
   id: rc522_reader
   cs_pin: ${rc522_cs}
-  # RC522 handles up to 10 MHz. 4 MHz replaces the 1 MHz default.
-  data_rate: 4MHz
-  update_interval: 100ms
+  # RC522 maximum is 10 MHz. 10 MHz replaces the 1 MHz default.
+  data_rate: 10MHz
+  update_interval: 50ms
   on_tag:
     then:
       - lambda: |-
@@ -227,7 +218,7 @@ text_sensor:
                   volume_level: !lambda 'return id(stored_volume);'
   - platform: homeassistant
     # Imported last user. Keep it internal: the HA sensor already owns
-    # sensor.jukeslot_34_last_user.
+    # sensor.${device_slug}_last_user.
     id: last_user
     entity_id: sensor.${device_slug}_last_user
     internal: true
@@ -237,7 +228,7 @@ text_sensor:
           state: !lambda 'return x;'
   - platform: template
     # Read-only mirror exposed on the device web page with a distinct id:
-    # sensor.jukeslot_34_last_user_readback.
+    # sensor.${device_slug}_last_user_readback.
     name: "Last User Readback"
     id: last_user_readback
     update_interval: never

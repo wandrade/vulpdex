@@ -12,7 +12,7 @@ A physical jukebox: place a 13.56 MHz RFID cartridge on a reader, and a mapped S
 | `homeassistant/packages/` | Generated package for one box, ready to copy into HA |
 | `homeassistant/dashboards/` | Generated Lovelace dashboard for one box |
 | `homeassistant/templates/` | Source templates the generator fills |
-| `tools/` | `new_box.py`, renders a package and dashboard per box |
+| `tools/` | `flash_box.sh` names, builds, and flashes a board from its MAC; `new_box.py` renders the Home Assistant package and dashboard per box |
 | `hardware/3d-models/` | Enclosure, cartridge, and bracket 3D models |
 | `hardware/wiring/` | Wiring diagrams, pinouts, and photos |
 | `hardware/bom/` | Bill of materials and sourcing notes |
@@ -66,7 +66,7 @@ Only the RC522 on top of the controller, power, speaker, and account is required
 
 ## Firmware assembly
 
-Flash `firmware/jukeslot.yaml`. It includes the required core and the optional blocks you uncomment:
+`firmware/jukeslot.yaml` is the build entry point. It includes the required core and the optional blocks you uncomment:
 
 ```yaml
 packages:
@@ -86,6 +86,53 @@ packages:
 | `firmware/jukeslot-buttons-direct.yaml` | Five buttons on direct GPIOs, for a board with spare pins. Change the `board` substitution and pins. The C3 cannot use this package. |
 
 Copy `firmware/secrets.example.yaml` to `firmware/secrets.yaml` and fill in the Wi-Fi, API, OTA, and fallback-AP secrets.
+
+### Flash a new board
+
+Every board needs its own ESPHome name. That name becomes the Home Assistant
+entity prefix, and Home Assistant fixes entity ids when the integration entry is
+created, so the name must be correct before the box is added. Do not edit
+`device_name` by hand per board.
+
+From the repository root:
+
+```bash
+tools/flash_box.sh                      # prefer OTA, else the one serial port
+tools/flash_box.sh --serial             # force USB serial
+tools/flash_box.sh --port /dev/ttyACM0
+tools/flash_box.sh --host jukeslot-<suffix>.local
+```
+
+The script:
+
+1. Reads the MAC without erasing flash. Over serial it runs
+   `esptool read-mac`. Over OTA it reads the `mac` field of the device's
+   `_esphomelib._tcp` mDNS record.
+2. Keeps the final two hex characters, the last MAC octet. The first three MAC
+   bytes are the Espressif OUI and are identical across boards. The final octet
+   is the part that differs per chip. Two hex characters give 256 names: three
+   boxes collide with probability about 1.2% (1 in 85), and four boxes about
+   2.3% (1 in 43), which is fine for a handful of boxes. If a collision ever
+   happens, reflash the second board with `--suffix`.
+3. Compiles with `device_name: jukeslot-<suffix>` and
+   `device_slug: jukeslot_<suffix>`, using ESPHome's global
+   `-s/--substitution` option, then uploads over OTA or serial.
+4. Prints the matching Home Assistant package command:
+
+   ```bash
+   python3 -I tools/new_box.py --name jukeslot-<suffix> --players media_player.dungeon_spotify_werner
+   ```
+
+For a worked example, a board whose MAC ends in `60` becomes `jukeslot-60`,
+with entity prefix `jukeslot_60` and the command
+`python3 -I tools/new_box.py --name jukeslot-60 --players media_player.dungeon_spotify_werner`.
+
+Run that command and install the package before adding the ESPHome integration
+to Home Assistant.
+
+A plain `esphome compile firmware/jukeslot.yaml` uses the neutral defaults
+`jukeslot` / `jukeslot`. That compiles, but it is not unique, so use the script
+for every real box.
 
 ## Optional hardware detection
 
@@ -173,11 +220,11 @@ The I2C bus is compiled in the core even when no OLED or expander is installed, 
 
 Home Assistant has no substitution system, so each box gets its own generated package.
 
-1. Generate the files for the box:
+1. Generate the files for the box, using the exact command `tools/flash_box.sh` printed:
    ```
-   python3 -I tools/new_box.py --name jukeslot-34
+   python3 -I tools/new_box.py --name jukeslot-<suffix> --players media_player.dungeon_spotify_werner
    ```
-   This writes `homeassistant/packages/jukeslot_34.yaml` and `homeassistant/dashboards/jukeslot_34_dashboard.yaml`. The name must match the ESPHome `device_name` exactly, hyphen for hyphen.
+   This writes `homeassistant/packages/jukeslot_<suffix>.yaml` and `homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml`. The name must match the ESPHome `device_name` exactly, hyphen for hyphen. Do this before adding the ESPHome integration, because Home Assistant fixes entity ids from the name when the entry is created.
 2. Copy the package into your HA packages directory.
 3. Enable packages in `configuration.yaml`:
    ```yaml
@@ -185,17 +232,17 @@ Home Assistant has no substitution system, so each box gets its own generated pa
      packages: !include_dir_named packages
    ```
 4. Restart Home Assistant. Packages are read at startup, and the reload services do not pick them up.
-5. For an additional box, repeat step 1 and 2 with its own `--name`. Nothing else needs editing. Use `--display-name` to change the label and `--players` to set the Spotify `media_player` entity ids. The defaults are `media_player.spotify_user_a` and `media_player.spotify_user_b`, so set the real ones.
+5. For an additional box, repeat step 1 and 2 with its own `--name`, using the suffix the flash script printed. Nothing else needs editing. Use `--display-name` to change the label and `--players` to set the Spotify `media_player` entity ids. If you run `new_box.py` directly its defaults are `media_player.spotify_user_a` and `media_player.spotify_user_b`, so set the real ones. The flash script passes `--players` explicitly.
 
-The generated package holds the mapping, the helpers, the LED script, and one automation dedicated to that box.
+The generated package holds the mapping, the helpers, the LED script, and one automation dedicated to that box. In the examples below, `<suffix>` is the two hex digits the flash script printed.
 
 6. The mapping lives in 32 editable slot entities on each device:
-   - `text.jukeslot_34_slot_01` through `_slot_32`
-   - Edit them on the device page at `http://jukeslot-34.local/` or in Home Assistant.
+   - `text.jukeslot_<suffix>_slot_01` through `_slot_32`
+   - Edit them on the device page at `http://jukeslot-<suffix>.local/` or in Home Assistant.
    - Each slot format: `rfid|name|user|playlist`
    - `name` is the human-readable name shown on the OLED, `user` is the Spotify `media_player`, and `playlist` is the Spotify URI.
    - An unrecognized tag is written into the next empty slot with the name, user, and playlist empty. Fill the slot to enable playback.
-   - Edit a slot from HA with Developer Tools → Actions → `script.jukeslot_34_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_34_dashboard.yaml`.
+   - Edit a slot from HA with Developer Tools → Actions → `script.jukeslot_<suffix>_set_slot`, or view the slots on the dashboard in `homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml`.
    - The optional OLED shows `Unconfigured` when a tag is present but its slot has no name.
 7. Set each box's Target Speaker text entity to the exact Spotify Connect source name.
 8. Set each box's Play Mode and Auto Play/Stop.
@@ -203,7 +250,7 @@ The generated package holds the mapping, the helpers, the LED script, and one au
 
 ## Device web page
 
-The firmware serves a local configuration page at `http://jukeslot-34.local/` or the device's IP. It exposes:
+The firmware serves a local configuration page at `http://jukeslot-<suffix>.local/` or the device's IP. It exposes:
 
 - Play Mode
 - Auto Play/Stop
@@ -213,14 +260,14 @@ The firmware serves a local configuration page at `http://jukeslot-34.local/` or
 - LED Brightness
 - Slot 01 through Slot 32
 
-The same entities appear in Home Assistant. The slot values are stored on the device, so editing them from either place updates the same slot. The page is optional; Home Assistant remains the primary configuration surface. The ESP is reachable directly at `jukeslot-34.local` and as the AP `jukeslot-34` during provisioning.
+The same entities appear in Home Assistant. The slot values are stored on the device, so editing them from either place updates the same slot. The page is optional; Home Assistant remains the primary configuration surface. The ESP is reachable directly at `jukeslot-<suffix>.local` and as the AP `jukeslot-<suffix>` during provisioning. A plain build with the neutral defaults uses `jukeslot.local` and the AP `jukeslot`.
 
 ## Defaults implemented in this baseline
 
 These were open questions in the architecture. The code uses these choices and marks them in comments:
 
 - Random Enhanced is treated as shuffle-on, the same as Random, until its extra behaviour is defined.
-- LED colours are derived on the device: white whenever `playback_state` is not playing, otherwise the Play Mode colour (Normal blue, Random purple, Random Enhanced cyan). The only LED control is `number.jukeslot_34_led_brightness` (0-100). The `light.jukeslot_34_rfid_status_led` entity is internal and acts only as the actuator. Zero brightness means off.
+- LED colours are derived on the device: white whenever `playback_state` is not playing, otherwise the Play Mode colour (Normal blue, Random purple, Random Enhanced cyan). The only LED control is `number.jukeslot_<suffix>_led_brightness` (0-100). The `light.jukeslot_<suffix>_rfid_status_led` entity is internal and acts only as the actuator. Zero brightness means off.
 - The Play/Stop long press cycles the LED locally through off, blue, purple, cyan, white, then off. The next derived colour wins.
 - A Play/Stop short press sets the optimistic colour immediately, then the real playback state overwrites it.
 - The box owns its volume. A `restore_value` global starts at 0.5 on a fresh device, survives reboots, and is pushed to the target player whenever the target appears or changes.

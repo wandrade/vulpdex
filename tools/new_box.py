@@ -4,11 +4,11 @@
 Home Assistant has no substitution system of its own, so this script fills a
 plain-text template and writes a self-contained package per device.
 
-    python -I tools/new_box.py --name jukeslot-34
+    python -I tools/new_box.py --name jukeslot-a1
 
 Writes:
-    homeassistant/packages/jukeslot_34.yaml
-    homeassistant/dashboards/jukeslot_34_dashboard.yaml
+    homeassistant/packages/jukeslot_a1.yaml
+    homeassistant/dashboards/jukeslot_a1_dashboard.yaml
 
 Copy the package into the Home Assistant packages directory and restart.
 """
@@ -87,7 +87,7 @@ def main() -> int:
     parser.add_argument(
         "--name",
         required=True,
-        help="ESPHome device_name, for example jukeslot-34",
+        help="ESPHome device_name, for example jukeslot-a1",
     )
     parser.add_argument(
         "--display-name",

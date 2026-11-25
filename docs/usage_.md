@@ -1,7 +1,7 @@
 # Jukeslot — Setup and Usage
 
-This guide takes a finished box from first power-on to playing a cartridge. It
-assumes the hardware is assembled and the firmware is flashed. Commands are run
+This guide takes a box from first flash to playing a cartridge. It assumes the
+hardware is assembled. Section 0 flashes and names the board. Commands are run
 from the repository root, `/var/home/wmthomassen/repos/Jukeslot`.
 
 Check two things before you start:
@@ -17,6 +17,56 @@ entity exists, because the package needs the real player entity id.
 
 ---
 
+## 0. Flash the board and fix its name
+
+Do this before adding the box to Home Assistant. The ESPHome name becomes the
+Home Assistant entity prefix (`jukeslot-<suffix>` becomes `jukeslot_<suffix>`),
+and Home Assistant fixes entity ids when the integration entry is created.
+Renaming the device later does not rename the entities.
+
+1. Connect a fresh board over USB. For a box already on the network, make sure
+   it is powered and reachable.
+2. From the repository root:
+
+   ```
+   tools/flash_box.sh
+   ```
+
+   The script prefers OTA when it finds a reachable Jukeslot. Otherwise it uses
+   the only serial port. Force a path when needed:
+
+   ```
+   tools/flash_box.sh --serial
+   tools/flash_box.sh --port /dev/ttyACM0
+   tools/flash_box.sh --host jukeslot-<suffix>.local
+   ```
+
+3. The script reads the board's MAC. The first three bytes are the Espressif
+   OUI and are the same on every board. The final octet differs per chip, so
+   the script keeps the last two hex characters. Two hex characters give 256
+   names: three boxes collide with probability about 1.2% (1 in 85), and four
+   boxes about 2.3% (1 in 43). That is fine for a handful of boxes. If a
+   collision happens, reflash the second board with `--suffix`.
+4. It builds with `device_name: jukeslot-<suffix>` and
+   `device_slug: jukeslot_<suffix>`, flashes over OTA or serial, and prints the
+   exact package command. For a worked example, a board whose MAC ends in `7c`
+   becomes `jukeslot-7c` with entity prefix `jukeslot_7c`:
+
+   ```
+   python3 -I tools/new_box.py --name jukeslot-7c --players media_player.dungeon_spotify_werner
+   ```
+
+   Use the command it prints, not this example. Run it in section 3 step 12.
+5. If you compile without the script, `firmware/jukeslot.yaml` falls back to
+   the neutral name `jukeslot`. It is not unique, so do not add that build to
+   Home Assistant.
+
+In the examples below, `<suffix>` is the two hex digits the flash script
+printed (for example `7c`). Your real values are `jukeslot-<suffix>` and
+`jukeslot_<suffix>`.
+
+---
+
 ## 1. Power on and connect to Wi-Fi
 
 1. Connect the 5 V USB supply. The box boots.
@@ -26,31 +76,31 @@ entity exists, because the package needs the real player entity id.
    ```
    Wi-Fi setup
    SSID
-   jukeslot-34
+   jukeslot-<suffix>
    PASS
    <your AP password>
    192.168.4.1
    ```
 
-   The AP name is the ESPHome `device_name`, which is `jukeslot-34`. The
+   The AP name is the ESPHome `device_name`, which is `jukeslot-<suffix>`. The
    password is the `ap_password` value from `firmware/secrets.yaml`.
 
    If you have no OLED, the AP still starts. Continue at step 3.
 
-3. On a phone, open the Wi-Fi settings and join `jukeslot-34`. Enter the
+3. On a phone, open the Wi-Fi settings and join `jukeslot-<suffix>`. Enter the
    password shown on the OLED.
 
    **If this does not work:** the phone may warn that the network has no
    internet and offer to switch back to mobile data. Choose the option to stay
    connected. If it switches away, reopen the Wi-Fi settings and rejoin
-   `jukeslot-34`.
+   `jukeslot-<suffix>`.
 
 4. Open a browser on the phone and go to
    [the captive portal at 192.168.4.1](http://192.168.4.1). The ESPHome
    captive portal opens.
 
    **If this does not work:** turn off mobile data, make sure the phone is still
-   on `jukeslot-34`, and type the address manually. Use `http`, not `https`.
+   on `jukeslot-<suffix>`, and type the address manually. Use `http`, not `https`.
 
 5. The portal scans nearby networks and shows a list. Select your home Wi-Fi
    network, enter its password, and save.
@@ -63,7 +113,7 @@ entity exists, because the package needs the real player entity id.
 
 7. Reconnect the phone to your home network. From a computer on the same
    network, open
-   [the device page at jukeslot-34.local](http://jukeslot-34.local/). The device
+   [the device page at jukeslot-<suffix>.local](http://jukeslot-<suffix>.local/). The device
    web page loads with
    Play Mode, Auto Play/Stop, Target Speaker, Active RFID Tag, and Slot 01
    through Slot 32.
@@ -72,7 +122,7 @@ entity exists, because the package needs the real player entity id.
    the device IP in the ESPHome log or in your router's client list and open
    `http://<ip>/`.
 
-8. If the box cannot join the network, it falls back to the `jukeslot-34` AP
+8. If the box cannot join the network, it falls back to the `jukeslot-<suffix>` AP
    and the setup screen returns. Rejoin the AP and repeat from step 4. The usual
    causes are a wrong Wi-Fi password, a 5 GHz-only network, or being out of
    range.
@@ -89,17 +139,15 @@ entity exists, because the package needs the real player entity id.
 
 ## 2. Connect to Home Assistant
 
-1. Before adding the box to Home Assistant, confirm the name. In
-   `firmware/jukeslot.yaml`:
+1. Before adding the box to Home Assistant, confirm the name the board was
+   flashed with. `tools/flash_box.sh` set it from the MAC and printed it as
+   `jukeslot-<suffix>`. Do not edit `device_name` by hand in
+   `firmware/jukeslot.yaml`. If the name is wrong, reflash with the script.
+   Add the integration only after the final name is on the board.
 
-   ```yaml
-   device_name: jukeslot-34
-   friendly_name: ${device_name}
-   ```
-
-   Set both to the name you want, flash, and only then add the integration.
    Home Assistant builds the entity ids from this name when the integration
    entry is created. Renaming the device later does not rename the entities.
+   That is why the name must be fixed before the first add.
 
 2. In Home Assistant, go to **Settings → Devices & Services → Add Integration**
    and choose
@@ -107,7 +155,7 @@ entity exists, because the package needs the real player entity id.
 
 3. Enter the connection details:
 
-   - Host: `jukeslot-34.local` or the device IP
+   - Host: `jukeslot-<suffix>.local` or the device IP
    - Port: `6053`
    - Encryption key: the `api_encryption_key` value from
      `firmware/secrets.yaml`
@@ -123,21 +171,22 @@ entity exists, because the package needs the real player entity id.
    works because Home Assistant handles that one itself.
 
 6. Open the device page at **Settings → Devices & Services → ESPHome →
-   jukeslot-34**. Confirm these entities exist:
+   jukeslot-<suffix>**. Confirm these entities exist:
 
-   - `sensor.jukeslot_34_active_rfid_tag`
-   - `text.jukeslot_34_target_speaker`
-   - `select.jukeslot_34_play_mode`
-   - `switch.jukeslot_34_auto_play_stop`
-   - `text.jukeslot_34_slot_01` through `text.jukeslot_34_slot_32`
+   - `sensor.jukeslot_<suffix>_active_rfid_tag`
+   - `text.jukeslot_<suffix>_target_speaker`
+   - `select.jukeslot_<suffix>_play_mode`
+   - `switch.jukeslot_<suffix>_auto_play_stop`
+   - `text.jukeslot_<suffix>_slot_01` through `text.jukeslot_<suffix>_slot_32`
 
    **If the entities are missing:** the device is offline, the host is wrong, or
    the encryption key does not match. Check the ESPHome log.
 
-   **If the prefix is not `jukeslot_34`:** the device was added under a different
-   name. Remove the ESPHome integration entry, fix `device_name` and
-   `friendly_name`, flash, and add it again. The old entity ids will not change
-   on a rename alone.
+   **If the prefix does not match the suffix the flash script printed:** the
+   board was flashed or added under a different name. Reflash it with the
+   intended name (`tools/flash_box.sh --suffix <suffix>`), remove the ESPHome
+   integration entry, and add it again. The old entity ids will not change on a
+   rename alone.
 
 ---
 
@@ -192,18 +241,21 @@ entity exists, because the package needs the real player entity id.
 
 ### Install the Home Assistant package
 
-12. Generate the package for this box, using the real player entity:
+12. Generate the package for this box, using the command `tools/flash_box.sh`
+    printed in section 0:
 
     ```
-    python3 -I tools/new_box.py --name jukeslot-34 --players media_player.spotify_<name>
+    python3 -I tools/new_box.py --name jukeslot-<suffix> --players media_player.spotify_<name>
     ```
 
-    This writes `homeassistant/packages/jukeslot_34.yaml` and
-    `homeassistant/dashboards/jukeslot_34_dashboard.yaml`. The `--name` value
-    must match the ESPHome `device_name` exactly, hyphen for hyphen. The entity
-    prefix becomes `jukeslot_34`.
+    The script's default `--players` value is
+    `media_player.dungeon_spotify_werner`. Pass `--players` with your real
+    Spotify entity id. This writes `homeassistant/packages/jukeslot_<suffix>.yaml`
+    and `homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml`. The
+    `--name` value must match the ESPHome `device_name` exactly, hyphen for
+    hyphen. The entity prefix becomes `jukeslot_<suffix>`.
 
-13. Copy `homeassistant/packages/jukeslot_34.yaml` into the `packages/`
+13. Copy `homeassistant/packages/jukeslot_<suffix>.yaml` into the `packages/`
     directory of your Home Assistant configuration.
 
 14. Enable
@@ -219,13 +271,13 @@ entity exists, because the package needs the real player entity id.
     services do not pick them up.
 
 16. Confirm the package loaded. **Developer Tools → States** should show
-    `sensor.jukeslot_34_matched_name` and `sensor.jukeslot_34_target_player`.
-    **Developer Tools → Actions** should offer `script.jukeslot_34_set_slot`.
+    `sensor.jukeslot_<suffix>_matched_name` and `sensor.jukeslot_<suffix>_target_player`.
+    **Developer Tools → Actions** should offer `script.jukeslot_<suffix>_set_slot`.
 
     **If they are missing:** the file is in the wrong directory, packages are not
     enabled, or Home Assistant has not been restarted.
 
-17. Optional: import `homeassistant/dashboards/jukeslot_34_dashboard.yaml` as a
+17. Optional: import `homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml` as a
     Lovelace dashboard to get the slot editor and status cards.
 
 ---
@@ -233,16 +285,17 @@ entity exists, because the package needs the real player entity id.
 ## 4. Find the device and speaker names
 
 1. The OLED title is `<device name>.local`. For this box that is
-   `jukeslot-34.local`.
+   `jukeslot-<suffix>.local`, where `<suffix>` is the MAC suffix the flash
+   script printed.
 
 2. The Home Assistant entity prefix is the device name with hyphens turned into
-   underscores. `jukeslot-34` becomes `jukeslot_34`, so the slots are
-   `text.jukeslot_34_slot_01` through `_slot_32`.
+   underscores. `jukeslot-<suffix>` becomes `jukeslot_<suffix>`, so the slots
+   are `text.jukeslot_<suffix>_slot_01` through `_slot_32`.
 
 3. The **Target Speaker** must be the exact Spotify Connect source name, not the
    Bluetooth name and not the room name. Set it in
-   `text.jukeslot_34_target_speaker`, either on
-   [the device page at jukeslot-34.local](http://jukeslot-34.local/) or in
+   `text.jukeslot_<suffix>_target_speaker`, either on
+   [the device page at jukeslot-<suffix>.local](http://jukeslot-<suffix>.local/) or in
    Home Assistant.
 
 4. To find the exact name, start playback on the speaker once. In the Spotify
@@ -286,28 +339,29 @@ entity exists, because the package needs the real player entity id.
 
 1. Set Target Speaker (section 4) and turn Auto Play/Stop on if you want the
    cartridge to start playback by itself. The switch is
-   `switch.jukeslot_34_auto_play_stop`.
+   `switch.jukeslot_<suffix>_auto_play_stop`.
 
 2. Place an unmapped tag flat on the reader and hold it still.
 
 3. Within a few seconds Home Assistant raises the persistent notification
    **Jukeslot: new cartridge**. It says the UID was added to a slot such as
-   `text.jukeslot_34_slot_05`, and that slot now contains `<uid>|||`.
+   `text.jukeslot_<suffix>_slot_05`, and that slot now contains `<uid>|||`.
 
-   The UID is also visible in `sensor.jukeslot_34_active_rfid_tag`, in uppercase
+   The UID is also visible in `sensor.jukeslot_<suffix>_active_rfid_tag`, in uppercase
    hex with hyphens, for example `74-10-37-94`.
 
    **If no notification appears:** the package automation is not loaded, or the
    tag is already mapped to a slot. Check the trace under
-   **Settings → Automations & Scenes → Jukeslot 34**.
+   **Settings → Automations & Scenes**, then the box's `Jukeslot <suffix>`
+   automation.
 
    **If the notification says no free slots:** all 32 slots are used. Clear one
    and try again.
 
 4. Open the slot named in the notification. Either open
-   [the device page at jukeslot-34.local](http://jukeslot-34.local/) and find
+   [the device page at jukeslot-<suffix>.local](http://jukeslot-<suffix>.local/) and find
    that Slot 01–32 field, or open the
-   `text.jukeslot_34_slot_NN` entity in Home Assistant.
+   `text.jukeslot_<suffix>_slot_NN` entity in Home Assistant.
 
 5. Replace the whole value with four fields separated by three `|` characters:
 
@@ -346,17 +400,17 @@ entity exists, because the package needs the real player entity id.
    spotify:playlist:37i9dQZF1DXcBWIGoYBM5M
    ```
 
-8. Save the slot. On [the device page](http://jukeslot-34.local/), click the
+8. Save the slot. On [the device page](http://jukeslot-<suffix>.local/), click the
    **Set** button next to the text field. In Home Assistant, submit the entity
    value. The entity state should now show the full four-field string.
 
 9. The reliable way to write a slot from Home Assistant is **Developer Tools →
-   Actions → `script.jukeslot_34_set_slot`**. Fill the fields:
+   Actions → `script.jukeslot_<suffix>_set_slot`**. Fill the fields:
 
    - `slot`: `3`
    - `value`: `74-10-37-94|Friday Night|media_player.spotify_<name>|spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`
 
-   Run it. This writes `text.jukeslot_34_slot_03`.
+   Run it. This writes `text.jukeslot_<suffix>_slot_03`.
 
 10. Test it. Lift the cartridge off the reader for at least 2 seconds, then place
     it again. The removal debounce is 2 seconds, so a quick lift is ignored.
@@ -378,7 +432,7 @@ entity exists, because the package needs the real player entity id.
   valid player, playlist, or Target Speaker. The message names the slot.
 - Persistent notification **Jukeslot start failed**: the player did not reach
   `playing` within 30 seconds. Check the source name, Premium, and the URI.
-- The UID does not match: copy it from `sensor.jukeslot_34_active_rfid_tag`
+- The UID does not match: copy it from `sensor.jukeslot_<suffix>_active_rfid_tag`
   rather than typing it by hand. Comparison is exact string equality.
 
 ---
@@ -426,7 +480,7 @@ Assistant and the cartridge alone.
 
 Each box gets a small Lovelace dashboard with two views: **Main** for everyday
 use and **Advanced** for raw repair work. The generator writes it to
-`homeassistant/dashboards/jukeslot_34_dashboard.yaml`. You paste its contents
+`homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml`. You paste its contents
 into a dashboard you create in the Home Assistant interface.
 
 This dashboard is separate from the ESPHome device page and from the generated
@@ -443,10 +497,10 @@ both, the cost of each, and the traps in between.
 1. Run the generator from the repository root:
 
    ```
-   python3 -I tools/new_box.py --name jukeslot-34 --players media_player.spotify_<name>
+   python3 -I tools/new_box.py --name jukeslot-<suffix> --players media_player.spotify_<name>
    ```
 
-   This also rewrites `homeassistant/packages/jukeslot_34.yaml`. Install that
+   This also rewrites `homeassistant/packages/jukeslot_<suffix>.yaml`. Install that
    package and restart Home Assistant first, as described in section 3. The
    dashboard uses input helpers and sensors that only exist after that restart.
 
@@ -460,9 +514,10 @@ shown under a different name.
 1. Go to **Settings → Dashboards**.
 2. Select **Add dashboard**.
 3. Choose **New dashboard from scratch**.
-4. In the **Add dashboard** dialog, enter a **Title**, for example `Jukeslot 34`.
-   Enter a **URL**. The URL must contain a hyphen, for example
-   `jukeslot-34`. Choose an **Icon**, for example `mdi:music-box`. Turn on
+4. In the **Add dashboard** dialog, enter a **Title**, for example
+   `Jukeslot <SUFFIX>`. Enter a **URL**. The URL must contain a hyphen, for
+   example `jukeslot-<suffix>`. Choose an **Icon**, for example
+   `mdi:music-box`. Turn on
    **Add to sidebar**. Leave **Admin-only** off unless only administrators
    should see this box.
 5. Select **Create**. The new dashboard opens or appears in the sidebar.
@@ -498,7 +553,7 @@ edited from the UI.
   the playback state and Play Mode, so there is nothing to set. Play mode and
   auto play/stop live here now, not in Now playing, so each control has one
   home. Config is the only place with the target speaker dropdown. The raw
-  `text.jukeslot_34_target_speaker` entity remains in Advanced for
+  `text.jukeslot_<suffix>_target_speaker` entity remains in Advanced for
   troubleshooting.
 - **Slots 01–16** and **Slots 17–32:** each slot has a **Name** field and a
   **Link** field, shown side by side in the Names and Links cards, in slot
@@ -514,7 +569,7 @@ edited from the UI.
 **Advanced** has two cards.
 
 - A note that a slot is `rfid|name|user|playlist`.
-- An entities card with `text.jukeslot_34_target_speaker` and all 32 slot text
+- An entities card with `text.jukeslot_<suffix>_target_speaker` and all 32 slot text
   entities, for when you need the raw string.
 
 The raw slots are deliberately absent from Main. Each slot is one packed
@@ -542,7 +597,7 @@ in Advanced and is used for repairs, debugging, and bulk pastes.
 
 ### The playlist field
 
-`input_text.jukeslot_34_playlist_input` accepts four forms:
+`input_text.jukeslot_<suffix>_playlist_input` accepts four forms:
 
 - `Name|link`, for example
   `Friday Night|https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc`.
@@ -576,13 +631,13 @@ and user it tried. On success the Playlist field is cleared automatically.
 
 ### The speaker dropdown
 
-`input_select.jukeslot_34_speakers` is filled by the **refresh target
+`input_select.jukeslot_<suffix>_speakers` is filled by the **refresh target
 speakers** automation from the `source_list` attribute of every Spotify
 account the package was generated with, that is every account passed to
 `--players`. The lists are merged, de-duplicated, sorted, and prefixed with a
 `--` sentinel.
 
-Choosing a real speaker writes it to `text.jukeslot_34_target_speaker`, which
+Choosing a real speaker writes it to `text.jukeslot_<suffix>_target_speaker`, which
 is the entity the box reads. The `--` sentinel is never written to the box.
 
 **Caveat:** `source_list` is only populated while an account has an active or
@@ -598,7 +653,7 @@ this order:
 1. The user who typed it, looked up in the `user_players` map by Home Assistant
    user id.
 2. The user already stored in the target slot.
-3. The last user seen, `input_text.jukeslot_34_last_user`.
+3. The last user seen, `input_text.jukeslot_<suffix>_last_user`.
 
 The caller wins because private playlists only play on the account that can see
 them. The person adding the cartridge should own the playback.
@@ -616,7 +671,7 @@ user_players:
    and restart Home Assistant:
 
    ```
-   python3 -I tools/new_box.py --name jukeslot-34 \
+   python3 -I tools/new_box.py --name jukeslot-<suffix> \
      --players media_player.spotify_first,media_player.spotify_second
    ```
 2. Find the Home Assistant user id of the person who uses that account. In
@@ -658,7 +713,7 @@ each way to reach the controls, in order, with the cost of each.
 
 Create it with **Settings → Dashboards → Add dashboard → New dashboard from
 scratch**. Fill in the **Title**, the **URL** (it must contain a hyphen, for
-example `jukeslot-34`), and an **Icon**. Turn on **Add to sidebar**, then select
+example `jukeslot-<suffix>`), and an **Icon**. Turn on **Add to sidebar**, then select
 **Create**.
 
 If you missed the checkbox, go to **Settings → Dashboards**, open the three-dot
@@ -750,10 +805,10 @@ name: Jukeslot
 icon: mdi:music-box
 tap_action:
   action: navigate
-  navigation_path: /jukeslot-34/main
+  navigation_path: /jukeslot-<suffix>/main
 ```
 
-Replace `jukeslot-34` with the URL you chose when creating the dashboard. The
+Replace `jukeslot-<suffix>` with the URL you chose when creating the dashboard. The
 `main` segment is the Main view path. The dashboard path without a view opens
 the first view.
 
@@ -858,5 +913,5 @@ deleting it leaves the device page untouched.
 - [Build guide](../README_.md)
 - [OLED screens](oled-screens_.md)
 - [Tag mapping template](tag-mapping-template_.csv)
-- [Generated package for jukeslot-34](../homeassistant/packages/jukeslot_34.yaml)
+- Generated package: `homeassistant/packages/jukeslot_<suffix>.yaml`, created by `new_box.py`
 - [Box generator](../tools/new_box.py)
