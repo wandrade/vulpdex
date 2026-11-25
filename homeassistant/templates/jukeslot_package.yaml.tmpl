@@ -175,6 +175,23 @@ template:
           {% else %}
             off
           {% endif %}
+      # Consumed by the firmware so the device can decide what the buttons
+      # do and only tell Home Assistant the outcome.
+      - name: "@@DISPLAY@@ Target Player"
+        unique_id: @@PREFIX@@_target_player
+        state: >-
+          {% set speaker = states('text.@@PREFIX@@_target_speaker') %}
+          {% set playing = [@@PLAYERS_JINJA@@]
+             | select('is_state', 'playing')
+             | select('is_state_attr', 'source', speaker)
+             | list | first | default('') %}
+          {% set last = states('input_text.@@PREFIX@@_last_player') %}
+          {{ playing if playing != '' else last }}
+      - name: "@@DISPLAY@@ Volume Level"
+        unique_id: @@PREFIX@@_volume_level
+        state: >-
+          {% set p = states('sensor.@@PREFIX@@_target_player') %}
+          {{ state_attr(p, 'volume_level') | float(0) if p not in ['', 'unknown', 'unavailable', 'none'] else 0 }}
 
 # =====================================================================
 # LED helper
@@ -252,43 +269,6 @@ script:
         data:
           value: "{{ value }}"
 
-  # Called by the device's Config button on a double press. The device does
-  # the gesture timing, this does the repeat cycling.
-  @@PREFIX@@_cycle_repeat:
-    alias: "@@DISPLAY@@: cycle repeat"
-    mode: single
-    sequence:
-      - variables:
-          spotify_players: [@@PLAYERS@@]
-          speaker: "{{ states('text.@@PREFIX@@_target_speaker') }}"
-          playing: >-
-            {{ spotify_players | select('is_state', 'playing')
-               | select('is_state_attr', 'source', speaker)
-               | list | first | default('', true) }}
-          last: "{{ states('input_text.@@PREFIX@@_last_player') }}"
-          target: "{{ playing if playing != '' else last }}"
-          attr_repeat: >-
-            {{ state_attr(target, 'repeat') if target not in ['', 'unknown', 'unavailable', 'none'] else none }}
-          current: >-
-            {{ attr_repeat if attr_repeat is not none else states('input_text.@@PREFIX@@_repeat_mode') }}
-          next: >-
-            {{ 'all' if current in ['off', none, ''] else ('one' if current == 'all' else 'off') }}
-      - if:
-          - condition: template
-            value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
-        then:
-          - action: media_player.repeat_set
-            target:
-              entity_id: "{{ target }}"
-            data:
-              repeat: "{{ next }}"
-            continue_on_error: true
-          - action: input_text.set_value
-            target:
-              entity_id: "input_text.@@PREFIX@@_repeat_mode"
-            data:
-              value: "{{ next }}"
-
 # =====================================================================
 # Automation
 # =====================================================================
@@ -319,16 +299,6 @@ automation:
       - id: btn_play_stop
         trigger: state
         entity_id: binary_sensor.@@PREFIX@@_play_stop_button
-        from: "off"
-        to: "on"
-      - id: btn_forward
-        trigger: state
-        entity_id: binary_sensor.@@PREFIX@@_forward_button
-        from: "off"
-        to: "on"
-      - id: btn_backward
-        trigger: state
-        entity_id: binary_sensor.@@PREFIX@@_backward_button
         from: "off"
         to: "on"
       - id: btn_shuffle
@@ -742,95 +712,13 @@ automation:
                             {{ prefix }}: the RFID tag sensor is {{ tag }}.
                             Play/Stop was ignored rather than guessing.
 
-          # -----------------------------------------------------------
-          # 4. Forward: tap skips a track, hold ramps the volume up 1%
-          #    per second.
-          # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: btn_forward
-            sequence:
-              - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_forward_button', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
-                  playing: >-
-                    {{ spotify_players | select('is_state', 'playing')
-                       | select('is_state_attr', 'source', speaker)
-                       | list | first | default('', true) }}
-                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
-                  target: "{{ playing if playing != '' else last }}"
-              - if:
-                  - condition: template
-                    value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
-                then:
-                  - delay: "00:00:00.700"
-                  - if:
-                      - condition: template
-                        value_template: >-
-                          {{ is_state('binary_sensor.' ~ prefix ~ '_forward_button', 'on') }}
-                    then:
-                      - repeat:
-                          while:
-                            - condition: template
-                              value_template: >-
-                                {{ is_state('binary_sensor.' ~ prefix ~ '_forward_button', 'on') }}
-                          sequence:
-                            - action: media_player.volume_set
-                              target:
-                                entity_id: "{{ target }}"
-                              data:
-                                volume_level: >-
-                                  {{ [ (state_attr(target, 'volume_level') | float(0.5)) + 0.01, 1.0 ] | min }}
-                            - delay: "00:00:01"
-                    else:
-                      - action: media_player.media_next_track
-                        target:
-                          entity_id: "{{ target }}"
+          # Forward, Backward and the Config button are handled on the
+          # device. It decides the action and calls the service itself, so
+          # there is no button trigger here for them.
 
           # -----------------------------------------------------------
-          # 5. Backward: tap goes back a track, hold ramps the volume
-          #    down 1% per second.
+          # 6. Shuffle: write the select, which drives mode_changed.
           # -----------------------------------------------------------
-          - conditions:
-              - condition: trigger
-                id: btn_backward
-            sequence:
-              - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_backward_button', '') }}"
-                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
-                  playing: >-
-                    {{ spotify_players | select('is_state', 'playing')
-                       | select('is_state_attr', 'source', speaker)
-                       | list | first | default('', true) }}
-                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
-                  target: "{{ playing if playing != '' else last }}"
-              - if:
-                  - condition: template
-                    value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
-                then:
-                  - delay: "00:00:00.700"
-                  - if:
-                      - condition: template
-                        value_template: >-
-                          {{ is_state('binary_sensor.' ~ prefix ~ '_backward_button', 'on') }}
-                    then:
-                      - repeat:
-                          while:
-                            - condition: template
-                              value_template: >-
-                                {{ is_state('binary_sensor.' ~ prefix ~ '_backward_button', 'on') }}
-                          sequence:
-                            - action: media_player.volume_set
-                              target:
-                                entity_id: "{{ target }}"
-                              data:
-                                volume_level: >-
-                                  {{ [ (state_attr(target, 'volume_level') | float(0.5)) - 0.01, 0.0 ] | max }}
-                            - delay: "00:00:01"
-                    else:
-                      - action: media_player.media_previous_track
-                        target:
-                          entity_id: "{{ target }}"
 
           # -----------------------------------------------------------
           # 6. Shuffle: write the select, which drives mode_changed.

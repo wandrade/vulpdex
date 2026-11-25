@@ -20,12 +20,39 @@
 # - Wire every button to GND only, never to 3.3 V. The inputs use
 #   INPUT_PULLUP with inverted: true, so a press pulls the pin low.
 #
-# Config gestures are handled on the device except the double press, which
-# calls the Home Assistant script script.jukeslot_34_cycle_repeat.
+# Decisions live on the device. The device imports the target player and
+# its volume from Home Assistant, chooses the action, and sends the service
+# call. Play/Stop stays a plain button because the cartridge mapping and
+# LED live in Home Assistant.
+#
+# The volume_ramp_* globals live in jukeslot-core.yaml so the OLED volume
+# screen can read them even when this package is disabled.
+
+interval:
+  # One volume step per second while a Forward/Backward hold is active.
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            and:
+              - lambda: 'return id(volume_ramp_active);'
+              - lambda: |-
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+          then:
+            - lambda: |-
+                float level = id(volume_ramp_level) + id(volume_ramp_direction) * 0.01f;
+                level = std::min(1.0f, std::max(0.0f, level));
+                id(volume_ramp_level) = level;
+            - homeassistant.action:
+                action: media_player.volume_set
+                data:
+                  entity_id: !lambda 'return id(target_player).state.c_str();'
+                  volume_level: !lambda 'return id(volume_ramp_level);'
 
 binary_sensor:
   - platform: gpio
-    name: "Play/Stop"
+    name: "Play/Stop Button"
     id: btn_play_stop
     pin:
       number: GPIO3
@@ -36,7 +63,7 @@ binary_sensor:
       - delayed_off: 30ms
 
   - platform: gpio
-    name: "Forward"
+    name: "Forward Button"
     id: btn_forward
     pin:
       number: GPIO2
@@ -45,9 +72,39 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
+    on_multi_click:
+      # Hold: seed the ramp from the imported volume, then ramp up once a
+      # second until on_release stops it. Listed first so the ramp starts
+      # at the 0.6 s threshold instead of waiting for the release.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - lambda: |-
+              float v = id(volume_level).state;
+              id(volume_ramp_level) = std::isnan(v) ? 0.5f : v;
+              id(volume_ramp_direction) = 1;
+              id(volume_ramp_active) = true;
+      # Tap: next track on the imported target player.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.3s
+        then:
+          - if:
+              condition:
+                lambda: |-
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+              then:
+                - homeassistant.action:
+                    action: media_player.media_next_track
+                    data:
+                      entity_id: !lambda 'return id(target_player).state.c_str();'
+    on_release:
+      - lambda: |-
+          id(volume_ramp_active) = false;
 
   - platform: gpio
-    name: "Backward"
+    name: "Backward Button"
     id: btn_backward
     pin:
       number: GPIO9
@@ -56,9 +113,37 @@ binary_sensor:
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
+    on_multi_click:
+      # Hold: seed the ramp and ramp down once a second until release.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - lambda: |-
+              float v = id(volume_level).state;
+              id(volume_ramp_level) = std::isnan(v) ? 0.5f : v;
+              id(volume_ramp_direction) = -1;
+              id(volume_ramp_active) = true;
+      # Tap: previous track on the imported target player.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.3s
+        then:
+          - if:
+              condition:
+                lambda: |-
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+              then:
+                - homeassistant.action:
+                    action: media_player.media_previous_track
+                    data:
+                      entity_id: !lambda 'return id(target_player).state.c_str();'
+    on_release:
+      - lambda: |-
+          id(volume_ramp_active) = false;
 
   - platform: gpio
-    name: "Config"
+    name: "Config Button"
     id: btn_config
     pin:
       number: GPIO8
@@ -68,7 +153,8 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_multi_click:
-      # Double press: cycle the repeat mode in Home Assistant. Listed before
+      # Double press: cycle repeat off -> all -> one -> off on the device,
+      # then send repeat_set for the imported target player. Listed before
       # the single press so a double is not swallowed as a single.
       - timing:
           - ON for at most 0.3s
@@ -76,8 +162,21 @@ binary_sensor:
           - ON for at most 0.3s
           - OFF for at least 0.3s
         then:
-          - homeassistant.action:
-              action: script.jukeslot_34_cycle_repeat
+          - if:
+              condition:
+                lambda: |-
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+              then:
+                - homeassistant.action:
+                    action: media_player.repeat_set
+                    data:
+                      entity_id: !lambda 'return id(target_player).state.c_str();'
+                      repeat: !lambda |-
+                        std::string rs = id(repeat_state).state;
+                        if (rs == "off") return "all";
+                        if (rs == "all") return "one";
+                        return "off";
       # Single press: cycle the local Play Mode select. No HA round trip.
       - timing:
           - ON for at most 0.6s

@@ -51,6 +51,31 @@ display:
         it.print(0, 16, id(font_tiny), "SSID");
         it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
         it.print(0, 42, id(font_tiny), "Please wait");
+      } else if (id(volume_ramp_active)) {
+        // Transient volume screen: only while a Forward/Backward hold ramps.
+        std::string title = App.get_name();
+        title += ".local";
+        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER, title.c_str());
+        it.line(0, 13, 127, 13);
+
+        it.print(64, 18, id(font_small), display::TextAlign::TOP_CENTER, "Volume");
+
+        // Outline x=8..119, y=34..47. Fill is inset 2 px: x=10..117, y=36..45.
+        it.rectangle(8, 34, 112, 14);
+        float level = id(volume_ramp_level);
+        if (std::isnan(level)) {
+          level = 0.5f;
+        }
+        level = std::min(1.0f, std::max(0.0f, level));
+        const int inner_w = 108;
+        int fill_w = (int) (level * inner_w + 0.5f);
+        if (fill_w > 0) {
+          it.filled_rectangle(10, 36, fill_w, 10);
+        }
+
+        char pct[8];
+        snprintf(pct, sizeof(pct), "%d%%", (int) (level * 100.0f + 0.5f));
+        it.print(64, 51, id(font_small), display::TextAlign::TOP_CENTER, pct);
       } else {
         std::string title = App.get_name();
         title += ".local";

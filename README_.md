@@ -144,7 +144,11 @@ For more buttons than these four, use the PCF8574 expander instead.
 - **Backward:** tap goes to the previous track. Hold ramps the volume down by 1% every second.
 - **Config:** single press cycles Play Mode Normal → Random → Random Enhanced. Double press cycles repeat off → all → one. Press and hold toggles Auto Play/Stop.
 
-Gesture timing runs on the device. The shuffle and Auto Play/Stop actions are local, so they work without Home Assistant. Repeat cycling and both volume ramps go through Home Assistant because Spotify owns the playback session.
+Gesture timing and the decision run on the device, not in a Home Assistant automation.
+
+- Shuffle and Auto Play/Stop change entities that live on the device, so they take effect immediately and Home Assistant only observes the result.
+- Repeat and volume are computed on the device and sent to Home Assistant as a single service call against the player named by `sensor.<prefix>_target_player`. Home Assistant executes, it does not interpret the press.
+- Play/Stop stays in the Home Assistant automation, because it needs the cartridge slot mapping and the LED.
 
 Pin budget:
 

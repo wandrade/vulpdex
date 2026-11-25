@@ -9,6 +9,9 @@
 | 0 Provisioning | The device has never been provisioned with Wi-Fi credentials |
 | 1 Connecting | The device has saved credentials and is trying to reach that network |
 | 2 Status | Connected to the saved network |
+| 3 Volume | Transient: a Forward or Backward hold is ramping the volume |
+
+Screen 3 is not a `wifi_screen` value. It replaces the status screen only while a volume hold is active, and the provisioning and connecting screens always take priority over it.
 
 ## Screen 0 — Provisioning / AP mode
 
@@ -172,6 +175,28 @@ Source: `sensor.jukeslot_34_repeat_state`, from the player's `repeat` attribute 
 ## Fallback behaviour
 
 If Home Assistant is unreachable, the imported transport and repeat states are empty, so those two icons show stop and repeat-off. This is deliberate: the display never claims playback when it cannot verify it. The auto-mode and shuffle icons do not depend on Home Assistant: they read the device-local switch and select directly and stay accurate even when the API connection is down.
+
+## Screen 3 — Volume (transient, button-driven)
+
+Shown in place of the status screen only while a Forward or Backward hold is ramping the volume. It is hidden on release. The provisioning and connecting screens keep priority. The level comes from the local running ramp value seeded from `sensor.jukeslot_34_volume_level`, so the bar moves with the 0.01 per second step and does not wait for a Home Assistant round trip. If the imported level is unknown when the hold starts, the ramp seeds to 0.5 and the bar draws from that value instead of showing an empty bar.
+
+```
+┌──────────────────────────────┐
+│     jukeslot-34.local        │
+│ ──────────────────────────── │
+│           Volume             │
+│  ┌────────────────────────┐  │
+│  │██████████              │  │
+│  └────────────────────────┘  │
+│            48%               │
+└──────────────────────────────┘
+```
+
+- Title bar: identical to the status screen, device name plus `.local`, centred at y=0, divider at y=13.
+- `Volume`: `font_small`, centred at y=18.
+- Bar outline: x=8 to x=119, y=34 to y=47.
+- Fill: inset 2 px, x=10 to x=117, y=36 to y=45, width proportional to the level and clamped to the 108 px inner width.
+- Percentage: `font_small`, centred at y=51, rounded to the nearest whole percent.
 
 ## Icon font
 

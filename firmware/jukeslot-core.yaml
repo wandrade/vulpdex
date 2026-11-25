@@ -72,6 +72,20 @@ globals:
     type: bool
     restore_value: true
     initial_value: "false"
+  # Shared with the optional direct-button package. Kept in core so the OLED
+  # volume screen compiles even when the button package is disabled.
+  - id: volume_ramp_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: volume_ramp_direction
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: volume_ramp_level
+    type: float
+    restore_value: false
+    initial_value: "0.0f"
 
 rc522_spi:
   cs_pin: ${rc522_cs}
@@ -117,6 +131,19 @@ text_sensor:
   - platform: homeassistant
     id: repeat_state
     entity_id: sensor.${device_slug}_repeat_state
+    internal: true
+  - platform: homeassistant
+    # Entity id of the player currently routed to this box's speaker.
+    id: target_player
+    entity_id: sensor.${device_slug}_target_player
+    internal: true
+
+sensor:
+  - platform: homeassistant
+    # Target player volume, 0.0 to 1.0, used to seed the button volume ramp.
+    id: volume_level
+    entity_id: sensor.${device_slug}_volume_level
+    accuracy_decimals: 2
     internal: true
 
 interval:

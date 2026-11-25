@@ -44,6 +44,7 @@ def build_tokens(name: str, display: str, players: str) -> dict[str, str]:
         "@@DISPLAY@@": display,
         "@@AUTOMATION_ID@@": prefix,
         "@@PLAYERS@@": ", ".join(ids),
+        "@@PLAYERS_JINJA@@": ", ".join(f"'{player}'" for player in ids),
     }
 
 
