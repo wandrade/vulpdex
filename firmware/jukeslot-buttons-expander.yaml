@@ -1,0 +1,70 @@
+# Jukeslot — optional five buttons on a PCF8574 I2C expander
+# Include this only if the expander is installed.
+# Address must be in 0x20-0x27. Do not use a PCF8574A (0x38-0x3F),
+# whose range can collide with the OLED at 0x3C.
+# Buttons wire the expander pin to GND, so inverted: true.
+
+pcf8574:
+  - id: pcf
+    address: ${pcf_address}
+
+binary_sensor:
+  - platform: gpio
+    name: "Play Stop Button"
+    id: btn_play_stop
+    pin:
+      pcf8574: pcf
+      number: 0
+      mode: INPUT
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Next Button"
+    id: btn_next
+    pin:
+      pcf8574: pcf
+      number: 1
+      mode: INPUT
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Previous Button"
+    id: btn_previous
+    pin:
+      pcf8574: pcf
+      number: 2
+      mode: INPUT
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Shuffle Button"
+    id: btn_shuffle
+    pin:
+      pcf8574: pcf
+      number: 3
+      mode: INPUT
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Repeat Button"
+    id: btn_repeat
+    pin:
+      pcf8574: pcf
+      number: 4
+      mode: INPUT
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms

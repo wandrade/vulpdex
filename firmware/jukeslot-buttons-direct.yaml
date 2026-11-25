@@ -1,0 +1,65 @@
+# Jukeslot — optional five direct-GPIO buttons
+#
+# Use this instead of the expander only on a board with spare pins.
+# The parent assembly must set `board: esp32-s3-devkitc-1` (or another
+# larger board). The pins below are ESP32-S3 GPIOs. Do not enable this
+# package on the ESP32-C3: GPIO11–GPIO15 are SPI-flash pins there and
+# enabling it will brick boot.
+# On the ESP32-S3, also change `spi_miso` and `rgb_blue` in the parent
+# substitutions, because GPIO20/21 are USB D+/D- there.
+
+binary_sensor:
+  - platform: gpio
+    name: "Play Stop Button"
+    id: btn_play_stop
+    pin:
+      number: GPIO11
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Next Button"
+    id: btn_next
+    pin:
+      number: GPIO12
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Previous Button"
+    id: btn_previous
+    pin:
+      number: GPIO13
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Shuffle Button"
+    id: btn_shuffle
+    pin:
+      number: GPIO14
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+
+  - platform: gpio
+    name: "Repeat Button"
+    id: btn_repeat
+    pin:
+      number: GPIO15
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms

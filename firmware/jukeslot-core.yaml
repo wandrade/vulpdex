@@ -1,0 +1,163 @@
+# Jukeslot — required core
+# Included by jukeslot.yaml. It relies on the substitutions defined there.
+
+esphome:
+  name: ${device_name}
+  friendly_name: ${friendly_name}
+  on_boot:
+    priority: -100
+    then:
+      - text_sensor.template.publish:
+          id: active_tag
+          state: "none"
+      - lambda: |-
+          id(wifi_screen) = id(ever_connected) ? 1 : 0;
+
+esp32:
+  board: ${board}
+  framework:
+    type: esp-idf
+
+logger:
+  level: WARN
+  # The C3 SuperMini uses USB-Serial/JTAG, which keeps GPIO20/21 free.
+  hardware_uart: USB_SERIAL_JTAG
+
+api:
+  encryption:
+    key: !secret api_encryption_key
+
+ota:
+  - platform: esphome
+    password: !secret ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  post_connect_roaming: false
+  ap:
+    ssid: "${device_name}"
+    password: !secret ap_password
+    ap_mode: always_on
+
+captive_portal:
+
+i2c:
+  - id: bus_a
+    sda: ${i2c_sda}
+    scl: ${i2c_scl}
+    scan: true
+    # 100 kHz keeps the PCF8574 expander within spec. The OLED also runs fine here.
+    frequency: 100kHz
+
+spi:
+  clk_pin: ${spi_clk}
+  mosi_pin: ${spi_mosi}
+  miso_pin: ${spi_miso}
+
+globals:
+  - id: last_tag_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: wifi_screen
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: ever_connected
+    type: bool
+    restore_value: true
+    initial_value: "false"
+
+rc522_spi:
+  cs_pin: ${rc522_cs}
+  reset_pin: ${rc522_rst}
+  update_interval: 200ms
+  on_tag:
+    then:
+      - lambda: |-
+          id(last_tag_ms) = millis();
+      - text_sensor.template.publish:
+          id: active_tag
+          state: !lambda 'return x;'
+  on_tag_removed:
+    then:
+      # Ignore a single missed poll. A stable tag is re-read every 200 ms.
+      - delay: 750ms
+      - if:
+          condition:
+            lambda: 'return (millis() - id(last_tag_ms)) > 750;'
+          then:
+            - text_sensor.template.publish:
+                id: active_tag
+                state: "none"
+
+text_sensor:
+  - platform: template
+    name: "Active RFID Tag"
+    id: active_tag
+    # State is published by the RC522 triggers and the boot sequence.
+    update_interval: never
+  - platform: homeassistant
+    # Human-readable playlist name from the HA mapping, shown on the OLED.
+    id: matched_name
+    entity_id: sensor.${device_slug}_matched_name
+    internal: true
+  - platform: wifi_info
+    ip_address:
+      id: wifi_ip
+      internal: true
+  - platform: homeassistant
+    id: playback_state
+    entity_id: sensor.${device_slug}_playback_state
+    internal: true
+  - platform: homeassistant
+    id: repeat_state
+    entity_id: sensor.${device_slug}_repeat_state
+    internal: true
+  - platform: homeassistant
+    id: shuffle_state
+    entity_id: sensor.${device_slug}_shuffle_state
+    internal: true
+
+interval:
+  - interval: 5s
+    then:
+      - lambda: |-
+          const char *ip = id(wifi_ip).state.c_str();
+          bool connected = ip != nullptr && ip[0] != '\0' && std::string(ip) != "0.0.0.0";
+          if (connected) {
+            id(ever_connected) = true;
+            id(wifi_screen) = 2;
+          } else {
+            id(wifi_screen) = id(ever_connected) ? 1 : 0;
+          }
+
+select:
+  - platform: template
+    name: "Play Mode"
+    id: play_mode
+    optimistic: true
+    options:
+      - "Normal"
+      - "Random"
+      - "Random Enhanced"
+    initial_option: "Normal"
+    restore_value: true
+
+switch:
+  - platform: template
+    name: "Auto Play Stop"
+    id: auto_play_stop
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+
+text:
+  - platform: template
+    name: "Target Speaker"
+    id: target_speaker
+    optimistic: true
+    initial_value: "None"
+    max_length: 64
+    mode: TEXT
+    restore_value: true

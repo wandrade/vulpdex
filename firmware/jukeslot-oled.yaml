@@ -1,0 +1,91 @@
+# Jukeslot — optional SSD1306 128x64 I2C OLED
+# Include this only if the OLED is installed. Address 0x3C.
+#
+# Layout
+#   Status:  title, divider, playlist name, divider, three player icons
+#   AP:      Wi-Fi setup, SSID and password, portal address
+#   Connect: connecting indicator and target SSID
+
+font:
+  - file: "gfonts://Roboto"
+    id: font_small
+    size: 10
+  - file: "gfonts://Roboto"
+    id: font_tiny
+    size: 8
+  - file: "fonts/materialdesignicons-webfont.ttf"
+    id: font_icons
+    size: 20
+    glyphs:
+      - "\U000F040A"  # play
+      - "\U000F03E4"  # pause
+      - "\U000F04DB"  # stop
+      - "\U000F0456"  # repeat
+      - "\U000F0458"  # repeat-once
+      - "\U000F0457"  # repeat-off
+      - "\U000F049D"  # shuffle
+      - "\U000F049E"  # shuffle-disabled
+
+display:
+  - platform: ssd1306_i2c
+    model: "SSD1306 128x64"
+    address: 0x3C
+    i2c_id: bus_a
+    update_interval: 1s
+    lambda: |-
+      const int screen = id(wifi_screen);
+
+      if (screen == 0) {
+        it.print(0, 0, id(font_small), "Wi-Fi setup");
+        it.line(0, 13, 127, 13);
+        it.print(0, 16, id(font_tiny), "SSID");
+        it.print(0, 25, id(font_tiny), "${device_name}");
+        it.print(0, 37, id(font_tiny), "PASS");
+        it.print(0, 46, id(font_tiny), "${ap_password_text}");
+        it.print(0, 56, id(font_tiny), "192.168.4.1");
+      } else if (screen == 1) {
+        it.print(0, 0, id(font_small), "Connecting...");
+        it.line(0, 13, 127, 13);
+        it.print(0, 16, id(font_tiny), "SSID");
+        it.print(0, 25, id(font_tiny), "${wifi_ssid_text}");
+        it.print(0, 42, id(font_tiny), "Please wait");
+      } else {
+        it.print(0, 0, id(font_small), "Jukeslot");
+        it.line(0, 13, 127, 13);
+
+        std::string name = id(matched_name).state.c_str();
+        if (name.empty()) {
+          name = "No cartridge";
+        }
+        if (name.size() > 20) {
+          name = name.substr(0, 20);
+        }
+        it.print(0, 17, id(font_small), name.c_str());
+
+        it.line(0, 32, 127, 32);
+
+        std::string ps = id(playback_state).state.c_str();
+        if (ps == "playing") {
+          it.print(17, 38, id(font_icons), "\U000F040A");
+        } else if (ps == "paused") {
+          it.print(17, 38, id(font_icons), "\U000F03E4");
+        } else {
+          it.print(17, 38, id(font_icons), "\U000F04DB");
+        }
+
+        std::string rs = id(repeat_state).state.c_str();
+        if (rs == "all") {
+          it.print(54, 38, id(font_icons), "\U000F0456");
+        } else if (rs == "one") {
+          it.print(54, 38, id(font_icons), "\U000F0458");
+        } else {
+          it.print(54, 38, id(font_icons), "\U000F0457");
+        }
+
+        std::string ss = id(shuffle_state).state.c_str();
+        if (ss == "on") {
+          it.print(91, 38, id(font_icons), "\U000F049D");
+        } else {
+          it.print(91, 38, id(font_icons), "\U000F049E");
+        }
+      }

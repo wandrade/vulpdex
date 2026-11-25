@@ -1,0 +1,49 @@
+# Jukeslot — compile this file with ESPHome.
+#
+# Uncomment only the optional packages you actually installed.
+# Each box gets its own device_name and friendly_name.
+
+substitutions:
+  device_name: jukeslot-64e833878534
+  # HA entity-id slug. Must match device_name with underscores.
+  device_slug: jukeslot_64e833878534
+  friendly_name: Jukeslot 64e833878534
+
+  # Shown on the OLED during provisioning. Keep in sync with secrets.yaml.
+  ap_password_text: !secret ap_password
+  wifi_ssid_text: !secret wifi_ssid
+
+  # ESP32-C3 SuperMini. Change to esp32-s3-devkitc-1 (and the pins below)
+  # if you use the direct-button package on a larger board.
+  board: esp32-c3-devkitm-1
+
+  # I2C: OLED 0x3C and optional PCF8574 0x21 share this bus
+  i2c_sda: GPIO4
+  i2c_scl: GPIO5
+
+  # RC522 SPI
+  spi_clk: GPIO6
+  spi_mosi: GPIO7
+  spi_miso: GPIO20
+  rc522_cs: GPIO10
+  rc522_rst: GPIO3
+
+  # Discrete RGB LED (only used when the rgb package is included)
+  rgb_red: GPIO0
+  rgb_green: GPIO1
+  rgb_blue: GPIO21
+
+  # PCF8574 address (only used when the expander package is included)
+  pcf_address: 0x21
+
+packages:
+  # Required: the RC522 reader and the HA-facing entities.
+  core: !include jukeslot-core.yaml
+
+  # Optional: uncomment only what you installed.
+  oled: !include jukeslot-oled.yaml
+  rgb: !include jukeslot-rgb.yaml
+  # buttons: !include jukeslot-buttons-expander.yaml
+
+  # Use this instead of the expander only on a board with spare pins:
+  # buttons_direct: !include jukeslot-buttons-direct.yaml

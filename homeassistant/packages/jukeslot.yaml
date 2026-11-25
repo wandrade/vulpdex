@@ -1,0 +1,925 @@
+# Jukeslot — Home Assistant package
+#
+# Install:
+#   1. Copy this file into your HA packages directory.
+#   2. Enable `homeassistant: packages:` in configuration.yaml.
+#   3. Edit the tag mapping in the template sensors below.
+#   4. Set each box's Target Speaker text entity to the exact Spotify source name.
+#   5. Restart HA.
+#
+# Tag UID format must match the firmware exactly. The ESPHome RC522 component
+# publishes uppercase hex with hyphens, for example: 74-10-37-94
+#
+# Entity contract:
+#   sensor.<prefix>_active_rfid_tag
+#   sensor.<prefix>_matched_player
+#   sensor.<prefix>_matched_playlist
+#   input_text.<prefix>_{selected,last}_{player,playlist}
+#   input_text.<prefix>_last_tag
+#   text.<prefix>_target_speaker
+#   select.<prefix>_play_mode
+#   switch.<prefix>_auto_play_stop
+#   binary_sensor.<prefix>_{play_stop,next,previous,shuffle,repeat}_button
+#   light.<prefix>_rfid_status_led
+
+# =====================================================================
+# Retained mappings
+# =====================================================================
+
+input_text:
+  jukeslot_64e833878534_selected_player:
+    name: "Jukeslot 64e833878534 Selected Player"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_selected_playlist:
+    name: "Jukeslot 64e833878534 Selected Playlist"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_last_player:
+    name: "Jukeslot 64e833878534 Last Player"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_last_playlist:
+    name: "Jukeslot 64e833878534 Last Playlist"
+    max: 255
+    initial: ""
+  jukeslot_64e833878534_last_tag:
+    name: "Jukeslot 64e833878534 Last Tag"
+    max: 64
+    initial: ""
+  jukeslot_64e833878534_repeat_mode:
+    name: "Jukeslot 64e833878534 Repeat Mode"
+    max: 4
+    initial: "off"
+
+  jukeslot_2_selected_player:
+    name: "Jukeslot 2 Selected Player"
+    max: 255
+    initial: ""
+  jukeslot_2_selected_playlist:
+    name: "Jukeslot 2 Selected Playlist"
+    max: 255
+    initial: ""
+  jukeslot_2_last_player:
+    name: "Jukeslot 2 Last Player"
+    max: 255
+    initial: ""
+  jukeslot_2_last_playlist:
+    name: "Jukeslot 2 Last Playlist"
+    max: 255
+    initial: ""
+  jukeslot_2_last_tag:
+    name: "Jukeslot 2 Last Tag"
+    max: 64
+    initial: ""
+  jukeslot_2_repeat_mode:
+    name: "Jukeslot 2 Repeat Mode"
+    max: 4
+    initial: "off"
+
+# =====================================================================
+# Tag mapping
+#
+# Each entry has:
+#   name     human-readable name shown on the OLED
+#   user     Spotify media_player entity
+#   playlist Spotify URI, for example spotify:playlist:37i9dQZF1DXcBWIGoYBM5M
+# The RFID UID is the dictionary key. Add all 32 entries.
+# Keep the three maps for one box identical.
+# =====================================================================
+
+template:
+  - sensor:
+      - name: "Jukeslot 64e833878534 Matched Name"
+        unique_id: jukeslot_64e833878534_matched_name
+        state: >-
+          {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
+          {% set mapping = {
+            '74-10-37-94': {'name': 'Friday Night', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M'},
+            'A1-B2-C3-D4': {'name': 'Sunday Morning', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
+          } %}
+          {{ mapping.get(tag, {}).get('name', '') }}
+      - name: "Jukeslot 64e833878534 Matched Player"
+        unique_id: jukeslot_64e833878534_matched_player
+        state: >-
+          {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
+          {% set mapping = {
+            '74-10-37-94': {'name': 'Friday Night', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M'},
+            'A1-B2-C3-D4': {'name': 'Sunday Morning', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
+          } %}
+          {{ mapping.get(tag, {}).get('user', '') }}
+      - name: "Jukeslot 64e833878534 Matched Playlist"
+        unique_id: jukeslot_64e833878534_matched_playlist
+        state: >-
+          {% set tag = states('sensor.jukeslot_64e833878534_active_rfid_tag') %}
+          {% set mapping = {
+            '74-10-37-94': {'name': 'Friday Night', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M'},
+            'A1-B2-C3-D4': {'name': 'Sunday Morning', 'user': 'media_player.spotify_user_a', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
+          } %}
+          {{ mapping.get(tag, {}).get('playlist', '') }}
+
+      - name: "Jukeslot 2 Matched Name"
+        unique_id: jukeslot_2_matched_name
+        state: >-
+          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
+          {% set mapping = {
+            'B1-C2-D3-E4': {'name': 'Kitchen Mix', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'},
+            'E5-F6-A7-B8': {'name': 'Late Night', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
+          } %}
+          {{ mapping.get(tag, {}).get('name', '') }}
+      - name: "Jukeslot 2 Matched Player"
+        unique_id: jukeslot_2_matched_player
+        state: >-
+          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
+          {% set mapping = {
+            'B1-C2-D3-E4': {'name': 'Kitchen Mix', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'},
+            'E5-F6-A7-B8': {'name': 'Late Night', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
+          } %}
+          {{ mapping.get(tag, {}).get('user', '') }}
+      - name: "Jukeslot 2 Matched Playlist"
+        unique_id: jukeslot_2_matched_playlist
+        state: >-
+          {% set tag = states('sensor.jukeslot_2_active_rfid_tag') %}
+          {% set mapping = {
+            'B1-C2-D3-E4': {'name': 'Kitchen Mix', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'},
+            'E5-F6-A7-B8': {'name': 'Late Night', 'user': 'media_player.spotify_user_b', 'playlist': 'spotify:playlist:REPLACE_WITH_REAL_URI'}
+          } %}
+          {{ mapping.get(tag, {}).get('playlist', '') }}
+
+      - name: "Jukeslot 64e833878534 Playback State"
+        unique_id: jukeslot_64e833878534_playback_state
+        state: >-
+          {% set p = states('sensor.jukeslot_64e833878534_matched_player') %}
+          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
+            {% set p = states('input_text.jukeslot_64e833878534_last_player') %}
+          {% endif %}
+          {{ states(p) if p not in ['', 'unknown', 'unavailable', 'none'] else 'idle' }}
+      - name: "Jukeslot 64e833878534 Repeat State"
+        unique_id: jukeslot_64e833878534_repeat_state
+        state: >-
+          {% set p = states('sensor.jukeslot_64e833878534_matched_player') %}
+          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
+            {% set p = states('input_text.jukeslot_64e833878534_last_player') %}
+          {% endif %}
+          {% set r = state_attr(p, 'repeat') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
+          {% if r in ['off', 'all', 'one'] %}
+            {{ r }}
+          {% else %}
+            {{ states('input_text.jukeslot_64e833878534_repeat_mode') }}
+          {% endif %}
+      - name: "Jukeslot 64e833878534 Shuffle State"
+        unique_id: jukeslot_64e833878534_shuffle_state
+        state: >-
+          {% set p = states('sensor.jukeslot_64e833878534_matched_player') %}
+          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
+            {% set p = states('input_text.jukeslot_64e833878534_last_player') %}
+          {% endif %}
+          {% set s = state_attr(p, 'shuffle') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
+          {% if s is none %}
+            {% set s = is_state('select.jukeslot_64e833878534_play_mode', 'Random') or is_state('select.jukeslot_64e833878534_play_mode', 'Random Enhanced') %}
+          {% endif %}
+          {{ 'on' if s else 'off' }}
+
+      - name: "Jukeslot 2 Playback State"
+        unique_id: jukeslot_2_playback_state
+        state: >-
+          {% set p = states('sensor.jukeslot_2_matched_player') %}
+          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
+            {% set p = states('input_text.jukeslot_2_last_player') %}
+          {% endif %}
+          {{ states(p) if p not in ['', 'unknown', 'unavailable', 'none'] else 'idle' }}
+      - name: "Jukeslot 2 Repeat State"
+        unique_id: jukeslot_2_repeat_state
+        state: >-
+          {% set p = states('sensor.jukeslot_2_matched_player') %}
+          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
+            {% set p = states('input_text.jukeslot_2_last_player') %}
+          {% endif %}
+          {% set r = state_attr(p, 'repeat') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
+          {% if r in ['off', 'all', 'one'] %}
+            {{ r }}
+          {% else %}
+            {{ states('input_text.jukeslot_2_repeat_mode') }}
+          {% endif %}
+      - name: "Jukeslot 2 Shuffle State"
+        unique_id: jukeslot_2_shuffle_state
+        state: >-
+          {% set p = states('sensor.jukeslot_2_matched_player') %}
+          {% if p in ['', 'unknown', 'unavailable', 'none'] %}
+            {% set p = states('input_text.jukeslot_2_last_player') %}
+          {% endif %}
+          {% set s = state_attr(p, 'shuffle') if p not in ['', 'unknown', 'unavailable', 'none'] else none %}
+          {% if s is none %}
+            {% set s = is_state('select.jukeslot_2_play_mode', 'Random') or is_state('select.jukeslot_2_play_mode', 'Random Enhanced') %}
+          {% endif %}
+          {{ 'on' if s else 'off' }}
+
+# =====================================================================
+# LED helper
+#
+# Fixed colours only. Literal rgb_color lists avoid the risk of a
+# templated list arriving at the light schema as a string.
+# =====================================================================
+
+script:
+  jukeslot_set_led:
+    mode: parallel
+    fields:
+      prefix:
+        required: true
+      color:
+        required: true
+    sequence:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ color == 'Normal' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                data:
+                  rgb_color: [0, 0, 255]
+                  brightness: 255
+                continue_on_error: true
+          - conditions:
+              - condition: template
+                value_template: "{{ color == 'Random' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                data:
+                  rgb_color: [128, 0, 255]
+                  brightness: 255
+                continue_on_error: true
+          - conditions:
+              - condition: template
+                value_template: "{{ color == 'Random Enhanced' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                data:
+                  rgb_color: [0, 255, 255]
+                  brightness: 255
+                continue_on_error: true
+          - conditions:
+              - condition: template
+                value_template: "{{ color == 'White' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: "light.{{ prefix }}_rfid_status_led"
+                data:
+                  rgb_color: [255, 255, 255]
+                  brightness: 255
+                continue_on_error: true
+
+# =====================================================================
+# Automation
+# =====================================================================
+
+automation:
+  - alias: "Jukeslot"
+    id: jukeslot
+    mode: parallel
+    max: 10
+    variables:
+      spotify_players:
+        - media_player.spotify_user_a
+        - media_player.spotify_user_b
+      jukeboxes:
+        - jukeslot_64e833878534
+        - jukeslot_2
+    triggers:
+      - id: ha_start
+        trigger: homeassistant
+        event: start
+      - id: tag_placed
+        trigger: state
+        entity_id:
+          - sensor.jukeslot_64e833878534_active_rfid_tag
+          - sensor.jukeslot_2_active_rfid_tag
+        not_to:
+          - "none"
+          - "unknown"
+          - "unavailable"
+      - id: tag_removed
+        trigger: state
+        entity_id:
+          - sensor.jukeslot_64e833878534_active_rfid_tag
+          - sensor.jukeslot_2_active_rfid_tag
+        to: "none"
+        for: "00:00:02"
+      - id: btn_play_stop
+        trigger: state
+        entity_id:
+          - binary_sensor.jukeslot_64e833878534_play_stop_button
+          - binary_sensor.jukeslot_2_play_stop_button
+        from: "off"
+        to: "on"
+      - id: btn_next
+        trigger: state
+        entity_id:
+          - binary_sensor.jukeslot_64e833878534_next_button
+          - binary_sensor.jukeslot_2_next_button
+        from: "off"
+        to: "on"
+      - id: btn_prev
+        trigger: state
+        entity_id:
+          - binary_sensor.jukeslot_64e833878534_previous_button
+          - binary_sensor.jukeslot_2_previous_button
+        from: "off"
+        to: "on"
+      - id: btn_shuffle
+        trigger: state
+        entity_id:
+          - binary_sensor.jukeslot_64e833878534_shuffle_button
+          - binary_sensor.jukeslot_2_shuffle_button
+        from: "off"
+        to: "on"
+      - id: btn_repeat
+        trigger: state
+        entity_id:
+          - binary_sensor.jukeslot_64e833878534_repeat_button
+          - binary_sensor.jukeslot_2_repeat_button
+        from: "off"
+        to: "on"
+      - id: mode_changed
+        trigger: state
+        entity_id:
+          - select.jukeslot_64e833878534_play_mode
+          - select.jukeslot_2_play_mode
+        not_from:
+          - "unknown"
+          - "unavailable"
+        not_to:
+          - "unknown"
+          - "unavailable"
+      - id: playback_started
+        trigger: state
+        entity_id:
+          - media_player.spotify_user_a
+          - media_player.spotify_user_b
+        to: "playing"
+      - id: playback_stopped
+        trigger: state
+        entity_id:
+          - media_player.spotify_user_a
+          - media_player.spotify_user_b
+        from: "playing"
+
+    actions:
+      - choose:
+          # -----------------------------------------------------------
+          # 0. Startup reconciliation.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: ha_start
+            sequence:
+              - delay: "00:00:30"
+              - repeat:
+                  for_each: "{{ jukeboxes }}"
+                  sequence:
+                    - variables:
+                        speaker: "{{ states('text.' ~ repeat.item ~ '_target_speaker') }}"
+                        playing: >-
+                          {{ spotify_players | select('is_state', 'playing')
+                             | select('is_state_attr', 'source', speaker)
+                             | list | first | default('', true) }}
+                        mode: "{{ states('select.' ~ repeat.item ~ '_play_mode') }}"
+                    - if:
+                        - condition: template
+                          value_template: "{{ speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}"
+                      then:
+                        - if:
+                            - condition: template
+                              value_template: "{{ playing != '' }}"
+                          then:
+                            - action: script.jukeslot_set_led
+                              data:
+                                prefix: "{{ repeat.item }}"
+                                color: "{{ mode }}"
+                          else:
+                            - action: script.jukeslot_set_led
+                              data:
+                                prefix: "{{ repeat.item }}"
+                                color: "White"
+
+          # -----------------------------------------------------------
+          # 1. Tag placed: retain the mapping, then optionally start.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: tag_placed
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
+                  tag: "{{ trigger.to_state.state }}"
+                  player: "{{ states('sensor.' ~ prefix ~ '_matched_player') }}"
+                  playlist: "{{ states('sensor.' ~ prefix ~ '_matched_playlist') }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
+              # A momentary RC522 dropout republishes the same tag. If it is
+              # already the last-started mapping, do not restart the track.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ tag == states('input_text.' ~ prefix ~ '_last_tag') }}
+                then:
+                  - stop: "Duplicate tag read, already selected"
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ player not in ['', 'unknown', 'unavailable', 'none']
+                         and playlist not in ['', 'unknown', 'unavailable', 'none']
+                         and speaker not in ['', 'unknown', 'unavailable', 'none', 'None']
+                         and mode not in ['', 'unknown', 'unavailable', 'none'] }}
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_selected_player"
+                    data:
+                      value: "{{ player }}"
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_selected_playlist"
+                    data:
+                      value: "{{ playlist }}"
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_last_tag"
+                    data:
+                      value: "{{ tag }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
+                    then:
+                      - variables:
+                          other_players: >-
+                            {{ spotify_players | select('is_state', 'playing')
+                               | select('is_state_attr', 'source', speaker)
+                               | reject('equalto', player) | join(',') }}
+                      - if:
+                          - condition: template
+                            value_template: "{{ other_players != '' }}"
+                        then:
+                          - action: media_player.media_pause
+                            target:
+                              entity_id: "{{ other_players }}"
+                      - action: media_player.select_source
+                        target:
+                          entity_id: "{{ player }}"
+                        data:
+                          source: "{{ speaker }}"
+                      - action: media_player.shuffle_set
+                        target:
+                          entity_id: "{{ player }}"
+                        data:
+                          shuffle: "{{ mode != 'Normal' }}"
+                      - action: media_player.play_media
+                        target:
+                          entity_id: "{{ player }}"
+                        data:
+                          media_content_type: playlist
+                          media_content_id: "{{ playlist }}"
+                      # Record only after playback is confirmed.
+                      - wait_template: "{{ is_state(player, 'playing') }}"
+                        timeout: "00:00:30"
+                        continue_on_timeout: true
+                      - if:
+                          - condition: template
+                            value_template: "{{ is_state(player, 'playing') }}"
+                        then:
+                          - action: input_text.set_value
+                            target:
+                              entity_id: "input_text.{{ prefix }}_last_player"
+                            data:
+                              value: "{{ player }}"
+                          - action: input_text.set_value
+                            target:
+                              entity_id: "input_text.{{ prefix }}_last_playlist"
+                            data:
+                              value: "{{ playlist }}"
+                        else:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot start failed"
+                              message: >-
+                                {{ player }} did not reach playing after the tag start.
+                                Check the speaker source and the Spotify session.
+                else:
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot mapping error"
+                      message: >-
+                        {{ trigger.entity_id }} has no valid player, playlist, speaker, or mode mapping.
+                        Playback was not started and the previous selection was kept.
+
+          # -----------------------------------------------------------
+          # 2. Tag removed: clear the duplicate marker and pause if Auto ON.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: tag_removed
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+              - action: input_text.set_value
+                target:
+                  entity_id: "input_text.{{ prefix }}_last_tag"
+                data:
+                  value: ""
+              - if:
+                  - condition: template
+                    value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ playing != '' }}"
+                    then:
+                      - action: media_player.media_pause
+                        target:
+                          entity_id: "{{ playing }}"
+                  - action: script.jukeslot_set_led
+                    data:
+                      prefix: "{{ prefix }}"
+                      color: "White"
+
+          # -----------------------------------------------------------
+          # 3. Play/Stop: pause, cartridge wins, otherwise last-played.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: btn_play_stop
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_stop_button', '') }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  tag: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ playing != '' }}"
+                    sequence:
+                      - action: media_player.media_pause
+                        target:
+                          entity_id: "{{ playing }}"
+
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ tag not in ['none', '', 'unknown', 'unavailable'] }}"
+                    sequence:
+                      - variables:
+                          player: "{{ states('sensor.' ~ prefix ~ '_matched_player') }}"
+                          playlist: "{{ states('sensor.' ~ prefix ~ '_matched_playlist') }}"
+                          mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
+                      - if:
+                          - condition: template
+                            value_template: >-
+                              {{ player not in ['', 'unknown', 'unavailable', 'none']
+                                 and playlist not in ['', 'unknown', 'unavailable', 'none']
+                                 and speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
+                        then:
+                          - choose:
+                              # Resume only when the last-started mapping matches.
+                              - conditions:
+                                  - condition: template
+                                    value_template: >-
+                                      {{ is_state(player, 'paused')
+                                         and is_state('input_text.' ~ prefix ~ '_last_player', player)
+                                         and states('input_text.' ~ prefix ~ '_last_playlist') == playlist }}
+                                sequence:
+                                  - action: media_player.media_play
+                                    target:
+                                      entity_id: "{{ player }}"
+                            default:
+                              - action: media_player.select_source
+                                target:
+                                  entity_id: "{{ player }}"
+                                data:
+                                  source: "{{ speaker }}"
+                              - action: media_player.shuffle_set
+                                target:
+                                  entity_id: "{{ player }}"
+                                data:
+                                  shuffle: "{{ mode != 'Normal' }}"
+                              - action: media_player.play_media
+                                target:
+                                  entity_id: "{{ player }}"
+                                data:
+                                  media_content_type: playlist
+                                  media_content_id: "{{ playlist }}"
+                              - wait_template: "{{ is_state(player, 'playing') }}"
+                                timeout: "00:00:30"
+                                continue_on_timeout: true
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ is_state(player, 'playing') }}"
+                                then:
+                                  - action: input_text.set_value
+                                    target:
+                                      entity_id: "input_text.{{ prefix }}_last_player"
+                                    data:
+                                      value: "{{ player }}"
+                                  - action: input_text.set_value
+                                    target:
+                                      entity_id: "input_text.{{ prefix }}_last_playlist"
+                                    data:
+                                      value: "{{ playlist }}"
+                                else:
+                                  - action: persistent_notification.create
+                                    data:
+                                      title: "Jukeslot start failed"
+                                      message: >-
+                                        {{ player }} did not reach playing after the cartridge start.
+                        else:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot mapping error"
+                              message: >-
+                                {{ trigger.entity_id }} has a cartridge but no valid player, playlist, or speaker.
+                                Playback was not started and the last-played mapping was not used.
+
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ tag in ['none', ''] }}"
+                    sequence:
+                      - variables:
+                          player: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
+                          playlist: "{{ states('input_text.' ~ prefix ~ '_last_playlist') }}"
+                      - if:
+                          - condition: template
+                            value_template: >-
+                              {{ player not in ['', 'unknown', 'unavailable', 'none']
+                                 and playlist not in ['', 'unknown', 'unavailable', 'none']
+                                 and speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
+                        then:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ is_state(player, 'paused') }}"
+                                sequence:
+                                  - action: media_player.media_play
+                                    target:
+                                      entity_id: "{{ player }}"
+                            default:
+                              - action: media_player.select_source
+                                target:
+                                  entity_id: "{{ player }}"
+                                data:
+                                  source: "{{ speaker }}"
+                              - action: media_player.play_media
+                                target:
+                                  entity_id: "{{ player }}"
+                                data:
+                                  media_content_type: playlist
+                                  media_content_id: "{{ playlist }}"
+                              - wait_template: "{{ is_state(player, 'playing') }}"
+                                timeout: "00:00:30"
+                                continue_on_timeout: true
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ is_state(player, 'playing') }}"
+                                then:
+                                  - action: input_text.set_value
+                                    target:
+                                      entity_id: "input_text.{{ prefix }}_last_player"
+                                    data:
+                                      value: "{{ player }}"
+                                  - action: input_text.set_value
+                                    target:
+                                      entity_id: "input_text.{{ prefix }}_last_playlist"
+                                    data:
+                                      value: "{{ playlist }}"
+                                else:
+                                  - action: persistent_notification.create
+                                    data:
+                                      title: "Jukeslot start failed"
+                                      message: >-
+                                        {{ player }} did not reach playing after the last-played start.
+
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ tag in ['unknown', 'unavailable'] }}"
+                    sequence:
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot tag sensor unavailable"
+                          message: >-
+                            {{ prefix }}: the RFID tag sensor is {{ tag }}.
+                            Play/Stop was ignored rather than guessing.
+
+          # -----------------------------------------------------------
+          # 4. Next
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: btn_next
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_next_button', '') }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
+                  target: "{{ playing if playing != '' else last }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
+                then:
+                  - action: media_player.media_next_track
+                    target:
+                      entity_id: "{{ target }}"
+
+          # -----------------------------------------------------------
+          # 5. Previous
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: btn_prev
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_previous_button', '') }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
+                  target: "{{ playing if playing != '' else last }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
+                then:
+                  - action: media_player.media_previous_track
+                    target:
+                      entity_id: "{{ target }}"
+
+          # -----------------------------------------------------------
+          # 6. Shuffle: write the select, which drives mode_changed.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: btn_shuffle
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_shuffle_button', '') }}"
+                  current: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
+                  next: "{{ 'Normal' if current in ['Random', 'Random Enhanced'] else 'Random' }}"
+              - action: select.select_option
+                target:
+                  entity_id: "select.{{ prefix }}_play_mode"
+                data:
+                  option: "{{ next }}"
+
+          # -----------------------------------------------------------
+          # 7. Repeat: cycle off, all, one on a single owned player.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: btn_repeat
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_repeat_button', '') }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
+                  target: "{{ playing if playing != '' else last }}"
+                  attr_repeat: >-
+                    {{ state_attr(target, 'repeat') if target not in ['', 'unknown', 'unavailable', 'none'] else none }}
+                  current: >-
+                    {{ attr_repeat if attr_repeat is not none else states('input_text.' ~ prefix ~ '_repeat_mode') }}
+                  next: >-
+                    {{ 'all' if current in ['off', none, ''] else ('one' if current == 'all' else 'off') }}
+              - if:
+                  - condition: template
+                    value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
+                then:
+                  - action: media_player.repeat_set
+                    target:
+                      entity_id: "{{ target }}"
+                    data:
+                      repeat: "{{ next }}"
+                    continue_on_error: true
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_repeat_mode"
+                    data:
+                      value: "{{ next }}"
+
+          # -----------------------------------------------------------
+          # 8. Mode changed: apply shuffle and update the LED.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: mode_changed
+            sequence:
+              - variables:
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_play_mode', '') }}"
+                  mode: "{{ trigger.to_state.state }}"
+                  speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
+                  playing: >-
+                    {{ spotify_players | select('is_state', 'playing')
+                       | select('is_state_attr', 'source', speaker)
+                       | list | first | default('', true) }}
+                  last: "{{ states('input_text.' ~ prefix ~ '_last_player') }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ playing != '' }}"
+                then:
+                  - action: media_player.shuffle_set
+                    target:
+                      entity_id: "{{ playing }}"
+                    data:
+                      shuffle: "{{ mode != 'Normal' }}"
+                  - action: script.jukeslot_set_led
+                    data:
+                      prefix: "{{ prefix }}"
+                      color: "{{ mode }}"
+                else:
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ last not in ['', 'unknown', 'unavailable', 'none']
+                             and is_state(last, 'paused') }}
+                    then:
+                      - action: media_player.shuffle_set
+                        target:
+                          entity_id: "{{ last }}"
+                        data:
+                          shuffle: "{{ mode != 'Normal' }}"
+
+          # -----------------------------------------------------------
+          # 9. Playback started: show the mode colour on the owning box.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: playback_started
+            sequence:
+              - variables:
+                  src: "{{ state_attr(trigger.entity_id, 'source') }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ src not in [none, '', 'unknown', 'unavailable'] }}"
+                then:
+                  - repeat:
+                      for_each: "{{ jukeboxes }}"
+                      sequence:
+                        - if:
+                            - condition: template
+                              value_template: >-
+                                {{ states('text.' ~ repeat.item ~ '_target_speaker') == src }}
+                          then:
+                            - variables:
+                                mode: "{{ states('select.' ~ repeat.item ~ '_play_mode') }}"
+                            - action: script.jukeslot_set_led
+                              data:
+                                prefix: "{{ repeat.item }}"
+                                color: "{{ mode }}"
+
+          # -----------------------------------------------------------
+          # 10. Playback stopped: white on the owning box.
+          # -----------------------------------------------------------
+          - conditions:
+              - condition: trigger
+                id: playback_stopped
+            sequence:
+              - variables:
+                  src: >-
+                    {{ state_attr(trigger.entity_id, 'source')
+                       if state_attr(trigger.entity_id, 'source') not in [none, '', 'unknown', 'unavailable']
+                       else trigger.from_state.attributes.get('source') }}
+              - if:
+                  - condition: template
+                    value_template: "{{ src not in [none, '', 'unknown', 'unavailable'] }}"
+                then:
+                  - repeat:
+                      for_each: "{{ jukeboxes }}"
+                      sequence:
+                        - if:
+                            - condition: template
+                              value_template: >-
+                                {{ states('text.' ~ repeat.item ~ '_target_speaker') == src }}
+                          then:
+                            - action: script.jukeslot_set_led
+                              data:
+                                prefix: "{{ repeat.item }}"
+                                color: "White"

@@ -1,0 +1,10 @@
+# ESPHome secrets and build output
+firmware/secrets.yaml
+.esphome/
+**/.esphome/
+*.bin
+*.elf
+
+# Editor and OS noise
+.DS_Store
+.vscode/

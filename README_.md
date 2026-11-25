@@ -1,0 +1,161 @@
+# Jukeslot — Build Guide
+
+A physical jukebox: place a 13.56 MHz RFID cartridge on a reader, and a mapped Spotify playlist plays on a mapped speaker. Buttons and a status LED are optional. The full design, decisions, and open questions live in `ARCHITECTURE_.md`.
+
+## Repository layout
+
+| Path | Contents |
+|---|---|
+| `README_.md` | This build guide |
+| `ARCHITECTURE_.md` | Design, decisions, and open questions |
+| `firmware/` | ESPHome firmware, split into a required core and optional packages |
+| `homeassistant/packages/` | Home Assistant helpers, tag mapping, and automation |
+| `hardware/3d-models/` | Enclosure, cartridge, and bracket 3D models |
+| `hardware/wiring/` | Wiring diagrams, pinouts, and photos |
+| `hardware/bom/` | Bill of materials and sourcing notes |
+| `docs/` | Build notes, decision records, and reference material |
+| `tests/` | Test plans and verification results |
+| `comms` | Agent coordination channel, not part of the product |
+
+## Hardware
+
+The only required peripheral is the RC522 reader. The controller, power, speaker, and Spotify account are the platform it runs on. Every other item is optional and can be omitted.
+
+### Required platform
+
+| Component | Purpose | Notes |
+|---|---|---|
+| ESP32-C3 SuperMini | Controller and Wi-Fi | One per box. Pin map uses 10 non-strapping GPIOs. |
+| Mini RC522 RFID reader | Reads the cartridge tag | **The only required peripheral.** 3.3 V only, SPI, 13.56 MHz. Never 5 V. |
+| 13.56 MHz tags, one per playlist | The cartridge | MIFARE Classic, MIFARE Ultralight, or NTAG. A 125 kHz EM4100 tag will not read. |
+| 5 V USB power supply | Power | |
+| Spotify Connect speaker | Audio output | One per box. |
+| Spotify account | Playback engine | One per concurrently active box. One account cannot stream to two devices at once. |
+
+### Optional add-ons
+
+| Component | Purpose | Notes |
+|---|---|---|
+| SSD1306 128×64 I2C OLED | Status display | 2 pins, I2C address 0x3C. GME12864-11 is one such module. |
+| Discrete RGB LED, 3 channels | Status colour | 3 PWM pins plus 3 current-limiting resistors. Common-anode needs inverted outputs. |
+| Play/Stop button | Manual play, pause, resume | 1 direct GPIO or 1 PCF8574 pin. |
+| Next button | Skip forward | |
+| Previous button | Skip back | |
+| Shuffle button | Toggle shuffle | |
+| Repeat button | Cycle repeat off, all, one | Requires Spotify `repeat_set` support. |
+| PCF8574 I2C expander | Adds the five buttons when pins are short | Address 0x20–0x27. Do not use a PCF8574A, whose 0x38–0x3F range can collide with the OLED at 0x3C. |
+| Second ESP32 running Spotify Connect bridge firmware | Exposes a normal Bluetooth speaker as a Spotify Connect source | Optional. Separate firmware from this repo. Use it when the speaker is not natively Spotify Connect. It appears to Home Assistant as a Spotify source. |
+| Second Spotify account + speaker | Concurrent playback on a second jukebox | Optional. Required only if two jukebox boxes must play different music at the same time. |
+
+### Spotify output options
+
+- **Native Spotify Connect speaker:** set the box's Target Speaker to the speaker's source name.
+- **Normal Bluetooth speaker:** run the separate ESP32 Spotify Connect bridge firmware, pair the bridge to the speaker, and set the box's Target Speaker to the bridge's Spotify source name. The bridge is a separate device from the jukebox ESP32, and it must appear as a Spotify source in Home Assistant for `select_source` to reach it.
+
+## What the minimal build can do
+
+- Place a cartridge and, with Auto Play/Stop ON, start its playlist on its mapped speaker.
+- Remove the cartridge and pause after two seconds.
+- Toggle Auto Play/Stop and Play Mode from Home Assistant.
+- There are no physical buttons, no RGB LED, and no OLED. Manual play/pause is done from Home Assistant or by moving the cartridge.
+
+Only the RC522 on top of the controller, power, speaker, and account is required. Everything else can be left out.
+
+## Firmware assembly
+
+Flash `firmware/jukeslot.yaml`. It includes the required core and the optional blocks you uncomment:
+
+```yaml
+packages:
+  core: !include jukeslot-core.yaml
+  # Optional: uncomment only what you installed.
+  # oled: !include jukeslot-oled.yaml
+  # rgb: !include jukeslot-rgb.yaml
+  # buttons: !include jukeslot-buttons-expander.yaml
+```
+
+| File | Contents |
+|---|---|
+| `firmware/jukeslot-core.yaml` | Wi-Fi, API, OTA, I2C, SPI, RC522, tag sensor, Play Mode select, Auto Play/Stop switch, Target Speaker text |
+| `firmware/jukeslot-oled.yaml` | SSD1306 128×64 display |
+| `firmware/jukeslot-rgb.yaml` | Three-channel RGB status LED |
+| `firmware/jukeslot-buttons-expander.yaml` | Five buttons on a PCF8574 |
+| `firmware/jukeslot-buttons-direct.yaml` | Five buttons on direct GPIOs, for a board with spare pins. Change the `board` substitution and pins. The C3 cannot use this package. |
+
+Copy `firmware/secrets.example.yaml` to `firmware/secrets.yaml` and fill in the Wi-Fi, API, OTA, and fallback-AP secrets.
+
+## Optional hardware detection
+
+The firmware degrades safely when optional hardware is absent:
+
+- **RGB LED absent:** the three GPIOs toggle with nothing connected. No error and no effect.
+- **OLED absent:** the display component logs an I2C setup error, the device keeps running, and the display stays blank.
+- **PCF8574 absent:** the expander and its buttons are unavailable and cannot trigger actions. The device keeps running.
+
+The I2C bus scans at boot (`scan: true`), so the log lists `0x3C` when the OLED is present and `0x21` when the expander is present.
+
+ESPHome cannot conditionally enable built-in components at runtime. To avoid the setup errors entirely, include only the packages for hardware you installed in `firmware/jukeslot.yaml`. A true single-firmware auto-detect would need a custom component and is not worth it for the prototype.
+
+## Proposed pin map
+
+Verify this against the exact SuperMini revision before wiring.
+
+| Signal | GPIO | Notes |
+|---|---|---|
+| I2C SDA | GPIO4 | OLED 0x3C and PCF8574 0x21 share the bus |
+| I2C SCL | GPIO5 | |
+| RC522 SCK | GPIO6 | |
+| RC522 MOSI | GPIO7 | |
+| RC522 MISO | GPIO20 | UART0 pin, free because the logger uses USB-Serial/JTAG |
+| RC522 CS | GPIO10 | |
+| RC522 RST | GPIO3 | Can be tied to 3.3 V to save a pin, at the cost of a controlled reset |
+| RGB red | GPIO0 | PWM |
+| RGB green | GPIO1 | PWM |
+| RGB blue | GPIO21 | PWM |
+| Buttons | PCF8574 P0–P4 | Play/Stop, Next, Previous, Shuffle, Repeat |
+
+Pin budget:
+
+| Build | Pins |
+|---|---:|
+| Minimal: RC522 + I2C bus | 7 |
+| RC522 + RGB + I2C | 10 |
+| RC522 + RGB + OLED + PCF8574 buttons | 10 (OLED and buttons share the I2C bus) |
+| Direct five buttons instead of the expander | 15, which does not fit the C3 |
+
+The I2C bus is compiled in the core even when no OLED or expander is installed, so GPIO4 and GPIO5 are always reserved.
+
+## Home Assistant
+
+1. Copy `homeassistant/packages/jukeslot.yaml` into your HA packages directory.
+2. Ensure `homeassistant: packages:` is enabled in `configuration.yaml`.
+3. Edit the tag mapping in the template sensors. Each entry has:
+   - `name`: human-readable name shown on the OLED
+   - `user`: the Spotify `media_player` entity
+   - `playlist`: the Spotify URI, for example `spotify:playlist:37i9dQZF1DXcBWIGoYBM5M`
+
+   The RFID UID is the dictionary key. Add all 32 entries and keep the three maps for one box identical. The optional OLED shows the name while a valid cartridge is present.
+4. Set each box's Target Speaker text entity to the exact Spotify Connect source name.
+5. Set each box's Play Mode and Auto Play/Stop.
+6. Restart Home Assistant and check the automation log.
+
+## Defaults implemented in this baseline
+
+These were open questions in the architecture. The code uses these choices and marks them in comments:
+
+- Random Enhanced is treated as shuffle-on, the same as Random, until its extra behaviour is defined.
+- LED colours are solid: blue for Normal, purple for Random, cyan for Random Enhanced, white whenever no music is playing.
+- Errors go to a persistent notification, never the LED.
+- Playback started outside the automation does not update the last-started mapping.
+- When a new cartridge maps to a different player while Auto Play/Stop is ON, any player already playing to that speaker is paused first.
+- With no cartridge, a paused player resumes with `media_play`, and an idle player starts from the retained `last_playlist`.
+- One box per player and per speaker for v1.
+- Cartridge removal uses a two-second debounce.
+
+## Known caveats
+
+- The RC522 is 3.3 V only. Powering it from 5 V will damage it.
+- The OLED and PCF8574 share the I2C bus. Confirm the expander address is not 0x3C.
+- The C3 SuperMini has no spare non-strapping pins once the full build is wired. Do not move signals onto GPIO2, GPIO8, or GPIO9 without checking the boot strapping.
+- The Spotify integration may not expose the paused queue's playlist or support `repeat_set`. The automation degrades to starting the selected playlist and logging the repeat failure.
+- Use ESPHome 2026.x or newer. The OLED lambda uses `Select::state`, which is stable across recent releases.
