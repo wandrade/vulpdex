@@ -40,6 +40,129 @@ script:
     then:
       - delay: 500ms
       - logger.replay_boot_logs:
+  # Rebuild the raw slot from an edited name or link. field 0 = name,
+  # 1 = link. RFID (field 0) and user (field 2) are preserved from the
+  # current raw value; only the edited field is replaced.
+  - id: slot_recompose
+    parameters:
+      slot: int
+      field: int
+      value: string
+    then:
+      - lambda: |-
+          if (slot < 1 || slot > 32) return;
+          esphome::text::Text *raw_slots[] = {
+              slot_01, slot_02, slot_03, slot_04,
+              slot_05, slot_06, slot_07, slot_08,
+              slot_09, slot_10, slot_11, slot_12,
+              slot_13, slot_14, slot_15, slot_16,
+              slot_17, slot_18, slot_19, slot_20,
+              slot_21, slot_22, slot_23, slot_24,
+              slot_25, slot_26, slot_27, slot_28,
+              slot_29, slot_30, slot_31, slot_32,
+          };
+          std::string current = raw_slots[slot - 1]->state;
+          std::string raw = current;
+          if (raw == "unknown" || raw == "unavailable" || raw == "none") raw = "";
+          std::string parts[4] = {"", "", "", ""};
+          int count = 0;
+          size_t start = 0;
+          while (count < 4) {
+            size_t bar = raw.find('|', start);
+            if (bar == std::string::npos) {
+              parts[count++] = raw.substr(start);
+              break;
+            }
+            parts[count++] = raw.substr(start, bar - start);
+            start = bar + 1;
+          }
+          std::string rfid = parts[0];
+          std::string name = parts[1];
+          std::string user = parts[2];
+          std::string link = parts[3];
+          if (field == 0) {
+            name = value;
+          } else {
+            link = value;
+          }
+          // Normalise a pasted Spotify link the way the HA side used to.
+          if (!link.empty()) {
+            const std::string https_prefix = "https://open.spotify.com/";
+            const std::string http_prefix = "http://open.spotify.com/";
+            if (link.compare(0, https_prefix.size(), https_prefix) == 0 ||
+                link.compare(0, http_prefix.size(), http_prefix) == 0) {
+              size_t q = link.find('?');
+              if (q != std::string::npos) link = link.substr(0, q);
+              while (!link.empty() && link.back() == '/') link.pop_back();
+              std::string url_parts[16];
+              int n = 0;
+              size_t pos = 0;
+              while (n < 16) {
+                size_t slash = link.find('/', pos);
+                if (slash == std::string::npos) {
+                  url_parts[n++] = link.substr(pos);
+                  break;
+                }
+                url_parts[n++] = link.substr(pos, slash - pos);
+                pos = slash + 1;
+              }
+              std::string kind = (n > 2) ? url_parts[n - 2] : "playlist";
+              std::string id = (n > 0) ? url_parts[n - 1] : "";
+              link = "spotify:" + kind + ":" + id;
+            } else if (link.compare(0, 8, "spotify:") == 0) {
+              // Already canonical.
+            } else {
+              link = "spotify:playlist:" + link;
+            }
+          }
+          std::string composed = rfid + "|" + name + "|" + user + "|" + link;
+          if (composed != current) raw_slots[slot - 1]->publish_state(composed);
+
+  # Mirror the raw slot into the two editable fields. Only write when the
+  # value actually differs, so the recompose callback cannot loop.
+  - id: slot_populate
+    parameters:
+      slot: int
+      raw_value: string
+    then:
+      - lambda: |-
+          if (slot < 1 || slot > 32) return;
+          esphome::text::Text *names[] = {
+              slot_01_name, slot_02_name, slot_03_name, slot_04_name,
+              slot_05_name, slot_06_name, slot_07_name, slot_08_name,
+              slot_09_name, slot_10_name, slot_11_name, slot_12_name,
+              slot_13_name, slot_14_name, slot_15_name, slot_16_name,
+              slot_17_name, slot_18_name, slot_19_name, slot_20_name,
+              slot_21_name, slot_22_name, slot_23_name, slot_24_name,
+              slot_25_name, slot_26_name, slot_27_name, slot_28_name,
+              slot_29_name, slot_30_name, slot_31_name, slot_32_name,
+          };
+          esphome::text::Text *links[] = {
+              slot_01_link, slot_02_link, slot_03_link, slot_04_link,
+              slot_05_link, slot_06_link, slot_07_link, slot_08_link,
+              slot_09_link, slot_10_link, slot_11_link, slot_12_link,
+              slot_13_link, slot_14_link, slot_15_link, slot_16_link,
+              slot_17_link, slot_18_link, slot_19_link, slot_20_link,
+              slot_21_link, slot_22_link, slot_23_link, slot_24_link,
+              slot_25_link, slot_26_link, slot_27_link, slot_28_link,
+              slot_29_link, slot_30_link, slot_31_link, slot_32_link,
+          };
+          std::string raw = raw_value;
+          if (raw == "unknown" || raw == "unavailable" || raw == "none") raw = "";
+          std::string parts[4] = {"", "", "", ""};
+          int count = 0;
+          size_t start = 0;
+          while (count < 4) {
+            size_t bar = raw.find('|', start);
+            if (bar == std::string::npos) {
+              parts[count++] = raw.substr(start);
+              break;
+            }
+            parts[count++] = raw.substr(start, bar - start);
+            start = bar + 1;
+          }
+          if (names[slot - 1]->state != parts[1]) names[slot - 1]->publish_state(parts[1]);
+          if (links[slot - 1]->state != parts[3]) links[slot - 1]->publish_state(parts[3]);
 
 ota:
   - platform: esphome
@@ -142,6 +265,12 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
+  # User field of the last matching cartridge read, owned by this device.
+  # Published through the Last User Readback text sensor.
+  - id: last_user_value
+    type: string
+    restore_value: false
+    initial_value: ""
 
 rc522_spi:
   id: rc522_reader
@@ -156,6 +285,40 @@ rc522_spi:
       - text_sensor.template.publish:
           id: active_tag
           state: !lambda 'return x;'
+      - lambda: |-
+          esphome::text::Text *slots[] = {
+              slot_01, slot_02, slot_03, slot_04,
+              slot_05, slot_06, slot_07, slot_08,
+              slot_09, slot_10, slot_11, slot_12,
+              slot_13, slot_14, slot_15, slot_16,
+              slot_17, slot_18, slot_19, slot_20,
+              slot_21, slot_22, slot_23, slot_24,
+              slot_25, slot_26, slot_27, slot_28,
+              slot_29, slot_30, slot_31, slot_32,
+          };
+          std::string user;
+          bool matched = false;
+          for (auto *slot : slots) {
+            const std::string &raw = slot->state;
+            if (raw.empty() || raw == "unknown" || raw == "unavailable" || raw == "none") continue;
+            const size_t bar = raw.find('|');
+            const std::string rfid = (bar == std::string::npos) ? raw : raw.substr(0, bar);
+            if (rfid != x) continue;
+            matched = true;
+            if (bar == std::string::npos) break;
+            const size_t name_end = raw.find('|', bar + 1);
+            if (name_end != std::string::npos) {
+              const size_t user_end = raw.find('|', name_end + 1);
+              user = (user_end == std::string::npos)
+                         ? raw.substr(name_end + 1)
+                         : raw.substr(name_end + 1, user_end - name_end - 1);
+            }
+            break;
+          }
+          if (matched && id(last_user_value) != user) {
+            id(last_user_value) = user;
+            id(last_user_readback).publish_state(user);
+          }
   on_tag_removed:
     then:
       # Ignore a single missed poll. A stable tag is re-read every 100 ms.
@@ -209,16 +372,6 @@ text_sensor:
                 data:
                   entity_id: !lambda 'return x.c_str();'
                   volume_level: !lambda 'return id(stored_volume);'
-  - platform: homeassistant
-    # Imported last user. Keep it internal: the HA sensor already owns
-    # sensor.${device_slug}_last_user.
-    id: last_user
-    entity_id: sensor.${device_slug}_last_user
-    internal: true
-    on_value:
-      - text_sensor.template.publish:
-          id: last_user_readback
-          state: !lambda 'return x;'
   - platform: template
     # Read-only mirror exposed on the device web page with a distinct id:
     # sensor.${device_slug}_last_user_readback.
@@ -296,6 +449,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 1
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 01 Name"
+    id: slot_01_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 1
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 01 Link"
+    id: slot_01_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 1
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 02"
     id: slot_02
@@ -304,6 +491,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 2
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 02 Name"
+    id: slot_02_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 2
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 02 Link"
+    id: slot_02_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 2
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 03"
     id: slot_03
@@ -312,6 +533,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 3
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 03 Name"
+    id: slot_03_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 3
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 03 Link"
+    id: slot_03_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 3
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 04"
     id: slot_04
@@ -320,6 +575,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 4
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 04 Name"
+    id: slot_04_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 4
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 04 Link"
+    id: slot_04_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 4
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 05"
     id: slot_05
@@ -328,6 +617,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 5
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 05 Name"
+    id: slot_05_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 5
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 05 Link"
+    id: slot_05_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 5
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 06"
     id: slot_06
@@ -336,6 +659,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 6
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 06 Name"
+    id: slot_06_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 6
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 06 Link"
+    id: slot_06_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 6
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 07"
     id: slot_07
@@ -344,6 +701,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 7
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 07 Name"
+    id: slot_07_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 7
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 07 Link"
+    id: slot_07_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 7
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 08"
     id: slot_08
@@ -352,6 +743,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 8
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 08 Name"
+    id: slot_08_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 8
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 08 Link"
+    id: slot_08_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 8
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 09"
     id: slot_09
@@ -360,6 +785,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 9
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 09 Name"
+    id: slot_09_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 9
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 09 Link"
+    id: slot_09_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 9
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 10"
     id: slot_10
@@ -368,6 +827,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 10
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 10 Name"
+    id: slot_10_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 10
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 10 Link"
+    id: slot_10_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 10
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 11"
     id: slot_11
@@ -376,6 +869,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 11
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 11 Name"
+    id: slot_11_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 11
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 11 Link"
+    id: slot_11_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 11
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 12"
     id: slot_12
@@ -384,6 +911,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 12
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 12 Name"
+    id: slot_12_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 12
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 12 Link"
+    id: slot_12_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 12
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 13"
     id: slot_13
@@ -392,6 +953,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 13
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 13 Name"
+    id: slot_13_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 13
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 13 Link"
+    id: slot_13_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 13
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 14"
     id: slot_14
@@ -400,6 +995,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 14
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 14 Name"
+    id: slot_14_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 14
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 14 Link"
+    id: slot_14_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 14
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 15"
     id: slot_15
@@ -408,6 +1037,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 15
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 15 Name"
+    id: slot_15_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 15
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 15 Link"
+    id: slot_15_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 15
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 16"
     id: slot_16
@@ -416,6 +1079,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 16
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 16 Name"
+    id: slot_16_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 16
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 16 Link"
+    id: slot_16_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 16
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 17"
     id: slot_17
@@ -424,6 +1121,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 17
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 17 Name"
+    id: slot_17_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 17
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 17 Link"
+    id: slot_17_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 17
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 18"
     id: slot_18
@@ -432,6 +1163,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 18
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 18 Name"
+    id: slot_18_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 18
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 18 Link"
+    id: slot_18_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 18
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 19"
     id: slot_19
@@ -440,6 +1205,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 19
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 19 Name"
+    id: slot_19_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 19
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 19 Link"
+    id: slot_19_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 19
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 20"
     id: slot_20
@@ -448,6 +1247,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 20
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 20 Name"
+    id: slot_20_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 20
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 20 Link"
+    id: slot_20_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 20
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 21"
     id: slot_21
@@ -456,6 +1289,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 21
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 21 Name"
+    id: slot_21_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 21
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 21 Link"
+    id: slot_21_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 21
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 22"
     id: slot_22
@@ -464,6 +1331,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 22
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 22 Name"
+    id: slot_22_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 22
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 22 Link"
+    id: slot_22_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 22
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 23"
     id: slot_23
@@ -472,6 +1373,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 23
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 23 Name"
+    id: slot_23_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 23
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 23 Link"
+    id: slot_23_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 23
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 24"
     id: slot_24
@@ -480,6 +1415,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 24
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 24 Name"
+    id: slot_24_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 24
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 24 Link"
+    id: slot_24_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 24
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 25"
     id: slot_25
@@ -488,6 +1457,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 25
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 25 Name"
+    id: slot_25_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 25
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 25 Link"
+    id: slot_25_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 25
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 26"
     id: slot_26
@@ -496,6 +1499,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 26
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 26 Name"
+    id: slot_26_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 26
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 26 Link"
+    id: slot_26_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 26
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 27"
     id: slot_27
@@ -504,6 +1541,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 27
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 27 Name"
+    id: slot_27_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 27
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 27 Link"
+    id: slot_27_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 27
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 28"
     id: slot_28
@@ -512,6 +1583,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 28
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 28 Name"
+    id: slot_28_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 28
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 28 Link"
+    id: slot_28_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 28
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 29"
     id: slot_29
@@ -520,6 +1625,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 29
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 29 Name"
+    id: slot_29_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 29
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 29 Link"
+    id: slot_29_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 29
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 30"
     id: slot_30
@@ -528,6 +1667,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 30
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 30 Name"
+    id: slot_30_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 30
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 30 Link"
+    id: slot_30_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 30
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 31"
     id: slot_31
@@ -536,6 +1709,40 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 31
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 31 Name"
+    id: slot_31_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 31
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 31 Link"
+    id: slot_31_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 31
+          field: 1
+          value: !lambda 'return x;'
+
   - platform: template
     name: "Slot 32"
     id: slot_32
@@ -544,3 +1751,36 @@ text:
     max_length: 255
     mode: TEXT
     restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_populate
+          slot: 32
+          raw_value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 32 Name"
+    id: slot_32_name
+    optimistic: true
+    initial_value: ""
+    max_length: 64
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 32
+          field: 0
+          value: !lambda 'return x;'
+  - platform: template
+    name: "Slot 32 Link"
+    id: slot_32_link
+    optimistic: true
+    initial_value: ""
+    max_length: 255
+    mode: TEXT
+    restore_value: true
+    on_value:
+      - script.execute:
+          id: slot_recompose
+          slot: 32
+          field: 1
+          value: !lambda 'return x;'

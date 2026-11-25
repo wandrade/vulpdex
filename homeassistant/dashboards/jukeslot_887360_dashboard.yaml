@@ -22,10 +22,6 @@ views:
             name: Repeat
           - entity: sensor.jukeslot_887360_shuffle_state
             name: Shuffle
-          - entity: sensor.jukeslot_887360_matched_name
-            name: Cartridge
-          - entity: sensor.jukeslot_887360_last_user
-            name: User
 
       - type: entities
         title: Config
@@ -53,7 +49,6 @@ views:
                   {%- set rfid = (parts[0] | trim) if parts | length > 0 else '' -%}
                   {%- if rfid not in ['', 'unknown', 'unavailable', 'none'] -%}
                     {%- set name = (parts[1] | trim) if parts | length > 1 else '' -%}
-                    {%- set user = (parts[2] | trim) if parts | length > 2 else '' -%}
                     {%- set playlist = (parts[3] | trim) if parts | length > 3 else '' -%}
                     {%- set playlist = playlist.split('?')[0].rstrip('/') -%}
                     {%- if 'playlist:' in playlist -%}
@@ -70,12 +65,12 @@ views:
                       {%- set row_name = name if name else 'Needs a name' -%}
                       {%- set row_playlist = playlist if playlist else 'Needs a playlist' -%}
                     {%- endif -%}
-                    {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ (user if user else '—') ~ ' | ' ~ row_playlist ~ ' |'] -%}
+                    {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ row_playlist ~ ' |'] -%}
                   {%- endif -%}
                 {%- endif -%}
               {%- endfor -%}
-              | Slot | Name | User | Playlist |
-              | :--- | :--- | :--- | :--- |
+              | Slot | Name | Playlist |
+              | :--- | :--- | :--- |
               {% for row in ns.rows %}{{ row }}
               {% endfor %}
               {% if ns.rows | length == 0 %}_No cartridges configured._{% endif %}
@@ -91,7 +86,7 @@ views:
                     {% set slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} %}
                     {% for key, raw in slots.items() | sort %}
                     {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
-                    input_text.jukeslot_887360_cart_{{ '%02d' | format(key | int) }}_name
+                    text.jukeslot_887360_slot_{{ '%02d' | format(key | int) }}_name
                     {% endif %}
                     {% endfor %}
               - type: custom:auto-entities
@@ -103,7 +98,7 @@ views:
                     {% set slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} %}
                     {% for key, raw in slots.items() | sort %}
                     {% if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] %}
-                    input_text.jukeslot_887360_cart_{{ '%02d' | format(key | int) }}_link
+                    text.jukeslot_887360_slot_{{ '%02d' | format(key | int) }}_link
                     {% endif %}
                     {% endfor %}
 
