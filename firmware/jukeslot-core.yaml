@@ -137,6 +137,14 @@ text_sensor:
     id: target_player
     entity_id: sensor.${device_slug}_target_player
     internal: true
+  - platform: homeassistant
+    # Last user detected from a cartridge. Read-only, exposed on the device
+    # web page so the current user can be inspected without HA. The explicit
+    # name is required: a nameless entity is forced internal by ESPHome.
+    name: "Last User"
+    id: last_user
+    entity_id: sensor.${device_slug}_last_user
+    internal: false
 
 sensor:
   - platform: homeassistant

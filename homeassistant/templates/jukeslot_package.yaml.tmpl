@@ -56,6 +56,10 @@ input_text:
     name: "@@DISPLAY@@ Last Tag"
     max: 64
     initial: ""
+  @@PREFIX@@_last_user:
+    name: "@@DISPLAY@@ Last User"
+    max: 255
+    initial: ""
   @@PREFIX@@_repeat_mode:
     name: "@@DISPLAY@@ Repeat Mode"
     max: 4
@@ -175,6 +179,13 @@ template:
           {% else %}
             off
           {% endif %}
+      # Read-only mirror of the user from the most recent cartridge
+      # detection. Updated even when Auto Play/Stop is off, so it always
+      # shows the user manual mode will act on.
+      - name: "@@DISPLAY@@ Last User"
+        unique_id: @@PREFIX@@_last_user
+        state: >-
+          {{ states('input_text.@@PREFIX@@_last_user') }}
       # Consumed by the firmware so the device can decide what the buttons
       # do and only tell Home Assistant the outcome.
       - name: "@@DISPLAY@@ Target Player"
@@ -445,6 +456,13 @@ automation:
                       entity_id: "input_text.{{ prefix }}_last_tag"
                     data:
                       value: "{{ tag }}"
+                  # Recorded regardless of Auto Play/Stop, so manual mode
+                  # always knows the user from the last cartridge.
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_last_user"
+                    data:
+                      value: "{{ player }}"
                   - if:
                       - condition: template
                         value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
