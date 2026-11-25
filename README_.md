@@ -263,6 +263,8 @@ The package adds these entities in Home Assistant:
 | `sensor.<prefix>_repeat_state` | Repeat state of the matched player |
 | `sensor.<prefix>_shuffle_state` | Shuffle state from Play Mode and the player |
 | `sensor.<prefix>_now_playing` | `song - artist` while the matched player is playing |
+| `sensor.<prefix>_random_pick` | Name chosen by a `random` command |
+| `sensor.<prefix>_resume_context` | Current context for a `resume` command |
 | `sensor.<prefix>_target_player` | Matched player, falling back to the last player |
 | `sensor.<prefix>_volume_level` | Volume of the target player |
 | `input_select.<prefix>_users` | User dropdown, options `NN label` |
@@ -278,7 +280,7 @@ Each slot has three text fields, numbered `01` through `32`:
 |---|---:|---|
 | `NN_rfid` | 64 | Tag UID, uppercase hex with hyphens, for example `74-10-37-94` |
 | `NN_name` | 64 | Name shown on the OLED |
-| `NN_playlist` | 255 | Spotify reference, stored as `<type>:<id>` |
+| `NN_playlist` | 255 | Spotify reference or playlist command |
 
 The device stores the fields and they are the only copy. There is no fourth user field. Playback uses the selected user from `text.<prefix>_user`. The `set_slot` script and the auto-add path store the RFID field in uppercase.
 
@@ -289,7 +291,7 @@ The playlist field accepts:
 - `<type>:<id>`, for example `album:4aawyAB9vmqN3uQ7FjRGTy`.
 - A bare ID, which becomes `playlist:<id>`.
 
-The device rewrites an accepted value to `<type>:<id>`, with no `spotify:` prefix. The accepted types are `playlist`, `album`, `artist`, `track`, `show`, and `episode`. An unknown type is rejected, and the field keeps its previous value.
+The device rewrites an accepted value to `<type>:<id>`, with no `spotify:` prefix. The accepted types are `playlist`, `album`, `artist`, `track`, `show`, and `episode`. An unknown type is rejected, and the field keeps its previous value. The field also accepts the four commands `resume`, `random`, `user:<name or number>`, and `device:<name or number>`. Their behaviour is in `docs/usage_.md`, section 6.
 
 The firmware guards slot writes:
 
@@ -298,6 +300,14 @@ The firmware guards slot writes:
 - Internal repair writes bypass the guard.
 
 The guard logs one warning per field per boot.
+
+### Slot ordering
+
+Slots are kept in a fixed class order. Music slots (RFID plus a non-command playlist) come first from 01 upward. Empty cartridges (RFID, no playlist) follow. The unused gap comes next. The bottom block is packed down from 32 in the order `resume`, `random`, `device:`, `user:`, skipping absent classes.
+
+Any add, field edit, or removal re-packs the list with the minimum number of moves. Re-naming moves nothing, and a second pass changes nothing. The slot number is therefore not something the user manages. `remove_slot` triggers a re-pack. The `move_slot` device action takes `from` and `to`, swaps when the destination holds data, and does not trigger a re-pack, so a manual move sticks until the next re-pack.
+
+The four commands are live. They are also ordering classes and sort into the bottom block. Their playback behaviour is in `docs/usage_.md`, section 6. Worked slot-order examples are in section 7.
 
 ### Users
 
@@ -396,6 +406,7 @@ During provisioning the box raises the AP named by the `device_name` substitutio
 - One box per player and per speaker for this build.
 - Cartridge removal uses a two second debounce in Home Assistant. The device clears the active tag after 250 ms.
 - An unrecognized tag is written into the next empty slot's RFID field with the name and playlist empty. A persistent notification names the slot.
+- A tag with no matching slot and no slot that has an empty RFID field is rejected. The OLED shows `No free slot` for three seconds, the LED flashes red twice, and the package raises a notification.
 - A cartridge with a name but no playlist does not start. The automation raises a mapping error.
 - Tag polling is 50 ms. The OLED I2C frame at 250 ms is the main-loop load.
 

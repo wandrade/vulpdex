@@ -164,6 +164,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
+      - script.execute: ack_cancel
       - lambda: |-
           // A press after the deadline closes the previous tap cluster first.
           if (id(play_tap_count) > 0 && millis() >= id(play_tap_deadline)) {
@@ -212,6 +213,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
+      - script.execute: ack_cancel
       # Forward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
@@ -275,6 +277,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
+      - script.execute: ack_cancel
       # Backward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
@@ -335,6 +338,8 @@ binary_sensor:
     filters:
       - delayed_on: 10ms
       - delayed_off: 10ms
+    on_press:
+      - script.execute: ack_cancel
     on_release:
       - if:
           condition:

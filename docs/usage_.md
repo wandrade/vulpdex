@@ -209,6 +209,8 @@ The same app authorizes every account you add. Each account authorizes it separa
    - `sensor.<prefix>_user_label`
    - `sensor.<prefix>_registered_users`
    - `sensor.<prefix>_now_playing`
+   - `sensor.<prefix>_random_pick`
+   - `sensor.<prefix>_resume_context`
    - `sensor.<prefix>_target_player`
    - `sensor.<prefix>_volume_level`
 
@@ -350,20 +352,40 @@ Each of the 32 slots holds three text fields:
 |---|---|---:|---|
 | RFID | `text.<prefix>_NN_rfid` | 64 | Tag UID, uppercase hex with hyphens |
 | Name | `text.<prefix>_NN_name` | 64 | Label shown on the OLED |
-| Playlist | `text.<prefix>_NN_playlist` | 255 | Spotify reference, stored as `<type>:<id>` |
+| Playlist | `text.<prefix>_NN_playlist` | 255 | Spotify reference or one of four commands |
 
 There is no user field. Playback uses the selected user from section 4. The `set_slot` script and the auto-add path store the RFID value in uppercase.
 
-The playlist field accepts:
+The playlist field accepts a full Spotify link, a `spotify:` URI, a `<type>:<id>` value, a bare ID, or one of four commands:
 
 - A full Spotify link, with or without `?si=` parameters.
 - A `spotify:` URI.
 - `<type>:<id>`, for example `album:4aawyAB9vmqN3uQ7FjRGTy`.
 - A bare ID, which becomes `playlist:<id>`.
+- `resume`, `random`, `user:<name or number>`, or `device:<name or number>`.
 
-The device rewrites an accepted value to `<type>:<id>`, with no `spotify:` prefix. Accepted types are `playlist`, `album`, `artist`, `track`, `show`, and `episode`. An unknown type is rejected, and the field keeps its previous value.
+The device rewrites an accepted Spotify value to `<type>:<id>`, with no `spotify:` prefix. Accepted types are `playlist`, `album`, `artist`, `track`, `show`, and `episode`. An unknown type is rejected, and the field keeps its previous value. The four commands are lowercase and stored as typed.
 
 The firmware guards slot writes. A write during the first five seconds after boot is dropped. An empty write over a non-empty field is dropped. The last-good value is restored, and the device logs one warning per field per boot.
+
+### Playlist commands
+
+| Command | Effect |
+|---|---|
+| `resume` | Plays whatever the active account already has queued, from where it stopped. Does nothing if it is already playing. |
+| `random` | Picks a random music cartridge and uses its playlist. |
+| `user:<name or number>` | Switches the active account. |
+| `device:<name or number>` | Switches the selected device. |
+
+**`resume`** uses the current user's player. If no current user is selected, it raises **Jukeslot: no current user** and does nothing. It does not change the account or the device. The status line shows the current context as `Resume: <context>` when it fits, otherwise the context alone.
+
+**`random`** considers only music cartridges: a slot with an RFID and a real Spotify `<type>:<id>` value of an accepted type. A slot with a command or an empty playlist never qualifies. With no candidate, it raises **Jukeslot: no music cartridge** and starts no playback. With a candidate, it uses that cartridge's playlist in the normal tag-start path on the current account and selected device. Auto Play/Stop decides whether playback starts, as it does for a normal cartridge. The status line reads `random: <chosen name>` while the random cartridge is active.
+
+**`user:Werner`** or **`user:01`** switches the active account. A number from 1 to 12 matches `user_NN`. A name matches the entry label or the entity id tail, case-insensitively. A miss raises **Jukeslot: unknown user** and changes nothing. The command does not start a playlist and does not move playback that is already running.
+
+**`device:Soundbar Q990B`** or **`device:02`** switches the selected device. A number from 1 to 12 matches `device_NN`. A name matches the source name case-insensitively. A miss raises **Jukeslot: unknown device** and changes nothing. The command does not start a playlist and does not move playback that is already running.
+
+The command name and prefix are lowercase. The name argument is matched case-insensitively. These four commands are also slot classes and sort into the bottom block of the slot order described in section 7.
 
 ### Add a cartridge
 
@@ -371,7 +393,7 @@ The firmware guards slot writes. A write during the first five seconds after boo
 
 2. Place an unmapped tag flat on the reader and hold it still.
 
-3. Home Assistant raises the persistent notification **Jukeslot: new cartridge**. It names the slot and says the tag was added with the name and playlist empty. If all 32 slots hold a tag, the notification **Jukeslot: no free slots** appears instead.
+3. Home Assistant raises the persistent notification **Jukeslot: new cartridge**. It names the slot and says the tag was added with the name and playlist empty. If all 32 slots hold a tag, the device shows **No free slot** on the OLED for three seconds, flashes the LED red twice, and the package raises **Jukeslot: no free slots**.
 
 4. Fill the slot's name and playlist. There are three ways:
 
@@ -405,7 +427,7 @@ The firmware guards slot writes. A write during the first five seconds after boo
 The dashboard's **Cartridges** card is a read-only table with Slot, Name, and Playlist columns.
 
 - A slot appears only when its RFID field is non-empty.
-- The playlist column shows the stored `<type>:<id>` value, for example `playlist:37i9dQZF1DXcBWIGoYBM5M`.
+- The playlist column shows the stored `<type>:<id>` value, for example `playlist:37i9dQZF1DXcBWIGoYBM5M`. A command appears as entered, for example `resume` or `user:Werner`.
 - A row with no name and no playlist reads **Needs a name and playlist**. A row with a name but no playlist reads **Needs a playlist**. A row with a playlist but no name reads **Needs a name**.
 - Empty slots, `unknown`, `unavailable`, and `none` values are hidden.
 
@@ -421,7 +443,76 @@ The script reports **Jukeslot: invalid slot**, **Jukeslot: slot already empty**,
 
 ---
 
-## 7. Everyday use
+## 7. Slot ordering
+
+The box keeps the 32 slots in a fixed class order. The order is automatic. A slot number is not something the user manages.
+
+### Classes
+
+| Class | Recognised by |
+|---|---|
+| Music | RFID and a non-command playlist |
+| Empty cartridge | RFID and no playlist |
+| Unused | No RFID and no command playlist |
+| `resume` | Playlist is `resume` |
+| `random` | Playlist is `random` |
+| `device:` | Playlist starts with `device:` |
+| `user:` | Playlist starts with `user:` |
+
+Music and empty cartridges use the RFID field. The commands are `resume`, `random`, `device:<name or number>`, and `user:<name or number>`. A slot whose playlist is a command is classified by that command, with or without an RFID.
+
+The four commands are live. They are also ordering classes and sort into the bottom block described below. Their playback behaviour is in Playlist commands (section 6).
+
+### Order
+
+Top to bottom:
+
+1. Music slots from 01 upward.
+2. Empty cartridges immediately after the music.
+3. The unused gap.
+4. The bottom block, packed down from 32 in the order `resume`, `random`, `device:`, `user:`.
+
+Classes with no members are skipped. Within a class, the first current slot takes the highest available number in the block, the next takes the one below it, and so on.
+
+### Worked examples
+
+Only `user:` slots, at 05, 10, and 20:
+
+| Slot before | Class | Slot after |
+|---:|---|---:|
+| 05 | `user:` | 32 |
+| 10 | `user:` | 31 |
+| 20 | `user:` | 30 |
+
+No `resume`, `random`, or `device:` slots exist, so the user class starts at 32. Slots 01–29 are unused.
+
+Add `device:` slots at 04 and 12:
+
+| Slot before | Class | Slot after |
+|---:|---|---:|
+| 04 | `device:` | 32 |
+| 12 | `device:` | 31 |
+| 05 | `user:` | 30 |
+| 10 | `user:` | 29 |
+| 20 | `user:` | 28 |
+
+The device class takes 32 and 31, so the user class starts at 30.
+
+### The re-pack rule
+
+Any add, field edit, or removal re-packs the list. The pass uses the minimum number of moves. Re-naming moves nothing because the order ignores the name. A second pass changes nothing. The same pass runs at boot.
+
+`remove_slot` triggers a re-pack. The dashboard's **Remove selected cartridge** button uses it.
+
+### Manual moves
+
+The device action `esphome.jukeslot_<suffix>_move_slot` takes `from` and `to`, both 1–32. Call it from **Developer Tools → Actions**. If the destination holds any data, the two slots swap. If the destination is empty, the source moves and the old slot is cleared.
+
+A manual move does not trigger a re-pack. It sticks until the next add, field edit, or removal re-packs the list.
+
+---
+
+## 8. Everyday use
 
 ### Buttons
 
@@ -451,7 +542,7 @@ The only LED control is the brightness number, 0–100. Zero means off. A Play/S
 | Playing, Play Mode Random | Purple |
 | Playing, Play Mode Random Enhanced | Blue |
 
-The LED breathes on a 2 second sine between 70% and 100% and drifts through three tones of its family on a 6 second cycle. White breathes without drifting.
+The LED breathes on a 2 second sine between 70% and 100% and drifts through three tones of its family on a 6 second cycle. White breathes without drifting. A rejected cartridge with no free slot flashes red twice.
 
 ### OLED screens
 
@@ -461,6 +552,7 @@ The LED breathes on a 2 second sine between 70% and 100% and drifts through thre
 - **Device menu:** five-row window over populated devices, selected row in the middle, `-` for an empty row.
 - **Brightness:** bar and percentage for about one second after a Play double tap.
 - **Volume:** bar and percentage while a volume ramp is active or an external change was just adopted.
+- **No free slot:** the rejected tag for three seconds when all 32 slots hold a tag.
 - **Boot splash:** the device `.local` address and IP for four seconds after Home Assistant first connects.
 - **Home Assistant link:** logo, spinner, and `Connecting to Home Assistant` when the API client is not connected.
 - **Status:** cartridge name, now-playing song and artist, user on the left, device on the right, then four icons for auto mode, transport, shuffle, and repeat.
@@ -474,10 +566,14 @@ Tag polling runs every 50 ms. The OLED I2C frame at 250 ms is the main-loop load
 | Notification | Meaning |
 |---|---|
 | `Jukeslot: new cartridge` | An unknown tag was added to a slot. Fill its name and playlist. |
-| `Jukeslot: no free slots` | All 32 slots hold a tag. |
+| `Jukeslot: no free slots` | All 32 slots hold a tag. The device also shows **No free slot** for three seconds and flashes the LED red twice. |
 | `Jukeslot mapping error` | The cartridge has no selected user, playlist, device, or mode. |
 | `Jukeslot start failed` | The player did not reach `playing` within 30 seconds. |
 | `Jukeslot tag sensor unavailable` | Play/Stop was ignored because the tag sensor was unavailable. |
+| `Jukeslot: no current user` | The `resume` command ran with no selected user. |
+| `Jukeslot: no music cartridge` | The `random` command found no music candidate. |
+| `Jukeslot: unknown user` | The `user:` command matched no registered user. |
+| `Jukeslot: unknown device` | The `device:` command matched no registered device. |
 | `Jukeslot: user registered` | The player was added to the user registry and selected. |
 | `Jukeslot: user not registered` | No player was supplied and the caller has no `user_players` entry. |
 | `Jukeslot: user list full` | All 12 user entries are in use. |
@@ -497,7 +593,7 @@ The core package works without an OLED, RGB LED, or buttons. With Auto Play/Stop
 
 ---
 
-## 8. Install and use the dashboard
+## 9. Install and use the dashboard
 
 The generator writes one dashboard per box to `homeassistant/dashboards/jukeslot_<suffix>_dashboard.yaml`. It is a normal Lovelace dashboard and is separate from the ESPHome device page and from the generated Overview, Home, and area views.
 
@@ -585,6 +681,8 @@ The dashboard file needs no restart. Re-pasting its YAML in the raw configuratio
 - **Cartridge config shows no rows:** the selected slot has no RFID. Choose a slot that holds a cartridge or write the RFID field in Advanced.
 - **A slot write is ignored:** the write arrived during the first five seconds after boot, tried to empty a non-empty field, or used an unknown playlist type. Check the ESPHome log.
 - **A user or slot removal reports an invalid number:** choose a real entry in the User dropdown or the Slot picker before pressing the remove button.
+- **A slot number changed after an edit:** the list re-packs automatically. Use `esphome.<suffix>_move_slot` only for a deliberate manual move. See Slot ordering (section 7).
+- **A slot remove or move reports an invalid number:** use a slot number from 1 to 32. `move_slot` needs both `from` and `to`.
 - **RC522 timing:** tag polling is 50 ms. The OLED I2C frame at 250 ms is the main-loop load, not the reader poll.
 
 ---

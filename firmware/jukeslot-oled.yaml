@@ -293,6 +293,12 @@ display:
         char pct[8];
         snprintf(pct, sizeof(pct), "%d%%", (int) (level * 100.0f + 0.5f));
         it.print(64, 51, id(font_small), display::TextAlign::TOP_CENTER, pct);
+      } else if (millis() < id(reject_screen_until)) {
+        // New tag with no matching slot and no unused slot left.
+        it.print(64, 20, id(font_small), display::TextAlign::TOP_CENTER,
+                 "No free slot");
+        it.print(64, 38, id(font_tiny), display::TextAlign::TOP_CENTER,
+                 id(reject_tag).c_str());
       } else if (millis() < id(splash_until)) {
         // One boot splash: device URL and IPv4 address, shown once after the
         // first Home Assistant connection of this boot.
@@ -328,6 +334,7 @@ display:
         bool cartridge_present = tag != "none" && !tag.empty() &&
                                  tag != "unknown" && tag != "unavailable";
         std::string name;
+        std::string active_playlist;
         if (cartridge_present) {
           esphome::text::Text *rfids[] = {
               id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
@@ -349,9 +356,20 @@ display:
               id(slot_25_name), id(slot_26_name), id(slot_27_name), id(slot_28_name),
               id(slot_29_name), id(slot_30_name), id(slot_31_name), id(slot_32_name),
           };
+          esphome::text::Text *playlists[] = {
+              id(slot_01_playlist), id(slot_02_playlist), id(slot_03_playlist), id(slot_04_playlist),
+              id(slot_05_playlist), id(slot_06_playlist), id(slot_07_playlist), id(slot_08_playlist),
+              id(slot_09_playlist), id(slot_10_playlist), id(slot_11_playlist), id(slot_12_playlist),
+              id(slot_13_playlist), id(slot_14_playlist), id(slot_15_playlist), id(slot_16_playlist),
+              id(slot_17_playlist), id(slot_18_playlist), id(slot_19_playlist), id(slot_20_playlist),
+              id(slot_21_playlist), id(slot_22_playlist), id(slot_23_playlist), id(slot_24_playlist),
+              id(slot_25_playlist), id(slot_26_playlist), id(slot_27_playlist), id(slot_28_playlist),
+              id(slot_29_playlist), id(slot_30_playlist), id(slot_31_playlist), id(slot_32_playlist),
+          };
           for (int i = 0; i < 32; i++) {
             if (rfids[i]->state == tag) {
               name = names[i]->state;
+              active_playlist = playlists[i]->state;
               break;
             }
           }
@@ -360,6 +378,36 @@ display:
           }
         } else {
           name = "Choose your cartridge";
+        }
+
+        // Line 1 for command cartridges. random shows "random: <chosen>"
+        // from random_pick. resume shows resume_context, prefixed with
+        // "resume: " only when the combined string fits 128 px. Both fall
+        // back to the slot's own name when their sensor is empty.
+        std::string line1 = name;
+        bool line1_scrollable = false;
+        if (cartridge_present && active_playlist == "random") {
+          std::string pick = id(random_pick).state.c_str();
+          if (pick == "unknown" || pick == "unavailable" || pick == "none") {
+            pick = "";
+          }
+          if (!pick.empty()) {
+            line1 = "Random: " + pick;
+            line1_scrollable = true;
+          }
+        } else if (cartridge_present && active_playlist == "resume") {
+          std::string ctx = id(resume_context).state.c_str();
+          if (ctx == "unknown" || ctx == "unavailable" || ctx == "none") {
+            ctx = "";
+          }
+          if (!ctx.empty()) {
+            std::string combined = "Resume: " + ctx;
+            int rx, ry, rw, rh;
+            it.get_text_bounds(0, 0, combined.c_str(), id(font_small),
+                               display::TextAlign::TOP_LEFT, &rx, &ry, &rw, &rh);
+            line1 = (rw <= 128) ? combined : ctx;
+            line1_scrollable = true;
+          }
         }
 
         // Status user line: the selected user from the registry, not the
@@ -401,24 +449,34 @@ display:
           }
         }
 
-        // Line 1: cartridge name, centred, right-truncated with ".." to fit.
-        std::string shown_name = name;
+        // Line 1: centred. The random command cartridge shows its chosen
+        // name; if that combined string overflows it marquees. Every other
+        // case keeps the centred, tail-truncated rule.
         int tx, ty, tw, th;
-        while (true) {
-          std::string candidate = shown_name;
-          if (shown_name.size() < name.size()) {
-            candidate += "..";
+        it.get_text_bounds(0, 0, line1.c_str(), id(font_small),
+                           display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
+        if (tw > 128 && line1_scrollable) {
+          const uint32_t travel = 128 + static_cast<uint32_t>(tw);
+          const int x = 128 - static_cast<int>((millis() / 40) % travel);
+          it.print(x, 0, id(font_small), line1.c_str());
+        } else {
+          std::string shown_name = line1;
+          while (true) {
+            std::string candidate = shown_name;
+            if (shown_name.size() < line1.size()) {
+              candidate += "..";
+            }
+            it.get_text_bounds(0, 0, candidate.c_str(), id(font_small),
+                               display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
+            if (tw <= 128 || shown_name.empty()) {
+              shown_name = candidate;
+              break;
+            }
+            shown_name.pop_back();
           }
-          it.get_text_bounds(0, 0, candidate.c_str(), id(font_small),
-                             display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
-          if (tw <= 128 || shown_name.empty()) {
-            shown_name = candidate;
-            break;
-          }
-          shown_name.pop_back();
+          it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER,
+                   shown_name.c_str());
         }
-        it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER,
-                 shown_name.c_str());
 
         // Target device line: text.device number -> device_NN source name.
         esphome::text::Text *devices[] = {

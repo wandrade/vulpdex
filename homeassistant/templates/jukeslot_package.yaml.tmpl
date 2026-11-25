@@ -60,6 +60,10 @@ input_text:
     name: "@@DISPLAY@@ Last Tag"
     max: 64
     initial: ""
+  @@PREFIX@@_random_pick:
+    name: "@@DISPLAY@@ Random Pick"
+    max: 255
+    initial: ""
   @@PREFIX@@_repeat_mode:
     name: "@@DISPLAY@@ Repeat Mode"
     max: 4
@@ -230,6 +234,31 @@ template:
             {% endif %}
           {% else %}
             {{ '' }}
+          {% endif %}
+      # Mirror of the cartridge chosen by a random command, read by the OLED.
+      - name: "@@DISPLAY@@ Random Pick"
+        unique_id: @@PREFIX@@_random_pick
+        state: >-
+          {{ states('input_text.@@PREFIX@@_random_pick') }}
+      # What Spotify reports as the playing context for a resume cartridge.
+      - name: "@@DISPLAY@@ Resume Context"
+        unique_id: @@PREFIX@@_resume_context
+        state: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set p = states('sensor.@@PREFIX@@_matched_player') %}
+          {% if p in blank %}
+            {{ '' }}
+          {% else %}
+            {% set ns = namespace(value='') %}
+            {% for attr in ['media_playlist', 'media_album_name', 'media_artist', 'media_title'] %}
+              {% if ns.value == '' %}
+                {% set v = state_attr(p, attr) %}
+                {% if v not in [none, '', 'unknown', 'unavailable', 'none'] %}
+                  {% set ns.value = v | string %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.value }}
           {% endif %}
       # Consumed by the firmware so the device can decide what the buttons
       # do and only tell Home Assistant the outcome.
@@ -721,12 +750,17 @@ automation:
                             data:
                               title: "Jukeslot: no free slots"
                               message: "A cartridge could not be added. All 32 slots are full."
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: ""
                       - stop: "Unrecognized tag added to the next free slot"
               # Resolve the known slot again after the add decision, with the
               # field values read fresh. Comparison is trimmed and
               # case-insensitive on both sides.
               - variables:
-                  slot: >-
+                  matched_slot: >-
                     {% set ns = namespace(slot='none') %}
                     {% for i in range(1, 33) %}
                       {% set key = '%02d' | format(i) %}
@@ -736,13 +770,95 @@ automation:
                       {% endif %}
                     {% endfor %}
                     {{ ns.slot }}
-                  name: >-
-                    {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_name') | trim) if slot != 'none' else '' %}
+                  matched_name: >-
+                    {% set v = (states('text.' ~ prefix ~ '_' ~ matched_slot ~ '_name') | trim) if matched_slot != 'none' else '' %}
                     {{ '' if v in blank else v }}
-                  playlist: >-
-                    {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_playlist') | trim) if slot != 'none' else '' %}
+                  matched_playlist: >-
+                    {% set v = (states('text.' ~ prefix ~ '_' ~ matched_slot ~ '_playlist') | trim) if matched_slot != 'none' else '' %}
                     {{ '' if v in blank else v }}
                   playlist_types: ['playlist', 'album', 'artist', 'track', 'show', 'episode']
+                  playlist_lower: "{{ matched_playlist | lower }}"
+                  # Reserved playlist commands are handled before playback.
+                  reserved: >-
+                    {% if playlist_lower == 'resume' %}resume
+                    {% elif playlist_lower == 'random' %}random
+                    {% elif playlist_lower.startswith('user:') %}user
+                    {% elif playlist_lower.startswith('device:') %}device
+                    {% else %}normal{% endif %}
+                  reserved_arg: >-
+                    {{ matched_playlist.split(':', 1)[1] | trim if ':' in matched_playlist else '' }}
+                  # Music candidates: populated RFID plus a real Spotify value,
+                  # never a reserved literal or a user:/device: command.
+                  # Count the music cartridges, then pick an index and map it
+                  # to the Nth qualifying slot in a second pass. This keeps the
+                  # pick a number and never indexes a rendered JSON string.
+                  music_count: >-
+                    {% set ns = namespace(count=0) %}
+                    {% for i in range(1, 33) %}
+                      {% set key = '%02d' | format(i) %}
+                      {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim %}
+                      {% set p = states('text.' ~ prefix ~ '_' ~ key ~ '_playlist') | trim %}
+                      {% set pl = p | lower %}
+                      {% set parts = p.split(':') %}
+                      {% set real = (parts[-2] in playlist_types)
+                                    if pl.startswith('spotify:') and parts | length > 2
+                                    else ((parts[0] in playlist_types) if ':' in p else false) %}
+                      {% if rfid not in blank and p not in blank
+                            and pl not in ['resume', 'random']
+                            and not pl.startswith('user:') and not pl.startswith('device:')
+                            and real %}
+                        {% set ns.count = ns.count + 1 %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.count | int }}
+                  random_index: >-
+                    {{ range(music_count | int) | random if music_count | int > 0 else -1 }}
+                  random_slot: >-
+                    {% set target = random_index | int %}
+                    {% set ns = namespace(count=0, slot='none') %}
+                    {% if target >= 0 %}
+                      {% for i in range(1, 33) %}
+                        {% set key = '%02d' | format(i) %}
+                        {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim %}
+                        {% set p = states('text.' ~ prefix ~ '_' ~ key ~ '_playlist') | trim %}
+                        {% set pl = p | lower %}
+                        {% set parts = p.split(':') %}
+                        {% set real = (parts[-2] in playlist_types)
+                                      if pl.startswith('spotify:') and parts | length > 2
+                                      else ((parts[0] in playlist_types) if ':' in p else false) %}
+                        {% if rfid not in blank and p not in blank
+                              and pl not in ['resume', 'random']
+                              and not pl.startswith('user:') and not pl.startswith('device:')
+                              and real %}
+                          {% if ns.count == target and ns.slot == 'none' %}
+                            {% set ns.slot = key %}
+                          {% endif %}
+                          {% set ns.count = ns.count + 1 %}
+                        {% endif %}
+                      {% endfor %}
+                    {% endif %}
+                    {{ ns.slot }}
+                  # For random, the effective slot/playlist is the chosen one.
+                  slot: >-
+                    {{ random_slot if reserved == 'random' and random_slot != 'none' else matched_slot }}
+                  name: >-
+                    {% if reserved == 'random' and random_slot != 'none' %}
+                      {% set v = states('text.' ~ prefix ~ '_' ~ random_slot ~ '_name') | trim %}
+                      {{ '' if v in blank else v }}
+                    {% else %}
+                      {{ matched_name }}
+                    {% endif %}
+                  playlist: >-
+                    {% if reserved == 'random' %}
+                      {% if random_slot == 'none' %}
+                        {{ '' }}
+                      {% else %}
+                        {% set v = states('text.' ~ prefix ~ '_' ~ random_slot ~ '_playlist') | trim %}
+                        {{ '' if v in blank else v }}
+                      {% endif %}
+                    {% else %}
+                      {{ matched_playlist }}
+                    {% endif %}
                   # Stored format is <type>:<id>, for example playlist:abc.
                   # A legacy spotify:<type>:<id> value is accepted unchanged.
                   playlist_type: >-
@@ -764,6 +880,147 @@ automation:
                     {% else %}
                       {{ '' }}
                     {% endif %}
+              # Reserved commands, in order: resume, random-with-no-candidate,
+              # user, device. A random command with a candidate falls through
+              # to the normal playback block with the chosen slot/playlist.
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ reserved == 'resume' }}"
+                    sequence:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: ""
+                      - if:
+                          - condition: template
+                            value_template: "{{ player not in blank }}"
+                        then:
+                          - if:
+                              - condition: template
+                                value_template: "{{ not is_state(player, 'playing') }}"
+                            then:
+                              - action: media_player.media_play
+                                target:
+                                  entity_id: "{{ player }}"
+                      - if:
+                          - condition: template
+                            value_template: "{{ player in blank }}"
+                        then:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot: no current user"
+                              message: "No current user is selected. Nothing was resumed."
+                      - stop: "Resume command handled"
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ reserved == 'random' and random_slot == 'none' }}"
+                    sequence:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: ""
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: no music cartridge"
+                          message: "No slot has a playable Spotify playlist. Nothing was played."
+                      - stop: "Random command had no music candidate"
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ reserved == 'user' }}"
+                    sequence:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: ""
+                      - variables:
+                          target_user: >-
+                            {% set arg = reserved_arg | string | trim %}
+                            {% set ns = namespace(num='') %}
+                            {% if arg.isdigit() and 1 <= arg | int <= 12 %}
+                              {% set key = '%02d' | format(arg | int) %}
+                              {% if states('text.' ~ prefix ~ '_user_' ~ key) | trim not in blank %}
+                                {% set ns.num = key %}
+                              {% endif %}
+                            {% else %}
+                              {% for i in range(1, 13) %}
+                                {% set key = '%02d' | format(i) %}
+                                {% set raw = states('text.' ~ prefix ~ '_user_' ~ key) | trim %}
+                                {% if ns.num == '' and raw not in blank %}
+                                  {% set parts = raw.split('|', 1) %}
+                                  {% set entity = parts[0] | trim %}
+                                  {% set label = parts[1] | trim if parts | length > 1 else '' %}
+                                  {% set tail = entity.split('media_player.')[-1] %}
+                                  {% if (label != '' and arg | lower == label | lower)
+                                        or arg | lower == tail | lower %}
+                                    {% set ns.num = key %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
+                            {% endif %}
+                            {{ ns.num }}
+                      - if:
+                          - condition: template
+                            value_template: "{{ target_user != '' }}"
+                        then:
+                          - action: text.set_value
+                            target:
+                              entity_id: "text.{{ prefix }}_user"
+                            data:
+                              value: "{{ target_user }}"
+                        else:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot: unknown user"
+                              message: "No registered user matches '{{ reserved_arg }}'. Nothing was changed."
+                      - stop: "User command handled"
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ reserved == 'device' }}"
+                    sequence:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: ""
+                      - variables:
+                          target_device: >-
+                            {% set arg = reserved_arg | string | trim %}
+                            {% set ns = namespace(num='') %}
+                            {% if arg.isdigit() and 1 <= arg | int <= 12 %}
+                              {% set key = '%02d' | format(arg | int) %}
+                              {% if states('text.' ~ prefix ~ '_device_' ~ key) | trim not in blank %}
+                                {% set ns.num = key %}
+                              {% endif %}
+                            {% else %}
+                              {% for i in range(1, 13) %}
+                                {% set key = '%02d' | format(i) %}
+                                {% set name = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
+                                {% if ns.num == '' and name not in blank and arg | lower == name | lower %}
+                                  {% set ns.num = key %}
+                                {% endif %}
+                              {% endfor %}
+                            {% endif %}
+                            {{ ns.num }}
+                      - if:
+                          - condition: template
+                            value_template: "{{ target_device != '' }}"
+                        then:
+                          - action: text.set_value
+                            target:
+                              entity_id: "text.{{ prefix }}_device"
+                            data:
+                              value: "{{ target_device }}"
+                        else:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot: unknown device"
+                              message: "No device matches '{{ reserved_arg }}'. Nothing was changed."
+                      - stop: "Device command handled"
+
               - if:
                   - condition: template
                     value_template: >-
@@ -790,6 +1047,24 @@ automation:
                       entity_id: "input_text.{{ prefix }}_last_tag"
                     data:
                       value: "{{ tag_norm }}"
+                  # Line one shows "Random: <name>" only for a random start;
+                  # any other start clears the pick.
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ reserved == 'random' and slot != 'none' and name != '' }}
+                    then:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: "{{ name }}"
+                    else:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_random_pick"
+                        data:
+                          value: ""
                   - if:
                       - condition: template
                         value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
@@ -855,6 +1130,11 @@ automation:
                                 {{ player }} did not reach playing after the tag start.
                                 Check the speaker source and the Spotify session.
                 else:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_random_pick"
+                    data:
+                      value: ""
                   - action: persistent_notification.create
                     data:
                       title: "Jukeslot mapping error"
@@ -888,6 +1168,11 @@ automation:
               - action: input_text.set_value
                 target:
                   entity_id: "input_text.{{ prefix }}_last_tag"
+                data:
+                  value: ""
+              - action: input_text.set_value
+                target:
+                  entity_id: "input_text.{{ prefix }}_random_pick"
                 data:
                   value: ""
               - if:

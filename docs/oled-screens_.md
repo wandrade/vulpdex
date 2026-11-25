@@ -23,11 +23,12 @@ The display lambda checks the screens in this order. The first match wins.
 | 4 | Device menu | `device_menu_open` |
 | 5 | Brightness | `millis() < brightness_until` |
 | 6 | Volume | `volume_ramp_active || millis() < volume_screen_until` |
-| 7 | Boot splash | `millis() < splash_until` |
-| 8 | Home Assistant link | `!ha_connected` |
-| 9 | Status | All other cases |
+| 7 | No free slot | `millis() < reject_screen_until` |
+| 8 | Boot splash | `millis() < splash_until` |
+| 9 | Home Assistant link | `!ha_connected` |
+| 10 | Status | All other cases |
 
-`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The menus, brightness, volume, splash, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
+`wifi_screen` has three values. It is `0` before the first successful Wi-Fi connection, `1` when the device has saved credentials but no IP address, and `2` when Wi-Fi is connected. The menus, brightness, volume, no-free-slot, splash, and Home Assistant link screens are not `wifi_screen` values. They replace the status screen while their condition holds.
 
 ## Provisioning
 
@@ -180,6 +181,26 @@ Shown while a Forward or Backward hold is ramping the volume, and for two second
 
 The level is the device-owned stored volume, not a value read back from Home Assistant. A Forward or Backward hold changes it by 0.02 every 200 ms. A fresh device starts at 0.5. The device pushes the stored value to the target player whenever a real target appears or changes.
 
+## No free slot
+
+Shown when a tag is read that matches no slot and all 32 RFID fields are in use.
+
+```
+┌──────────────────────────────┐
+│         No free slot         │
+│                              │
+│        74-10-37-94           │
+│                              │
+└──────────────────────────────┘
+```
+
+| Element | Position | Font | Value |
+|---|---|---|---|
+| `No free slot` | centred at x=64, y=20 | `font_small` | Fixed text |
+| Tag UID | centred at x=64, y=38 | `font_tiny` | The rejected tag |
+
+The screen stays for three seconds. The LED also flashes red twice, and the package raises **Jukeslot: no free slots**.
+
 ## Boot splash
 
 Shown for four seconds after the first Home Assistant API client connects in a boot.
@@ -251,7 +272,7 @@ The normal screen.
 
 | Element | Position | Font | Value |
 |---|---|---|---|
-| Cartridge name | centred at x=64, y=0 | `font_small` | Slot name for the active tag, right-truncated with `..` |
+| Cartridge line | centred at x=64, y=0, or scrolling | `font_small` | Slot name, `Random: <chosen>`, or `resume: <context>` |
 | Now playing | centred at x=64, y=13, or scrolling | `font_small` | `song - artist` from `sensor.<prefix>_now_playing` |
 | User label | left at x=0, y=26 | `font_small` | Selected user entry label, clipped to the left half |
 | Device label | right at x=127, y=26 | `font_small` | Selected device source name, clipped to the right half |
@@ -267,6 +288,8 @@ The device resolves the name locally from the slot table. It does not wait for H
 - When the matching slot has no name, the line reads `Unconfigured`.
 - When no tag is present, the line reads `Choose your cartridge`.
 - A name wider than 128 px is shortened from the right and ends with `..`.
+- A `random` cartridge replaces the line with `Random: <chosen name>` from `sensor.<prefix>_random_pick`. If the sensor is empty, the slot name is used. A line wider than 128 px scrolls right to left at 25 px per second.
+- A `resume` cartridge replaces the line with `Resume: <context>` when the combined text fits 128 px. When it does not fit, the prefix is dropped and the context is shown alone. The context is the first available of the matched player's media playlist, album name, artist, or title. If the sensor is empty, the slot name is used. A line wider than 128 px scrolls right to left at 25 px per second.
 
 ### Now playing
 
