@@ -550,11 +550,26 @@ automation:
               - variables:
                   prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
                   tag: "{{ trigger.to_state.state }}"
-                  player: "{{ states('sensor.' ~ prefix ~ '_matched_player') }}"
-                  playlist: "{{ states('sensor.' ~ prefix ~ '_matched_playlist') }}"
+                  # Resolve the mapping from the slot map and the tag that just
+                  # arrived. The Matched Player/Playlist and Tag Slot template
+                  # sensors recompute a beat after this trigger, so reading
+                  # them here can see the previous tag, skip the user, or treat
+                  # a known tag as unrecognized.
+                  slots: "{{ state_attr('sensor.' ~ prefix ~ '_slot_map', 'slots') or {} }}"
+                  entry: >-
+                    {% set ns = namespace(raw='') %}
+                    {% for key, raw in slots.items() %}
+                      {% set parts = (raw or '').split('|') %}
+                      {% if ns.raw == '' and parts[0] == tag and tag not in ['none', '', 'unknown', 'unavailable'] %}
+                        {% set ns.raw = key ~ '|' ~ (raw or '') %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.raw }}
+                  slot: "{{ entry.split('|')[0] if entry != '' else 'none' }}"
+                  player: "{{ entry.split('|')[3] if entry != '' else '' }}"
+                  playlist: "{{ entry.split('|')[4] if entry != '' else '' }}"
                   speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
                   mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
-                  slot: "{{ states('sensor.' ~ prefix ~ '_tag_slot') }}"
               # A momentary RC522 dropout republishes the same tag. If it is
               # already the last-started mapping, do not restart the track.
               - if:
@@ -600,12 +615,25 @@ automation:
                           title: "Jukeslot: no free slots"
                           message: "A cartridge could not be added. All 32 slots are full."
                   - stop: "Unrecognized tag added to the next free slot"
+              # Record the cartridge user as soon as the tag resolves to a
+              # player. The User display is manual-mode state, so it must not
+              # depend on a target speaker or play mode being set.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {{ player not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "input_text.{{ prefix }}_last_user"
+                    data:
+                      value: "{{ player }}"
               - if:
                   - condition: template
                     value_template: >-
                       {{ player not in ['', 'unknown', 'unavailable', 'none']
                          and playlist not in ['', 'unknown', 'unavailable', 'none']
-                         and speaker not in ['', 'unknown', 'unavailable', 'none', 'None']
+                         and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None']
                          and mode not in ['', 'unknown', 'unavailable', 'none'] }}
                 then:
                   - action: input_text.set_value
@@ -623,13 +651,6 @@ automation:
                       entity_id: "input_text.{{ prefix }}_last_tag"
                     data:
                       value: "{{ tag }}"
-                  # Recorded regardless of Auto Play/Stop, so manual mode
-                  # always knows the user from the last cartridge.
-                  - action: input_text.set_value
-                    target:
-                      entity_id: "input_text.{{ prefix }}_last_user"
-                    data:
-                      value: "{{ player }}"
                   - if:
                       - condition: template
                         value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
@@ -770,7 +791,7 @@ automation:
                             value_template: >-
                               {{ player not in ['', 'unknown', 'unavailable', 'none']
                                  and playlist not in ['', 'unknown', 'unavailable', 'none']
-                                 and speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
+                                 and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None'] }}
                         then:
                           - choose:
                               # Resume only when the last-started mapping matches.
@@ -850,7 +871,7 @@ automation:
                             value_template: >-
                               {{ player not in ['', 'unknown', 'unavailable', 'none']
                                  and playlist not in ['', 'unknown', 'unavailable', 'none']
-                                 and speaker not in ['', 'unknown', 'unavailable', 'none', 'None'] }}
+                                 and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None'] }}
                         then:
                           - choose:
                               - conditions:
@@ -1288,7 +1309,7 @@ automation:
           - condition: trigger
             id: startup
         then:
-          - delay: 15s
+          - delay: "00:00:15"
       - variables:
           slots: "{{ state_attr('sensor.jukeslot_887360_slot_map', 'slots') or {} }}"
       - repeat:
