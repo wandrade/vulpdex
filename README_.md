@@ -115,7 +115,10 @@ Verify this against the exact SuperMini revision before wiring.
 | RGB red | GPIO0 | PWM |
 | RGB green | GPIO1 | PWM |
 | RGB blue | GPIO21 | PWM |
-| Buttons | PCF8574 P0–P4 | Play/Stop, Next, Previous, Shuffle, Repeat |
+| Play/Stop button | GPIO3 | Direct, active low, internal pull-up |
+| Forward button | GPIO2 | Direct. Tap skips, hold ramps volume up. |
+| Backward button | GPIO9 | Direct. Tap goes back, hold ramps volume down. |
+| Config button | GPIO8 | Direct. Single cycles shuffle, double cycles repeat, hold toggles Auto Play/Stop. |
 
 ### RC522 reset tied to 3.3 V
 
@@ -125,7 +128,23 @@ The chip self-resets on power-up, so the reader works normally. The only loss is
 
 This also requires removing the pin from the firmware. In `firmware/jukeslot.yaml`, delete the `rc522_rst` substitution, and in `firmware/jukeslot-core.yaml` delete the `reset_pin:` line from the `rc522_spi:` block.
 
-**Free GPIOs with RST tied to 3.3 V: four — GPIO2, GPIO3, GPIO8, and GPIO9.** All four are strapping pins, so treat them as the last resort: an input pulled low at boot can change the boot mode. GPIO8 carries the onboard LED, and GPIO9 is the BOOT button. For more than one button, prefer the PCF8574 expander.
+**Free GPIOs with RST tied to 3.3 V: four — GPIO2, GPIO3, GPIO8, and GPIO9.** The direct button package uses all four.
+
+- GPIO3 is the safest of the four.
+- GPIO2 must read high at boot. The internal pull-up covers it, and the button must switch to GND only.
+- GPIO9 is the BOOT pin. A button held down while the board powers up drops it into download mode.
+- GPIO8 drives the onboard RGB on some SuperMini revisions. If your board has one, that LED is repurposed as a button input and will not light.
+
+For more buttons than these four, use the PCF8574 expander instead.
+
+### Button behaviour
+
+- **Play/Stop:** pauses if something is playing, otherwise resumes or starts the cartridge's playlist. The existing rule.
+- **Forward:** tap skips to the next track. Hold ramps the volume up by 1% every second.
+- **Backward:** tap goes to the previous track. Hold ramps the volume down by 1% every second.
+- **Config:** single press cycles Play Mode Normal → Random → Random Enhanced. Double press cycles repeat off → all → one. Press and hold toggles Auto Play/Stop.
+
+Gesture timing runs on the device. The shuffle and Auto Play/Stop actions are local, so they work without Home Assistant. Repeat cycling and both volume ramps go through Home Assistant because Spotify owns the playback session.
 
 Pin budget:
 
@@ -134,7 +153,7 @@ Pin budget:
 | Minimal: RC522 + I2C bus | 6 |
 | RC522 + RGB + I2C | 9 |
 | RC522 + RGB + OLED + PCF8574 buttons | 9 (OLED and buttons share the I2C bus) |
-| Direct five buttons instead of the expander | 14, which does not fit the C3 |
+| RC522 + RGB + OLED + four direct buttons | 13 (RST tied to 3.3 V, no expander) |
 
 The I2C bus is compiled in the core even when no OLED or expander is installed, so GPIO4 and GPIO5 are always reserved.
 

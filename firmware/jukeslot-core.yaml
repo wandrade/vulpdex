@@ -19,21 +19,13 @@ esp32:
     type: esp-idf
 
 logger:
-  # DIAGNOSTIC (temporary): DEBUG to observe HA-imported values on connect.
-  level: DEBUG
+  level: WARN
   # The C3 SuperMini uses USB-Serial/JTAG, which keeps GPIO20/21 free.
   hardware_uart: USB_SERIAL_JTAG
 
 api:
   encryption:
     key: !secret api_encryption_key
-  # DIAGNOSTIC (temporary): identify API clients so a stale HA connection is visible.
-  on_client_connected:
-    - lambda: |-
-        ESP_LOGW("diag", "API client connected: '%s' from %s", client_info.c_str(), client_address.c_str());
-  on_client_disconnected:
-    - lambda: |-
-        ESP_LOGW("diag", "API client disconnected: '%s' from %s", client_info.c_str(), client_address.c_str());
 
 ota:
   - platform: esphome
@@ -83,7 +75,6 @@ globals:
 
 rc522_spi:
   cs_pin: ${rc522_cs}
-  reset_pin: ${rc522_rst}
   update_interval: 200ms
   on_tag:
     then:

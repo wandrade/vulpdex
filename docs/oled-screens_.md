@@ -54,18 +54,86 @@ This screen is shown when the device has no saved Wi-Fi credentials. It is not c
 │ ──────────────────────────── │
 │ Friday Night                 │
 │ ──────────────────────────── │
-│      ▶       ⟳       ⇄       │
+│   ▣     ▶      ⇄      ⟳     │
 └──────────────────────────────┘
 ```
 
 - Title: the device's own name plus `.local`, centered horizontally. For this device that is `jukeslot-34.local`.
 - Playlist name from `sensor.jukeslot_34_matched_name`, or `No cartridge`. Truncated at 20 characters.
 - If a tag is present but its slot has no name yet, the line reads `Unconfigured`.
-- Icons at x=17, 54, 91 and y=38, each 20 px.
+- Four icons in one centered row at y=38, each 20 px, left to right: auto mode, transport, shuffle, repeat. The `▣` above stands for the auto-mode icon (a cartridge or a hand).
+
+| Position | Icon | x | y | Source | Meaning |
+|---|---|---|---|---|---|
+| 1 | Auto mode | 6 | 38 | `switch.jukeslot_34_auto_play_stop` (device-local) | cartridge drives play/stop, or manual control |
+| 2 | Transport | 38 | 38 | `sensor.jukeslot_34_playback_state` (HA import) | playing, paused, idle |
+| 3 | Shuffle | 70 | 38 | `select.jukeslot_34_play_mode` (device-local) | shuffle off, shuffle, Random Enhanced |
+| 4 | Repeat | 102 | 38 | `sensor.jukeslot_34_repeat_state` (HA import) | repeat all, repeat one, repeat off |
 
 ## Icon states
 
-The three icon positions are transport, repeat, and shuffle, left to right.
+The four icon positions are auto mode, transport, shuffle, and repeat, left to right. The auto-mode and shuffle icons read device-local entities directly, so they update on the next frame after a change on the device web page. The transport and repeat icons depend on Home Assistant imports.
+
+### Auto mode (cartridge vs manual)
+
+The cartridge is drawn with display primitives in a 20×20 box at (6, 38). The hand is the MDI `hand-pointing-up` glyph, printed at the same (6, 38) origin in a 20×20 box. The two shapes share the same baseline as the other three icons.
+
+| `auto_play_stop` | Icon | MDI name | Codepoint | Appearance |
+|---|---|---|---|---|
+| ON | cartridge | drawn, no glyph | — | black game cartridge with a disc punched out of it |
+| OFF, unknown | hand | `mdi-hand-pointing-up` | F0A55 | hand with the index finger up, no button |
+
+Source: the device-local `switch.jukeslot_34_auto_play_stop` (`id(auto_play_stop)`). ON means the cartridge drives play and stop, OFF means manual control. Unknown falls back to the hand and never claims cartridge mode.
+
+Cartridge (ON), 20×20. The CD is negative space: the outer circle is punched out, a one-pixel ring and a spindle dot sit inside the white window.
+
+```
+....................
+....................
+....####....####....
+...#####....#####...
+..#####.......####..
+..####..#####..###..
+..###..##...##..##..
+..###.##.....##.##..
+..###.#...#...#.##..
+..##..#..###..#..#..
+..###.#...#...#.##..
+..###.##.....##.##..
+..###..##...##..##..
+..####..#####..###..
+..#####.......####..
+....................
+..################..
+...##..##..##..##...
+...##..##..##..##...
+....................
+```
+
+Hand (OFF), 20×20, as rendered from the MDI 7.4.47 `hand-pointing-up` glyph at 20 px. The finger points up, there is no button, and the small detached bar is the wrist/cuff. `gesture-tap`, `gesture-tap-hold`, and `gesture-tap-box` were rejected because each draws a button above the finger.
+
+```
+....................
+....................
+..........##........
+..........##........
+..........##........
+..........##........
+..........##........
+.......#####........
+.....#######........
+....########........
+....########.###....
+....###########.....
+....##########......
+....#########.......
+......#####.........
+....................
+.....######.........
+....#######.........
+....#######.........
+....................
+```
 
 ### Transport (play / pause status)
 
@@ -77,6 +145,20 @@ The three icon positions are transport, repeat, and shuffle, left to right.
 
 Source: `sensor.jukeslot_34_playback_state`.
 
+### Shuffle
+
+| Play Mode | Icon | MDI name | Codepoint | Appearance |
+|---|---|---|---|---|
+| `Random` | 🔀 | `mdi-shuffle` | F049D | two crossing arrows |
+| `Normal` | ⇄̸ | `mdi-shuffle-disabled` | F049E | crossing arrows with a slash |
+| `Random Enhanced` | ✨ | `mdi-auto-fix` | F0068 | wand with sparkles |
+
+Source: the device-local `select.jukeslot_34_play_mode` (`id(play_mode).current_option()`), read directly in the display lambda. This is the same entity the device web page changes, so the icon updates on the next 1 s render without a round trip to Home Assistant. Any value other than `Random` or `Random Enhanced`, including unknown, shows the shuffle-off glyph.
+
+Spotify has three user-facing shuffle states: Off, Shuffle, and Smart Shuffle (Enhanced). Only Off and Shuffle can be controlled through the Spotify Web API. `smart_shuffle` appears in playback-state responses as a read-only field, and there is no API parameter or endpoint to enable or disable it. Home Assistant's core Spotify integration also exposes only the boolean `shuffle_set` service.
+
+In Jukeslot, the `enhanced` icon is driven by the Play Mode select, not by a verified Smart Shuffle state. The audio for Random Enhanced is ordinary shuffle-on. To get true Smart Shuffle, enable it in the Spotify app itself. The display shows the selected mode so the box still communicates intent.
+
 ### Repeat
 
 | Repeat state | Icon | MDI name | Codepoint | Appearance |
@@ -87,24 +169,10 @@ Source: `sensor.jukeslot_34_playback_state`.
 
 Source: `sensor.jukeslot_34_repeat_state`, from the player's `repeat` attribute or the per-box repeat helper.
 
-### Shuffle
-
-| Shuffle state | Icon | MDI name | Codepoint | Appearance |
-|---|---|---|---|---|
-| `on` | 🔀 | `mdi-shuffle` | F049D | two crossing arrows |
-| `off` | ⇄̸ | `mdi-shuffle-disabled` | F049E | crossing arrows with a slash |
-| `enhanced` | ✨ | `mdi-auto-fix` | F0068 | wand with sparkles |
-
-Source: `sensor.jukeslot_34_shuffle_state`, from the player's `shuffle` attribute or the play-mode select.
-
-Spotify has three user-facing shuffle states: Off, Shuffle, and Smart Shuffle (Enhanced). Only Off and Shuffle can be controlled through the Spotify Web API. `smart_shuffle` appears in playback-state responses as a read-only field, and there is no API parameter or endpoint to enable or disable it. Home Assistant's core Spotify integration also exposes only the boolean `shuffle_set` service.
-
-In Jukeslot, the `enhanced` icon is driven by the Play Mode select, not by a verified Smart Shuffle state. The audio for Random Enhanced is ordinary shuffle-on. To get true Smart Shuffle, enable it in the Spotify app itself. The display shows the selected mode so the box still communicates intent.
-
 ## Fallback behaviour
 
-If Home Assistant is unreachable, the imported states are empty, so the status screen shows stop, repeat-off, and shuffle-off. This is deliberate: the display never claims playback when it cannot verify it.
+If Home Assistant is unreachable, the imported transport and repeat states are empty, so those two icons show stop and repeat-off. This is deliberate: the display never claims playback when it cannot verify it. The auto-mode and shuffle icons do not depend on Home Assistant: they read the device-local switch and select directly and stay accurate even when the API connection is down.
 
 ## Icon font
 
-The icons come from `firmware/fonts/materialdesignicons-webfont.ttf`. Only the eight used glyphs are compiled into the firmware. License: `firmware/fonts/LICENSE.mdi`.
+The icons come from `firmware/fonts/materialdesignicons-webfont.ttf`. Only the ten used glyphs are compiled into the firmware. The auto-mode cartridge is drawn with display primitives and uses no font glyph, while the manual hand uses `mdi-hand-pointing-up` (F0A55). License: `firmware/fonts/LICENSE.mdi`.

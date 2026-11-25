@@ -1,19 +1,34 @@
-# Jukeslot — optional five direct-GPIO buttons
+# Jukeslot — optional four direct-GPIO buttons (ESP32-C3 SuperMini)
 #
 # Use this instead of the expander only on a board with spare pins.
-# The parent assembly must set `board: esp32-s3-devkitc-1` (or another
-# larger board). The pins below are ESP32-S3 GPIOs. Do not enable this
-# package on the ESP32-C3: GPIO11–GPIO15 are SPI-flash pins there and
-# enabling it will brick boot.
-# On the ESP32-S3, also change `spi_miso` and `rgb_blue` in the parent
-# substitutions, because GPIO20/21 are USB D+/D- there.
+# The RC522 RST pin is tied to 3.3 V on the board, which frees GPIO3.
+#
+# Pin map:
+#   Play/Stop  GPIO3
+#   Forward    GPIO2
+#   Backward   GPIO9
+#   Config     GPIO8
+#
+# STRAPPING RISKS (ESP32-C3)
+# - GPIO2, GPIO8 and GPIO9 are strapping pins. The internal pull-ups hold
+#   them high at boot, which is the required state. Do not hold a button
+#   during power-up.
+# - GPIO9 is the BOOT pin. Holding Backward at power-up drops the board
+#   into download mode instead of starting the firmware.
+# - GPIO8 may drive the onboard RGB LED on some SuperMini revisions. If
+#   this board has one, that LED is repurposed by the Config button.
+# - Wire every button to GND only, never to 3.3 V. The inputs use
+#   INPUT_PULLUP with inverted: true, so a press pulls the pin low.
+#
+# Config gestures are handled on the device except the double press, which
+# calls the Home Assistant script script.jukeslot_34_cycle_repeat.
 
 binary_sensor:
   - platform: gpio
-    name: "Play Stop Button"
+    name: "Play/Stop"
     id: btn_play_stop
     pin:
-      number: GPIO11
+      number: GPIO3
       mode: INPUT_PULLUP
       inverted: true
     filters:
@@ -21,10 +36,10 @@ binary_sensor:
       - delayed_off: 30ms
 
   - platform: gpio
-    name: "Next Button"
-    id: btn_next
+    name: "Forward"
+    id: btn_forward
     pin:
-      number: GPIO12
+      number: GPIO2
       mode: INPUT_PULLUP
       inverted: true
     filters:
@@ -32,10 +47,10 @@ binary_sensor:
       - delayed_off: 30ms
 
   - platform: gpio
-    name: "Previous Button"
-    id: btn_previous
+    name: "Backward"
+    id: btn_backward
     pin:
-      number: GPIO13
+      number: GPIO9
       mode: INPUT_PULLUP
       inverted: true
     filters:
@@ -43,23 +58,45 @@ binary_sensor:
       - delayed_off: 30ms
 
   - platform: gpio
-    name: "Shuffle Button"
-    id: btn_shuffle
+    name: "Config"
+    id: btn_config
     pin:
-      number: GPIO14
+      number: GPIO8
       mode: INPUT_PULLUP
       inverted: true
     filters:
       - delayed_on: 30ms
       - delayed_off: 30ms
-
-  - platform: gpio
-    name: "Repeat Button"
-    id: btn_repeat
-    pin:
-      number: GPIO15
-      mode: INPUT_PULLUP
-      inverted: true
-    filters:
-      - delayed_on: 30ms
-      - delayed_off: 30ms
+    on_multi_click:
+      # Double press: cycle the repeat mode in Home Assistant. Listed before
+      # the single press so a double is not swallowed as a single.
+      - timing:
+          - ON for at most 0.3s
+          - OFF for at most 0.3s
+          - ON for at most 0.3s
+          - OFF for at least 0.3s
+        then:
+          - homeassistant.action:
+              action: script.jukeslot_34_cycle_repeat
+      # Single press: cycle the local Play Mode select. No HA round trip.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.3s
+        then:
+          - lambda: |-
+              std::string mode = id(play_mode).current_option();
+              std::string next = "Normal";
+              if (mode == "Normal") {
+                next = "Random";
+              } else if (mode == "Random") {
+                next = "Random Enhanced";
+              }
+              auto call = id(play_mode).make_call();
+              call.set_option(next);
+              call.perform();
+      # Long press: toggle the local Auto Play Stop switch. No HA round trip.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - lambda: |-
+              id(auto_play_stop).toggle();

@@ -26,8 +26,7 @@ font:
       - "\U000F049D"  # shuffle
       - "\U000F049E"  # shuffle-disabled
       - "\U000F0068"  # auto-fix (Smart Shuffle / Random Enhanced)
-      - "\U000F0396"  # nfc (cartridge / auto play-stop)
-      - "\U000F12A8"  # gesture-tap-button (manual control)
+      - "\U000F0A55"  # hand-pointing-up (manual control)
 
 display:
   - platform: ssd1306_i2c
@@ -74,12 +73,34 @@ display:
 
         it.line(0, 32, 127, 32);
 
-        // Four icons in one centered row: auto play/stop, transport, repeat, shuffle.
+        // Four icons in one centered row: auto play/stop, transport, shuffle, repeat.
         // The auto switch is device-local, so read it directly instead of via HA.
+        // Both auto-mode icons are drawn with primitives inside a 20x20 box.
+        const int px = 6;
+        const int py = 38;
         if (id(auto_play_stop).state) {
-          it.print(6, 38, id(font_icons), "\U000F0396");
+          // Cartridge: black shell with a punched-out CD window.
+          const int cx = px + 10;
+          const int cy = py + 9;
+          it.filled_rectangle(px + 2, py + 4, 16, 13);
+          it.filled_rectangle(px + 4, py + 2, 12, 2);
+          it.filled_circle(px + 4, py + 4, 2);
+          it.filled_circle(px + 15, py + 4, 2);
+          // Grip notch cut from the top edge.
+          it.filled_rectangle(px + 8, py + 2, 4, 2, display::COLOR_OFF);
+          // Connector gap and contact slots.
+          it.filled_rectangle(px + 2, py + 15, 16, 1, display::COLOR_OFF);
+          it.filled_rectangle(px + 3, py + 17, 2, 2);
+          it.filled_rectangle(px + 7, py + 17, 2, 2);
+          it.filled_rectangle(px + 11, py + 17, 2, 2);
+          it.filled_rectangle(px + 15, py + 17, 2, 2);
+          // CD as negative space: white window, black ring, white face, spindle.
+          it.filled_circle(cx, cy, 6, display::COLOR_OFF);
+          it.circle(cx, cy, 4);
+          it.filled_circle(cx, cy, 1);
         } else {
-          it.print(6, 38, id(font_icons), "\U000F12A8");
+          // Manual mode: MDI hand pointing up, no button.
+          it.print(px, py, id(font_icons), "\U000F0A55");
         }
 
         std::string ps = id(playback_state).state.c_str();
@@ -91,23 +112,23 @@ display:
           it.print(38, 38, id(font_icons), "\U000F04DB");
         }
 
-        std::string rs = id(repeat_state).state.c_str();
-        if (rs == "all") {
-          it.print(70, 38, id(font_icons), "\U000F0456");
-        } else if (rs == "one") {
-          it.print(70, 38, id(font_icons), "\U000F0458");
-        } else {
-          it.print(70, 38, id(font_icons), "\U000F0457");
-        }
-
         // Shuffle mirrors the device-local Play Mode select. Reading it here
         // avoids a round trip to Home Assistant and updates on the next frame.
         std::string mode = id(play_mode).current_option();
         if (mode == "Random") {
-          it.print(102, 38, id(font_icons), "\U000F049D");
+          it.print(70, 38, id(font_icons), "\U000F049D");
         } else if (mode == "Random Enhanced") {
-          it.print(102, 38, id(font_icons), "\U000F0068");
+          it.print(70, 38, id(font_icons), "\U000F0068");
         } else {
-          it.print(102, 38, id(font_icons), "\U000F049E");
+          it.print(70, 38, id(font_icons), "\U000F049E");
+        }
+
+        std::string rs = id(repeat_state).state.c_str();
+        if (rs == "all") {
+          it.print(102, 38, id(font_icons), "\U000F0456");
+        } else if (rs == "one") {
+          it.print(102, 38, id(font_icons), "\U000F0458");
+        } else {
+          it.print(102, 38, id(font_icons), "\U000F0457");
         }
       }

@@ -13,20 +13,18 @@ substitutions:
   ap_password_text: !secret ap_password
   wifi_ssid_text: !secret wifi_ssid
 
-  # ESP32-C3 SuperMini. Change to esp32-s3-devkitc-1 (and the pins below)
-  # if you use the direct-button package on a larger board.
+  # ESP32-C3 SuperMini. The direct-button package is written for this board.
   board: esp32-c3-devkitm-1
 
   # I2C: OLED 0x3C and optional PCF8574 0x21 share this bus
   i2c_sda: GPIO4
   i2c_scl: GPIO5
 
-  # RC522 SPI
+  # RC522 SPI. RST is tied to 3.3 V on the board, so it is not a GPIO.
   spi_clk: GPIO6
   spi_mosi: GPIO7
   spi_miso: GPIO20
   rc522_cs: GPIO10
-  rc522_rst: GPIO3
 
   # Discrete RGB LED (only used when the rgb package is included)
   rgb_red: GPIO0
@@ -46,4 +44,4 @@ packages:
   # buttons: !include jukeslot-buttons-expander.yaml
 
   # Use this instead of the expander only on a board with spare pins:
-  # buttons_direct: !include jukeslot-buttons-direct.yaml
+  buttons_direct: !include jukeslot-buttons-direct.yaml

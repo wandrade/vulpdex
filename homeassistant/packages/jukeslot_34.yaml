@@ -78,40 +78,12 @@ template:
         state: "{{ states('sensor.jukeslot_34_active_rfid_tag') }}"
         attributes:
           slots: >-
-            {{
-              '01': states('text.jukeslot_34_slot_01'),
-              '02': states('text.jukeslot_34_slot_02'),
-              '03': states('text.jukeslot_34_slot_03'),
-              '04': states('text.jukeslot_34_slot_04'),
-              '05': states('text.jukeslot_34_slot_05'),
-              '06': states('text.jukeslot_34_slot_06'),
-              '07': states('text.jukeslot_34_slot_07'),
-              '08': states('text.jukeslot_34_slot_08'),
-              '09': states('text.jukeslot_34_slot_09'),
-              '10': states('text.jukeslot_34_slot_10'),
-              '11': states('text.jukeslot_34_slot_11'),
-              '12': states('text.jukeslot_34_slot_12'),
-              '13': states('text.jukeslot_34_slot_13'),
-              '14': states('text.jukeslot_34_slot_14'),
-              '15': states('text.jukeslot_34_slot_15'),
-              '16': states('text.jukeslot_34_slot_16'),
-              '17': states('text.jukeslot_34_slot_17'),
-              '18': states('text.jukeslot_34_slot_18'),
-              '19': states('text.jukeslot_34_slot_19'),
-              '20': states('text.jukeslot_34_slot_20'),
-              '21': states('text.jukeslot_34_slot_21'),
-              '22': states('text.jukeslot_34_slot_22'),
-              '23': states('text.jukeslot_34_slot_23'),
-              '24': states('text.jukeslot_34_slot_24'),
-              '25': states('text.jukeslot_34_slot_25'),
-              '26': states('text.jukeslot_34_slot_26'),
-              '27': states('text.jukeslot_34_slot_27'),
-              '28': states('text.jukeslot_34_slot_28'),
-              '29': states('text.jukeslot_34_slot_29'),
-              '30': states('text.jukeslot_34_slot_30'),
-              '31': states('text.jukeslot_34_slot_31'),
-              '32': states('text.jukeslot_34_slot_32')
-            }}
+            {% set ns = namespace(pairs=[]) %}
+            {% for i in range(1, 33) %}
+              {% set key = '%02d' | format(i) %}
+              {% set ns.pairs = ns.pairs + [[key, states('text.jukeslot_34_slot_' ~ key)]] %}
+            {% endfor %}
+            {{ dict(ns.pairs) }}
       - name: "Jukeslot 34 Matched Name"
         unique_id: jukeslot_34_matched_name
         state: >-
@@ -280,12 +252,49 @@ script:
         data:
           value: "{{ value }}"
 
+  # Called by the device's Config button on a double press. The device does
+  # the gesture timing, this does the repeat cycling.
+  jukeslot_34_cycle_repeat:
+    alias: "Jukeslot 34: cycle repeat"
+    mode: single
+    sequence:
+      - variables:
+          spotify_players: [media_player.spotify_user_a, media_player.spotify_user_b]
+          speaker: "{{ states('text.jukeslot_34_target_speaker') }}"
+          playing: >-
+            {{ spotify_players | select('is_state', 'playing')
+               | select('is_state_attr', 'source', speaker)
+               | list | first | default('', true) }}
+          last: "{{ states('input_text.jukeslot_34_last_player') }}"
+          target: "{{ playing if playing != '' else last }}"
+          attr_repeat: >-
+            {{ state_attr(target, 'repeat') if target not in ['', 'unknown', 'unavailable', 'none'] else none }}
+          current: >-
+            {{ attr_repeat if attr_repeat is not none else states('input_text.jukeslot_34_repeat_mode') }}
+          next: >-
+            {{ 'all' if current in ['off', none, ''] else ('one' if current == 'all' else 'off') }}
+      - if:
+          - condition: template
+            value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
+        then:
+          - action: media_player.repeat_set
+            target:
+              entity_id: "{{ target }}"
+            data:
+              repeat: "{{ next }}"
+            continue_on_error: true
+          - action: input_text.set_value
+            target:
+              entity_id: "input_text.jukeslot_34_repeat_mode"
+            data:
+              value: "{{ next }}"
+
 # =====================================================================
 # Automation
 # =====================================================================
 
 automation:
-  - alias: "Jukeslot jukeslot-34"
+  - alias: "Jukeslot 34"
     id: jukeslot_34
     mode: parallel
     max: 10
@@ -312,14 +321,14 @@ automation:
         entity_id: binary_sensor.jukeslot_34_play_stop_button
         from: "off"
         to: "on"
-      - id: btn_next
+      - id: btn_forward
         trigger: state
-        entity_id: binary_sensor.jukeslot_34_next_button
+        entity_id: binary_sensor.jukeslot_34_forward_button
         from: "off"
         to: "on"
-      - id: btn_prev
+      - id: btn_backward
         trigger: state
-        entity_id: binary_sensor.jukeslot_34_previous_button
+        entity_id: binary_sensor.jukeslot_34_backward_button
         from: "off"
         to: "on"
       - id: btn_shuffle
@@ -734,14 +743,15 @@ automation:
                             Play/Stop was ignored rather than guessing.
 
           # -----------------------------------------------------------
-          # 4. Next
+          # 4. Forward: tap skips a track, hold ramps the volume up 1%
+          #    per second.
           # -----------------------------------------------------------
           - conditions:
               - condition: trigger
-                id: btn_next
+                id: btn_forward
             sequence:
               - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_next_button', '') }}"
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_forward_button', '') }}"
                   speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
                   playing: >-
                     {{ spotify_players | select('is_state', 'playing')
@@ -753,19 +763,40 @@ automation:
                   - condition: template
                     value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
                 then:
-                  - action: media_player.media_next_track
-                    target:
-                      entity_id: "{{ target }}"
+                  - delay: "00:00:00.700"
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ is_state('binary_sensor.' ~ prefix ~ '_forward_button', 'on') }}
+                    then:
+                      - repeat:
+                          while:
+                            - condition: template
+                              value_template: >-
+                                {{ is_state('binary_sensor.' ~ prefix ~ '_forward_button', 'on') }}
+                          sequence:
+                            - action: media_player.volume_set
+                              target:
+                                entity_id: "{{ target }}"
+                              data:
+                                volume_level: >-
+                                  {{ [ (state_attr(target, 'volume_level') | float(0.5)) + 0.01, 1.0 ] | min }}
+                            - delay: "00:00:01"
+                    else:
+                      - action: media_player.media_next_track
+                        target:
+                          entity_id: "{{ target }}"
 
           # -----------------------------------------------------------
-          # 5. Previous
+          # 5. Backward: tap goes back a track, hold ramps the volume
+          #    down 1% per second.
           # -----------------------------------------------------------
           - conditions:
               - condition: trigger
-                id: btn_prev
+                id: btn_backward
             sequence:
               - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_previous_button', '') }}"
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_backward_button', '') }}"
                   speaker: "{{ states('text.' ~ prefix ~ '_target_speaker') }}"
                   playing: >-
                     {{ spotify_players | select('is_state', 'playing')
@@ -777,9 +808,29 @@ automation:
                   - condition: template
                     value_template: "{{ target not in ['', 'unknown', 'unavailable', 'none'] }}"
                 then:
-                  - action: media_player.media_previous_track
-                    target:
-                      entity_id: "{{ target }}"
+                  - delay: "00:00:00.700"
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {{ is_state('binary_sensor.' ~ prefix ~ '_backward_button', 'on') }}
+                    then:
+                      - repeat:
+                          while:
+                            - condition: template
+                              value_template: >-
+                                {{ is_state('binary_sensor.' ~ prefix ~ '_backward_button', 'on') }}
+                          sequence:
+                            - action: media_player.volume_set
+                              target:
+                                entity_id: "{{ target }}"
+                              data:
+                                volume_level: >-
+                                  {{ [ (state_attr(target, 'volume_level') | float(0.5)) - 0.01, 0.0 ] | max }}
+                            - delay: "00:00:01"
+                    else:
+                      - action: media_player.media_previous_track
+                        target:
+                          entity_id: "{{ target }}"
 
           # -----------------------------------------------------------
           # 6. Shuffle: write the select, which drives mode_changed.
