@@ -13,13 +13,18 @@
 #
 # Derived colour:
 #   playback_state != playing  -> white
-#   playing, Play Mode Normal  -> blue
+#   playing, Play Mode Normal  -> cyan
 #   playing, Play Mode Random  -> purple
-#   playing, Random Enhanced   -> cyan
+#   playing, Random Enhanced   -> blue
 # Brightness always comes from the number. Zero means off, not dim.
 #
+# A 50 ms interval animates the light: a 4 s sine breathes brightness between
+# 30% and 100% of the number, and cyan, purple and blue drift through three
+# tones on a 6 s cycle. White breathes without drifting.
+#
 # The Play/Stop hold cycles the colour locally, and a short press sets the
-# optimistic colour. The next derived recompute wins.
+# optimistic colour. Both feed the manual family into the same animation. The
+# next derived recompute wins.
 
 globals:
   - id: led_override_index
@@ -43,6 +48,21 @@ globals:
     type: float
     restore_value: false
     initial_value: "-1.0f"
+  # Colour family: 0 off, 1 cyan, 2 purple, 3 blue, 4 white.
+  - id: led_derived_family
+    type: int
+    restore_value: false
+    initial_value: "0"
+  # Manual family from the Play/Stop hold or the optimistic short press. While
+  # active, the animation uses this family instead of the derived one.
+  - id: led_manual_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: led_manual_family
+    type: int
+    restore_value: false
+    initial_value: "0"
 
 script:
   - id: led_apply_derived
@@ -55,21 +75,10 @@ script:
           id(led_derived_playing) = playing;
           id(led_derived_mode) = mode_code;
           id(led_derived_brightness) = id(led_brightness).state;
-          float b = id(led_brightness).state / 100.0f;
-          auto call = id(status_led).make_call();
-          if (b <= 0.0f) {
-            call.set_state(false);
-            call.set_brightness(0.0f);
-          } else if (!playing) {
-            call.set_state(true).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(b);
-          } else if (mode_code == 0) {
-            call.set_state(true).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(b);
-          } else if (mode_code == 1) {
-            call.set_state(true).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(b);
-          } else {
-            call.set_state(true).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(b);
-          }
-          call.perform();
+          id(led_derived_family) = !playing ? 4 : (mode_code == 0 ? 1 : mode_code == 1 ? 2 : 3);
+          // A change in derived inputs wins over a manual colour.
+          id(led_manual_active) = false;
+          id(led_manual_family) = 0;
 
 number:
   - platform: template
@@ -84,7 +93,8 @@ number:
     unit_of_measurement: "%"
     mode: SLIDER
     on_value:
-      # Apply the new brightness immediately using the derived colour.
+      # Refresh the derived family and brightness; the animation applies it
+      # on its next 50 ms tick.
       - script.execute: led_apply_derived
 
 interval:
@@ -103,8 +113,9 @@ interval:
                      id(led_brightness).state != id(led_derived_brightness);
           then:
             - script.execute: led_apply_derived
-      # Play/Stop hold: local manual colour override. Uses the number
-      # brightness, and the next derived recompute wins.
+      # Play/Stop hold: local manual colour override. The chosen family is
+      # fed into the animation instead of being overwritten by the next tick.
+      # The next derived recompute wins.
       - if:
           condition:
             lambda: 'return id(led_cycle_request);'
@@ -112,26 +123,10 @@ interval:
             - lambda: |-
                 id(led_cycle_request) = false;
                 id(led_override_index) = (id(led_override_index) + 1) % 5;
-                float b = id(led_brightness).state / 100.0f;
-                auto call = id(status_led).make_call();
-                switch (id(led_override_index)) {
-                  case 0:  // off
-                    call.set_state(false).set_brightness(0.0f);
-                    break;
-                  case 1:  // Normal blue
-                    call.set_state(b > 0.0f).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(b);
-                    break;
-                  case 2:  // Random purple
-                    call.set_state(b > 0.0f).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(b);
-                    break;
-                  case 3:  // Random Enhanced cyan
-                    call.set_state(b > 0.0f).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(b);
-                    break;
-                  case 4:  // white
-                    call.set_state(b > 0.0f).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(b);
-                    break;
-                }
-                call.perform();
+                id(led_manual_active) = true;
+                // Same numbering as the cycle: 0 off, 1 cyan, 2 purple,
+                // 3 blue, 4 white.
+                id(led_manual_family) = id(led_override_index);
       # Play/Stop short press: optimistic colour, one-shot. The real
       # playback_state change triggers the derived recompute and wins.
       - if:
@@ -141,23 +136,61 @@ interval:
             - lambda: |-
                 int color = id(led_optimistic_color);
                 id(led_optimistic_color) = 0;
-                float b = id(led_brightness).state / 100.0f;
-                auto call = id(status_led).make_call();
-                switch (color) {
-                  case 1:  // Normal blue
-                    call.set_state(b > 0.0f).set_rgb(0.0f, 0.0f, 1.0f).set_brightness(b);
-                    break;
-                  case 2:  // Random purple
-                    call.set_state(b > 0.0f).set_rgb(128.0f / 255.0f, 0.0f, 1.0f).set_brightness(b);
-                    break;
-                  case 3:  // Random Enhanced cyan
-                    call.set_state(b > 0.0f).set_rgb(0.0f, 1.0f, 1.0f).set_brightness(b);
-                    break;
-                  case 4:  // white (pause)
-                    call.set_state(b > 0.0f).set_rgb(1.0f, 1.0f, 1.0f).set_brightness(b);
-                    break;
-                }
-                call.perform();
+                id(led_manual_active) = true;
+                // Colour codes match the family numbering.
+                id(led_manual_family) = color;
+
+  # 20 fps animation. Brightness breathes on a 4 s sine between 30% and 100%
+  # of the number value, so nothing steps visibly. Cyan, purple and blue also
+  # drift through three tones on a 6 s cross-fade. White breathes but does not
+  # drift. A manual Play/Stop family uses the same animation. At brightness 0
+  # the interval returns without touching the light.
+  - interval: 50ms
+    then:
+      - lambda: |-
+          float knob = id(led_brightness).state;
+          if (knob <= 0.0f) return;
+          int family = id(led_manual_active) ? id(led_manual_family) : id(led_derived_family);
+          if (family == 0) {
+            auto call = id(status_led).make_call();
+            call.set_state(false).set_brightness(0.0f);
+            call.perform();
+            return;
+          }
+          // 4 s sine, 0.30 .. 1.00.
+          float wave = 0.65f + 0.35f * std::sin(2.0f * 3.14159265f *
+                                               ((float) (millis() % 4000) / 4000.0f));
+          float brightness = (knob / 100.0f) * wave;
+          float r = 1.0f, g = 1.0f, b = 1.0f;
+          if (family != 4) {
+            // Tone triads, 0..1 per channel.
+            static const float tones[3][3][3] = {
+              {{0.0f, 1.0f, 1.0f},
+               {0.0f, 190.0f / 255.0f, 1.0f},
+               {0.0f, 1.0f, 190.0f / 255.0f}},
+              {{128.0f / 255.0f, 0.0f, 1.0f},
+               {170.0f / 255.0f, 0.0f, 220.0f / 255.0f},
+               {95.0f / 255.0f, 0.0f, 205.0f / 255.0f}},
+              {{0.0f, 0.0f, 1.0f},
+               {0.0f, 90.0f / 255.0f, 1.0f},
+               {60.0f / 255.0f, 0.0f, 1.0f}},
+            };
+            // 6 s for a full pass through the three tones.
+            float drift = ((float) (millis() % 6000) / 6000.0f) * 3.0f;
+            int seg = (int) drift;
+            if (seg > 2) seg = 2;
+            float t = drift - seg;
+            t = t * t * (3.0f - 2.0f * t);
+            int next = (seg + 1) % 3;
+            const float *from = tones[family - 1][seg];
+            const float *to = tones[family - 1][next];
+            r = from[0] + (to[0] - from[0]) * t;
+            g = from[1] + (to[1] - from[1]) * t;
+            b = from[2] + (to[2] - from[2]) * t;
+          }
+          auto call = id(status_led).make_call();
+          call.set_state(true).set_rgb(r, g, b).set_brightness(brightness);
+          call.perform();
 
 output:
   - platform: ledc

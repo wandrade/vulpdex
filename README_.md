@@ -193,7 +193,7 @@ For more buttons than these four, use the PCF8574 expander instead.
 
 ### Button behaviour
 
-- **Play/Stop:** short press pauses if something is playing, otherwise resumes or starts the cartridge's playlist. The existing rule. Hold for at least 0.6 s cycles the status LED through off, Normal blue, Random purple, Random Enhanced cyan, white, then back to off. The hold is a manual override, so the next automatic LED update wins again.
+- **Play/Stop:** short press pauses if something is playing, otherwise resumes or starts the cartridge's playlist. The existing rule. Hold for at least 0.6 s cycles the status LED through off, Normal cyan, Random purple, Random Enhanced blue, white, then back to off. The hold is a manual override, so the next automatic LED update wins again.
 - **Forward:** tap skips to the next track. Hold ramps the stored box volume up by 10% every second.
 - **Backward:** tap goes to the previous track. Hold ramps the stored box volume down by 10% every second.
 - **Config:** single press cycles Play Mode Normal → Random → Random Enhanced. Double press cycles repeat off → all → one. Press and hold toggles Auto Play/Stop.
@@ -267,8 +267,8 @@ The same entities appear in Home Assistant. The slot values are stored on the de
 These were open questions in the architecture. The code uses these choices and marks them in comments:
 
 - Random Enhanced is treated as shuffle-on, the same as Random, until its extra behaviour is defined.
-- LED colours are derived on the device: white whenever `playback_state` is not playing, otherwise the Play Mode colour (Normal blue, Random purple, Random Enhanced cyan). The only LED control is `number.jukeslot_<suffix>_led_brightness` (0-100). The `light.jukeslot_<suffix>_rfid_status_led` entity is internal and acts only as the actuator. Zero brightness means off.
-- The Play/Stop long press cycles the LED locally through off, blue, purple, cyan, white, then off. The next derived colour wins.
+- LED colours are derived on the device: white whenever `playback_state` is not playing, otherwise the Play Mode colour (Normal cyan, Random purple, Random Enhanced blue). The light breathes on a 4 s brightness wave and cyan, purple and blue drift through three tones on a 6 s cycle; white breathes without drifting. The only LED control is `number.jukeslot_<suffix>_led_brightness` (0-100). The `light.jukeslot_<suffix>_rfid_status_led` entity is internal and acts only as the actuator. Zero brightness means off.
+- The Play/Stop long press cycles the LED locally through off, cyan, purple, blue, white, then off. The chosen colour feeds the animation until the next derived colour wins.
 - A Play/Stop short press sets the optimistic colour immediately, then the real playback state overwrites it.
 - The box owns its volume. A `restore_value` global starts at 0.5 on a fresh device, survives reboots, and is pushed to the target player whenever the target appears or changes.
 - Errors go to a persistent notification, never the LED.
