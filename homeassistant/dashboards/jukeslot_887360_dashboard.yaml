@@ -90,8 +90,6 @@ views:
             name: Brightness
           - entity: select.jukeslot_887360_play_mode
             name: Play mode
-          - entity: switch.jukeslot_887360_auto_play_stop
-            name: Auto play/stop
           - entity: input_select.jukeslot_887360_speakers
             name: Device
           - entity: input_select.jukeslot_887360_users

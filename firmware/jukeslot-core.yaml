@@ -12,6 +12,8 @@ esphome:
           id: active_tag
           state: "none"
       - lambda: |-
+          ESP_LOGW("jukeslot.i2c", "I2C bus frequency 400000 Hz, OLED only");
+      - lambda: |-
           id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
       # The four fields restore during setup. Build the guard snapshot from
       # them afterwards, then enable incoming writes.
@@ -133,11 +135,37 @@ api:
             char canon[4];
             snprintf(canon, sizeof(canon), "%02d", (int) user);
             if (id(user_number)->state == canon) {
+              // Selected user removed: 01 when populated, otherwise the
+              // first populated user, otherwise empty. Never compact.
+              std::string fallback;
+              std::string first = users[0]->state;
+              bool first_ok = !first.empty() && first != "unknown" &&
+                              first != "unavailable" && first != "none";
+              if (first_ok) {
+                fallback = "01";
+              } else {
+                for (int i = 1; i < 12; i++) {
+                  std::string e = users[i]->state;
+                  if (e.empty() || e == "unknown" || e == "unavailable" ||
+                      e == "none") {
+                    continue;
+                  }
+                  char next[4];
+                  snprintf(next, sizeof(next), "%02d", i + 1);
+                  fallback = next;
+                  break;
+                }
+              }
               auto sel = id(user_number)->make_call();
-              sel.set_value("");
+              sel.set_value(fallback);
               sel.perform();
             }
             ESP_LOGW("jukeslot.users", "Removed user %d by command", (int) user);
+    - action: remove_device
+      variables:
+        device: int
+      then:
+        - lambda: 'id(remove_device_internal)->execute(device);'
     - action: move_slot
       variables:
         from: int
@@ -150,8 +178,47 @@ api:
             }
             id(slot_move_internal)->execute(from, to);
             ESP_LOGW("jukeslot.slots", "Moved slot %d -> %d", (int) from, (int) to);
-
+    # Show a fixed full-screen warning. code 0 = No device selected,
+    # code 1 = Device unavailable. Any other code is ignored.
+    - action: show_warning
+      variables:
+        code: int
+      then:
+        - lambda: |-
+            if (code != 0 && code != 1) return;
+            id(warning_code) = code;
+            id(warning_until) = millis() + 4000;
 script:
+  - id: remove_device_internal
+    parameters:
+      number: int
+    then:
+      - lambda: |-
+          if (number < 1 || number > 24) return;
+          esphome::text::Text *devices[] = {
+            id(device_01), id(device_02), id(device_03), id(device_04),
+            id(device_05), id(device_06), id(device_07), id(device_08),
+            id(device_09), id(device_10), id(device_11), id(device_12),
+            id(device_13), id(device_14), id(device_15), id(device_16),
+            id(device_17), id(device_18), id(device_19), id(device_20),
+            id(device_21), id(device_22), id(device_23), id(device_24),
+          };
+          auto c = devices[number - 1]->make_call();
+          c.set_value("");
+          c.perform();
+          char canon[4];
+          snprintf(canon, sizeof(canon), "%02d", (int) number);
+          if (id(device)->state == canon) {
+            // Selected device removed: clear the selection, no fallback.
+            auto sel = id(device)->make_call();
+            sel.set_value("");
+            sel.perform();
+          }
+          ESP_LOGW("jukeslot.devices", "Removed device %d by command",
+                   (int) number);
+  - id: warning_clear
+    then:
+      - lambda: 'id(warning_until) = 0;'
   - id: replay_boot_logs
     then:
       - delay: 500ms
@@ -180,149 +247,6 @@ script:
             id(user_menu_index) = idx;
             break;
           }
-  # Cancel the read-only acknowledgement menu immediately.
-  - id: ack_cancel
-    then:
-      - if:
-          condition:
-            lambda: 'return id(ack_active);'
-          then:
-            - lambda: |-
-                id(ack_active) = false;
-                id(user_menu_open) = false;
-                id(device_menu_open) = false;
-                id(ack_hold_until) = 0;
-                id(ack_next_step) = 0;
-                id(led_ack_until) = 0;
-
-  # Give Home Assistant a moment to write the new text.user/text.device
-  # number before the feedback menu reads its target.
-  - id: ack_schedule
-    parameters:
-      kind: int
-    then:
-      - delay: 500ms
-      - lambda: 'id(ack_start)->execute(kind);'
-
-  # Start the acknowledgement animation. kind 0 = user, 1 = device.
-  - id: ack_start
-    parameters:
-      kind: int
-    then:
-      - lambda: |-
-          if (id(ack_active) || id(user_menu_open) || id(device_menu_open)) return;
-          if (millis() < id(reject_screen_until) || millis() < id(led_reject_until)) return;
-          std::string num = (kind == 0) ? id(user_number)->state : id(device)->state;
-          int sel = -1;
-          int n = -1;
-          if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
-            n = num[1] - '0';
-          } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '2') {
-            n = 10 + (num[1] - '0');
-          } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
-            n = num[0] - '0';
-          }
-          if (n >= 1 && n <= 12) sel = n - 1;
-          int first = -1;
-          bool sel_ok = false;
-          if (kind == 0) {
-            esphome::text::Text *entries[] = {
-              id(user_01), id(user_02), id(user_03), id(user_04),
-              id(user_05), id(user_06), id(user_07), id(user_08),
-              id(user_09), id(user_10), id(user_11), id(user_12),
-            };
-            for (int i = 0; i < 12; i++) {
-              std::string e = entries[i]->state;
-              if (e.empty() || e == "unknown" || e == "unavailable" || e == "none") continue;
-              if (first < 0) first = i;
-              if (i == sel) sel_ok = true;
-            }
-          } else {
-            esphome::text::Text *entries[] = {
-              id(device_01), id(device_02), id(device_03), id(device_04),
-              id(device_05), id(device_06), id(device_07), id(device_08),
-              id(device_09), id(device_10), id(device_11), id(device_12),
-            };
-            for (int i = 0; i < 12; i++) {
-              std::string e = entries[i]->state;
-              if (e.empty() || e == "unknown" || e == "unavailable" || e == "none") continue;
-              if (first < 0) first = i;
-              if (i == sel) sel_ok = true;
-            }
-          }
-          if (first < 0) return;
-          int target = sel_ok ? sel : first;
-          id(ack_active) = true;
-          id(ack_kind) = kind;
-          id(ack_index) = first;
-          id(ack_target) = target;
-          id(ack_hold_until) = (first == target) ? millis() + 1000 : 0;
-          id(ack_next_step) = millis() + 250;
-          if (kind == 0) {
-            id(user_menu_open) = true;
-            id(user_menu_index) = first;
-          } else {
-            id(device_menu_open) = true;
-            id(device_menu_index) = first;
-          }
-          id(led_ack_start) = millis();
-          id(led_ack_until) = millis() + 1000;
-
-  # Advance the acknowledgement menu by one populated entry.
-  - id: ack_step
-    then:
-      - lambda: |-
-          if (!id(ack_active) || id(ack_hold_until) != 0) return;
-          int next = -1;
-          if (id(ack_kind) == 0) {
-            esphome::text::Text *entries[] = {
-              id(user_01), id(user_02), id(user_03), id(user_04),
-              id(user_05), id(user_06), id(user_07), id(user_08),
-              id(user_09), id(user_10), id(user_11), id(user_12),
-            };
-            for (int step = 1; step <= 12; step++) {
-              int idx = (id(ack_index) + step) % 12;
-              std::string e = entries[idx]->state;
-              if (e.empty() || e == "unknown" || e == "unavailable" || e == "none") continue;
-              next = idx;
-              break;
-            }
-            if (next >= 0) {
-              id(ack_index) = next;
-              id(user_menu_index) = next;
-            }
-          } else {
-            esphome::text::Text *entries[] = {
-              id(device_01), id(device_02), id(device_03), id(device_04),
-              id(device_05), id(device_06), id(device_07), id(device_08),
-              id(device_09), id(device_10), id(device_11), id(device_12),
-            };
-            for (int step = 1; step <= 12; step++) {
-              int idx = (id(ack_index) + step) % 12;
-              std::string e = entries[idx]->state;
-              if (e.empty() || e == "unknown" || e == "unavailable" || e == "none") continue;
-              next = idx;
-              break;
-            }
-            if (next >= 0) {
-              id(ack_index) = next;
-              id(device_menu_index) = next;
-            }
-          }
-          if (next < 0) {
-            id(ack_active) = false;
-            id(user_menu_open) = false;
-            id(device_menu_open) = false;
-            id(ack_hold_until) = 0;
-            id(ack_next_step) = 0;
-            return;
-          }
-          if (next == id(ack_target)) {
-            id(ack_hold_until) = millis() + 1000;
-          } else {
-            id(ack_next_step) = millis() + 250;
-          }
-
   # Open the user menu from the Play hold, starting at the text.user number
   # when it points to a populated entry, otherwise at the first populated one.
   - id: user_menu_start
@@ -368,11 +292,14 @@ script:
               id(device_01), id(device_02), id(device_03), id(device_04),
               id(device_05), id(device_06), id(device_07), id(device_08),
               id(device_09), id(device_10), id(device_11), id(device_12),
+              id(device_13), id(device_14), id(device_15), id(device_16),
+              id(device_17), id(device_18), id(device_19), id(device_20),
+              id(device_21), id(device_22), id(device_23), id(device_24),
           };
           int from = id(device_menu_index);
-          if (from < 0 || from > 11) from = 0;
-          for (int step = 1; step <= 12; step++) {
-            int idx = ((from + dir * step) % 12 + 12) % 12;
+          if (from < 0 || from > 23) from = 0;
+          for (int step = 1; step <= 24; step++) {
+            int idx = ((from + dir * step) % 24 + 24) % 24;
             std::string entry = devices[idx]->state;
             if (entry.empty() || entry == "unknown" || entry == "unavailable" ||
                 entry == "none") {
@@ -590,6 +517,15 @@ script:
   # packed downward from 32 in the order resume, random, device, user,
   # skipping absent classes. Idempotent; suppresses its own field-write
   # triggers through slot_packing/internal_write.
+  # Push the re-pack deadline out after every slot field write. The ordering
+  # pass then runs once, after the edit has stopped, never mid-edit and never
+  # during a tag read.
+  - id: slot_repack_schedule
+    then:
+      - lambda: |-
+          if (!id(slot_ready) || id(slot_internal_write) || id(slot_packing)) return;
+          id(slot_repack_due) = millis() + 500;
+
   - id: slot_repack
     then:
       - lambda: |-
@@ -855,8 +791,8 @@ i2c:
     sda: ${i2c_sda}
     scl: ${i2c_scl}
     scan: true
-    # 100 kHz keeps the PCF8574 expander within spec. The OLED also runs fine here.
-    frequency: 100kHz
+    # The OLED is the only device on the bus, so it runs at 400 kHz.
+    frequency: 400kHz
 
 spi:
   clk_pin: ${spi_clk}
@@ -968,6 +904,16 @@ globals:
     type: uint32_t
     restore_value: false
     initial_value: "0"
+  # Full-screen warning from Home Assistant. 0 = No device selected,
+  # 1 = Device unavailable. A button press clears it early.
+  - id: warning_code
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: warning_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
   # Cartridge rejection: no free slot for a newly read tag.
   - id: reject_tag
     type: std::string
@@ -985,31 +931,8 @@ globals:
     type: uint32_t
     restore_value: false
     initial_value: "0"
-  # Acknowledgement menu animation for user:/device: cartridges.
-  - id: ack_active
-    type: bool
-    restore_value: false
-    initial_value: "false"
-  - id: ack_kind
-    type: int
-    restore_value: false
-    initial_value: "0"
-  - id: ack_index
-    type: int
-    restore_value: false
-    initial_value: "0"
-  - id: ack_target
-    type: int
-    restore_value: false
-    initial_value: "0"
-  - id: ack_next_step
-    type: uint32_t
-    restore_value: false
-    initial_value: "0"
-  - id: ack_hold_until
-    type: uint32_t
-    restore_value: false
-    initial_value: "0"
+  # Green acknowledgement blink for a user: or device: cartridge. The menu
+  # is gone, the blink remains.
   - id: led_ack_start
     type: uint32_t
     restore_value: false
@@ -1043,6 +966,37 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # Debounced re-pack deadline. Every slot field write pushes it 500 ms out,
+  # so a multi-field edit settles before the ordering pass runs. Zero means
+  # no re-pack is due.
+  - id: slot_repack_due
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # A tag read holds the ordering pass off until this deadline. Reads never
+  # write a slot field, and a re-pack must never run under a live read.
+  - id: tag_read_until
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  # Status-screen cartridge icon animation. The display drives these from
+  # cartridge presence, so the icon slides in and out without blocking.
+  - id: cartridge_prev_present
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: cartridge_anim_dir
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: cartridge_anim_start
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
+  - id: cartridge_kind_last
+    type: int
+    restore_value: false
+    initial_value: "0"
   # Result of slot_normalize: true when the value is a known Spotify
   # <type>:<id>, with the canonical value in slot_norm_value.
   - id: slot_norm_ok
@@ -1207,6 +1161,7 @@ rc522_spi:
     then:
       - lambda: |-
           id(last_tag_ms) = millis();
+          id(tag_read_until) = millis() + 1500;
       - lambda: |-
           esphome::text::Text *rfids[] = {
               id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
@@ -1240,18 +1195,20 @@ rc522_spi:
             if (r.empty()) unused++;
           }
           if (matched) {
-            if (matched_playlist.rfind("user:", 0) == 0) {
-              id(ack_schedule)->execute(0);
-            } else if (matched_playlist.rfind("device:", 0) == 0) {
-              id(ack_schedule)->execute(1);
+            // The menu is gone. The selection changes through Home Assistant,
+            // and the LED still acknowledges the command with three green
+            // pulses. Red rejection keeps priority in the LED loop.
+            if (matched_playlist.rfind("user:", 0) == 0 ||
+                matched_playlist.rfind("device:", 0) == 0) {
+              id(led_ack_start) = millis();
+              id(led_ack_until) = millis() + 1500;
             }
           } else if (unused == 0) {
             // No existing slot and no unused slot: reject on the device.
-            id(ack_cancel)->execute();
             id(reject_tag) = x;
             id(reject_screen_until) = millis() + 3000;
             id(led_reject_start) = millis();
-            id(led_reject_until) = millis() + 1000;
+            id(led_reject_until) = millis() + 1500;
           }
       - text_sensor.template.publish:
           id: active_tag
@@ -1368,23 +1325,15 @@ interval:
                 }
   - interval: 50ms
     then:
-      # Acknowledgement menu: hold at the selected entry, then close.
+      # Run the debounced re-pack only after the slot edit has settled and
+      # no tag read is in flight.
       - if:
           condition:
-            lambda: 'return id(ack_active) && id(ack_hold_until) != 0 && millis() >= id(ack_hold_until);'
+            lambda: 'return id(slot_repack_due) != 0 && millis() >= id(slot_repack_due) && millis() >= id(tag_read_until) && !id(slot_internal_write) && !id(slot_packing);'
           then:
             - lambda: |-
-                id(ack_active) = false;
-                id(user_menu_open) = false;
-                id(device_menu_open) = false;
-                id(ack_hold_until) = 0;
-                id(ack_next_step) = 0;
-      # Advance one populated entry per 250 ms.
-      - if:
-          condition:
-            lambda: 'return id(ack_active) && id(ack_hold_until) == 0 && millis() >= id(ack_next_step);'
-          then:
-            - script.execute: ack_step
+                id(slot_repack_due) = 0;
+                id(slot_repack)->execute();
 
 
 sensor:
@@ -1419,13 +1368,6 @@ select:
       - "Random Enhanced"
     initial_option: "Normal"
     restore_value: true
-
-switch:
-  - platform: template
-    name: "Auto Play Stop"
-    id: auto_play_stop
-    optimistic: true
-    restore_mode: RESTORE_DEFAULT_ON
 
 text:
   - platform: template
@@ -1689,7 +1631,115 @@ text:
     mode: TEXT
     restore_value: true
   - platform: template
-    # Selected device entry number, 01..12, empty when none. This entity is
+    name: "Device 13"
+    id: device_13
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 14"
+    id: device_14
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 15"
+    id: device_15
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 16"
+    id: device_16
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 17"
+    id: device_17
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 18"
+    id: device_18
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 19"
+    id: device_19
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 20"
+    id: device_20
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 21"
+    id: device_21
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 22"
+    id: device_22
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 23"
+    id: device_23
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    name: "Device 24"
+    id: device_24
+    optimistic: true
+    initial_value: ""
+    max_length: 128
+    mode: TEXT
+    restore_value: true
+
+  - platform: template
+    # Selected device entry number, 01..24, empty when none. This entity is
     # both the readout and the setter, and it is the persisted selection.
     name: "Device"
     id: device
@@ -1710,10 +1760,12 @@ text:
             n = v[0] - '0';
           } else if (v.size() == 2 && v[0] == '0' && v[1] >= '1' && v[1] <= '9') {
             n = v[1] - '0';
-          } else if (v.size() == 2 && v[0] == '1' && v[1] >= '0' && v[1] <= '2') {
+          } else if (v.size() == 2 && v[0] == '1' && v[1] >= '0' && v[1] <= '9') {
             n = 10 + (v[1] - '0');
+          } else if (v.size() == 2 && v[0] == '2' && v[1] >= '0' && v[1] <= '4') {
+            n = 20 + (v[1] - '0');
           }
-          if (n < 1 || n > 12) {
+          if (n < 1 || n > 24) {
             ESP_LOGW("jukeslot.device", "Ignoring invalid device number '%s'", v.c_str());
             std::string good = id(device_number_cache);
             App.scheduler.set_timeout((const void *) id(device), 50, [good]() {
@@ -1778,7 +1830,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "01 name"
@@ -1825,7 +1877,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "01 playlist"
@@ -1876,7 +1928,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "02 rfid"
@@ -1923,7 +1975,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "02 name"
@@ -1970,7 +2022,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "02 playlist"
@@ -2021,7 +2073,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "03 rfid"
@@ -2068,7 +2120,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "03 name"
@@ -2115,7 +2167,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "03 playlist"
@@ -2166,7 +2218,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "04 rfid"
@@ -2213,7 +2265,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "04 name"
@@ -2260,7 +2312,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "04 playlist"
@@ -2311,7 +2363,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "05 rfid"
@@ -2358,7 +2410,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "05 name"
@@ -2405,7 +2457,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "05 playlist"
@@ -2456,7 +2508,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "06 rfid"
@@ -2503,7 +2555,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "06 name"
@@ -2550,7 +2602,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "06 playlist"
@@ -2601,7 +2653,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "07 rfid"
@@ -2648,7 +2700,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "07 name"
@@ -2695,7 +2747,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "07 playlist"
@@ -2746,7 +2798,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "08 rfid"
@@ -2793,7 +2845,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "08 name"
@@ -2840,7 +2892,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "08 playlist"
@@ -2891,7 +2943,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "09 rfid"
@@ -2938,7 +2990,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "09 name"
@@ -2985,7 +3037,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "09 playlist"
@@ -3036,7 +3088,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "10 rfid"
@@ -3083,7 +3135,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "10 name"
@@ -3130,7 +3182,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "10 playlist"
@@ -3181,7 +3233,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "11 rfid"
@@ -3228,7 +3280,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "11 name"
@@ -3275,7 +3327,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "11 playlist"
@@ -3326,7 +3378,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "12 rfid"
@@ -3373,7 +3425,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "12 name"
@@ -3420,7 +3472,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "12 playlist"
@@ -3471,7 +3523,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "13 rfid"
@@ -3518,7 +3570,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "13 name"
@@ -3565,7 +3617,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "13 playlist"
@@ -3616,7 +3668,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "14 rfid"
@@ -3663,7 +3715,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "14 name"
@@ -3710,7 +3762,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "14 playlist"
@@ -3761,7 +3813,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "15 rfid"
@@ -3808,7 +3860,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "15 name"
@@ -3855,7 +3907,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "15 playlist"
@@ -3906,7 +3958,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "16 rfid"
@@ -3953,7 +4005,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "16 name"
@@ -4000,7 +4052,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "16 playlist"
@@ -4051,7 +4103,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "17 rfid"
@@ -4098,7 +4150,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "17 name"
@@ -4145,7 +4197,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "17 playlist"
@@ -4196,7 +4248,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "18 rfid"
@@ -4243,7 +4295,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "18 name"
@@ -4290,7 +4342,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "18 playlist"
@@ -4341,7 +4393,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "19 rfid"
@@ -4388,7 +4440,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "19 name"
@@ -4435,7 +4487,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "19 playlist"
@@ -4486,7 +4538,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "20 rfid"
@@ -4533,7 +4585,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "20 name"
@@ -4580,7 +4632,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "20 playlist"
@@ -4631,7 +4683,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "21 rfid"
@@ -4678,7 +4730,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "21 name"
@@ -4725,7 +4777,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "21 playlist"
@@ -4776,7 +4828,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "22 rfid"
@@ -4823,7 +4875,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "22 name"
@@ -4870,7 +4922,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "22 playlist"
@@ -4921,7 +4973,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "23 rfid"
@@ -4968,7 +5020,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "23 name"
@@ -5015,7 +5067,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "23 playlist"
@@ -5066,7 +5118,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "24 rfid"
@@ -5113,7 +5165,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "24 name"
@@ -5160,7 +5212,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "24 playlist"
@@ -5211,7 +5263,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "25 rfid"
@@ -5258,7 +5310,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "25 name"
@@ -5305,7 +5357,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "25 playlist"
@@ -5356,7 +5408,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "26 rfid"
@@ -5403,7 +5455,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "26 name"
@@ -5450,7 +5502,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "26 playlist"
@@ -5501,7 +5553,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "27 rfid"
@@ -5548,7 +5600,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "27 name"
@@ -5595,7 +5647,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "27 playlist"
@@ -5646,7 +5698,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "28 rfid"
@@ -5693,7 +5745,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "28 name"
@@ -5740,7 +5792,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "28 playlist"
@@ -5791,7 +5843,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "29 rfid"
@@ -5838,7 +5890,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "29 name"
@@ -5885,7 +5937,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "29 playlist"
@@ -5936,7 +5988,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "30 rfid"
@@ -5983,7 +6035,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "30 name"
@@ -6030,7 +6082,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "30 playlist"
@@ -6081,7 +6133,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "31 rfid"
@@ -6128,7 +6180,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "31 name"
@@ -6175,7 +6227,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "31 playlist"
@@ -6226,7 +6278,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "32 rfid"
@@ -6273,7 +6325,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "32 name"
@@ -6320,7 +6372,7 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule
 
   - platform: template
     name: "32 playlist"
@@ -6371,4 +6423,4 @@ text:
                 condition:
                   lambda: 'return id(slot_ready) && !id(slot_internal_write) && !id(slot_packing);'
                 then:
-                  - script.execute: slot_repack
+                  - script.execute: slot_repack_schedule

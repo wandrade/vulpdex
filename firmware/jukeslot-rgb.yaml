@@ -149,10 +149,12 @@ interval:
     then:
       - lambda: |-
           if (millis() < id(led_reject_until)) {
-            // Cartridge rejected: two red flashes, 250 ms on / 250 ms off.
-            // Respects the brightness number; at 0 the blink stays dark.
+            // Cartridge rejected: three red flashes, 250 ms on / 250 ms off,
+            // with 250 ms off after the third. Respects the brightness
+            // number; at 0 the blink stays dark.
             uint32_t t = millis() - id(led_reject_start);
-            bool on = (t < 250) || (t >= 500 && t < 750);
+            bool on = (t < 250) || (t >= 500 && t < 750) ||
+                      (t >= 1000 && t < 1250);
             float rb = id(led_brightness).state / 100.0f;
             auto rcall = id(status_led).make_call();
             if (on && rb > 0.0f) {
@@ -167,9 +169,12 @@ interval:
             return;
           }
           if (millis() < id(led_ack_until)) {
-            // Cartridge acknowledged: two green flashes, 250 ms on / off.
+            // Cartridge acknowledged: three green flashes, 250 ms on / 250 ms
+            // off, with 250 ms off after the third. Red rejection is checked
+            // first and keeps priority.
             uint32_t t = millis() - id(led_ack_start);
-            bool on = (t < 250) || (t >= 500 && t < 750);
+            bool on = (t < 250) || (t >= 500 && t < 750) ||
+                      (t >= 1000 && t < 1250);
             float gb = id(led_brightness).state / 100.0f;
             auto gcall = id(status_led).make_call();
             if (on && gb > 0.0f) {

@@ -39,7 +39,6 @@ Step-by-step setup is in `docs/usage_.md`. The screen reference is in `docs/oled
 | SSD1306 128×64 I2C OLED | Status display | I2C address 0x3C, shared bus on GPIO4 and GPIO5. |
 | Discrete RGB LED, 3 channels | Status colour | GPIO0, GPIO1, and GPIO21 through current-limiting resistors. Active high. Polarity is the `led_invert` substitution in `firmware/jukeslot.yaml`. |
 | Four direct buttons | Play/Stop, Forward, Backward, Config | Active low to GND with internal pull-ups. GPIO3, GPIO2, GPIO9, and GPIO8. |
-| PCF8574 I2C expander | Five button inputs | Address 0x21. Do not use a PCF8574A, whose 0x38–0x3F range can collide with the OLED at 0x3C. |
 | Second ESP32 running Spotify Connect bridge firmware | Exposes a normal Bluetooth speaker as a Spotify Connect source | Optional, separate firmware from this repository. It must appear as a Spotify source in Home Assistant. |
 | Second Spotify account and speaker | Concurrent playback on a second box | Optional. Required only when two boxes must play different music at once. |
 
@@ -52,7 +51,7 @@ The box selects the speaker by the `source` name Spotify reports in `source_list
 
 ## Minimal build
 
-The core package works with the RC522 alone. With Auto Play/Stop on, placing a cartridge starts its playlist on the selected device, and removing it for two seconds pauses playback. Play Mode, Auto Play/Stop, users, devices, and slots are controlled from Home Assistant. Manual play and pause come from Home Assistant or from moving the cartridge.
+The core package works with the RC522 alone. Placing a cartridge starts its playlist on the selected device, and removing it for two seconds pauses playback. Play Mode, users, devices, and slots are controlled from Home Assistant. Manual play and pause come from Home Assistant or from moving the cartridge.
 
 A minimal build has no OLED, no RGB LED, and no buttons.
 
@@ -68,21 +67,17 @@ packages:
   # Optional: uncomment only what you installed.
   oled: !include jukeslot-oled.yaml
   rgb: !include jukeslot-rgb.yaml
-  # buttons: !include jukeslot-buttons-expander.yaml
-
-  # Use this instead of the expander only on a board with spare pins:
   buttons_direct: !include jukeslot-buttons-direct.yaml
 ```
 
-The default file includes `core`, `oled`, `rgb`, and `buttons_direct`. Comment out a package when its hardware is absent. To use the expander, comment out `buttons_direct` and include `buttons`.
+The default file includes `core`, `oled`, `rgb`, and `buttons_direct`. Comment out a package when its hardware is absent.
 
 | File | Contents |
 |---|---|
-| `firmware/jukeslot-core.yaml` | Wi-Fi, API, OTA, I2C, SPI, RC522, active tag sensor, Play Mode, Auto Play/Stop, user and device registries, slot fields, web server, device removal actions |
+| `firmware/jukeslot-core.yaml` | Wi-Fi, API, OTA, I2C, SPI, RC522, active tag sensor, Play Mode, user and device registries, slot fields, web server, device removal actions |
 | `firmware/jukeslot-oled.yaml` | SSD1306 128×64 display |
 | `firmware/jukeslot-rgb.yaml` | Three-channel RGB status LED |
 | `firmware/jukeslot-buttons-direct.yaml` | Four direct-GPIO buttons and their gestures |
-| `firmware/jukeslot-buttons-expander.yaml` | Five PCF8574 button inputs |
 
 Copy `firmware/secrets.example.yaml` to `firmware/secrets.yaml` and fill in the Wi-Fi, API, OTA, and fallback-AP secrets.
 
@@ -118,10 +113,9 @@ The firmware keeps running when optional hardware is absent:
 
 - **RGB LED absent:** the three GPIOs toggle with nothing connected. There is no error and no visible effect.
 - **OLED absent:** the display component logs an I2C setup error, the device keeps running, and the display stays blank.
-- **PCF8574 absent:** the expander and its button inputs are unavailable. The device keeps running.
 - **Direct buttons absent:** the GPIO inputs stay pulled up and no gesture fires.
 
-The I2C bus scans at boot (`scan: true`). The log lists `0x3C` when the OLED is present and `0x21` when the expander is present.
+The I2C bus scans at boot (`scan: true`). The log lists `0x3C` when the OLED is present. The bus runs at 400 kHz.
 
 ESPHome cannot conditionally enable built-in components at runtime. Include only the packages for hardware that is installed.
 
@@ -129,7 +123,7 @@ ESPHome cannot conditionally enable built-in components at runtime. Include only
 
 | Signal | GPIO | Notes |
 |---|---|---|
-| I2C SDA | GPIO4 | OLED at 0x3C and optional PCF8574 at 0x21 share the bus |
+| I2C SDA | GPIO4 | OLED at 0x3C, 400 kHz |
 | I2C SCL | GPIO5 | |
 | RC522 SCK | GPIO6 | |
 | RC522 MOSI | GPIO7 | |
@@ -144,7 +138,7 @@ ESPHome cannot conditionally enable built-in components at runtime. Include only
 | Backward button | GPIO9 | Direct, active low, internal pull-up |
 | Config button | GPIO8 | Direct, active low, internal pull-up |
 
-The I2C bus is compiled into the core even when no OLED or expander is installed, so GPIO4 and GPIO5 are always reserved.
+The I2C bus is compiled into the core even when no OLED is installed, so GPIO4 and GPIO5 are always reserved.
 
 ### RC522 reset tied to 3.3 V
 
@@ -175,7 +169,6 @@ The four direct buttons run their gesture logic on the device.
 
 - While the user menu or device menu is open, Forward and Backward scroll the menu and do not change track or volume.
 - Both menus list populated entries only. The selected row shows `● 03 Werner`, the rows around it show their numbers and labels, and an empty row in the five-row window shows `-`. If the relevant registry is empty, the menu does not open.
-- Auto Play/Stop is changed from Home Assistant only.
 - Random Enhanced is selected from Home Assistant. The Config button cycles only Normal and Random.
 
 Play/Stop stays in Home Assistant because it needs the cartridge slot mapping and the last-started playlist. The device exposes a momentary `Play/Stop Button` entity for a confirmed short tap, so a hold or double tap never reaches the automation. Forward, Backward, and Config send their service calls from the device, which requires the ESPHome integration option **Allow the device to perform Home Assistant actions**.
@@ -188,7 +181,7 @@ The box owns its volume. `stored_volume` is a device global with `restore_value:
 |---|---:|
 | Minimal: RC522 and I2C bus | 6 |
 | RC522, RGB, and I2C | 9 |
-| RC522, RGB, OLED, and PCF8574 buttons | 9 (OLED and buttons share I2C) |
+| RC522, RGB, and OLED | 9 (the OLED uses I2C) |
 | RC522, RGB, OLED, and four direct buttons | 13 |
 
 ## Home Assistant
@@ -245,11 +238,10 @@ The generated package expects these entities from the ESPHome device. `<prefix>`
 | `text.<prefix>_device_01` … `_device_12` | Spotify Connect source names |
 | `text.<prefix>_01_rfid`, `_01_name`, `_01_playlist` … `_32_*` | Slot fields |
 | `select.<prefix>_play_mode` | `Normal`, `Random`, or `Random Enhanced` |
-| `switch.<prefix>_auto_play_stop` | Cartridge-driven playback |
 | `number.<prefix>_led_brightness` | 0–100. Exists only with the RGB package. |
 | `binary_sensor.<prefix>_play_stop_button` | Momentary Play/Stop pulse for a confirmed short tap |
 
-The direct-button build also exposes `binary_sensor.<prefix>_forward_button`, `_backward_button`, and `_config_button`. The expander build exposes `_play_stop_button`, `_next_button`, `_previous_button`, `_shuffle_button`, and `_repeat_button`.
+The direct-button build also exposes `binary_sensor.<prefix>_forward_button`, `_backward_button`, and `_config_button`.
 
 The package adds these entities in Home Assistant:
 
@@ -364,7 +356,7 @@ The Cartridges card is a read-only table of Slot, Name, and Playlist. The playli
 
 The Cartridge config card has a Slot picker for slots that hold an RFID, rows for that slot's name and playlist, and a **Remove selected cartridge** button.
 
-The Config card has LED brightness, Play Mode, Auto Play/Stop, the **Device** dropdown, the **User** dropdown, and a **Remove selected user** button.
+The Config card has LED brightness, Play Mode, the **Device** dropdown, the **User** dropdown, and a **Remove selected user** button.
 
 The Cartridge config rows and the Advanced editors use the `auto-entities` custom Lovelace card. The Cartridges table is a markdown card. Version 1.16.1 is installed locally as a Lovelace module.
 
@@ -373,7 +365,6 @@ The Cartridge config rows and the Advanced editors use the `auto-entities` custo
 The firmware serves a local configuration page at `http://jukeslot-<suffix>.local/` or the device IP. It exposes the device's entities:
 
 - Play Mode
-- Auto Play/Stop
 - Active RFID Tag
 - User
 - Device
@@ -401,7 +392,7 @@ During provisioning the box raises the AP named by the `device_name` substitutio
 - The status screen shows the cartridge name, the now-playing `song - artist` line, the selected user on the left, the selected device on the right, and the four status icons.
 - Playback and mapping errors go to persistent notifications, never the LED.
 - Playback started outside the automation does not update the last-started mapping.
-- When a new cartridge maps to a different player while Auto Play/Stop is on, any player already playing to that device is paused first.
+- When a new cartridge maps to a different player, any player already playing to that device is paused first.
 - With no cartridge, a paused player resumes with `media_play`, and an idle player starts from the retained last playlist.
 - One box per player and per speaker for this build.
 - Cartridge removal uses a two second debounce in Home Assistant. The device clears the active tag after 250 ms.
@@ -413,7 +404,7 @@ During provisioning the box raises the AP named by the `device_name` substitutio
 ## Known caveats
 
 - The RC522 is 3.3 V only. Powering it from 5 V damages it.
-- The OLED and PCF8574 share the I2C bus. Keep the expander address away from 0x3C.
+- The OLED is the only device on the I2C bus at 400 kHz.
 - The C3 SuperMini has no spare non-strapping pins once the full build is wired. GPIO2, GPIO3, GPIO8, and GPIO9 are strapping pins. Check the boot strapping before moving a signal onto them. GPIO9 is the BOOT pin, and holding Backward during power-up drops the board into download mode. GPIO8 drives the onboard RGB LED on some SuperMini revisions.
 - Home Assistant fixes entity ids when the ESPHome integration entry is created. Renaming the device later does not rename the entities.
 - Spotify may not support `repeat_set` on every player. The box controls repeat through that service.

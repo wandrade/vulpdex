@@ -90,10 +90,14 @@ views:
             name: Brightness
           - entity: select.@@PREFIX@@_play_mode
             name: Play mode
-          - entity: switch.@@PREFIX@@_auto_play_stop
-            name: Auto play/stop
           - entity: input_select.@@PREFIX@@_speakers
             name: Device
+          - type: button
+            name: Remove selected device
+            icon: mdi:delete
+            tap_action:
+              action: perform-action
+              perform_action: script.@@PREFIX@@_remove_selected_device
           - entity: input_select.@@PREFIX@@_users
             name: User
           - type: button

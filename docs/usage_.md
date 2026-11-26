@@ -112,11 +112,10 @@ If working credentials are compiled into `secrets.yaml`, the box may connect wit
    |---|---|
    | `sensor.<prefix>_active_rfid_tag` | Tag UID on the reader |
    | `select.<prefix>_play_mode` | Normal, Random, Random Enhanced |
-   | `switch.<prefix>_auto_play_stop` | Cartridge-driven playback |
    | `text.<prefix>_user` | Selected user number, `01`–`12` |
-   | `text.<prefix>_device` | Selected device number, `01`–`12` |
+   | `text.<prefix>_device` | Selected device number, `01`–`24` |
    | `text.<prefix>_user_01` … `_user_12` | User registry |
-   | `text.<prefix>_device_01` … `_device_12` | Device registry |
+   | `text.<prefix>_device_01` … `_device_24` | Device registry |
    | `text.<prefix>_01_rfid`, `_01_name`, `_01_playlist` … `_32_*` | Slot fields |
    | `binary_sensor.<prefix>_play_stop_button` | Momentary Play/Stop pulse |
 
@@ -379,7 +378,7 @@ The firmware guards slot writes. A write during the first five seconds after boo
 
 **`resume`** uses the current user's player. If no current user is selected, it raises **Jukeslot: no current user** and does nothing. It does not change the account or the device. The status line shows the current context as `Resume: <context>` when it fits, otherwise the context alone.
 
-**`random`** considers only music cartridges: a slot with an RFID and a real Spotify `<type>:<id>` value of an accepted type. Slots with `resume` or `random` values, or values that start with `user:` or `device:`, never qualify. Neither does a slot with an empty playlist or a value that does not resolve to an accepted type. The device counts the qualifying slots across all 32, chooses a number in that range, and uses the Nth qualifying slot in slot order. The odds do not depend on where the cartridges sit. With no candidate, it raises **Jukeslot: no music cartridge** and starts no playback. With a candidate, it uses that cartridge's playlist in the normal tag-start path on the current account and selected device. Auto Play/Stop decides whether playback starts, as it does for a normal cartridge. The status line reads `Random: <chosen name>` while the random cartridge is active.
+**`random`** considers only music cartridges: a slot with an RFID and a real Spotify `<type>:<id>` value of an accepted type. Slots with `resume` or `random` values, or values that start with `user:` or `device:`, never qualify. Neither does a slot with an empty playlist or a value that does not resolve to an accepted type. The device counts the qualifying slots across all 32, chooses a number in that range, and uses the Nth qualifying slot in slot order. The odds do not depend on where the cartridges sit. With no candidate, it raises **Jukeslot: no music cartridge** and starts no playback. With a candidate, it uses that cartridge's playlist in the normal tag-start path on the current account and selected device. Placement starts playback, as it does for a normal cartridge. The status line reads `Random: <chosen name>` while the random cartridge is active.
 
 **`user:Werner`** or **`user:01`** switches the active account. A number from 1 to 12 matches `user_NN`. A name matches the entry label or the entity id tail, case-insensitively. A miss raises **Jukeslot: unknown user** and changes nothing. The command does not start a playlist and does not move playback that is already running.
 
@@ -391,7 +390,7 @@ The command name and prefix are lowercase. The name argument is matched case-ins
 
 ### Add a cartridge
 
-1. Set the Device in Config and turn Auto Play/Stop on if the cartridge should start playback by itself.
+1. Set the Device in Config. Placing the cartridge starts playback.
 
 2. Place an unmapped tag flat on the reader and hold it still.
 
@@ -420,9 +419,9 @@ The command name and prefix are lowercase. The name argument is matched case-ins
 
 6. A cartridge with no name shows `Unconfigured` on the OLED. A cartridge with a name but no playlist does not start, and the automation raises a mapping error.
 
-7. To test, lift the cartridge off the reader for at least two seconds, then place it again. With Auto Play/Stop on and a valid Device selected, the playlist starts and the OLED shows the slot name.
+7. To test, lift the cartridge off the reader for at least two seconds, then place it again. With a valid Device selected, the playlist starts and the OLED shows the slot name.
 
-8. With Auto Play/Stop on, remove the cartridge and leave it off for two seconds. Playback pauses and the LED turns white.
+8. Remove the cartridge and leave it off for two seconds. Playback pauses and the LED turns white.
 
 ### The Cartridges table
 
@@ -593,7 +592,7 @@ Errors never go to the LED.
 
 ### Minimal box
 
-The core package works without an OLED, RGB LED, or buttons. With Auto Play/Stop on, the cartridge starts and pauses playback. Play Mode, Auto Play/Stop, users, devices, and slots are controlled from Home Assistant or the device web page.
+The core package works without an OLED, RGB LED, or buttons. The cartridge starts and pauses playback. Play Mode, users, devices, and slots are controlled from Home Assistant or the device web page.
 
 ---
 
@@ -628,7 +627,7 @@ The Main view has five cards:
 - **Now playing:** playback state, repeat state, and shuffle state.
 - **Cartridges:** a read-only table of Slot, Name, and Playlist. The playlist column shows `<type>:<id>`.
 - **Cartridge config:** a Slot picker, the selected slot's name and playlist rows, and the **Remove selected cartridge** button.
-- **Config:** LED brightness, Play Mode, Auto Play/Stop, the **Device** dropdown, the **User** dropdown, and the **Remove selected user** button.
+- **Config:** LED brightness, Play Mode, the **Device** dropdown, the **User** dropdown, and the **Remove selected user** button.
 - **Register me:** a button shown while `sensor.<prefix>_registered_users` is `0`. It runs `script.<prefix>_register_user` and selects the registered account.
 
 The Cartridges table hides slots with no RFID. A row with no name and no playlist reads **Needs a name and playlist**. A row with a name but no playlist reads **Needs a playlist**. A row with a playlist but no name reads **Needs a name**.

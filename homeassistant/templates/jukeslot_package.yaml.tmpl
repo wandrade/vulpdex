@@ -20,12 +20,11 @@
 #   text.@@PREFIX@@_user
 #   text.@@PREFIX@@_device
 #   text.@@PREFIX@@_user_01 .. _user_12
-#   text.@@PREFIX@@_device_01 .. _device_12
+#   text.@@PREFIX@@_device_01 .. _device_24
 #   text.@@PREFIX@@_01_rfid .. _32_rfid
 #   text.@@PREFIX@@_01_name .. _32_name
 #   text.@@PREFIX@@_01_playlist .. _32_playlist
 #   select.@@PREFIX@@_play_mode
-#   switch.@@PREFIX@@_auto_play_stop
 #   binary_sensor.@@PREFIX@@_{play_stop,next,previous}_button
 #
 # Template replaced at generation time:
@@ -68,6 +67,13 @@ input_text:
     name: "@@DISPLAY@@ Repeat Mode"
     max: 4
     initial: "off"
+  # Last seen times for offline devices, as a compact "NN:day" map.
+  # Days are UTC epoch days. Online devices are omitted because they are
+  # seen now. One helper covers all 24 registry entries.
+  @@PREFIX@@_device_seen:
+    name: "@@DISPLAY@@ Device Last Seen"
+    max: 255
+    initial: ""
 
 # Populated from the device registries by the refresh automations.
 # Options are "NN label" / "NN name"; a change writes the leading number.
@@ -484,7 +490,7 @@ script:
           num: >-
             {% set s = slot | string | trim %}
             {% set n = s[:2] %}
-            {{ '%02d' | format(n | int) if n.isdigit() and 1 <= n | int <= 32 else '' }}
+            {{ ('%02d' | format(n | int) | tojson) if n.isdigit() and 1 <= n | int <= 32 else ('' | tojson) }}
           rfid: >-
             {% if valid %}{{ states('text.@@PREFIX@@_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -538,7 +544,7 @@ script:
             {{ s.isdigit() and 1 <= s | int <= 12 }}
           num: >-
             {% set s = user | string | trim %}
-            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 12 else '' }}
+            {{ ('%02d' | format(s | int) | tojson) if s.isdigit() and 1 <= s | int <= 12 else ('' | tojson) }}
           raw: >-
             {% if valid %}{{ states('text.@@PREFIX@@_user_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -579,6 +585,84 @@ script:
                 data:
                   title: "Jukeslot: user removed"
                   message: "User {{ num }} was removed."
+
+  @@PREFIX@@_remove_device:
+    alias: "@@DISPLAY@@: remove device"
+    fields:
+      device:
+        required: true
+        example: "02"
+    sequence:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          valid: >-
+            {% set s = device | string | trim %}
+            {{ s.isdigit() and 1 <= s | int <= 24 }}
+          num: >-
+            {% set s = device | string | trim %}
+            {{ ('%02d' | format(s | int) | tojson) if s.isdigit() and 1 <= s | int <= 24 else ('' | tojson) }}
+          raw: >-
+            {% if valid %}{{ states('text.@@PREFIX@@_device_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not valid }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: invalid device"
+                  message: "'{{ device }}' is not a device number 01-24. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw == 'unavailable' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device unavailable"
+                  message: "Device {{ num }} could not be removed because the firmware is unavailable."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw in blank }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device already empty"
+                  message: "Device {{ num }} has no entry. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw not in blank }}"
+            sequence:
+              - action: esphome.@@PREFIX@@_remove_device
+                data:
+                  device: "{{ num | int }}"
+                continue_on_error: true
+              - wait_template: "{{ states('text.@@PREFIX@@_device_' ~ num) | trim in blank }}"
+                timeout: "00:00:10"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ states('text.@@PREFIX@@_device_' ~ num) | trim in blank }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ states('text.@@PREFIX@@_device') | trim == num }}"
+                    then:
+                      - action: text.set_value
+                        target:
+                          entity_id: text.@@PREFIX@@_device
+                        data:
+                          value: ""
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device removed"
+                      message: "Device {{ num }} ({{ raw }}) was removed. Its number stays a gap."
+                else:
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device removal unavailable"
+                      message: >-
+                        Device {{ num }} was not removed. The firmware does not
+                        provide remove_device yet.
 
   # Standard Lovelace buttons cannot template service data, so the dashboard
   # buttons call these no-field wrappers, which read the Remove dropdowns.
@@ -625,6 +709,24 @@ script:
           - action: script.@@PREFIX@@_remove_user
             data:
               user: "{{ user }}"
+
+  # The Device dropdown shows populated numbers only, so its leading two
+  # digits identify the entry to remove. No other device is touched.
+  @@PREFIX@@_remove_selected_device:
+    alias: "@@DISPLAY@@: remove selected device"
+    sequence:
+      - variables:
+          raw: "{{ states('input_select.@@PREFIX@@_speakers') | string | trim }}"
+          num: >-
+            {% set n = raw[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 24 else '' }}
+      - if:
+          - condition: template
+            value_template: "{{ num != '' }}"
+        then:
+          - action: script.@@PREFIX@@_remove_device
+            data:
+              device: "{{ num }}"
 
 # =====================================================================
 # Automation
@@ -679,6 +781,12 @@ automation:
                   tag_norm: "{{ trigger.to_state.state | trim | upper }}"
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
                   blank: ['', 'unknown', 'unavailable', 'none']
+                  user_num: >-
+                    {% set s = states('text.' ~ prefix ~ '_user') | string | trim %}
+                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+                  device_num: >-
+                    {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
+                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
                   player: >-
                     {% set num = states('text.' ~ prefix ~ '_user') | trim %}
                     {% if num in blank %}
@@ -696,6 +804,13 @@ automation:
                       {% set raw = states('text.' ~ prefix ~ '_device_' ~ num) | trim %}
                       {{ '' if raw in blank else raw }}
                     {% endif %}
+                  player_ok: >-
+                    {{ player not in blank
+                       and states(player) not in ['unavailable', 'unknown'] }}
+                  speaker_ok: >-
+                    {{ player_ok
+                       and speaker not in blank
+                       and speaker in (state_attr(player, 'source_list') or []) }}
                   mode: "{{ states('select.' ~ prefix ~ '_play_mode') }}"
               # A person-initiated tag start (a claim action) has a user
               # context; a device tag trigger does not. Only the former adds
@@ -899,6 +1014,19 @@ automation:
                     {% else %}
                       {{ '' }}
                     {% endif %}
+                  refusal: >-
+                    {% if player in blank %}
+                      No user is selected. Nothing was played.
+                    {% elif not player_ok %}
+                      User {{ user_num }} ({{ player }}) is not available. Nothing was played.
+                    {% elif speaker in blank %}
+                      No device is selected. Nothing was played.
+                    {% elif not speaker_ok %}
+                      Device {{ device_num }} ({{ speaker }}) is offline or not in the current Spotify source list for {{ player }}. Nothing was played.
+                    {% else %}
+                      {{ trigger.entity_id }} has no playable playlist or mode mapping.
+                      Tag slot: {{ slot }}. Playlist: {{ playlist }}.
+                    {% endif %}
               # Reserved commands, in order: resume, random-with-no-candidate,
               # user, device. A random command with a candidate falls through
               # to the normal playback block with the chosen slot/playlist.
@@ -914,23 +1042,29 @@ automation:
                           value: ""
                       - if:
                           - condition: template
-                            value_template: "{{ player not in blank }}"
-                        then:
-                          - if:
-                              - condition: template
-                                value_template: "{{ not is_state(player, 'playing') }}"
-                            then:
-                              - action: media_player.media_play
-                                target:
-                                  entity_id: "{{ player }}"
-                      - if:
-                          - condition: template
                             value_template: "{{ player in blank }}"
                         then:
                           - action: persistent_notification.create
                             data:
                               title: "Jukeslot: no current user"
                               message: "No current user is selected. Nothing was resumed."
+                      - if:
+                          - condition: template
+                            value_template: "{{ player not in blank and not player_ok }}"
+                        then:
+                          - action: persistent_notification.create
+                            data:
+                              title: "Jukeslot: user unavailable"
+                              message: >-
+                                User {{ user_num }} ({{ player }}) is not available.
+                                Nothing was resumed.
+                      - if:
+                          - condition: template
+                            value_template: "{{ player_ok and not is_state(player, 'playing') }}"
+                        then:
+                          - action: media_player.media_play
+                            target:
+                              entity_id: "{{ player }}"
                       - stop: "Resume command handled"
                   - conditions:
                       - condition: template
@@ -1009,13 +1143,13 @@ automation:
                           target_device: >-
                             {% set arg = reserved_arg | string | trim %}
                             {% set ns = namespace(num='') %}
-                            {% if arg.isdigit() and 1 <= arg | int <= 12 %}
+                            {% if arg.isdigit() and 1 <= arg | int <= 24 %}
                               {% set key = '%02d' | format(arg | int) %}
                               {% if states('text.' ~ prefix ~ '_device_' ~ key) | trim not in blank %}
                                 {% set ns.num = key %}
                               {% endif %}
                             {% else %}
-                              {% for i in range(1, 13) %}
+                              {% for i in range(1, 25) %}
                                 {% set key = '%02d' | format(i) %}
                                 {% set name = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
                                 {% if ns.num == '' and name not in blank and arg | lower == name | lower %}
@@ -1023,7 +1157,7 @@ automation:
                                 {% endif %}
                               {% endfor %}
                             {% endif %}
-                            {{ ns.num }}
+                            {{ ns.num | tojson }}
                       - if:
                           - condition: template
                             value_template: "{{ target_device != '' }}"
@@ -1044,11 +1178,11 @@ automation:
                   - condition: template
                     value_template: >-
                       {{ slot != 'none'
-                         and player not in ['', 'unknown', 'unavailable', 'none']
+                         and player_ok
                          and playlist not in ['', 'unknown', 'unavailable', 'none']
                          and playlist_type in playlist_types
                          and playlist_uri != ''
-                         and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None']
+                         and speaker not in ['', 'unknown', 'unavailable', 'none']
                          and mode not in ['', 'unknown', 'unavailable', 'none'] }}
                 then:
                   - action: input_text.set_value
@@ -1084,83 +1218,106 @@ automation:
                           entity_id: "input_text.{{ prefix }}_random_pick"
                         data:
                           value: ""
+                  # Ghost attempt: send the stored name even when the device
+                  # is offline. A failure warns and stops, never falls back.
+                  - action: media_player.select_source
+                    target:
+                      entity_id: "{{ player }}"
+                    data:
+                      source: "{{ speaker }}"
+                    continue_on_error: true
+                  - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                    timeout: "00:00:10"
+                    continue_on_timeout: true
                   - if:
                       - condition: template
-                        value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
+                        value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
                     then:
-                      - variables:
-                          other_players: >-
-                            {{ spotify_players | select('is_state', 'playing')
-                               | select('is_state_attr', 'source', speaker)
-                               | reject('equalto', player) | join(',') }}
-                      - if:
-                          - condition: template
-                            value_template: "{{ other_players != '' }}"
-                        then:
-                          - action: media_player.media_pause
-                            target:
-                              entity_id: "{{ other_players }}"
-                      - action: media_player.select_source
+                      - action: esphome.@@PREFIX@@_show_warning
+                        data:
+                          code: 1
+                        continue_on_error: true
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: device unavailable"
+                          message: >-
+                            Device {{ device_num }} ({{ speaker }}) did not accept the
+                            source on {{ player }}. Nothing was played and no other
+                            device was tried.
+                      - stop: "Device did not accept the source"
+                  - variables:
+                      other_players: >-
+                        {{ spotify_players | select('is_state', 'playing')
+                           | select('is_state_attr', 'source', speaker)
+                           | reject('equalto', player) | join(',') }}
+                  - if:
+                      - condition: template
+                        value_template: "{{ other_players != '' }}"
+                    then:
+                      - action: media_player.media_pause
+                        target:
+                          entity_id: "{{ other_players }}"
+                  # Random Enhanced has no Spotify API equivalent
+                  # (Smart Shuffle is read-only), so the local mode
+                  # changes without touching shuffle.
+                  - if:
+                      - condition: template
+                        value_template: "{{ mode != 'Random Enhanced' }}"
+                    then:
+                      - action: media_player.shuffle_set
                         target:
                           entity_id: "{{ player }}"
                         data:
-                          source: "{{ speaker }}"
-                      # Random Enhanced has no Spotify API equivalent
-                      # (Smart Shuffle is read-only), so the local mode
-                      # changes without touching shuffle.
-                      - if:
-                          - condition: template
-                            value_template: "{{ mode != 'Random Enhanced' }}"
-                        then:
-                          - action: media_player.shuffle_set
-                            target:
-                              entity_id: "{{ player }}"
-                            data:
-                              shuffle: "{{ mode == 'Random' }}"
-                      - action: media_player.play_media
+                          shuffle: "{{ mode == 'Random' }}"
+                  - action: media_player.play_media
+                    target:
+                      entity_id: "{{ player }}"
+                    data:
+                      media_content_type: "{{ playlist_type }}"
+                      media_content_id: "{{ playlist_uri }}"
+                  # Record only after playback is confirmed.
+                  - wait_template: "{{ is_state(player, 'playing') }}"
+                    timeout: "00:00:30"
+                    continue_on_timeout: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ is_state(player, 'playing') }}"
+                    then:
+                      - action: input_text.set_value
                         target:
-                          entity_id: "{{ player }}"
+                          entity_id: "input_text.{{ prefix }}_last_player"
                         data:
-                          media_content_type: "{{ playlist_type }}"
-                          media_content_id: "{{ playlist_uri }}"
-                      # Record only after playback is confirmed.
-                      - wait_template: "{{ is_state(player, 'playing') }}"
-                        timeout: "00:00:30"
-                        continue_on_timeout: true
-                      - if:
-                          - condition: template
-                            value_template: "{{ is_state(player, 'playing') }}"
-                        then:
-                          - action: input_text.set_value
-                            target:
-                              entity_id: "input_text.{{ prefix }}_last_player"
-                            data:
-                              value: "{{ player }}"
-                          - action: input_text.set_value
-                            target:
-                              entity_id: "input_text.{{ prefix }}_last_playlist"
-                            data:
-                              value: "{{ playlist }}"
-                        else:
-                          - action: persistent_notification.create
-                            data:
-                              title: "Jukeslot start failed"
-                              message: >-
-                                {{ player }} did not reach playing after the tag start.
-                                Check the speaker source and the Spotify session.
+                          value: "{{ player }}"
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "input_text.{{ prefix }}_last_playlist"
+                        data:
+                          value: "{{ playlist }}"
+                    else:
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot start failed"
+                          message: >-
+                            {{ player }} did not reach playing after the tag start.
+                            Check the speaker source and the Spotify session.
                 else:
                   - action: input_text.set_value
                     target:
                       entity_id: "input_text.{{ prefix }}_random_pick"
                     data:
                       value: ""
+                  - if:
+                      - condition: template
+                        value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                    then:
+                      - action: esphome.@@PREFIX@@_show_warning
+                        data:
+                          code: 0
+                        continue_on_error: true
                   - action: persistent_notification.create
                     data:
-                      title: "Jukeslot mapping error"
-                      message: >-
-                        {{ trigger.entity_id }} has no current user, playlist, speaker, or mode mapping.
-                        Tag slot: {{ slot }}. Playlist: {{ playlist }}.
-                        Set the slot to rfid|name|<type>:<id>.
+                      title: "Jukeslot: playback refused"
+                      message: "{{ refusal }}"
 
           # -----------------------------------------------------------
           # 2. Tag removed: clear the duplicate marker and pause if Auto ON.
@@ -1196,15 +1353,11 @@ automation:
                   value: ""
               - if:
                   - condition: template
-                    value_template: "{{ is_state('switch.' ~ prefix ~ '_auto_play_stop', 'on') }}"
+                    value_template: "{{ playing != '' }}"
                 then:
-                  - if:
-                      - condition: template
-                        value_template: "{{ playing != '' }}"
-                    then:
-                      - action: media_player.media_pause
-                        target:
-                          entity_id: "{{ playing }}"
+                  - action: media_player.media_pause
+                    target:
+                      entity_id: "{{ playing }}"
 
           # -----------------------------------------------------------
           # 3. Play/Stop: pause, cartridge wins, otherwise last-played.
@@ -1227,6 +1380,12 @@ automation:
                   tag_norm: "{{ states('sensor.' ~ prefix ~ '_active_rfid_tag') | trim | upper }}"
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
                   blank: ['', 'unknown', 'unavailable', 'none']
+                  user_num: >-
+                    {% set s = states('text.' ~ prefix ~ '_user') | string | trim %}
+                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+                  device_num: >-
+                    {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
+                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
                   # Scan the device's RFID fields for the active tag, then read
                   # that same slot's playlist. The player is the device's
                   # selected current user, not a slot field. Compare trimmed
@@ -1251,6 +1410,26 @@ automation:
                       {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
                       {% set parts = raw.split('|', 1) %}
                       {{ '' if raw in blank else (parts[0] | trim) }}
+                    {% endif %}
+                  player_ok: >-
+                    {{ player not in blank
+                       and states(player) not in ['unavailable', 'unknown'] }}
+                  speaker_ok: >-
+                    {{ player_ok
+                       and speaker not in blank
+                       and speaker in (state_attr(player, 'source_list') or []) }}
+                  refusal: >-
+                    {% if player in blank %}
+                      No user is selected. Nothing was played.
+                    {% elif not player_ok %}
+                      User {{ user_num }} ({{ player }}) is not available. Nothing was played.
+                    {% elif speaker in blank %}
+                      No device is selected. Nothing was played.
+                    {% elif not speaker_ok %}
+                      Device {{ device_num }} ({{ speaker }}) is offline or not in the current Spotify source list for {{ player }}. Nothing was played.
+                    {% else %}
+                      {{ trigger.entity_id }} has a cartridge but no playable playlist or mode mapping.
+                      Nothing was played.
                     {% endif %}
                   playlist: >-
                     {% set v = (states('text.' ~ prefix ~ '_' ~ slot ~ '_playlist') | trim) if slot != 'none' else '' %}
@@ -1297,11 +1476,11 @@ automation:
                       - if:
                           - condition: template
                             value_template: >-
-                              {{ player not in ['', 'unknown', 'unavailable', 'none']
+                              {{ player_ok
                                  and playlist not in ['', 'unknown', 'unavailable', 'none']
                                  and playlist_type in playlist_types
                                  and playlist_uri != ''
-                                 and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None'] }}
+                                 and speaker not in ['', 'unknown', 'unavailable', 'none'] }}
                         then:
                           - choose:
                               # Resume only when the last-started mapping matches.
@@ -1321,6 +1500,26 @@ automation:
                                   entity_id: "{{ player }}"
                                 data:
                                   source: "{{ speaker }}"
+                                continue_on_error: true
+                              - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                                timeout: "00:00:10"
+                                continue_on_timeout: true
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                                then:
+                                  - action: esphome.@@PREFIX@@_show_warning
+                                    data:
+                                      code: 1
+                                    continue_on_error: true
+                                  - action: persistent_notification.create
+                                    data:
+                                      title: "Jukeslot: device unavailable"
+                                      message: >-
+                                        Device {{ device_num }} ({{ speaker }}) did not
+                                        accept the source on {{ player }}. Nothing was
+                                        played and no other device was tried.
+                                  - stop: "Device did not accept the source"
                               # Random Enhanced has no Spotify API
                               # equivalent, so it skips the shuffle call.
                               - if:
@@ -1362,12 +1561,18 @@ automation:
                                       message: >-
                                         {{ player }} did not reach playing after the cartridge start.
                         else:
+                          - if:
+                              - condition: template
+                                value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                            then:
+                              - action: esphome.@@PREFIX@@_show_warning
+                                data:
+                                  code: 0
+                                continue_on_error: true
                           - action: persistent_notification.create
                             data:
-                              title: "Jukeslot mapping error"
-                              message: >-
-                                {{ trigger.entity_id }} has a cartridge but no current user, playlist, or speaker.
-                                Playback was not started and the last-played mapping was not used.
+                              title: "Jukeslot: playback refused"
+                              message: "{{ refusal }}"
 
                   - conditions:
                       - condition: template
@@ -1376,6 +1581,12 @@ automation:
                       - variables:
                           # The selected device user wins; fall back to the
                           # last player when no user is selected.
+                          user_num: >-
+                            {% set s = states('text.' ~ prefix ~ '_user') | string | trim %}
+                            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+                          device_num: >-
+                            {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
+                            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
                           player: >-
                             {% set num = states('text.' ~ prefix ~ '_user') | trim %}
                             {% if num in blank %}
@@ -1384,6 +1595,26 @@ automation:
                               {% set raw = states('text.' ~ prefix ~ '_user_' ~ num) | trim %}
                               {% set parts = raw.split('|', 1) %}
                               {{ '' if raw in blank else (parts[0] | trim) }}
+                            {% endif %}
+                          player_ok: >-
+                            {{ player not in blank
+                               and states(player) not in ['unavailable', 'unknown'] }}
+                          speaker_ok: >-
+                            {{ player_ok
+                               and speaker not in blank
+                               and speaker in (state_attr(player, 'source_list') or []) }}
+                          refusal: >-
+                            {% if player in blank %}
+                              No user is selected and there is no last-played player. Nothing was played.
+                            {% elif not player_ok %}
+                              User {{ user_num }} ({{ player }}) is not available. Nothing was played.
+                            {% elif speaker in blank %}
+                              No device is selected. Nothing was played.
+                            {% elif not speaker_ok %}
+                              Device {{ device_num }} ({{ speaker }}) is offline or not in the current Spotify source list for {{ player }}. Nothing was played.
+                            {% else %}
+                              {{ trigger.entity_id }} has no valid last-played playlist or mode mapping.
+                              Nothing was played.
                             {% endif %}
                           playlist: "{{ states('input_text.' ~ prefix ~ '_last_playlist') }}"
                           playlist_types: ['playlist', 'album', 'artist', 'track', 'show', 'episode']
@@ -1409,11 +1640,11 @@ automation:
                       - if:
                           - condition: template
                             value_template: >-
-                              {{ player not in ['', 'unknown', 'unavailable', 'none']
+                              {{ player_ok
                                  and playlist not in ['', 'unknown', 'unavailable', 'none']
                                  and playlist_type in playlist_types
                                  and playlist_uri != ''
-                                 and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None'] }}
+                                 and speaker not in ['', 'unknown', 'unavailable', 'none'] }}
                         then:
                           - choose:
                               - conditions:
@@ -1429,6 +1660,26 @@ automation:
                                   entity_id: "{{ player }}"
                                 data:
                                   source: "{{ speaker }}"
+                                continue_on_error: true
+                              - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                                timeout: "00:00:10"
+                                continue_on_timeout: true
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                                then:
+                                  - action: esphome.@@PREFIX@@_show_warning
+                                    data:
+                                      code: 1
+                                    continue_on_error: true
+                                  - action: persistent_notification.create
+                                    data:
+                                      title: "Jukeslot: device unavailable"
+                                      message: >-
+                                        Device {{ device_num }} ({{ speaker }}) did not
+                                        accept the source on {{ player }}. Nothing was
+                                        played and no other device was tried.
+                                  - stop: "Device did not accept the source"
                               - action: media_player.play_media
                                 target:
                                   entity_id: "{{ player }}"
@@ -1459,12 +1710,18 @@ automation:
                                       message: >-
                                         {{ player }} did not reach playing after the last-played start.
                         else:
+                          - if:
+                              - condition: template
+                                value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                            then:
+                              - action: esphome.@@PREFIX@@_show_warning
+                                data:
+                                  code: 0
+                                continue_on_error: true
                           - action: persistent_notification.create
                             data:
-                              title: "Jukeslot mapping error"
-                              message: >-
-                                {{ trigger.entity_id }} has no valid last-played player, playlist, or speaker.
-                                Playlist: {{ playlist }}.
+                              title: "Jukeslot: playback refused"
+                              message: "{{ refusal }}"
 
                   - conditions:
                       - condition: template
@@ -1570,6 +1827,31 @@ automation:
               {% set raw = states('text.@@PREFIX@@_device_' ~ num) | trim %}
               {{ '' if raw in blank else raw }}
             {% endif %}
+          user_num: >-
+            {% set s = states('text.@@PREFIX@@_user') | string | trim %}
+            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+          device_num: >-
+            {% set s = states('text.@@PREFIX@@_device') | string | trim %}
+            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+          player_ok: >-
+            {{ player not in blank
+               and states(player) not in ['unavailable', 'unknown'] }}
+          speaker_ok: >-
+            {{ player_ok
+               and speaker not in blank
+               and speaker in (state_attr(player, 'source_list') or []) }}
+          refusal: >-
+            {% if player in blank %}
+              No user is selected. Playback was not moved.
+            {% elif not player_ok %}
+              User {{ user_num }} ({{ player }}) is not available. Playback was not moved.
+            {% elif speaker in blank %}
+              No device is selected. Playback was not moved.
+            {% elif not speaker_ok %}
+              Device {{ device_num }} ({{ speaker }}) is offline or not in the current Spotify source list for {{ player }}. Playback was not moved.
+            {% else %}
+              The cartridge or playlist is incomplete. Playback was not moved.
+            {% endif %}
           tag: "{{ states('sensor.@@PREFIX@@_active_rfid_tag') | trim }}"
           tag_norm: "{{ states('sensor.@@PREFIX@@_active_rfid_tag') | trim | upper }}"
           tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
@@ -1616,36 +1898,71 @@ automation:
           - condition: template
             value_template: >-
               {{ playing != ''
-                 and player not in blank
                  and slot != 'none'
                  and playlist not in blank
                  and playlist_type in playlist_types
-                 and playlist_uri != ''
-                 and speaker not in [none, '', 'unknown', 'unavailable', 'none', 'None'] }}
+                 and playlist_uri != '' }}
         then:
-          - action: media_player.media_pause
-            target:
-              entity_id: "{{ playing }}"
-          - action: media_player.select_source
-            target:
-              entity_id: "{{ player }}"
-            data:
-              source: "{{ speaker }}"
           - if:
               - condition: template
-                value_template: "{{ mode != 'Random Enhanced' }}"
+                value_template: "{{ player_ok and speaker not in ['', 'unknown', 'unavailable', 'none'] }}"
             then:
-              - action: media_player.shuffle_set
+              - action: media_player.select_source
                 target:
                   entity_id: "{{ player }}"
                 data:
-                  shuffle: "{{ mode == 'Random' }}"
-          - action: media_player.play_media
-            target:
-              entity_id: "{{ player }}"
-            data:
-              media_content_type: "{{ playlist_type }}"
-              media_content_id: "{{ playlist_uri }}"
+                  source: "{{ speaker }}"
+                continue_on_error: true
+              - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                timeout: "00:00:10"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                then:
+                  - action: esphome.@@PREFIX@@_show_warning
+                    data:
+                      code: 1
+                    continue_on_error: true
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device unavailable"
+                      message: >-
+                        Device {{ device_num }} ({{ speaker }}) did not accept the
+                        source on {{ player }}. Playback was not moved and no other
+                        device was tried.
+                  - stop: "Device did not accept the source"
+              - action: media_player.media_pause
+                target:
+                  entity_id: "{{ playing }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ mode != 'Random Enhanced' }}"
+                then:
+                  - action: media_player.shuffle_set
+                    target:
+                      entity_id: "{{ player }}"
+                    data:
+                      shuffle: "{{ mode == 'Random' }}"
+              - action: media_player.play_media
+                target:
+                  entity_id: "{{ player }}"
+                data:
+                  media_content_type: "{{ playlist_type }}"
+                  media_content_id: "{{ playlist_uri }}"
+            else:
+              - if:
+                  - condition: template
+                    value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                then:
+                  - action: esphome.@@PREFIX@@_show_warning
+                    data:
+                      code: 0
+                    continue_on_error: true
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device transfer refused"
+                  message: "{{ refusal }}"
 
   # A device change while the current user's player is playing transfers the
   # active Spotify session to the new source. It never pauses or starts.
@@ -1667,10 +1984,10 @@ automation:
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
           {% set new_num = trigger.to_state.state | string | trim %}
           {% set prev_num = trigger.from_state.state | string | trim if trigger.from_state else '' %}
-          {% set valid = new_num.isdigit() and 1 <= new_num | int <= 12 %}
+          {% set valid = new_num.isdigit() and 1 <= new_num | int <= 24 %}
           {% set new_name = states('text.@@PREFIX@@_device_' ~ new_num) | trim if valid else '' %}
           {% set prev_name = '' %}
-          {% if prev_num.isdigit() and 1 <= prev_num | int <= 12 %}
+          {% if prev_num.isdigit() and 1 <= prev_num | int <= 24 %}
             {% set prev_name = states('text.@@PREFIX@@_device_' ~ prev_num) | trim %}
           {% endif %}
           {{ valid
@@ -1692,18 +2009,59 @@ automation:
               {% set parts = raw.split('|', 1) %}
               {{ '' if raw in blank else (parts[0] | trim) }}
             {% endif %}
+          player_ok: >-
+            {{ player not in blank
+               and states(player) not in ['unavailable', 'unknown'] }}
+          refusal: >-
+            {% if player in blank %}
+              No user is selected. The transfer was not made.
+            {% elif not player_ok %}
+              User {{ player }} is not available. The transfer was not made.
+            {% elif new_name in blank %}
+              Device {{ new_num }} has no stored name. The transfer was not made.
+            {% else %}
+              Device {{ new_num }} ({{ new_name }}) is offline or not in the current Spotify source list for {{ player }}. The transfer was not made.
+            {% endif %}
       - if:
           - condition: template
             value_template: >-
-              {{ player not in blank
-                 and new_name not in blank
+              {{ new_name not in blank
                  and is_state(player, 'playing') }}
         then:
-          - action: media_player.select_source
-            target:
-              entity_id: "{{ player }}"
-            data:
-              source: "{{ new_name }}"
+          - if:
+              - condition: template
+                value_template: "{{ player_ok }}"
+            then:
+              - action: media_player.select_source
+                target:
+                  entity_id: "{{ player }}"
+                data:
+                  source: "{{ new_name }}"
+                continue_on_error: true
+              - wait_template: "{{ is_state_attr(player, 'source', new_name) }}"
+                timeout: "00:00:10"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ not is_state_attr(player, 'source', new_name) }}"
+                then:
+                  - action: esphome.@@PREFIX@@_show_warning
+                    data:
+                      code: 1
+                    continue_on_error: true
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device unavailable"
+                      message: >-
+                        Device {{ new_num }} ({{ new_name }}) did not accept the
+                        source on {{ player }}. The transfer was not made and no
+                        other device was tried.
+                  - stop: "Device did not accept the source"
+            else:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device transfer refused"
+                  message: "{{ refusal }}"
 
   # Keep a current user selected whenever at least one user is registered.
   # An empty text.user, or a number whose entry is blank, selects the first
@@ -1739,7 +2097,7 @@ automation:
                and states('text.@@PREFIX@@_user_01') not in ['unavailable'] }}
           current_num: >-
             {% set v = states('text.@@PREFIX@@_user') | trim %}
-            {{ '' if v in blank else v }}
+            {{ (v | tojson) if v not in blank else ('' | tojson) }}
           current_raw: >-
             {% if current_num in blank %}
               {{ '' }}
@@ -1756,7 +2114,7 @@ automation:
                 {% set ns.num = key %}
               {% endif %}
             {% endfor %}
-            {{ ns.num }}
+            {{ ns.num | tojson }}
       - if:
           - condition: template
             value_template: >-
@@ -1778,9 +2136,11 @@ automation:
             data:
               value: ""
 
-  # Keep the device registry (device_01..device_12) aligned with the union of
-  # every configured player's source_list, then keep the selected device valid.
-  # This extends the existing source_list poll; there is no second poller.
+  # Keep the device registry (device_01..device_24) sticky. New source names
+  # take the lowest free number. Existing entries are never rewritten or
+  # cleared by a poll. A device missing from every available source list is
+  # kept and marked offline in the dashboard dropdown. The explicit prune
+  # automation, not this poll, removes devices after the retention period.
   - alias: "@@DISPLAY@@: refresh devices"
     id: @@PREFIX@@_refresh_speakers
     mode: single
@@ -1790,7 +2150,7 @@ automation:
         attribute: source_list
       - trigger: homeassistant
         event: start
-      # Refill the selection immediately when it is cleared.
+      # Keep the dropdown in step when the selection changes.
       - trigger: state
         entity_id: text.@@PREFIX@@_device
       - trigger: state
@@ -1807,126 +2167,189 @@ automation:
           - text.@@PREFIX@@_device_10
           - text.@@PREFIX@@_device_11
           - text.@@PREFIX@@_device_12
+          - text.@@PREFIX@@_device_13
+          - text.@@PREFIX@@_device_14
+          - text.@@PREFIX@@_device_15
+          - text.@@PREFIX@@_device_16
+          - text.@@PREFIX@@_device_17
+          - text.@@PREFIX@@_device_18
+          - text.@@PREFIX@@_device_19
+          - text.@@PREFIX@@_device_20
+          - text.@@PREFIX@@_device_21
+          - text.@@PREFIX@@_device_22
+          - text.@@PREFIX@@_device_23
+          - text.@@PREFIX@@_device_24
       - trigger: time_pattern
         seconds: "/30"
     actions:
       - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          prefix: "@@PREFIX@@"
           source_names: >-
             {% set ns = namespace(list=[]) %}
             {% for p in [@@PLAYERS_JINJA@@] %}
-              {% for s in state_attr(p, 'source_list') or [] %}
-                {% set s = s | trim %}
-                {% if s not in ['', 'unknown', 'unavailable', 'none'] and s not in ns.list %}
-                  {% set ns.list = ns.list + [s] %}
-                {% endif %}
-              {% endfor %}
-            {% endfor %}
-            {{ ns.list | sort | tojson }}
-          devices: "{{ source_names[:12] }}"
-          # The selection before the registry is rewritten, used to keep the
-          # same device by name across list shifts.
-          previous_num: >-
-            {% set v = states('text.@@PREFIX@@_device') | trim %}
-            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
-          previous_name: >-
-            {% if previous_num in ['', 'unknown', 'unavailable', 'none'] %}
-              {{ '' }}
-            {% else %}
-              {% set v = states('text.@@PREFIX@@_device_' ~ previous_num) | trim %}
-              {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
-            {% endif %}
-          device_ready: "{{ states('text.@@PREFIX@@_device_01') not in ['unavailable'] }}"
-
-      # 1. Populate the registry. Entries beyond the count are cleared, and a
-      # write is skipped when the value would not change.
-      - if:
-          - condition: template
-            value_template: "{{ device_ready }}"
-        then:
-          - repeat:
-              for_each: "{{ range(1, 13) | list }}"
-              sequence:
-                - variables:
-                    key: "{{ '%02d' | format(repeat.item) }}"
-                    target: "{{ devices[repeat.item - 1] if repeat.item <= devices | length else '' }}"
-                    entity: "text.@@PREFIX@@_device_{{ key }}"
-                    current: >-
-                      {% set v = states(entity) | trim %}
-                      {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
-                - if:
-                    - condition: template
-                      value_template: "{{ current != target }}"
-                  then:
-                    - action: text.set_value
-                      target:
-                        entity_id: "{{ entity }}"
-                      data:
-                        value: "{{ target }}"
-      # 2. After populating, resolve the selection: keep the same device by
-      # name when it is still listed, otherwise use the first populated entry.
-      # If the list is empty, clear the selection instead of inventing one.
-      - variables:
-          first_num: >-
-            {% set ns = namespace(num='') %}
-            {% for i in range(1, 13) %}
-              {% set key = '%02d' | format(i) %}
-              {% set v = states('text.@@PREFIX@@_device_' ~ key) | trim %}
-              {% if ns.num == '' and v not in ['', 'unknown', 'unavailable', 'none'] %}
-                {% set ns.num = key %}
-              {% endif %}
-            {% endfor %}
-            {{ ns.num }}
-          selected_num: >-
-            {% set ns = namespace(num='') %}
-            {% if devices | length > 0 %}
-              {% if previous_name not in ['', 'unknown', 'unavailable', 'none']
-                    and previous_name in devices %}
-                {% for i in range(1, 13) %}
-                  {% set key = '%02d' | format(i) %}
-                  {% if ns.num == '' and states('text.@@PREFIX@@_device_' ~ key) | trim == previous_name %}
-                    {% set ns.num = key %}
+              {% if states(p) not in ['unavailable', 'unknown'] %}
+                {% for s in state_attr(p, 'source_list') or [] %}
+                  {% set s = s | trim %}
+                  {% if s not in ['', 'unknown', 'unavailable', 'none'] and s not in ns.list %}
+                    {% set ns.list = ns.list + [s] %}
                   {% endif %}
                 {% endfor %}
               {% endif %}
-              {% if ns.num == '' %}
-                {% set ns.num = first_num %}
+            {% endfor %}
+            {{ ns.list | sort | tojson }}
+          players_ready: >-
+            {% set ns = namespace(any=false) %}
+            {% for p in [@@PLAYERS_JINJA@@] %}
+              {% if states(p) not in ['unavailable', 'unknown'] %}
+                {% set ns.any = true %}
               {% endif %}
-            {% endif %}
-            {{ ns.num }}
+            {% endfor %}
+            {{ ns.any }}
+          registered_names: >-
+            {% set ns = namespace(list=[]) %}
+            {% for i in range(1, 25) %}
+              {% set key = '%02d' | format(i) %}
+              {% set v = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
+              {% if v not in blank and v not in ns.list %}
+                {% set ns.list = ns.list + [v] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.list | tojson }}
+          # New names go to the lowest free numbers, one per free slot. A slot
+          # is usable only when its text entity exists, which keeps this safe
+          # before the firmware that adds device_13..device_24 is flashed.
+          assignments: >-
+            {% set ns = namespace(free=[], new=[], out=[]) %}
+            {% for i in range(1, 25) %}
+              {% set key = '%02d' | format(i) %}
+              {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
+              {% if states(entity) | trim in blank
+                    and state_attr(entity, 'friendly_name') is not none %}
+                {% set ns.free = ns.free + [key] %}
+              {% endif %}
+            {% endfor %}
+            {% for n in source_names %}
+              {% if n not in registered_names %}
+                {% set ns.new = ns.new + [n] %}
+              {% endif %}
+            {% endfor %}
+            {% for k in range([ns.free | length, ns.new | length] | min) %}
+              {% set ns.out = ns.out + [[ns.free[k], ns.new[k]]] %}
+            {% endfor %}
+            {{ ns.out | tojson }}
+          unmapped: >-
+            {% set ns = namespace(list=[]) %}
+            {% for n in source_names %}
+              {% if n not in registered_names %}
+                {% set ns.list = ns.list + [n] %}
+              {% endif %}
+            {% endfor %}
+            {{ (ns.list[(assignments | length):] if ns.list | length > assignments | length else []) | tojson }}
+          # Last seen is kept only for offline devices, as a compact
+          # "NN:day" map in one input_text. Online devices are seen now.
+          seen_before: >-
+            {% set ns = namespace(d={}) %}
+            {% for part in (states('input_text.' ~ prefix ~ '_device_seen') | trim).split(',') %}
+              {% set k = part.split(':', 1)[0] | trim %}
+              {% set v = part.split(':', 1)[1] | trim if ':' in part else '' %}
+              {% if k.isdigit() and v.isdigit() %}
+                {% set ns.d = dict(ns.d, **{k: v | int}) %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.d | tojson }}
+          today: "{{ now().timestamp() | int // 86400 }}"
+          seen_after: >-
+            {% set ns = namespace(d={}) %}
+            {% for i in range(1, 25) %}
+              {% set key = '%02d' | format(i) %}
+              {% set name = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
+              {% if name not in blank and name not in source_names %}
+                {% set prev = seen_before.get(key) %}
+                {% set ns.d = dict(ns.d, **{key: (prev if prev is number else today)}) %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.d | tojson }}
+          seen_str: >-
+            {% for k, v in seen_after | dictsort %}{{ k }}:{{ v }}{% if not loop.last %},{% endif %}{% endfor %}
+          seen_current: "{{ states('input_text.' ~ prefix ~ '_device_seen') | trim }}"
+          helper_ready: >-
+            {{ states('input_text.' ~ prefix ~ '_device_seen') not in ['unavailable', 'unknown'] }}
+          device_ready: >-
+            {{ state_attr('text.' ~ prefix ~ '_device_01', 'friendly_name') is not none
+               and states('text.' ~ prefix ~ '_device_01') not in ['unavailable'] }}
+          current_num: >-
+            {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
+            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
           device_options: >-
             {% set ns = namespace(opts=[]) %}
-            {% for i in range(1, 13) %}
+            {% for i in range(1, 25) %}
               {% set key = '%02d' | format(i) %}
-              {% set name = states('text.@@PREFIX@@_device_' ~ key) | trim %}
-              {% if name not in ['', 'unknown', 'unavailable', 'none'] %}
-                {% set ns.opts = ns.opts + [key ~ ' ' ~ name] %}
+              {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
+              {% set name = states(entity) | trim %}
+              {% if name not in blank and state_attr(entity, 'friendly_name') is not none %}
+                {% set suffix = '' if name in source_names else ' (offline)' %}
+                {% set ns.opts = ns.opts + [key ~ ' - ' ~ name ~ suffix] %}
               {% endif %}
             {% endfor %}
             {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
             {{ ns.opts | tojson }}
           selected_option: >-
             {% set ns = namespace(option='') %}
-            {% if selected_num not in ['', 'unknown', 'unavailable', 'none'] %}
-              {% for o in device_options %}
-                {% if ns.option == '' and o != '--' and o.split(' ')[0] == selected_num %}
-                  {% set ns.option = o %}
-                {% endif %}
-              {% endfor %}
-            {% endif %}
+            {% for o in device_options %}
+              {% if ns.option == '' and o != '--' and o[:2] == current_num %}
+                {% set ns.option = o %}
+              {% endif %}
+            {% endfor %}
             {{ ns.option }}
-      # 3. Write the number only when the selection changed. An empty
-      # selected_num with no devices clears it.
+
+      # 1. Append new names to the lowest free numbers. Existing entries are
+      # never rewritten. A slot is usable only when its text entity exists.
       - if:
           - condition: template
-            value_template: >-
-              {{ device_ready and selected_num != previous_num }}
+            value_template: "{{ device_ready and assignments | length > 0 }}"
         then:
-          - action: text.set_value
+          - repeat:
+              for_each: "{{ assignments }}"
+              sequence:
+                - action: text.set_value
+                  target:
+                    entity_id: "text.@@PREFIX@@_device_{{ repeat.item[0] }}"
+                  data:
+                    value: "{{ repeat.item[1] }}"
+      # 2. Retain offline devices with a last-seen day. Online devices carry
+      # no entry because they are seen now. One helper holds the whole map.
+      - if:
+          - condition: template
+            value_template: "{{ helper_ready and players_ready and seen_str != seen_current }}"
+        then:
+          - action: input_text.set_value
             target:
-              entity_id: text.@@PREFIX@@_device
+              entity_id: "input_text.@@PREFIX@@_device_seen"
             data:
-              value: "{{ selected_num }}"
-      # 4. Keep the dashboard helper in step with the registry and selection.
+              value: "{{ seen_str }}"
+      # 3. Say so when more new names exist than free numbers.
+      - if:
+          - condition: template
+            value_template: "{{ unmapped | length > 0 }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              notification_id: "@@PREFIX@@_device_full"
+              title: "Jukeslot: device registry full"
+              message: >-
+                No free device number for: {{ unmapped | join(', ') }}.
+                The registry holds 24 numbers. Existing numbers were not changed.
+      - if:
+          - condition: template
+            value_template: "{{ unmapped | length == 0 }}"
+        then:
+          - action: persistent_notification.dismiss
+            data:
+              notification_id: "@@PREFIX@@_device_full"
+      # 4. Keep the dashboard helper in step. Offline entries stay visible and
+      # selectable, labelled "(offline)". The selection itself is never
+      # changed here, so a poll never moves playback to another room.
       - if:
           - condition: template
             value_template: >-
@@ -1964,6 +2387,143 @@ automation:
             data:
               option: "--"
 
+  # Retained devices are pruned by an explicit daily rule, never by a poll.
+  # A device absent from every available source list for 14 days loses its
+  # number. If it returns it takes the lowest free number.
+  - alias: "@@DISPLAY@@: prune devices"
+    id: @@PREFIX@@_prune_devices
+    mode: single
+    triggers:
+      - trigger: time
+        at: "03:00:00"
+      - trigger: homeassistant
+        event: start
+    actions:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          prefix: "@@PREFIX@@"
+          retention_days: 14
+          source_names: >-
+            {% set ns = namespace(list=[]) %}
+            {% for p in [@@PLAYERS_JINJA@@] %}
+              {% if states(p) not in ['unavailable', 'unknown'] %}
+                {% for s in state_attr(p, 'source_list') or [] %}
+                  {% set s = s | trim %}
+                  {% if s not in ['', 'unknown', 'unavailable', 'none'] and s not in ns.list %}
+                    {% set ns.list = ns.list + [s] %}
+                  {% endif %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.list | sort | tojson }}
+          players_ready: >-
+            {% set ns = namespace(any=false) %}
+            {% for p in [@@PLAYERS_JINJA@@] %}
+              {% if states(p) not in ['unavailable', 'unknown'] %}
+                {% set ns.any = true %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.any }}
+          seen_before: >-
+            {% set ns = namespace(d={}) %}
+            {% for part in (states('input_text.' ~ prefix ~ '_device_seen') | trim).split(',') %}
+              {% set k = part.split(':', 1)[0] | trim %}
+              {% set v = part.split(':', 1)[1] | trim if ':' in part else '' %}
+              {% if k.isdigit() and v.isdigit() %}
+                {% set ns.d = dict(ns.d, **{k: v | int}) %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.d | tojson }}
+          today: "{{ now().timestamp() | int // 86400 }}"
+          expired: >-
+            {% set ns = namespace(list=[]) %}
+            {% if players_ready %}
+              {% for i in range(1, 25) %}
+                {% set key = '%02d' | format(i) %}
+                {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
+                {% set name = states(entity) | trim %}
+                {% set seen = seen_before.get(key) %}
+                {% if name not in blank
+                      and name not in source_names
+                      and seen is number
+                      and (today | int) - (seen | int) >= retention_days
+                      and state_attr(entity, 'friendly_name') is not none %}
+                  {% set ns.list = ns.list + [[key, name]] %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.list | tojson }}
+          expired_keys: >-
+            {% set ns = namespace(list=[]) %}
+            {% for pair in expired %}{% set ns.list = ns.list + [pair[0]] %}{% endfor %}
+            {{ ns.list | tojson }}
+          seen_after: >-
+            {% set ns = namespace(d={}) %}
+            {% if players_ready %}
+              {% for i in range(1, 25) %}
+                {% set key = '%02d' | format(i) %}
+                {% set name = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
+                {% if name not in blank and name not in source_names and key not in expired_keys %}
+                  {% set prev = seen_before.get(key) %}
+                  {% set ns.d = dict(ns.d, **{key: (prev if prev is number else today)}) %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.d | tojson }}
+          seen_str: >-
+            {% for k, v in seen_after | dictsort %}{{ k }}:{{ v }}{% if not loop.last %},{% endif %}{% endfor %}
+          seen_current: "{{ states('input_text.' ~ prefix ~ '_device_seen') | trim }}"
+          device_ready: >-
+            {{ state_attr('text.' ~ prefix ~ '_device_01', 'friendly_name') is not none
+               and states('text.' ~ prefix ~ '_device_01') not in ['unavailable'] }}
+          selected_num: >-
+            {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
+            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+      - if:
+          - condition: template
+            value_template: "{{ device_ready }}"
+        then:
+          - repeat:
+              for_each: "{{ expired }}"
+              sequence:
+                - action: text.set_value
+                  target:
+                    entity_id: "text.@@PREFIX@@_device_{{ repeat.item[0] }}"
+                  data:
+                    value: ""
+                - action: persistent_notification.create
+                  data:
+                    title: "Jukeslot: device pruned"
+                    message: >-
+                      Device {{ repeat.item[0] }} ({{ repeat.item[1] }}) was absent
+                      for {{ retention_days }} days and was removed. If it returns
+                      it takes the lowest free number.
+          - if:
+              - condition: template
+                value_template: "{{ selected_num in expired_keys }}"
+            then:
+              - action: text.set_value
+                target:
+                  entity_id: text.@@PREFIX@@_device
+                data:
+                  value: ""
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device selection cleared"
+                  message: "The selected device was pruned, so no device is selected now."
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ players_ready
+                     and states('input_text.@@PREFIX@@_device_seen') not in ['unavailable', 'unknown']
+                     and seen_str != seen_current }}
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: "input_text.@@PREFIX@@_device_seen"
+                data:
+                  value: "{{ seen_str }}"
+
   # Write the dashboard device choice into the box as its two-digit number.
   - alias: "@@DISPLAY@@: apply device"
     id: @@PREFIX@@_apply_speaker
@@ -1980,12 +2540,12 @@ automation:
     actions:
       - variables:
           target_num: >-
-            {% set s = trigger.to_state.state | trim %}
+            {% set s = trigger.to_state.state | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+            {{ (n | tojson) if n.isdigit() and 1 <= (n | int) <= 24 else ('' | tojson) }}
           current_num: >-
-            {% set v = states('text.@@PREFIX@@_device') | trim %}
-            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+            {% set v = states('text.@@PREFIX@@_device') | string | trim %}
+            {{ (v[:2] | tojson) if v[:2].isdigit() and 1 <= (v[:2] | int) <= 24 else ('' | tojson) }}
       - if:
           - condition: template
             value_template: >-
@@ -2051,7 +2611,7 @@ automation:
             {{ ns.opts | tojson }}
           current_num: >-
             {% set v = states('text.@@PREFIX@@_user') | trim %}
-            {{ '' if v in blank else v }}
+            {{ (v | tojson) if v not in blank else ('' | tojson) }}
           current_option: >-
             {% set ns = namespace(option='') %}
             {% if current_num not in blank %}
@@ -2115,12 +2675,12 @@ automation:
     actions:
       - variables:
           target_num: >-
-            {% set s = trigger.to_state.state | trim %}
+            {% set s = trigger.to_state.state | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+            {{ (n | tojson) if n.isdigit() and 1 <= n | int <= 12 else ('' | tojson) }}
           current_num: >-
-            {% set v = states('text.@@PREFIX@@_user') | trim %}
-            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+            {% set v = states('text.@@PREFIX@@_user') | string | trim %}
+            {{ (v[:2] | tojson) if v[:2].isdigit() and 1 <= (v[:2] | int) <= 12 else ('' | tojson) }}
       - if:
           - condition: template
             value_template: >-
@@ -2231,7 +2791,7 @@ automation:
           current_num: >-
             {% set s = current_option | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() else '' }}
+            {{ (n | tojson) if n.isdigit() else ('' | tojson) }}
           chosen: >-
             {% set ns = namespace(option='') %}
             {% for o in slot_options %}
@@ -2247,7 +2807,7 @@ automation:
           pick_num: >-
             {% set s = pick_option | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() else '' }}
+            {{ (n | tojson) if n.isdigit() else ('' | tojson) }}
           pick_chosen: >-
             {% set ns = namespace(option='') %}
             {% for o in slot_options %}

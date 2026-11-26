@@ -164,7 +164,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
-      - script.execute: ack_cancel
+      - script.execute: warning_clear
       - lambda: |-
           // A press after the deadline closes the previous tap cluster first.
           if (id(play_tap_count) > 0 && millis() >= id(play_tap_deadline)) {
@@ -213,7 +213,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
-      - script.execute: ack_cancel
+      - script.execute: warning_clear
       # Forward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
@@ -277,7 +277,7 @@ binary_sensor:
       - delayed_on: 30ms
       - delayed_off: 30ms
     on_press:
-      - script.execute: ack_cancel
+      - script.execute: warning_clear
       # Backward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
@@ -339,7 +339,7 @@ binary_sensor:
       - delayed_on: 10ms
       - delayed_off: 10ms
     on_press:
-      - script.execute: ack_cancel
+      - script.execute: warning_clear
     on_release:
       - if:
           condition:
@@ -347,8 +347,23 @@ binary_sensor:
           then:
             - lambda: |-
                 id(device_menu_open) = false;
+                int idx = id(device_menu_index);
+                if (idx < 0 || idx > 23) return;
+                esphome::text::Text *devices[] = {
+                    id(device_01), id(device_02), id(device_03), id(device_04),
+                    id(device_05), id(device_06), id(device_07), id(device_08),
+                    id(device_09), id(device_10), id(device_11), id(device_12),
+                    id(device_13), id(device_14), id(device_15), id(device_16),
+                    id(device_17), id(device_18), id(device_19), id(device_20),
+                    id(device_21), id(device_22), id(device_23), id(device_24),
+                };
+                std::string e = devices[idx]->state;
+                if (e.empty() || e == "unknown" || e == "unavailable" ||
+                    e == "none") {
+                  return;
+                }
                 char num[4];
-                snprintf(num, sizeof(num), "%02d", id(device_menu_index) + 1);
+                snprintf(num, sizeof(num), "%02d", idx + 1);
                 auto call = id(device)->make_call();
                 call.set_value(num);
                 call.perform();
@@ -402,6 +417,9 @@ binary_sensor:
                   id(device_01), id(device_02), id(device_03), id(device_04),
                   id(device_05), id(device_06), id(device_07), id(device_08),
                   id(device_09), id(device_10), id(device_11), id(device_12),
+                  id(device_13), id(device_14), id(device_15), id(device_16),
+                  id(device_17), id(device_18), id(device_19), id(device_20),
+                  id(device_21), id(device_22), id(device_23), id(device_24),
               };
               int first = -1;
               int sel = -1;
@@ -409,14 +427,16 @@ binary_sensor:
               int n = -1;
               if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
                 n = num[1] - '0';
-              } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '2') {
+              } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '9') {
                 n = 10 + (num[1] - '0');
+              } else if (num.size() == 2 && num[0] == '2' && num[1] >= '0' && num[1] <= '4') {
+                n = 20 + (num[1] - '0');
               } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
                 n = num[0] - '0';
               }
-              if (n >= 1 && n <= 12) sel = n - 1;
+              if (n >= 1 && n <= 24) sel = n - 1;
               bool sel_ok = false;
-              for (int i = 0; i < 12; i++) {
+              for (int i = 0; i < 24; i++) {
                 std::string e = devices[i]->state;
                 if (e.empty() || e == "unknown" || e == "unavailable" ||
                     e == "none") {
@@ -426,5 +446,5 @@ binary_sensor:
                 if (i == sel) sel_ok = true;
               }
               if (first < 0) return;
-              id(device_menu_index) = sel_ok ? sel : first;
+              id(device_menu_index) = num.empty() ? -1 : (sel_ok ? sel : first);
               id(device_menu_open) = true;

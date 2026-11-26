@@ -329,19 +329,10 @@ The four icons share a row at y=44. Each is 20 px wide.
 
 | Position | Icon | x | Source | Meaning |
 |---|---|---:|---|---|
-| 1 | Auto mode | 6 | `switch.<prefix>_auto_play_stop`, device-local | Cartridge mode or manual mode |
+| 1 | Cartridge slot | 6 | Active cartridge | Cartridge or empty-slot icon |
 | 2 | Transport | 38 | Optimistic Play/Stop state, then `sensor.<prefix>_playback_state` | Playing, paused, idle |
 | 3 | Shuffle | 70 | `select.<prefix>_play_mode`, device-local | Shuffle off, shuffle, Random Enhanced |
 | 4 | Repeat | 102 | `sensor.<prefix>_repeat_state` | Repeat all, one, off |
-
-### Auto mode
-
-| `auto_play_stop` | Icon | Appearance |
-|---|---|---|
-| ON | Cartridge | Drawn with display primitives in the 20×20 box |
-| OFF, unknown | Hand | MDI `hand-pointing-up`, codepoint `F0A55` |
-
-The cartridge is drawn as a black shell with a disc window punched out of it. The CD is negative space: a white window, a one-pixel ring, and a spindle dot. The hand is a glyph with the index finger up and no button.
 
 ### Transport
 
