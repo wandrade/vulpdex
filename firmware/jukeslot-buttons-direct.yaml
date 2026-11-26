@@ -355,40 +355,7 @@ binary_sensor:
     on_press:
       - script.execute: warning_clear
     on_release:
-      - if:
-          condition:
-            lambda: 'return id(device_menu_open);'
-          then:
-            - lambda: |-
-                id(device_menu_open) = false;
-                int idx = id(device_menu_index);
-                if (!id(device_menu_dirty)) {
-                  ESP_LOGW("jukeslot.menu", "device no commit");
-                  return;
-                }
-                if (idx < 0 || idx > 23) {
-                  ESP_LOGW("jukeslot.menu", "device no commit");
-                  return;
-                }
-                esphome::text::Text *devices[] = {
-                    id(device_01), id(device_02), id(device_03), id(device_04),
-                    id(device_05), id(device_06), id(device_07), id(device_08),
-                    id(device_09), id(device_10), id(device_11), id(device_12),
-                    id(device_13), id(device_14), id(device_15), id(device_16),
-                    id(device_17), id(device_18), id(device_19), id(device_20),
-                    id(device_21), id(device_22), id(device_23), id(device_24),
-                };
-                std::string e = devices[idx]->state;
-                if (e.empty() || e == "unknown" || e == "unavailable" ||
-                    e == "none") {
-                  return;
-                }
-                char num[4];
-                snprintf(num, sizeof(num), "%02d", idx + 1);
-                auto call = id(device)->make_call();
-                call.set_value(num);
-                call.perform();
-                ESP_LOGW("jukeslot.menu", "device commit %d", idx + 1);
+      - script.execute: device_menu_commit
     on_multi_click:
       # Double press: cycle repeat off -> all -> one -> off on the device,
       # then send repeat_set for the imported target player. Listed before
