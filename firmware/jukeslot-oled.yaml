@@ -33,6 +33,12 @@ font:
       - "\U000F049E"  # shuffle-disabled
       - "\U000F0068"  # auto-fix (Smart Shuffle / Random Enhanced)
       - "\U000F0A55"  # hand-pointing-up (manual control)
+  - file: "gfonts://Roboto"
+    id: font_z9
+    size: 9
+    glyphs:
+      - "Z"
+      - "z"
   - file: "fonts/materialdesignicons-webfont.ttf"
     id: font_logo
     size: 36
@@ -47,6 +53,72 @@ display:
     update_interval: 250ms
     lambda: |-
       const int screen = id(wifi_screen);
+
+      // True when the two-digit device number is in the imported offline
+      // list ("02,07"). The list is display-only.
+      auto device_offline = [&](int number) -> bool {
+        std::string list = id(devices_offline).state.c_str();
+        if (list.empty() || list == "unknown" || list == "unavailable" ||
+            list == "none") {
+          return false;
+        }
+        char key[4];
+        snprintf(key, sizeof(key), "%02d", number);
+        size_t pos = 0;
+        while (pos <= list.size()) {
+          size_t comma = list.find(',', pos);
+          std::string part = list.substr(
+              pos, comma == std::string::npos ? std::string::npos : comma - pos);
+          while (!part.empty() &&
+                 (part.front() == ' ' || part.front() == '\t')) {
+            part.erase(part.begin());
+          }
+          while (!part.empty() &&
+                 (part.back() == ' ' || part.back() == '\t')) {
+            part.pop_back();
+          }
+          if (part == key) return true;
+          if (comma == std::string::npos) break;
+          pos = comma + 1;
+        }
+        return false;
+      };
+
+      // Two-Z offline mark. Level 0 is the selected row and status lines:
+      // 10 px Z plus 9 px z. Level 1 is the 8 px inner row and the 7 px
+      // outer row: 9 px Z plus 8 px z. Both keep a 1 px Z-to-z gap, a 3 px
+      // gap before the name, and a 1 px baseline offset for the lowercase.
+      auto zz_width = [&](int level) -> int {
+        int x, y, w, h;
+        if (level == 0) {
+          it.get_text_bounds(0, 0, "Z", id(font_small),
+                             display::TextAlign::TOP_LEFT, &x, &y, &w, &h);
+          int zw = w;
+          it.get_text_bounds(0, 0, "z", id(font_z9),
+                             display::TextAlign::TOP_LEFT, &x, &y, &w, &h);
+          return zw + 1 + w + 3;
+        }
+        it.get_text_bounds(0, 0, "Z", id(font_z9),
+                           display::TextAlign::TOP_LEFT, &x, &y, &w, &h);
+        int zw = w;
+        it.get_text_bounds(0, 0, "z", id(font_tiny),
+                           display::TextAlign::TOP_LEFT, &x, &y, &w, &h);
+        return zw + 1 + w + 3;
+      };
+      auto draw_zz = [&](int x, int y, int level) {
+        int bx, by, bw, bh;
+        if (level == 0) {
+          it.get_text_bounds(0, 0, "Z", id(font_small),
+                             display::TextAlign::TOP_LEFT, &bx, &by, &bw, &bh);
+          it.print(x, y, id(font_small), "Z");
+          it.print(x + bw + 1, y + 1, id(font_z9), "z");
+        } else {
+          it.get_text_bounds(0, 0, "Z", id(font_z9),
+                             display::TextAlign::TOP_LEFT, &bx, &by, &bw, &bh);
+          it.print(x, y, id(font_z9), "Z");
+          it.print(x + bw + 1, y + 1, id(font_tiny), "z");
+        }
+      };
 
       if (screen == 0) {
         it.print(0, 0, id(font_small), "Wi-Fi setup");
@@ -221,30 +293,40 @@ display:
             continue;
           }
           std::string label = devices[idx]->state;
+          bool offline = device_offline(idx + 1);
           char num[4];
           snprintf(num, sizeof(num), "%02d", idx + 1);
+          // Online names start at x=26. An offline row draws the Zz mark
+          // at x=26 and moves only that row's name right by the mark width.
+          int zz_level = (row == 2) ? 0 : 1;
+          int marker_w = offline ? zz_width(zz_level) : 0;
+          int name_x = 26 + marker_w;
           if (row == 2) {
+            if (offline) draw_zz(26, row_y[row], 0);
             if (device_has_selection) {
               it.print(10, row_y[row], id(font_menu_selected), num);
               if (!label.empty()) {
-                it.print(26, row_y[row], id(font_menu_selected), label.c_str());
+                it.print(name_x, row_y[row], id(font_menu_selected),
+                         label.c_str());
               }
               it.filled_circle(4, row_y[row] + 6, 2);
             } else {
               it.print(10, row_y[row], id(font_tiny), num);
               if (!label.empty()) {
-                it.print(26, row_y[row], id(font_tiny), label.c_str());
+                it.print(name_x, row_y[row], id(font_tiny), label.c_str());
               }
             }
           } else if (row == 1 || row == 3) {
+            if (offline) draw_zz(26, row_y[row], 1);
             it.print(10, row_y[row], id(font_tiny), num);
             if (!label.empty()) {
-              it.print(26, row_y[row], id(font_tiny), label.c_str());
+              it.print(name_x, row_y[row], id(font_tiny), label.c_str());
             }
           } else {
+            if (offline) draw_zz(26, row_y[row], 1);
             it.print(10, row_y[row], id(font_menu_outer), num);
             if (!label.empty()) {
-              it.print(26, row_y[row], id(font_menu_outer), label.c_str());
+              it.print(name_x, row_y[row], id(font_menu_outer), label.c_str());
             }
           }
         }
@@ -461,6 +543,9 @@ display:
         if (device_idx >= 0) {
           device_label = devices[device_idx]->state;
         }
+        bool device_offline_selected =
+            device_idx >= 0 && !device_label.empty() &&
+            device_offline(device_idx + 1);
 
         // Line 1 for command cartridges. Only one reserved prefix applies:
         // the one for the active cartridge's class. user and device show the
@@ -468,6 +553,7 @@ display:
         // All four fall back to the slot's own name when the label is empty.
         std::string line1 = name;
         bool line1_scrollable = false;
+        bool line1_device_offline = false;
         if (cartridge_present && active_playlist.rfind("user:", 0) == 0) {
           if (!user_label.empty()) {
             line1 = "User: " + user_label;
@@ -477,6 +563,7 @@ display:
           if (!device_label.empty()) {
             line1 = "Device: " + device_label;
             line1_scrollable = true;
+            line1_device_offline = device_offline_selected;
           }
         } else if (cartridge_present && active_playlist == "random") {
           std::string pick = id(random_pick).state.c_str();
@@ -505,6 +592,27 @@ display:
         // Line 1: centred. The command cartridges show their reserved
         // prefix plus label. If that string overflows it marquees. Every
         // other case keeps the centred, tail-truncated rule.
+        if (line1_device_offline) {
+          // Device: form with the reserved 8 px sleep slot before the name.
+          int pxw, py, pwid, ph;
+          it.get_text_bounds(0, 0, "Device: ", id(font_small),
+                             display::TextAlign::TOP_LEFT, &pxw, &py, &pwid,
+                             &ph);
+          int nx, ny, nw, nh;
+          it.get_text_bounds(0, 0, device_label.c_str(), id(font_small),
+                             display::TextAlign::TOP_LEFT, &nx, &ny, &nw, &nh);
+          int mwid = zz_width(0);
+          int total = pwid + mwid + nw;
+          int x = 0;
+          if (total <= 128) {
+            x = (128 - total) / 2;
+          } else {
+            x = 128 - (int) ((millis() / 40) % (128 + total));
+          }
+          it.print(x, 0, id(font_small), "Device: ");
+          draw_zz(x + pwid, 0, 0);
+          it.print(x + pwid + mwid, 0, id(font_small), device_label.c_str());
+        } else {
         int tx, ty, tw, th;
         it.get_text_bounds(0, 0, line1.c_str(), id(font_small),
                            display::TextAlign::TOP_LEFT, &tx, &ty, &tw, &th);
@@ -529,6 +637,7 @@ display:
           }
           it.print(64, 0, id(font_small), display::TextAlign::TOP_CENTER,
                    shown_name.c_str());
+        }
         }
 
         // Line 2: now-playing title and artist. Centred if it fits; if it
@@ -569,8 +678,28 @@ display:
         it.end_clipping();
         it.start_clipping(66, 26, 128, 39);
         if (!device_label.empty()) {
-          it.print(127, 26, id(font_small), display::TextAlign::TOP_RIGHT,
-                   device_label.c_str());
+          int dx, dy, dw, dh;
+          it.get_text_bounds(0, 26, device_label.c_str(), id(font_small),
+                             display::TextAlign::TOP_LEFT, &dx, &dy, &dw, &dh);
+          // An offline device reserves 8 px for the sleep glyph before the
+          // name. The online path is unchanged.
+          if (device_offline_selected) {
+            int marker_w = zz_width(0);
+            int block_w = marker_w + dw;
+            if (block_w <= 61) {
+              int bx = 127 - block_w;
+              draw_zz(bx, 26, 0);
+              it.print(bx + marker_w, 26, id(font_small), device_label.c_str());
+            } else {
+              draw_zz(66, 26, 0);
+              it.print(66 + marker_w, 26, id(font_small), device_label.c_str());
+            }
+          } else if (dw <= 61) {
+            it.print(127, 26, id(font_small), display::TextAlign::TOP_RIGHT,
+                     device_label.c_str());
+          } else {
+            it.print(66, 26, id(font_small), device_label.c_str());
+          }
         }
         it.end_clipping();
 

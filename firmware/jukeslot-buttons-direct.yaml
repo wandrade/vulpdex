@@ -140,6 +140,13 @@ interval:
                 id(play_tap_deadline) = 0;
                 id(volume_ramp_active) = false;
             - script.execute: user_menu_start
+            - lambda: |-
+                if (id(user_menu_open)) {
+                  id(user_menu_start_index) = id(user_menu_index);
+                  id(user_menu_dirty) = false;
+                  ESP_LOGW("jukeslot.menu", "user open start=%d",
+                           id(user_menu_index) + 1);
+                }
       # Play tap deadline: 400 ms after the last short release.
       - if:
           condition:
@@ -178,11 +185,18 @@ binary_sensor:
           // A hold opens the menu while held; release commits the selection.
           if (id(user_menu_open)) {
             id(user_menu_open) = false;
-            char num[4];
-            snprintf(num, sizeof(num), "%02d", id(user_menu_index) + 1);
-            auto call = id(user_number)->make_call();
-            call.set_value(num);
-            call.perform();
+            if (!id(user_menu_dirty) || id(user_menu_index) < 0 ||
+                id(user_menu_index) > 11) {
+              ESP_LOGW("jukeslot.menu", "user no commit");
+            } else {
+              char num[4];
+              snprintf(num, sizeof(num), "%02d", id(user_menu_index) + 1);
+              auto call = id(user_number)->make_call();
+              call.set_value(num);
+              call.perform();
+              ESP_LOGW("jukeslot.menu", "user commit %d",
+                       id(user_menu_index) + 1);
+            }
           }
           if (!id(play_press_active)) return;
           id(play_press_active) = false;
@@ -348,7 +362,14 @@ binary_sensor:
             - lambda: |-
                 id(device_menu_open) = false;
                 int idx = id(device_menu_index);
-                if (idx < 0 || idx > 23) return;
+                if (!id(device_menu_dirty)) {
+                  ESP_LOGW("jukeslot.menu", "device no commit");
+                  return;
+                }
+                if (idx < 0 || idx > 23) {
+                  ESP_LOGW("jukeslot.menu", "device no commit");
+                  return;
+                }
                 esphome::text::Text *devices[] = {
                     id(device_01), id(device_02), id(device_03), id(device_04),
                     id(device_05), id(device_06), id(device_07), id(device_08),
@@ -367,6 +388,7 @@ binary_sensor:
                 auto call = id(device)->make_call();
                 call.set_value(num);
                 call.perform();
+                ESP_LOGW("jukeslot.menu", "device commit %d", idx + 1);
     on_multi_click:
       # Double press: cycle repeat off -> all -> one -> off on the device,
       # then send repeat_set for the imported target player. Listed before
@@ -447,4 +469,8 @@ binary_sensor:
               }
               if (first < 0) return;
               id(device_menu_index) = num.empty() ? -1 : (sel_ok ? sel : first);
+              id(device_menu_start_index) = id(device_menu_index);
+              id(device_menu_dirty) = false;
               id(device_menu_open) = true;
+              ESP_LOGW("jukeslot.menu", "device open start=%d",
+                       id(device_menu_index) < 0 ? 0 : id(device_menu_index) + 1);

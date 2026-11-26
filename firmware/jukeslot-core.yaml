@@ -245,6 +245,8 @@ script:
               continue;
             }
             id(user_menu_index) = idx;
+            if (idx != id(user_menu_start_index)) id(user_menu_dirty) = true;
+            ESP_LOGW("jukeslot.menu", "user move %d", idx + 1);
             break;
           }
   # Open the user menu from the Play hold, starting at the text.user number
@@ -308,6 +310,8 @@ script:
                 continue;
               }
               id(device_menu_index) = idx;
+              if (idx != id(device_menu_start_index)) id(device_menu_dirty) = true;
+              ESP_LOGW("jukeslot.menu", "device move %d", idx + 1);
               return;
             }
             return;
@@ -321,6 +325,8 @@ script:
               continue;
             }
             id(device_menu_index) = idx;
+            if (idx != id(device_menu_start_index)) id(device_menu_dirty) = true;
+            ESP_LOGW("jukeslot.menu", "device move %d", idx + 1);
             break;
           }
   # Refresh the transient last-known-good snapshot from the four fields.
@@ -914,6 +920,14 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
+  - id: user_menu_start_index
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: user_menu_dirty
+    type: bool
+    restore_value: false
+    initial_value: "false"
   # Brightness screen deadline for the Play double-tap readout.
   - id: brightness_until
     type: uint32_t
@@ -942,20 +956,25 @@ globals:
     type: uint32_t
     restore_value: false
     initial_value: "0"
-  - id: led_reject_until
-    type: uint32_t
+  - id: led_reject_active
+    type: bool
     restore_value: false
-    initial_value: "0"
-  # Green acknowledgement blink for a user: or device: cartridge. The menu
-  # is gone, the blink remains.
+    initial_value: "false"
+  # Green command acknowledgement for a user: or device: cartridge. One
+  # pulse, then solid while that cartridge stays on the reader.
   - id: led_ack_start
     type: uint32_t
     restore_value: false
     initial_value: "0"
-  - id: led_ack_until
-    type: uint32_t
+  - id: led_ack_active
+    type: bool
     restore_value: false
-    initial_value: "0"
+    initial_value: "false"
+  # Tag whose solid LED state is showing. A different tag replaces it.
+  - id: led_status_tag
+    type: std::string
+    restore_value: false
+    initial_value: ""
   # Device menu state while Config is held.
   - id: device_menu_open
     type: bool
@@ -965,6 +984,14 @@ globals:
     type: int
     restore_value: false
     initial_value: "0"
+  - id: device_menu_start_index
+    type: int
+    restore_value: false
+    initial_value: "0"
+  - id: device_menu_dirty
+    type: bool
+    restore_value: false
+    initial_value: "false"
   # False until the boot populate has run. Stops restored field values from
   # triggering a recompose against a not-yet-restored raw slot.
   - id: slot_ready
@@ -1209,21 +1236,39 @@ rc522_spi:
             }
             if (r.empty()) unused++;
           }
-          if (matched) {
-            // The menu is gone. The selection changes through Home Assistant,
-            // and the LED still acknowledges the command with three green
-            // pulses. Red rejection keeps priority in the LED loop.
-            if (matched_playlist.rfind("user:", 0) == 0 ||
-                matched_playlist.rfind("device:", 0) == 0) {
+          bool command_tag =
+              matched &&
+              (matched_playlist.rfind("user:", 0) == 0 ||
+               matched_playlist.rfind("device:", 0) == 0);
+          bool rejected_tag = !matched && unused == 0;
+          bool same_tag = (id(led_status_tag) == x);
+          if (!same_tag) {
+            id(led_status_tag) = x;
+            id(led_ack_active) = false;
+            id(led_reject_active) = false;
+          }
+          if (command_tag) {
+            // One green pulse, then solid while this tag remains. Do not
+            // restart the pulse on a repeated read of the same tag.
+            if (!id(led_ack_active)) {
               id(led_ack_start) = millis();
-              id(led_ack_until) = millis() + 1500;
+              id(led_ack_active) = true;
             }
-          } else if (unused == 0) {
-            // No existing slot and no unused slot: reject on the device.
+            id(led_reject_active) = false;
+          } else if (rejected_tag) {
+            // One red pulse, then solid. Red is checked first in the LED
+            // loop, so it outranks green.
+            if (!id(led_reject_active)) {
+              id(led_reject_start) = millis();
+              id(led_reject_active) = true;
+            }
+            id(led_ack_active) = false;
             id(reject_tag) = x;
             id(reject_screen_until) = millis() + 3000;
-            id(led_reject_start) = millis();
-            id(led_reject_until) = millis() + 1500;
+          } else {
+            // Music or blank cartridge: no status solid.
+            id(led_ack_active) = false;
+            id(led_reject_active) = false;
           }
       - text_sensor.template.publish:
           id: active_tag
@@ -1236,6 +1281,10 @@ rc522_spi:
           condition:
             lambda: 'return (millis() - id(last_tag_ms)) > 250;'
           then:
+            - lambda: |-
+                id(led_ack_active) = false;
+                id(led_reject_active) = false;
+                id(led_status_tag) = "";
             - text_sensor.template.publish:
                 id: active_tag
                 state: "none"
@@ -1272,6 +1321,12 @@ text_sensor:
     # Current playlist/album/artist/title for the resume command cartridge.
     id: resume_context
     entity_id: sensor.${device_slug}_resume_context
+    internal: true
+  - platform: homeassistant
+    # Offline device numbers, two-digit comma-separated: "02,07". Empty when
+    # every device is online. Display-only, the slot values stay untouched.
+    id: devices_offline
+    entity_id: sensor.${device_slug}_devices_offline
     internal: true
   - platform: homeassistant
     id: repeat_state

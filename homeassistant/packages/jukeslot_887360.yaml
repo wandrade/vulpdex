@@ -74,6 +74,11 @@ input_text:
     name: "Jukeslot 887360 Device Last Seen"
     max: 255
     initial: ""
+  # Last warning code and epoch, as "code:epoch". One gate for all callers.
+  jukeslot_887360_warning_state:
+    name: "Jukeslot 887360 Last Warning"
+    max: 32
+    initial: ""
 
 # Populated from the device registries by the refresh automations.
 # Options are "NN label" / "NN name"; a change writes the leading number.
@@ -180,6 +185,33 @@ template:
             {% endif %}
           {% endfor %}
           {{ ns.count }}
+      - name: "Jukeslot 887360 Devices Offline"
+        unique_id: jukeslot_887360_devices_offline
+        state: >-
+          {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
+          {% set sources = namespace(list=[]) %}
+          {% for p in ['media_player.dungeon_spotify_werner'] %}
+            {% if states(p) not in ['unavailable', 'unknown'] %}
+              {% for s in state_attr(p, 'source_list') or [] %}
+                {% set s = s | trim %}
+                {% if s not in blank and s not in sources.list %}
+                  {% set sources.list = sources.list + [s] %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+          {% endfor %}
+          {% set ns = namespace(off=[]) %}
+          {% for i in range(1, 25) %}
+            {% set key = '%02d' | format(i) %}
+            {% set entity = 'text.jukeslot_887360_device_' ~ key %}
+            {% set name = states(entity) | trim %}
+            {% if name not in blank
+                  and state_attr(entity, 'friendly_name') is not none
+                  and name not in sources.list %}
+              {% set ns.off = ns.off + [key] %}
+            {% endif %}
+          {% endfor %}
+          {{ ns.off | join(',') }}
       - name: "Jukeslot 887360 Playback State"
         unique_id: jukeslot_887360_playback_state
         state: >-
@@ -426,7 +458,8 @@ script:
               - condition: template
                 value_template: "{{ existing_slot != '' }}"
             sequence:
-              # Refresh a stale label in place, then activate the account.
+              # Refresh a stale label in place. The selection is repaired by
+              # the validity rule, not by registration.
               - if:
                   - condition: template
                     value_template: >-
@@ -437,15 +470,12 @@ script:
                       entity_id: "text.jukeslot_887360_user_{{ existing_slot }}"
                     data:
                       value: "{{ resolved }}|{{ label }}"
-              - action: text.set_value
-                target:
-                  entity_id: "text.jukeslot_887360_user"
-                data:
-                  value: "{{ existing_slot }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
-                  message: "{{ label }} ({{ resolved }}) is user {{ existing_slot }} and is now selected."
+                  message: >-
+                    {{ label }} ({{ resolved }}) is user {{ existing_slot }}.
+                    Select that user in the User picker to play as them.
           - conditions:
               - condition: template
                 value_template: "{{ free_slot != '' }}"
@@ -455,16 +485,12 @@ script:
                   entity_id: "text.jukeslot_887360_user_{{ free_slot }}"
                 data:
                   value: "{{ resolved }}|{{ label }}"
-              # One press registers and activates the account.
-              - action: text.set_value
-                target:
-                  entity_id: "text.jukeslot_887360_user"
-                data:
-                  value: "{{ free_slot }}"
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: user registered"
-                  message: "{{ label }} ({{ resolved }}) is user {{ free_slot }} and is now selected."
+                  message: >-
+                    {{ label }} ({{ resolved }}) is user {{ free_slot }}.
+                    Select that user in the User picker to play as them.
         default:
           - action: persistent_notification.create
             data:
@@ -490,7 +516,7 @@ script:
           num: >-
             {% set s = slot | string | trim %}
             {% set n = s[:2] %}
-            {{ ('%02d' | format(n | int) | tojson) if n.isdigit() and 1 <= n | int <= 32 else ('' | tojson) }}
+            {{ '%02d' | format(n | int) if n.isdigit() and 1 <= n | int <= 32 else '' }}
           rfid: >-
             {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -544,7 +570,7 @@ script:
             {{ s.isdigit() and 1 <= s | int <= 12 }}
           num: >-
             {% set s = user | string | trim %}
-            {{ ('%02d' | format(s | int) | tojson) if s.isdigit() and 1 <= s | int <= 12 else ('' | tojson) }}
+            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 12 else '' }}
           raw: >-
             {% if valid %}{{ states('text.jukeslot_887360_user_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -600,7 +626,7 @@ script:
             {{ s.isdigit() and 1 <= s | int <= 24 }}
           num: >-
             {% set s = device | string | trim %}
-            {{ ('%02d' | format(s | int) | tojson) if s.isdigit() and 1 <= s | int <= 24 else ('' | tojson) }}
+            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 24 else '' }}
           raw: >-
             {% if valid %}{{ states('text.jukeslot_887360_device_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -645,7 +671,7 @@ script:
                 then:
                   - if:
                       - condition: template
-                        value_template: "{{ states('text.jukeslot_887360_device') | trim == num }}"
+                        value_template: "{{ states('text.jukeslot_887360_device') | trim == (num | string) }}"
                     then:
                       - action: text.set_value
                         target:
@@ -728,6 +754,53 @@ script:
             data:
               device: "{{ num }}"
 
+  # One gate for every warning caller. The screen lasts 4 s on the device.
+  # Repeating the same code inside 30 s does not restart it.
+  jukeslot_887360_warn:
+    alias: "Jukeslot 887360: show warning"
+    fields:
+      code:
+        required: true
+        example: "1"
+    sequence:
+      - variables:
+          requested: "{{ code | int }}"
+          now_epoch: "{{ now().timestamp() | int }}"
+          state: "{{ states('input_text.jukeslot_887360_warning_state') | string | trim }}"
+          last_code: "{{ state.split(':', 1)[0] | trim if ':' in state else '' }}"
+          last_epoch: >-
+            {% set part = state.split(':', 1)[1] | trim if ':' in state else '' %}
+            {{ part | int if part.isdigit() else 0 }}
+      - if:
+          - condition: template
+            value_template: >-
+              {{ requested in [0, 1]
+                 and ((last_code | string) != (requested | string)
+                      or (now_epoch | int) - (last_epoch | int) >= 30) }}
+        then:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ requested == 0 }}"
+                sequence:
+                  - action: esphome.jukeslot_887360_show_warning
+                    data:
+                      code: 0
+                    continue_on_error: true
+              - conditions:
+                  - condition: template
+                    value_template: "{{ requested == 1 }}"
+                sequence:
+                  - action: esphome.jukeslot_887360_show_warning
+                    data:
+                      code: 1
+                    continue_on_error: true
+          - action: input_text.set_value
+            target:
+              entity_id: "input_text.jukeslot_887360_warning_state"
+            data:
+              value: "{{ requested }}:{{ now_epoch }}"
+
 # =====================================================================
 # Automation
 # =====================================================================
@@ -783,10 +856,10 @@ automation:
                   blank: ['', 'unknown', 'unavailable', 'none']
                   user_num: >-
                     {% set s = states('text.' ~ prefix ~ '_user') | string | trim %}
-                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+                    {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else '' }}
                   device_num: >-
                     {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
-                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+                    {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else '' }}
                   player: >-
                     {% set num = states('text.' ~ prefix ~ '_user') | trim %}
                     {% if num in blank %}
@@ -1157,7 +1230,7 @@ automation:
                                 {% endif %}
                               {% endfor %}
                             {% endif %}
-                            {{ ns.num | tojson }}
+                            {{ ns.num }}
                       - if:
                           - condition: template
                             value_template: "{{ target_device != '' }}"
@@ -1233,7 +1306,7 @@ automation:
                       - condition: template
                         value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
                     then:
-                      - action: esphome.jukeslot_887360_show_warning
+                      - action: script.jukeslot_887360_warn
                         data:
                           code: 1
                         continue_on_error: true
@@ -1310,7 +1383,7 @@ automation:
                       - condition: template
                         value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
                     then:
-                      - action: esphome.jukeslot_887360_show_warning
+                      - action: script.jukeslot_887360_warn
                         data:
                           code: 0
                         continue_on_error: true
@@ -1382,10 +1455,10 @@ automation:
                   blank: ['', 'unknown', 'unavailable', 'none']
                   user_num: >-
                     {% set s = states('text.' ~ prefix ~ '_user') | string | trim %}
-                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+                    {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else '' }}
                   device_num: >-
                     {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
-                    {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+                    {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else '' }}
                   # Scan the device's RFID fields for the active tag, then read
                   # that same slot's playlist. The player is the device's
                   # selected current user, not a slot field. Compare trimmed
@@ -1508,7 +1581,7 @@ automation:
                                   - condition: template
                                     value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
                                 then:
-                                  - action: esphome.jukeslot_887360_show_warning
+                                  - action: script.jukeslot_887360_warn
                                     data:
                                       code: 1
                                     continue_on_error: true
@@ -1565,7 +1638,7 @@ automation:
                               - condition: template
                                 value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
                             then:
-                              - action: esphome.jukeslot_887360_show_warning
+                              - action: script.jukeslot_887360_warn
                                 data:
                                   code: 0
                                 continue_on_error: true
@@ -1583,10 +1656,10 @@ automation:
                           # last player when no user is selected.
                           user_num: >-
                             {% set s = states('text.' ~ prefix ~ '_user') | string | trim %}
-                            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+                            {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else '' }}
                           device_num: >-
                             {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
-                            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+                            {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else '' }}
                           player: >-
                             {% set num = states('text.' ~ prefix ~ '_user') | trim %}
                             {% if num in blank %}
@@ -1668,7 +1741,7 @@ automation:
                                   - condition: template
                                     value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
                                 then:
-                                  - action: esphome.jukeslot_887360_show_warning
+                                  - action: script.jukeslot_887360_warn
                                     data:
                                       code: 1
                                     continue_on_error: true
@@ -1714,7 +1787,7 @@ automation:
                               - condition: template
                                 value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
                             then:
-                              - action: esphome.jukeslot_887360_show_warning
+                              - action: script.jukeslot_887360_warn
                                 data:
                                   code: 0
                                 continue_on_error: true
@@ -1829,10 +1902,10 @@ automation:
             {% endif %}
           user_num: >-
             {% set s = states('text.jukeslot_887360_user') | string | trim %}
-            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else ('' | tojson) }}
+            {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 12 else '' }}
           device_num: >-
             {% set s = states('text.jukeslot_887360_device') | string | trim %}
-            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+            {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else '' }}
           player_ok: >-
             {{ player not in blank
                and states(player) not in ['unavailable', 'unknown'] }}
@@ -1920,7 +1993,7 @@ automation:
                   - condition: template
                     value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
                 then:
-                  - action: esphome.jukeslot_887360_show_warning
+                  - action: script.jukeslot_887360_warn
                     data:
                       code: 1
                     continue_on_error: true
@@ -1955,7 +2028,7 @@ automation:
                   - condition: template
                     value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
                 then:
-                  - action: esphome.jukeslot_887360_show_warning
+                  - action: script.jukeslot_887360_warn
                     data:
                       code: 0
                     continue_on_error: true
@@ -2045,7 +2118,7 @@ automation:
                   - condition: template
                     value_template: "{{ not is_state_attr(player, 'source', new_name) }}"
                 then:
-                  - action: esphome.jukeslot_887360_show_warning
+                  - action: script.jukeslot_887360_warn
                     data:
                       code: 1
                     continue_on_error: true
@@ -2097,7 +2170,7 @@ automation:
                and states('text.jukeslot_887360_user_01') not in ['unavailable'] }}
           current_num: >-
             {% set v = states('text.jukeslot_887360_user') | trim %}
-            {{ (v | tojson) if v not in blank else ('' | tojson) }}
+            {{ v if v not in blank else '' }}
           current_raw: >-
             {% if current_num in blank %}
               {{ '' }}
@@ -2114,7 +2187,7 @@ automation:
                 {% set ns.num = key %}
               {% endif %}
             {% endfor %}
-            {{ ns.num | tojson }}
+            {{ ns.num }}
       - if:
           - condition: template
             value_template: >-
@@ -2280,10 +2353,14 @@ automation:
                and states('text.' ~ prefix ~ '_device_01') not in ['unavailable'] }}
           current_num: >-
             {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
-            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+            {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else '' }}
+          selected_name: >-
+            {% if (current_num | string) != '' %}{{ states('text.' ~ prefix ~ '_device_' ~ current_num) | trim }}{% endif %}
+          has_device: >-
+            {{ (current_num | string) != '' and selected_name not in blank }}
           device_options: >-
             {% set ns = namespace(opts=[]) %}
-            {% if current_num == '' %}{% set ns.opts = ['--'] %}{% endif %}
+            {% if not has_device %}{% set ns.opts = ['--'] %}{% endif %}
             {% for i in range(1, 25) %}
               {% set key = '%02d' | format(i) %}
               {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
@@ -2297,11 +2374,11 @@ automation:
             {{ ns.opts | tojson }}
           selected_option: >-
             {% set ns = namespace(option='') %}
-            {% if current_num == '' %}
+            {% if not has_device %}
               {% set ns.option = '--' %}
             {% else %}
               {% for o in device_options %}
-                {% if ns.option == '' and o != '--' and o[:2] == current_num %}
+                {% if ns.option == '' and o != '--' and o[:2] == (current_num | string) %}
                   {% set ns.option = o %}
                 {% endif %}
               {% endfor %}
@@ -2483,7 +2560,7 @@ automation:
                and states('text.' ~ prefix ~ '_device_01') not in ['unavailable'] }}
           selected_num: >-
             {% set s = states('text.' ~ prefix ~ '_device') | string | trim %}
-            {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
+            {{ s[:2] if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else '' }}
       - if:
           - condition: template
             value_template: "{{ device_ready }}"
@@ -2505,7 +2582,7 @@ automation:
                       it takes the lowest free number.
           - if:
               - condition: template
-                value_template: "{{ selected_num in expired_keys }}"
+                value_template: "{{ (selected_num | string) in expired_keys }}"
             then:
               - action: text.set_value
                 target:
@@ -2547,15 +2624,16 @@ automation:
           target_num: >-
             {% set s = trigger.to_state.state | string | trim %}
             {% set n = s[:2] %}
-            {{ (n | tojson) if n.isdigit() and 1 <= (n | int) <= 24 else ('' | tojson) }}
+            {{ n if n.isdigit() and 1 <= (n | int) <= 24 else '' }}
           current_num: >-
             {% set v = states('text.jukeslot_887360_device') | string | trim %}
-            {{ (v[:2] | tojson) if v[:2].isdigit() and 1 <= (v[:2] | int) <= 24 else ('' | tojson) }}
+            {{ v[:2] if v[:2].isdigit() and 1 <= (v[:2] | int) <= 24 else '' }}
       - if:
           - condition: template
             value_template: >-
-              {{ target_num != ''
-                 and target_num != current_num
+              {{ trigger.to_state.context.user_id is not none
+                 and (target_num | string) != ''
+                 and (target_num | string) != (current_num | string)
                  and states('text.jukeslot_887360_device') not in ['unavailable'] }}
         then:
           - action: text.set_value
@@ -2616,12 +2694,12 @@ automation:
             {{ ns.opts | tojson }}
           current_num: >-
             {% set v = states('text.jukeslot_887360_user') | trim %}
-            {{ (v | tojson) if v not in blank else ('' | tojson) }}
+            {{ v if v not in blank else '' }}
           current_option: >-
             {% set ns = namespace(option='') %}
             {% if current_num not in blank %}
               {% for o in user_options %}
-                {% if ns.option == '' and o != '--' and o.split(' ')[0] == current_num %}
+                {% if ns.option == '' and o != '--' and o.split(' ')[0] == (current_num | string) %}
                   {% set ns.option = o %}
                 {% endif %}
               {% endfor %}
@@ -2682,15 +2760,16 @@ automation:
           target_num: >-
             {% set s = trigger.to_state.state | string | trim %}
             {% set n = s[:2] %}
-            {{ (n | tojson) if n.isdigit() and 1 <= n | int <= 12 else ('' | tojson) }}
+            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
           current_num: >-
             {% set v = states('text.jukeslot_887360_user') | string | trim %}
-            {{ (v[:2] | tojson) if v[:2].isdigit() and 1 <= (v[:2] | int) <= 12 else ('' | tojson) }}
+            {{ v[:2] if v[:2].isdigit() and 1 <= (v[:2] | int) <= 12 else '' }}
       - if:
           - condition: template
             value_template: >-
-              {{ target_num != ''
-                 and target_num != current_num
+              {{ trigger.to_state.context.user_id is not none
+                 and (target_num | string) != ''
+                 and (target_num | string) != (current_num | string)
                  and states('text.jukeslot_887360_user') not in ['unavailable'] }}
         then:
           - action: text.set_value
@@ -2796,11 +2875,11 @@ automation:
           current_num: >-
             {% set s = current_option | string | trim %}
             {% set n = s[:2] %}
-            {{ (n | tojson) if n.isdigit() else ('' | tojson) }}
+            {{ n if n.isdigit() else '' }}
           chosen: >-
             {% set ns = namespace(option='') %}
             {% for o in slot_options %}
-              {% if ns.option == '' and o != '--' and o.split(' ')[0] == current_num %}
+              {% if ns.option == '' and o != '--' and o.split(' ')[0] == (current_num | string) %}
                 {% set ns.option = o %}
               {% endif %}
             {% endfor %}
@@ -2812,11 +2891,11 @@ automation:
           pick_num: >-
             {% set s = pick_option | string | trim %}
             {% set n = s[:2] %}
-            {{ (n | tojson) if n.isdigit() else ('' | tojson) }}
+            {{ n if n.isdigit() else '' }}
           pick_chosen: >-
             {% set ns = namespace(option='') %}
             {% for o in slot_options %}
-              {% if ns.option == '' and o != '--' and o.split(' ')[0] == pick_num %}
+              {% if ns.option == '' and o != '--' and o.split(' ')[0] == (pick_num | string) %}
                 {% set ns.option = o %}
               {% endif %}
             {% endfor %}

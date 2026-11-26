@@ -148,44 +148,42 @@ interval:
   - interval: 50ms
     then:
       - lambda: |-
-          if (millis() < id(led_reject_until)) {
-            // Cartridge rejected: three red flashes, 250 ms on / 250 ms off,
-            // with 250 ms off after the third. Respects the brightness
-            // number; at 0 the blink stays dark.
+          if (id(led_reject_active)) {
+            // Rejected cartridge: one 250 ms red pulse, 250 ms off, then
+            // solid red while the cartridge stays. Ignores brightness 0 and
+            // runs at full level. Red is checked before green.
             uint32_t t = millis() - id(led_reject_start);
-            bool on = (t < 250) || (t >= 500 && t < 750) ||
-                      (t >= 1000 && t < 1250);
-            float rb = id(led_brightness).state / 100.0f;
+            bool on = (t < 250) || (t >= 500);
             auto rcall = id(status_led).make_call();
-            if (on && rb > 0.0f) {
+            if (on) {
               rcall.set_state(true);
               rcall.set_rgb(1.0f, 0.0f, 0.0f);
-              rcall.set_brightness(rb);
+              rcall.set_brightness(1.0f);
             } else {
               rcall.set_state(false);
               rcall.set_brightness(0.0f);
             }
             rcall.perform();
+            id(led_is_off) = false;
             return;
           }
-          if (millis() < id(led_ack_until)) {
-            // Cartridge acknowledged: three green flashes, 250 ms on / 250 ms
-            // off, with 250 ms off after the third. Red rejection is checked
-            // first and keeps priority.
+          if (id(led_ack_active)) {
+            // user:/device: cartridge: one 250 ms green pulse, 250 ms off,
+            // then solid green while it stays. Ignores brightness 0 and runs
+            // at full level.
             uint32_t t = millis() - id(led_ack_start);
-            bool on = (t < 250) || (t >= 500 && t < 750) ||
-                      (t >= 1000 && t < 1250);
-            float gb = id(led_brightness).state / 100.0f;
+            bool on = (t < 250) || (t >= 500);
             auto gcall = id(status_led).make_call();
-            if (on && gb > 0.0f) {
+            if (on) {
               gcall.set_state(true);
               gcall.set_rgb(0.0f, 1.0f, 0.0f);
-              gcall.set_brightness(gb);
+              gcall.set_brightness(1.0f);
             } else {
               gcall.set_state(false);
               gcall.set_brightness(0.0f);
             }
             gcall.perform();
+            id(led_is_off) = false;
             return;
           }
           float knob = id(led_brightness).state;
