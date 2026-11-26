@@ -28,7 +28,8 @@ views:
         content: |
           {%- set raw_slots = state_attr('sensor.jukeslot_887360_slot_map', 'slots') -%}
           {%- set slots = raw_slots if raw_slots is mapping else {} -%}
-          {%- set ns = namespace(rows=[]) -%}
+          {%- set types = ['playlist', 'album', 'artist', 'track', 'show', 'episode'] -%}
+          {%- set ns = namespace(music=[], other=[]) -%}
           {%- for key, raw in slots.items() | sort -%}
             {%- if raw is string and raw not in ['', 'unknown', 'unavailable', 'none'] -%}
               {%- set parts = raw.split('|') -%}
@@ -43,15 +44,43 @@ views:
                   {%- set row_name = name if name else 'Needs a name' -%}
                   {%- set row_playlist = playlist if playlist else 'Needs a playlist' -%}
                 {%- endif -%}
-                {%- set ns.rows = ns.rows + ['| ' ~ key ~ ' | ' ~ row_name ~ ' | ' ~ row_playlist ~ ' |'] -%}
+                {%- set pl = playlist | lower -%}
+                {%- set pparts = pl.split(':') -%}
+                {%- set is_music = ((pl.startswith('spotify:')
+                                     and pparts | length > 2
+                                     and pparts[-2] in types
+                                     and pparts[-1] | trim != '')
+                                    or (not pl.startswith('spotify:')
+                                        and pparts | length > 1
+                                        and pparts[0] in types
+                                        and pparts[1] | trim != '')) -%}
+                {%- set row = '<tr><td>' ~ key ~ '</td><td>' ~ (row_name | e) ~ '</td><td>' ~ (row_playlist | e) ~ '</td></tr>' -%}
+                {%- if is_music -%}
+                  {%- set ns.music = ns.music + [row] -%}
+                {%- else -%}
+                  {%- set ns.other = ns.other + [row] -%}
+                {%- endif -%}
               {%- endif -%}
             {%- endif -%}
           {%- endfor -%}
-          | Slot | Name | Playlist |
-          | :--- | :--- | :--- |
-          {% for row in ns.rows %}{{ row }}
-          {% endfor %}
-          {% if ns.rows | length == 0 %}_No cartridges configured._{% endif %}
+          {%- if ns.music | length == 0 and ns.other | length == 0 -%}
+          _No cartridges configured._
+          {%- else -%}
+          <table>
+          <thead><tr><th>Slot</th><th>Name</th><th>Playlist</th></tr></thead>
+          <tbody>
+          {%- for row in ns.music %}
+          {{ row }}
+          {%- endfor %}
+          {%- if ns.music | length > 0 and ns.other | length > 0 %}
+          <tr><td colspan="3" align="center">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</td></tr>
+          {%- endif %}
+          {%- for row in ns.other %}
+          {{ row }}
+          {%- endfor %}
+          </tbody>
+          </table>
+          {%- endif %}
 
       - type: vertical-stack
         cards:

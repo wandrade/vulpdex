@@ -297,7 +297,22 @@ script:
               id(device_21), id(device_22), id(device_23), id(device_24),
           };
           int from = id(device_menu_index);
-          if (from < 0 || from > 23) from = 0;
+          if (from < 0) {
+            // No dot yet. Forward picks the lowest populated entry,
+            // Backward the highest. A gap is never selected.
+            for (int k = 0; k < 24; k++) {
+              int idx = (dir > 0) ? k : (23 - k);
+              std::string entry = devices[idx]->state;
+              if (entry.empty() || entry == "unknown" ||
+                  entry == "unavailable" || entry == "none") {
+                continue;
+              }
+              id(device_menu_index) = idx;
+              return;
+            }
+            return;
+          }
+          if (from > 23) from = 0;
           for (int step = 1; step <= 24; step++) {
             int idx = ((from + dir * step) % 24 + 24) % 24;
             std::string entry = devices[idx]->state;
