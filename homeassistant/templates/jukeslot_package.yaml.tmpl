@@ -25,12 +25,12 @@
 #   text.@@PREFIX@@_01_name .. _32_name
 #   text.@@PREFIX@@_01_playlist .. _32_playlist
 #   select.@@PREFIX@@_play_mode
-#   binary_sensor.@@PREFIX@@_{play_stop,next,previous}_button
+#   binary_sensor.@@PREFIX@@_{play_stop,forward,backward,config}_button
 #
 # Template replaced at generation time:
-#   @@DEVICE@@         ESPHome device_name, for example jukeslot-34
+#   @@DEVICE@@         ESPHome device_name, for example jukeslot-a1
 #   @@PREFIX@@         device_name with hyphens replaced by underscores
-#   @@DISPLAY@@        human-readable name, for example Jukeslot 34
+#   @@DISPLAY@@        human-readable name, for example Jukeslot A1
 #   @@AUTOMATION_ID@@  unique automation id for this box
 #   @@PLAYERS@@        comma-separated Spotify media_player entity ids
 
@@ -1067,7 +1067,7 @@ automation:
                       {{ matched_playlist }}
                     {% endif %}
                   # Stored format is <type>:<id>, for example playlist:abc.
-                  # A legacy spotify:<type>:<id> value is accepted unchanged.
+                  # A spotify:<type>:<id> value is accepted unchanged.
                   playlist_type: >-
                     {% set p = playlist %}
                     {% if p.startswith('spotify:') %}
@@ -2290,8 +2290,8 @@ automation:
             {% endfor %}
             {{ ns.list | tojson }}
           # New names go to the lowest free numbers, one per free slot. A slot
-          # is usable only when its text entity exists, which keeps this safe
-          # before the firmware that adds device_13..device_24 is flashed.
+          # is usable only when its text entity exists, so the assignment waits
+          # for Home Assistant to register all 24 entities.
           assignments: >-
             {% set ns = namespace(free=[], new=[], out=[]) %}
             {% for i in range(1, 25) %}

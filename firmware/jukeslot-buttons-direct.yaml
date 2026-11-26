@@ -1,6 +1,6 @@
 # Jukeslot — optional four direct-GPIO buttons (ESP32-C3 SuperMini)
 #
-# Use this instead of the expander only on a board with spare pins.
+# Wire the four buttons directly to spare GPIOs.
 # The RC522 RST pin is tied to 3.3 V on the board, which frees GPIO3.
 #
 # Pin map:

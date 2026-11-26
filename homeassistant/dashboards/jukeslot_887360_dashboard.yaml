@@ -4,8 +4,8 @@
 #   Source:     homeassistant/templates/jukeslot_dashboard.yaml.tmpl
 #   Regenerate: python -I tools/new_box.py --name jukeslot-887360
 #
-# Paste into a Lovelace dashboard as raw config. See docs/usage_.md,
-# "Install and use the dashboard".
+# Paste into a Lovelace dashboard as raw config. See docs/guide_.md,
+# "Dashboard cards" and "Package changes".
 
 title: Jukeslot 887360
 views:
@@ -223,3 +223,15 @@ views:
           - text.jukeslot_887360_device_10
           - text.jukeslot_887360_device_11
           - text.jukeslot_887360_device_12
+          - text.jukeslot_887360_device_13
+          - text.jukeslot_887360_device_14
+          - text.jukeslot_887360_device_15
+          - text.jukeslot_887360_device_16
+          - text.jukeslot_887360_device_17
+          - text.jukeslot_887360_device_18
+          - text.jukeslot_887360_device_19
+          - text.jukeslot_887360_device_20
+          - text.jukeslot_887360_device_21
+          - text.jukeslot_887360_device_22
+          - text.jukeslot_887360_device_23
+          - text.jukeslot_887360_device_24

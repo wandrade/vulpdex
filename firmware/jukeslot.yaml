@@ -1,12 +1,14 @@
 # Jukeslot — compile this file with ESPHome.
 #
-# Uncomment only the optional packages you actually installed.
-#
-# match it with underscores because it feeds the Home Assistant entity ids.
+# device_name is the base name. ESPHome appends the MAC suffix at runtime, so
+# the runtime name is jukeslot-<suffix>. device_slug is that name with hyphens
+# changed to underscores because it feeds the Home Assistant entity ids.
 # tools/flash_box.sh derives both and overrides them at flash time.
+#
+# Uncomment only the optional packages you actually installed.
 
 substitutions:
-  # jukeslot-<suffix> and jukeslot_<suffix>, suffix is the last two hex
+  # jukeslot-<suffix> and jukeslot_<suffix>, suffix is the last six hex
   # digits of the board's MAC. Supplied at build time by tools/flash_box.sh
   # with -s, never written here.
   device_name: jukeslot
