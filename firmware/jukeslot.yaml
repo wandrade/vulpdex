@@ -18,6 +18,9 @@ substitutions:
   ap_password_text: !secret ap_password
   wifi_ssid_text: !secret wifi_ssid
 
+  # Release version shown on the boot splash.
+  version: "1.0.0"
+
   # Home Assistant heartbeat target for the OLED link screen. Override with
   # -s ha_heartbeat_url ... to test the failure path against an unused port.
   ha_heartbeat_url: http://10.55.41.6:8123/

@@ -555,7 +555,7 @@ A fixed full-screen rectangle with `No device selected` or `Device unavailable`.
 
 ### Boot splash
 
-Shown for four seconds after the first Home Assistant API client connects in a boot. It shows the device `.local` address and the device IP address. If Home Assistant never connects, the splash never appears.
+Shown for four seconds after the first Home Assistant API client connects in a boot. It shows the device `.local` address on the first line, the device IP address below it, and the release version as `v1.0.0` in `font_tiny` at y=52. If Home Assistant never connects, the splash never appears.
 
 ### Home Assistant link
 

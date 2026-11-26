@@ -395,13 +395,15 @@ display:
         snprintf(pct, sizeof(pct), "%d%%", (int) (level * 100.0f + 0.5f));
         it.print(64, 51, id(font_small), display::TextAlign::TOP_CENTER, pct);
       } else if (millis() < id(splash_until)) {
-        // One boot splash: device URL and IPv4 address, shown once after the
-        // first Home Assistant connection of this boot.
+        // One boot splash: device URL, IPv4 address, and release version,
+        // shown once after the first Home Assistant connection of this boot.
         std::string url = App.get_name();
         url += ".local";
         it.print(64, 20, id(font_small), display::TextAlign::TOP_CENTER, url.c_str());
         it.print(64, 38, id(font_small), display::TextAlign::TOP_CENTER,
                  id(wifi_ip).state.c_str());
+        it.print(64, 52, id(font_tiny), display::TextAlign::TOP_CENTER,
+                 "v${version}");
       } else if (!id(ha_connected)) {
         // Wi-Fi is up but no Home Assistant API client is connected. The
         // Wi-Fi and volume screens above keep priority. One revolution per
