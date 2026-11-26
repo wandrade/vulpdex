@@ -490,7 +490,7 @@ script:
           num: >-
             {% set s = slot | string | trim %}
             {% set n = s[:2] %}
-            {{ '%02d' | format(n | int) if n.isdigit() and 1 <= n | int <= 32 else '' }}
+            {{ ('%02d' | format(n | int) | tojson) if n.isdigit() and 1 <= n | int <= 32 else ('' | tojson) }}
           rfid: >-
             {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -544,7 +544,7 @@ script:
             {{ s.isdigit() and 1 <= s | int <= 12 }}
           num: >-
             {% set s = user | string | trim %}
-            {{ '%02d' | format(s | int) if s.isdigit() and 1 <= s | int <= 12 else '' }}
+            {{ ('%02d' | format(s | int) | tojson) if s.isdigit() and 1 <= s | int <= 12 else ('' | tojson) }}
           raw: >-
             {% if valid %}{{ states('text.jukeslot_887360_user_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
       - choose:
@@ -585,6 +585,84 @@ script:
                 data:
                   title: "Jukeslot: user removed"
                   message: "User {{ num }} was removed."
+
+  jukeslot_887360_remove_device:
+    alias: "Jukeslot 887360: remove device"
+    fields:
+      device:
+        required: true
+        example: "02"
+    sequence:
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          valid: >-
+            {% set s = device | string | trim %}
+            {{ s.isdigit() and 1 <= s | int <= 24 }}
+          num: >-
+            {% set s = device | string | trim %}
+            {{ ('%02d' | format(s | int) | tojson) if s.isdigit() and 1 <= s | int <= 24 else ('' | tojson) }}
+          raw: >-
+            {% if valid %}{{ states('text.jukeslot_887360_device_' ~ num) | trim }}{% else %}{{ '' }}{% endif %}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ not valid }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: invalid device"
+                  message: "'{{ device }}' is not a device number 01-24. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw == 'unavailable' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device unavailable"
+                  message: "Device {{ num }} could not be removed because the firmware is unavailable."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw in blank }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "Jukeslot: device already empty"
+                  message: "Device {{ num }} has no entry. Nothing was removed."
+          - conditions:
+              - condition: template
+                value_template: "{{ valid and raw not in blank }}"
+            sequence:
+              - action: esphome.jukeslot_887360_remove_device
+                data:
+                  device: "{{ num | int }}"
+                continue_on_error: true
+              - wait_template: "{{ states('text.jukeslot_887360_device_' ~ num) | trim in blank }}"
+                timeout: "00:00:10"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ states('text.jukeslot_887360_device_' ~ num) | trim in blank }}"
+                then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ states('text.jukeslot_887360_device') | trim == num }}"
+                    then:
+                      - action: text.set_value
+                        target:
+                          entity_id: text.jukeslot_887360_device
+                        data:
+                          value: ""
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device removed"
+                      message: "Device {{ num }} ({{ raw }}) was removed. Its number stays a gap."
+                else:
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device removal unavailable"
+                      message: >-
+                        Device {{ num }} was not removed. The firmware does not
+                        provide remove_device yet.
 
   # Standard Lovelace buttons cannot template service data, so the dashboard
   # buttons call these no-field wrappers, which read the Remove dropdowns.
@@ -631,6 +709,24 @@ script:
           - action: script.jukeslot_887360_remove_user
             data:
               user: "{{ user }}"
+
+  # The Device dropdown shows populated numbers only, so its leading two
+  # digits identify the entry to remove. No other device is touched.
+  jukeslot_887360_remove_selected_device:
+    alias: "Jukeslot 887360: remove selected device"
+    sequence:
+      - variables:
+          raw: "{{ states('input_select.jukeslot_887360_speakers') | string | trim }}"
+          num: >-
+            {% set n = raw[:2] %}
+            {{ n if n.isdigit() and 1 <= n | int <= 24 else '' }}
+      - if:
+          - condition: template
+            value_template: "{{ num != '' }}"
+        then:
+          - action: script.jukeslot_887360_remove_device
+            data:
+              device: "{{ num }}"
 
 # =====================================================================
 # Automation
@@ -1086,7 +1182,7 @@ automation:
                          and playlist not in ['', 'unknown', 'unavailable', 'none']
                          and playlist_type in playlist_types
                          and playlist_uri != ''
-                         and speaker_ok
+                         and speaker not in ['', 'unknown', 'unavailable', 'none']
                          and mode not in ['', 'unknown', 'unavailable', 'none'] }}
                 then:
                   - action: input_text.set_value
@@ -1122,6 +1218,33 @@ automation:
                           entity_id: "input_text.{{ prefix }}_random_pick"
                         data:
                           value: ""
+                  # Ghost attempt: send the stored name even when the device
+                  # is offline. A failure warns and stops, never falls back.
+                  - action: media_player.select_source
+                    target:
+                      entity_id: "{{ player }}"
+                    data:
+                      source: "{{ speaker }}"
+                    continue_on_error: true
+                  - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                    timeout: "00:00:10"
+                    continue_on_timeout: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                    then:
+                      - action: esphome.jukeslot_887360_show_warning
+                        data:
+                          code: 1
+                        continue_on_error: true
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: device unavailable"
+                          message: >-
+                            Device {{ device_num }} ({{ speaker }}) did not accept the
+                            source on {{ player }}. Nothing was played and no other
+                            device was tried.
+                      - stop: "Device did not accept the source"
                   - variables:
                       other_players: >-
                         {{ spotify_players | select('is_state', 'playing')
@@ -1134,11 +1257,6 @@ automation:
                       - action: media_player.media_pause
                         target:
                           entity_id: "{{ other_players }}"
-                  - action: media_player.select_source
-                    target:
-                      entity_id: "{{ player }}"
-                    data:
-                      source: "{{ speaker }}"
                   # Random Enhanced has no Spotify API equivalent
                   # (Smart Shuffle is read-only), so the local mode
                   # changes without touching shuffle.
@@ -1188,6 +1306,14 @@ automation:
                       entity_id: "input_text.{{ prefix }}_random_pick"
                     data:
                       value: ""
+                  - if:
+                      - condition: template
+                        value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                    then:
+                      - action: esphome.jukeslot_887360_show_warning
+                        data:
+                          code: 0
+                        continue_on_error: true
                   - action: persistent_notification.create
                     data:
                       title: "Jukeslot: playback refused"
@@ -1354,7 +1480,7 @@ automation:
                                  and playlist not in ['', 'unknown', 'unavailable', 'none']
                                  and playlist_type in playlist_types
                                  and playlist_uri != ''
-                                 and speaker_ok }}
+                                 and speaker not in ['', 'unknown', 'unavailable', 'none'] }}
                         then:
                           - choose:
                               # Resume only when the last-started mapping matches.
@@ -1374,6 +1500,26 @@ automation:
                                   entity_id: "{{ player }}"
                                 data:
                                   source: "{{ speaker }}"
+                                continue_on_error: true
+                              - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                                timeout: "00:00:10"
+                                continue_on_timeout: true
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                                then:
+                                  - action: esphome.jukeslot_887360_show_warning
+                                    data:
+                                      code: 1
+                                    continue_on_error: true
+                                  - action: persistent_notification.create
+                                    data:
+                                      title: "Jukeslot: device unavailable"
+                                      message: >-
+                                        Device {{ device_num }} ({{ speaker }}) did not
+                                        accept the source on {{ player }}. Nothing was
+                                        played and no other device was tried.
+                                  - stop: "Device did not accept the source"
                               # Random Enhanced has no Spotify API
                               # equivalent, so it skips the shuffle call.
                               - if:
@@ -1415,6 +1561,14 @@ automation:
                                       message: >-
                                         {{ player }} did not reach playing after the cartridge start.
                         else:
+                          - if:
+                              - condition: template
+                                value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                            then:
+                              - action: esphome.jukeslot_887360_show_warning
+                                data:
+                                  code: 0
+                                continue_on_error: true
                           - action: persistent_notification.create
                             data:
                               title: "Jukeslot: playback refused"
@@ -1490,7 +1644,7 @@ automation:
                                  and playlist not in ['', 'unknown', 'unavailable', 'none']
                                  and playlist_type in playlist_types
                                  and playlist_uri != ''
-                                 and speaker_ok }}
+                                 and speaker not in ['', 'unknown', 'unavailable', 'none'] }}
                         then:
                           - choose:
                               - conditions:
@@ -1506,6 +1660,26 @@ automation:
                                   entity_id: "{{ player }}"
                                 data:
                                   source: "{{ speaker }}"
+                                continue_on_error: true
+                              - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                                timeout: "00:00:10"
+                                continue_on_timeout: true
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                                then:
+                                  - action: esphome.jukeslot_887360_show_warning
+                                    data:
+                                      code: 1
+                                    continue_on_error: true
+                                  - action: persistent_notification.create
+                                    data:
+                                      title: "Jukeslot: device unavailable"
+                                      message: >-
+                                        Device {{ device_num }} ({{ speaker }}) did not
+                                        accept the source on {{ player }}. Nothing was
+                                        played and no other device was tried.
+                                  - stop: "Device did not accept the source"
                               - action: media_player.play_media
                                 target:
                                   entity_id: "{{ player }}"
@@ -1536,6 +1710,14 @@ automation:
                                       message: >-
                                         {{ player }} did not reach playing after the last-played start.
                         else:
+                          - if:
+                              - condition: template
+                                value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                            then:
+                              - action: esphome.jukeslot_887360_show_warning
+                                data:
+                                  code: 0
+                                continue_on_error: true
                           - action: persistent_notification.create
                             data:
                               title: "Jukeslot: playback refused"
@@ -1723,16 +1905,36 @@ automation:
         then:
           - if:
               - condition: template
-                value_template: "{{ player_ok and speaker_ok }}"
+                value_template: "{{ player_ok and speaker not in ['', 'unknown', 'unavailable', 'none'] }}"
             then:
-              - action: media_player.media_pause
-                target:
-                  entity_id: "{{ playing }}"
               - action: media_player.select_source
                 target:
                   entity_id: "{{ player }}"
                 data:
                   source: "{{ speaker }}"
+                continue_on_error: true
+              - wait_template: "{{ is_state_attr(player, 'source', speaker) }}"
+                timeout: "00:00:10"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ not is_state_attr(player, 'source', speaker) }}"
+                then:
+                  - action: esphome.jukeslot_887360_show_warning
+                    data:
+                      code: 1
+                    continue_on_error: true
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device unavailable"
+                      message: >-
+                        Device {{ device_num }} ({{ speaker }}) did not accept the
+                        source on {{ player }}. Playback was not moved and no other
+                        device was tried.
+                  - stop: "Device did not accept the source"
+              - action: media_player.media_pause
+                target:
+                  entity_id: "{{ playing }}"
               - if:
                   - condition: template
                     value_template: "{{ mode != 'Random Enhanced' }}"
@@ -1749,6 +1951,14 @@ automation:
                   media_content_type: "{{ playlist_type }}"
                   media_content_id: "{{ playlist_uri }}"
             else:
+              - if:
+                  - condition: template
+                    value_template: "{{ player_ok and speaker in ['', 'unknown', 'unavailable', 'none'] }}"
+                then:
+                  - action: esphome.jukeslot_887360_show_warning
+                    data:
+                      code: 0
+                    continue_on_error: true
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: device transfer refused"
@@ -1820,15 +2030,33 @@ automation:
         then:
           - if:
               - condition: template
-                value_template: >-
-                  {{ player_ok
-                     and new_name in (state_attr(player, 'source_list') or []) }}
+                value_template: "{{ player_ok }}"
             then:
               - action: media_player.select_source
                 target:
                   entity_id: "{{ player }}"
                 data:
                   source: "{{ new_name }}"
+                continue_on_error: true
+              - wait_template: "{{ is_state_attr(player, 'source', new_name) }}"
+                timeout: "00:00:10"
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ not is_state_attr(player, 'source', new_name) }}"
+                then:
+                  - action: esphome.jukeslot_887360_show_warning
+                    data:
+                      code: 1
+                    continue_on_error: true
+                  - action: persistent_notification.create
+                    data:
+                      title: "Jukeslot: device unavailable"
+                      message: >-
+                        Device {{ new_num }} ({{ new_name }}) did not accept the
+                        source on {{ player }}. The transfer was not made and no
+                        other device was tried.
+                  - stop: "Device did not accept the source"
             else:
               - action: persistent_notification.create
                 data:
@@ -1869,7 +2097,7 @@ automation:
                and states('text.jukeslot_887360_user_01') not in ['unavailable'] }}
           current_num: >-
             {% set v = states('text.jukeslot_887360_user') | trim %}
-            {{ '' if v in blank else v }}
+            {{ (v | tojson) if v not in blank else ('' | tojson) }}
           current_raw: >-
             {% if current_num in blank %}
               {{ '' }}
@@ -1886,7 +2114,7 @@ automation:
                 {% set ns.num = key %}
               {% endif %}
             {% endfor %}
-            {{ ns.num }}
+            {{ ns.num | tojson }}
       - if:
           - condition: template
             value_template: >-
@@ -2383,7 +2611,7 @@ automation:
             {{ ns.opts | tojson }}
           current_num: >-
             {% set v = states('text.jukeslot_887360_user') | trim %}
-            {{ '' if v in blank else v }}
+            {{ (v | tojson) if v not in blank else ('' | tojson) }}
           current_option: >-
             {% set ns = namespace(option='') %}
             {% if current_num not in blank %}
@@ -2447,12 +2675,12 @@ automation:
     actions:
       - variables:
           target_num: >-
-            {% set s = trigger.to_state.state | trim %}
+            {% set s = trigger.to_state.state | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() and 1 <= n | int <= 12 else '' }}
+            {{ (n | tojson) if n.isdigit() and 1 <= n | int <= 12 else ('' | tojson) }}
           current_num: >-
-            {% set v = states('text.jukeslot_887360_user') | trim %}
-            {{ '' if v in ['unknown', 'unavailable', 'none'] else v }}
+            {% set v = states('text.jukeslot_887360_user') | string | trim %}
+            {{ (v[:2] | tojson) if v[:2].isdigit() and 1 <= (v[:2] | int) <= 12 else ('' | tojson) }}
       - if:
           - condition: template
             value_template: >-
@@ -2563,7 +2791,7 @@ automation:
           current_num: >-
             {% set s = current_option | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() else '' }}
+            {{ (n | tojson) if n.isdigit() else ('' | tojson) }}
           chosen: >-
             {% set ns = namespace(option='') %}
             {% for o in slot_options %}
@@ -2579,7 +2807,7 @@ automation:
           pick_num: >-
             {% set s = pick_option | string | trim %}
             {% set n = s[:2] %}
-            {{ n if n.isdigit() else '' }}
+            {{ (n | tojson) if n.isdigit() else ('' | tojson) }}
           pick_chosen: >-
             {% set ns = namespace(option='') %}
             {% for o in slot_options %}

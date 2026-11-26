@@ -92,6 +92,12 @@ views:
             name: Play mode
           - entity: input_select.jukeslot_887360_speakers
             name: Device
+          - type: button
+            name: Remove selected device
+            icon: mdi:delete
+            tap_action:
+              action: perform-action
+              perform_action: script.jukeslot_887360_remove_selected_device
           - entity: input_select.jukeslot_887360_users
             name: User
           - type: button

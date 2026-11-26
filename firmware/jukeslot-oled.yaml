@@ -627,8 +627,11 @@ display:
         bool cart_visible = cart_draw && cart_oy > -20;
 
         it.start_clipping(px, py, px + 20, py + 20);
-        if (!cart_visible) {
-          // Empty slot: tray outline with a mouth at the top.
+        // Empty slot: static, drawn first, and always behind the cartridge.
+        // Its outline stays inside the shell footprint, so a seated
+        // cartridge covers it completely, including the CD window.
+        {
+          // Tray outline with a mouth at the top.
           it.line(px + 4, py + 6, px + 4, py + 15);
           it.line(px + 4, py + 15, px + 15, py + 15);
           it.line(px + 15, py + 15, px + 15, py + 6);
@@ -636,7 +639,8 @@ display:
           it.line(px + 15, py + 6, px + 12, py + 4);
           it.filled_rectangle(px + 7, py + 4, 6, 1, display::COLOR_OFF);
           it.filled_rectangle(px + 8, py + 10, 4, 1);
-        } else {
+        }
+        if (cart_visible) {
           const int bx = px;
           const int by = py + cart_oy;
           const int cx = bx + 10;
