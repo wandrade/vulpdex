@@ -2283,6 +2283,7 @@ automation:
             {{ (s[:2] | tojson) if s[:2].isdigit() and 1 <= (s[:2] | int) <= 24 else ('' | tojson) }}
           device_options: >-
             {% set ns = namespace(opts=[]) %}
+            {% if current_num == '' %}{% set ns.opts = ['--'] %}{% endif %}
             {% for i in range(1, 25) %}
               {% set key = '%02d' | format(i) %}
               {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
@@ -2296,11 +2297,15 @@ automation:
             {{ ns.opts | tojson }}
           selected_option: >-
             {% set ns = namespace(option='') %}
-            {% for o in device_options %}
-              {% if ns.option == '' and o != '--' and o[:2] == current_num %}
-                {% set ns.option = o %}
-              {% endif %}
-            {% endfor %}
+            {% if current_num == '' %}
+              {% set ns.option = '--' %}
+            {% else %}
+              {% for o in device_options %}
+                {% if ns.option == '' and o != '--' and o[:2] == current_num %}
+                  {% set ns.option = o %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
             {{ ns.option }}
 
       # 1. Append new names to the lowest free numbers. Existing entries are
@@ -2604,7 +2609,7 @@ automation:
                   {% set fn = state_attr(entity, 'friendly_name') %}
                   {% set label = fn if fn not in [none, '', 'unknown', 'unavailable'] else entity.split('media_player.')[-1] %}
                 {% endif %}
-                {% set ns.opts = ns.opts + [key ~ ' ' ~ label] %}
+                {% set ns.opts = ns.opts + [key ~ ' - ' ~ label] %}
               {% endif %}
             {% endfor %}
             {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
@@ -2921,7 +2926,14 @@ automation:
               {% set key = '%02d' | format(i) %}
               {% set raw = states('text.jukeslot_887360_user_' ~ key) | trim %}
               {% if raw not in blank %}
-                {% set ns.opts = ns.opts + [key] %}
+                {% set parts = raw.split('|', 1) %}
+                {% set entity = parts[0] | trim %}
+                {% set label = parts[1] | trim if parts | length > 1 and (parts[1] | trim) != '' else '' %}
+                {% if label == '' %}
+                  {% set fn = state_attr(entity, 'friendly_name') %}
+                  {% set label = fn if fn not in [none, '', 'unknown', 'unavailable'] else entity.split('media_player.')[-1] %}
+                {% endif %}
+                {% set ns.opts = ns.opts + [key ~ ' - ' ~ label] %}
               {% endif %}
             {% endfor %}
             {% if ns.opts | length == 0 %}{% set ns.opts = ['--'] %}{% endif %}
