@@ -1,11 +1,16 @@
-# Jukeslot — optional discrete RGB status LED
-# Include this only if the three-channel RGB status LED is wired.
-# The pins come from jukeslot.yaml.
+# Jukeslot — optional 12-pixel addressable RGB status strip
+# Include this only if the WS2812B status strip is wired.
+# The data pin comes from jukeslot.yaml.
 #
-# The fitted LED on this box is driven active-high. The ledc outputs are not
-# inverted: a level of 1 drives the pin high and lights the channel, and 0 is
-# dark. The polarity is a single substitution, led_invert, in jukeslot.yaml.
-# Flip that one value if the LED is rewired to true common anode.
+# The strip is a 5 V WS2812B RGB 5050 strip cut to fifteen individually
+# addressable pixels. Every LED has its own controller IC. The ESPHome
+# component is esp32_rmt_led_strip with the WS2812 chipset, ${led_count}
+# pixels, and GRB byte order.
+#
+# Each LED runs the same palette and breathing and drift, but with its own
+# random rate, phase, and drift offset generated at boot. The randomness is
+# bounded so the strip reads as one installation, not noise. Rejection and
+# acknowledgement stay uniform across every pixel.
 #
 # The LED is owned entirely by the firmware. The only exposed control is the
 # LED Brightness number (0-100). The light entity is internal and acts as the
@@ -65,6 +70,18 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
+  # Last level written to the internal light actuator. -1 forces the first
+  # write. The animation writes the pixel buffer directly, so the actuator is
+  # touched only when its level changes, not on every frame.
+  - id: led_output_level
+    type: float
+    restore_value: false
+    initial_value: "-1.0f"
+  # Last per-second group diagnostic log.
+  - id: led_debug_last
+    type: uint32_t
+    restore_value: false
+    initial_value: "0"
 
 script:
   - id: led_apply_derived
@@ -81,16 +98,10 @@ script:
           // A change in derived inputs wins over a manual colour.
           id(led_manual_active) = false;
           id(led_manual_family) = 0;
-          // Zero brightness is an explicit off, not a skipped frame.
-          if (id(led_brightness).state <= 0.0f) {
-            auto call = id(status_led).make_call();
-            call.set_state(false);
-            call.set_brightness(0.0f);
-            call.perform();
-            id(led_is_off) = true;
-          } else {
-            id(led_is_off) = false;
-          }
+          // Zero brightness is an explicit off. The animation tick paints the
+          // strip black once and holds it there, so the level change and the
+          // black frame happen in the same tick.
+          id(led_is_off) = false;
 
 number:
   - platform: template
@@ -105,7 +116,7 @@ number:
     unit_of_measurement: "%"
     mode: SLIDER
     on_value:
-      # Refresh the derived family and brightness; the animation applies it
+      # Refresh the derived family and brightness. The animation applies it
       # on its next 50 ms tick.
       - script.execute: led_apply_derived
 
@@ -138,63 +149,71 @@ interval:
                 // Colour codes match the family numbering.
                 id(led_manual_family) = color;
 
-  # 20 fps animation. Brightness breathes on a 2 s sine between 70% and 100%
-  # of the number value, so nothing steps visibly. The shallower, quicker
-  # wave reads as a gentle breath rather than a slow pulse; 2 s feels right
-  # at these amplitudes. Cyan, purple and blue also drift through three tones
-  # on a 6 s cross-fade. White breathes but does not drift. A manual Play/Stop
-  # family uses the same animation. At brightness 0 the light is explicitly
-  # turned off once and kept off until the number rises above 0.
+  # 20 fps per-LED animation. Every LED runs the same palette and the same 2 s
+  # breathing (70% to 100% of the number value) and, for the colour families,
+  # the same 6 s three-tone drift. Each LED gets a random rate, phase, and
+  # drift offset at boot within bounded ranges, so the pixels look independent
+  # while the strip still reads as one installation. White breathes with the
+  # same randomness but no drift. A manual Play/Stop family uses the same
+  # animation. Rejection and acknowledgement stay uniform. At brightness 0 the
+  # strip is painted black once and held off until the number rises above 0.
   - interval: 50ms
     then:
       - lambda: |-
+          // Drive the strip buffer directly so each pixel carries its own
+          // time base. Mark the output as effect-driven so a light state or
+          // brightness change does not overwrite the buffer.
+          auto *strip = static_cast<light::AddressableLight *>(id(status_led).get_output());
+          const int32_t n = strip->size();
+          strip->set_effect_active(true);
+
+          // The actuator level is rewritten only when it changes. The pixel
+          // buffer carries the animation, so a per-frame light call would
+          // schedule a duplicate write of the same frame.
+          auto set_level = [&](float level) {
+            if (id(led_output_level) == level) return;
+            auto call = id(status_led).make_call();
+            call.set_state(level > 0.0f).set_brightness(level).set_transition_length(0);
+            call.perform();
+            id(led_output_level) = level;
+          };
+
           if (id(led_reject_active)) {
             // Rejected cartridge: one 250 ms red pulse, 250 ms off, then
             // solid red while the cartridge stays. Ignores brightness 0 and
-            // runs at full level. Red is checked before green.
+            // runs at full level. Red is checked before green. The pattern is
+            // uniform across every pixel.
             uint32_t t = millis() - id(led_reject_start);
             bool on = (t < 250) || (t >= 500);
-            auto rcall = id(status_led).make_call();
-            if (on) {
-              rcall.set_state(true);
-              rcall.set_rgb(1.0f, 0.0f, 0.0f);
-              rcall.set_brightness(1.0f);
-            } else {
-              rcall.set_state(false);
-              rcall.set_brightness(0.0f);
-            }
-            rcall.perform();
+            set_level(on ? 1.0f : 0.0f);
+            for (int32_t i = 0; i < n; i++)
+              (*strip)[i] = on ? Color(255, 0, 0) : Color(0, 0, 0);
+            strip->schedule_show();
             id(led_is_off) = false;
             return;
           }
           if (id(led_ack_active)) {
             // user:/device: cartridge: one 250 ms green pulse, 250 ms off,
             // then solid green while it stays. Ignores brightness 0 and runs
-            // at full level.
+            // at full level. The pattern is uniform across every pixel.
             uint32_t t = millis() - id(led_ack_start);
             bool on = (t < 250) || (t >= 500);
-            auto gcall = id(status_led).make_call();
-            if (on) {
-              gcall.set_state(true);
-              gcall.set_rgb(0.0f, 1.0f, 0.0f);
-              gcall.set_brightness(1.0f);
-            } else {
-              gcall.set_state(false);
-              gcall.set_brightness(0.0f);
-            }
-            gcall.perform();
+            set_level(on ? 1.0f : 0.0f);
+            for (int32_t i = 0; i < n; i++)
+              (*strip)[i] = on ? Color(0, 255, 0) : Color(0, 0, 0);
+            strip->schedule_show();
             id(led_is_off) = false;
             return;
           }
           float knob = id(led_brightness).state;
           if (knob <= 0.0f) {
-            // Do not rely on skipping: drive off once so no PWM duty stays
-            // latched from the last animated frame.
+            // Zero is an explicit off. Paint black once and hold the actuator
+            // at zero so no frame stays latched from the last animation.
             if (!id(led_is_off)) {
-              auto call = id(status_led).make_call();
-              call.set_state(false);
-              call.set_brightness(0.0f);
-              call.perform();
+              set_level(0.0f);
+              for (int32_t i = 0; i < n; i++)
+                (*strip)[i] = Color(0, 0, 0);
+              strip->schedule_show();
               id(led_is_off) = true;
             }
             return;
@@ -202,70 +221,115 @@ interval:
           id(led_is_off) = false;
           int family = id(led_manual_active) ? id(led_manual_family) : id(led_derived_family);
           if (family == 0) {
-            auto call = id(status_led).make_call();
-            call.set_state(false).set_brightness(0.0f);
-            call.perform();
+            set_level(0.0f);
+            for (int32_t i = 0; i < n; i++)
+              (*strip)[i] = Color(0, 0, 0);
+            strip->schedule_show();
             return;
           }
-          // 2 s sine, 0.70 .. 1.00.
-          float wave = 0.85f + 0.15f * std::sin(2.0f * 3.14159265f *
-                                               ((float) (millis() % 2000) / 2000.0f));
-          float brightness = (knob / 100.0f) * wave;
-          float r = 1.0f, g = 1.0f, b = 1.0f;
-          if (family != 4) {
-            // Tone triads, 0..1 per channel.
-            static const float tones[3][3][3] = {
-              {{0.0f, 1.0f, 1.0f},
-               {0.0f, 190.0f / 255.0f, 1.0f},
-               {0.0f, 1.0f, 190.0f / 255.0f}},
-              {{128.0f / 255.0f, 0.0f, 1.0f},
-               {170.0f / 255.0f, 0.0f, 220.0f / 255.0f},
-               {95.0f / 255.0f, 0.0f, 205.0f / 255.0f}},
-              {{0.0f, 0.0f, 1.0f},
-               {0.0f, 90.0f / 255.0f, 1.0f},
-               {60.0f / 255.0f, 0.0f, 1.0f}},
-            };
-            // 6 s for a full pass through the three tones.
-            float drift = ((float) (millis() % 6000) / 6000.0f) * 3.0f;
-            int seg = (int) drift;
-            if (seg > 2) seg = 2;
-            float t = drift - seg;
-            t = t * t * (3.0f - 2.0f * t);
-            int next = (seg + 1) % 3;
-            const float *from = tones[family - 1][seg];
-            const float *to = tones[family - 1][next];
-            r = from[0] + (to[0] - from[0]) * t;
-            g = from[1] + (to[1] - from[1]) * t;
-            b = from[2] + (to[2] - from[2]) * t;
-          }
-          auto call = id(status_led).make_call();
-          call.set_state(true).set_rgb(r, g, b).set_brightness(brightness);
-          call.perform();
+          // The actuator stays at full level. Brightness lives in the pixel
+          // values so each pixel can breathe on its own time base.
+          set_level(1.0f);
 
-output:
-  - platform: ledc
-    id: rgb_red_out
-    pin: ${rgb_red}
-    frequency: 1000Hz
-    inverted: ${led_invert}
-  - platform: ledc
-    id: rgb_green_out
-    pin: ${rgb_green}
-    frequency: 1000Hz
-    inverted: ${led_invert}
-  - platform: ledc
-    id: rgb_blue_out
-    pin: ${rgb_blue}
-    frequency: 1000Hz
-    inverted: ${led_invert}
+          // Tone triads, 0..1 per channel. The palette is unchanged.
+          static const float tones[3][3][3] = {
+            {{0.0f, 1.0f, 1.0f},
+             {0.0f, 190.0f / 255.0f, 1.0f},
+             {0.0f, 1.0f, 190.0f / 255.0f}},
+            {{128.0f / 255.0f, 0.0f, 1.0f},
+             {170.0f / 255.0f, 0.0f, 220.0f / 255.0f},
+             {95.0f / 255.0f, 0.0f, 205.0f / 255.0f}},
+            {{0.0f, 0.0f, 1.0f},
+             {0.0f, 90.0f / 255.0f, 1.0f},
+             {60.0f / 255.0f, 0.0f, 1.0f}},
+          };
+          const float base = knob / 100.0f;
+          // Per-boot random tables, one entry per pixel. The rate stays inside
+          // a narrow band so the strip reads as one installation. Phase and
+          // drift offset are free over a full period so the pixels look
+          // independent. The tables are filled once per boot, and only the
+          // first led_count entries are used.
+          static bool tables_ready = false;
+          static float kRate[15];
+          static float kPhase[15];
+          static float kDrift[15];
+          if (!tables_ready) {
+            tables_ready = true;
+            for (int j = 0; j < 15; j++) {
+              kRate[j] = 0.92f + random_float() * 0.16f;
+              kPhase[j] = random_float();
+              kDrift[j] = random_float();
+            }
+          }
+          Color written0(0, 0, 0), written1(0, 0, 0);
+          for (int32_t i = 0; i < n; i++) {
+            const int32_t slot = i % 15;
+            const float period_mult = kRate[slot];
+            const float phase = kPhase[slot];
+            const float drift_offset = kDrift[slot];
+
+            // 2 s breathing, 0.70 .. 1.00, per pixel.
+            const float breath_period = 2000.0f * period_mult;
+            float breath =
+                ((float) (millis() % (uint32_t) breath_period)) / breath_period + phase;
+            while (breath >= 1.0f) breath -= 1.0f;
+            const float wave = 0.85f + 0.15f * std::sin(2.0f * 3.14159265f * breath);
+
+            float r = 1.0f, g = 1.0f, b = 1.0f;
+            if (family != 4) {
+              // 6 s for a full pass through the three tones, per pixel.
+              const float drift_period = 6000.0f * period_mult;
+              float drift_phase =
+                  ((float) (millis() % (uint32_t) drift_period)) / drift_period + drift_offset;
+              while (drift_phase >= 1.0f) drift_phase -= 1.0f;
+              float drift = drift_phase * 3.0f;
+              int seg = (int) drift;
+              if (seg > 2) seg = 2;
+              float t = drift - seg;
+              t = t * t * (3.0f - 2.0f * t);
+              int next = (seg + 1) % 3;
+              const float *from = tones[family - 1][seg];
+              const float *to = tones[family - 1][next];
+              r = from[0] + (to[0] - from[0]) * t;
+              g = from[1] + (to[1] - from[1]) * t;
+              b = from[2] + (to[2] - from[2]) * t;
+            }
+            const float level = base * wave;
+            Color out((uint8_t) (r * level * 255.0f + 0.5f),
+                      (uint8_t) (g * level * 255.0f + 0.5f),
+                      (uint8_t) (b * level * 255.0f + 0.5f));
+            if (i == 0) written0 = out;
+            if (i == 1) written1 = out;
+            (*strip)[i] = out;
+          }
+          strip->schedule_show();
+          // Once per second, show the first two adjacent pixels as written and
+          // as read back. This proves the buffer is not being replaced by a
+          // uniform light value and shows the per-pixel offset.
+          const uint32_t now_ms = millis();
+          if (now_ms - id(led_debug_last) >= 1000) {
+            id(led_debug_last) = now_ms;
+            Color read0 = (*strip)[0].get();
+            Color read1 = (*strip)[1].get();
+            ESP_LOGI("jukeslot.led",
+                     "p0 w=(%u,%u,%u) r=(%u,%u,%u) p1 w=(%u,%u,%u) r=(%u,%u,%u) effect=%d",
+                     (unsigned) written0.r, (unsigned) written0.g, (unsigned) written0.b,
+                     (unsigned) read0.r, (unsigned) read0.g, (unsigned) read0.b,
+                     (unsigned) written1.r, (unsigned) written1.g, (unsigned) written1.b,
+                     (unsigned) read1.r, (unsigned) read1.g, (unsigned) read1.b,
+                     strip->is_effect_active() ? 1 : 0);
+          }
 
 light:
-  - platform: rgb
+  - platform: esp32_rmt_led_strip
     name: "RFID Status LED"
     id: status_led
-    red: rgb_red_out
-    green: rgb_green_out
-    blue: rgb_blue_out
+    pin: ${rgb_data}
+    chipset: WS2812
+    rgb_order: GRB
+    # Fifteen individually addressable pixels. led_count is a substitution in
+    # jukeslot.yaml, so a shorter strip needs only that number changed.
+    num_leds: ${led_count}
     default_transition_length: 0s
     restore_mode: ALWAYS_OFF
     # Internal actuator only. The LED Brightness number is the sole control.

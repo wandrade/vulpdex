@@ -38,13 +38,19 @@ substitutions:
   spi_miso: GPIO20
   rc522_cs: GPIO10
 
-  # Discrete RGB LED (only used when the rgb package is included)
-  rgb_red: GPIO0
-  rgb_green: GPIO1
-  rgb_blue: GPIO21
-  # LED polarity. This box's wiring is active-high: false gives 0 dark and
-  # 100 full. Flip to "true" only if the LED is rewired to true common anode.
-  led_invert: "false"
+  # Addressable RGB status strip (only used when the rgb package is included).
+  # Single data line for the 5 V WS2812B strip. The strip is cut to fifteen
+  # individually addressable pixels. GPIO21 is the C3 default U0TXD, but the
+  # logger runs on USB Serial/JTAG and UART0 is already unusable because
+  # GPIO20 is SPI MISO. GPIO21 is not a strapping pin and not an ADC channel,
+  # so it is the safest of the three former LED pins. GPIO0 and GPIO1 are
+  # left free. Both are ADC1 channels and 32 kHz crystal pins, so they are
+  # kept clear for analog use.
+  rgb_data: GPIO21
+  # Addressable pixels driven by the rgb package. Change this to the physical
+  # pixel count for a shorter strip. A longer strip leaves pixels beyond this
+  # count dark.
+  led_count: 15
 
 packages:
   # Required: the RC522 reader and the HA-facing entities.

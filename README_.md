@@ -23,7 +23,7 @@ Optional hardware:
 | Part | Role | Notes |
 |---|---|---|
 | SSD1306 128×64 OLED | Status display | I2C address 0x3C on GPIO4 and GPIO5. |
-| Discrete RGB LED | Status colour | GPIO0, GPIO1, GPIO21. Active high by default. |
+| 15-pixel 5 V WS2812B strip | Status colour | RGB 5050, 144 pixels per metre, cut to 15 individually addressable pixels. Single data line on GPIO21. Use a dedicated 5 V 1 A supply with a common ground, a 74AHCT125 level shifter, a 330 Ω series resistor on data, and a capacitor across the strip. |
 | Four direct buttons | Play/Stop, Forward, Backward, Config | GPIO3, GPIO2, GPIO9, GPIO8. Active low to GND. |
 
 The bill of materials, wiring notes, and enclosure models live in [`hardware/bom/README_.md`](hardware/bom/README_.md), [`hardware/wiring/README_.md`](hardware/wiring/README_.md), and [`hardware/3d-models/README_.md`](hardware/3d-models/README_.md). The tag mapping worksheet is [`docs/tag-mapping-template_.csv`](docs/tag-mapping-template_.csv).
@@ -272,6 +272,12 @@ Play/Stop stays in Home Assistant because it needs the cartridge mapping and the
 
 ### LED
 
+The status light is a 5 V WS2812B RGB 5050 strip cut to fifteen individually addressable pixels. Every LED has its own controller IC, so all fifteen animate independently. The count is the `led_count` substitution in `firmware/jukeslot.yaml`, set to 15. A shorter strip needs only that number changed. The extra pixel bytes are simply not consumed by a shorter strip. A longer strip leaves pixels beyond `led_count` dark.
+
+Each LED runs the same palette and the same breathing and drift, but with its own random rate, phase, and drift offset generated at boot. The rate stays within plus or minus 8 percent of the base period, and the phase and drift offset cover a full period. The bounds keep the strip reading as one installation while the pixels look independent. The palette is unchanged: cyan for Normal, purple for Random, blue for Random Enhanced, and white when not playing. White breathes with the same per-pixel randomness but does not drift.
+
+The strip runs from a dedicated 5 V supply rated at 1 A or more, with a common ground to the board. Fifteen pixels at full white draw about 900 mA worst case. Do not power the strip from the ESP. Fit a 330 Ω series resistor on the data line and a capacitor across the strip close to the first pixel. A 3.3 V data signal into a 5 V WS2812B strip is marginal, so use a 74AHCT125 or equivalent powered from the same 5 V supply as the strip.
+
 The only LED control is the brightness number, 0 through 100. Zero means off. Colour is automatic:
 
 | State | Colour |
@@ -281,7 +287,9 @@ The only LED control is the brightness number, 0 through 100. Zero means off. Co
 | Playing, Play Mode Random | Purple |
 | Playing, Play Mode Random Enhanced | Blue |
 
-The LED breathes on a 2 second sine between 70% and 100% of the brightness number and drifts through three tones of its family on a 6 second cycle. White breathes without drifting. A rejected tag pulses red once and then holds solid red. A `user:` or `device:` cartridge pulses green once and then holds solid green. Both pulses are 250 ms on and 250 ms off, run at full level, and ignore brightness 0. Red outranks green.
+Each pixel breathes on a 2 second sine between 70% and 100% of the brightness number and drifts through three tones of its family on a 6 second cycle, at its own random rate, phase, and drift offset. White breathes without drifting. A rejected tag pulses red once and then holds solid red. A `user:` or `device:` cartridge pulses green once and then holds solid green. Both pulses are uniform across all fifteen pixels, 250 ms on and 250 ms off, run at full level, and ignore brightness 0. Red outranks green.
+
+The current byte order is GRB. If white still reads wrong after the level fix, the strip's order is not GRB. Do not try orders at random. Report the current order and the colour that appears for pure red, green, and blue, and the correct order will be chosen once.
 
 ### Screen at a glance
 
@@ -323,6 +331,7 @@ See [docs/guide_.md](docs/guide_.md) for the exact layout, priority order, marqu
 | A slot number changed after an edit | The ordering pass re-packs slots by class about 500 ms after the last edit. The cartridge moved as a unit. |
 | No free slot | All 32 RFID fields are full. Remove a cartridge or clear a slot before adding another. |
 | The build fails with `oled` or `buttons_direct` included | Include the `rgb` package. Both optional packages use the LED Brightness number. |
+| The strip flickers, latches a wrong colour, or resets when all pixels turn on | Check the common ground, the capacitor, the 330 Ω data resistor, and the 5 V 1 A supply. A 5 V WS2812B strip expects a clean 5 V data signal, so 3.3 V from GPIO21 is marginal without a 74AHCT125 level shifter. |
 | The AP is not visible | The ESP32-C3 is 2.4 GHz only. The AP name is the base `device_name`, `jukeslot`. |
 | The OLED shows the Home Assistant link screen despite a live API connection | Point `ha_heartbeat_url` at the Home Assistant root URL. Two heartbeat failures mark the link down. |
 

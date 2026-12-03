@@ -2216,7 +2216,8 @@ automation:
   # automation, not this poll, removes devices after the retention period.
   - alias: "@@DISPLAY@@: refresh devices"
     id: @@PREFIX@@_refresh_speakers
-    mode: single
+    mode: queued
+    max: 2
     triggers:
       - trigger: state
         entity_id: [@@PLAYERS@@]
@@ -2259,18 +2260,29 @@ automation:
           blank: ['', 'unknown', 'unavailable', 'none']
           prefix: "@@PREFIX@@"
           source_names: >-
-            {% set ns = namespace(list=[]) %}
+            {% set ns = namespace(list=[], norms=[]) %}
             {% for p in [@@PLAYERS_JINJA@@] %}
               {% if states(p) not in ['unavailable', 'unknown'] %}
                 {% for s in state_attr(p, 'source_list') or [] %}
                   {% set s = s | trim %}
-                  {% if s not in ['', 'unknown', 'unavailable', 'none'] and s not in ns.list %}
+                  {% set t = s | replace('’', "'") | replace('‘', "'") | replace('ʼ', "'") | replace('`', "'") | replace('´', "'") | lower %}
+                  {% set nn = t.split() | join(' ') %}
+                  {% if s not in ['', 'unknown', 'unavailable', 'none'] and nn not in ns.norms %}
                     {% set ns.list = ns.list + [s] %}
+                    {% set ns.norms = ns.norms + [nn] %}
                   {% endif %}
                 {% endfor %}
               {% endif %}
             {% endfor %}
             {{ ns.list | sort | tojson }}
+          source_norms: >-
+            {% set ns = namespace(list=[]) %}
+            {% for n in source_names %}
+              {% set t = n | replace('’', "'") | replace('‘', "'") | replace('ʼ', "'") | replace('`', "'") | replace('´', "'") | lower %}
+              {% set nn = t.split() | join(' ') %}
+              {% if nn not in ns.list %}{% set ns.list = ns.list + [nn] %}{% endif %}
+            {% endfor %}
+            {{ ns.list | tojson }}
           players_ready: >-
             {% set ns = namespace(any=false) %}
             {% for p in [@@PLAYERS_JINJA@@] %}
@@ -2279,13 +2291,27 @@ automation:
               {% endif %}
             {% endfor %}
             {{ ns.any }}
-          registered_names: >-
+          registered_norms: >-
             {% set ns = namespace(list=[]) %}
             {% for i in range(1, 25) %}
               {% set key = '%02d' | format(i) %}
               {% set v = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
-              {% if v not in blank and v not in ns.list %}
-                {% set ns.list = ns.list + [v] %}
+              {% if v not in blank %}
+                {% set t = v | replace('’', "'") | replace('‘', "'") | replace('ʼ', "'") | replace('`', "'") | replace('´', "'") | lower %}
+                {% set nn = t.split() | join(' ') %}
+                {% if nn not in ns.list %}{% set ns.list = ns.list + [nn] %}{% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.list | tojson }}
+          # Source names not represented by any normalised registry entry.
+          new_names: >-
+            {% set ns = namespace(list=[], norms=[]) %}
+            {% for n in source_names %}
+              {% set t = n | replace('’', "'") | replace('‘', "'") | replace('ʼ', "'") | replace('`', "'") | replace('´', "'") | lower %}
+              {% set nn = t.split() | join(' ') %}
+              {% if nn not in registered_norms and nn not in ns.norms %}
+                {% set ns.list = ns.list + [n] %}
+                {% set ns.norms = ns.norms + [nn] %}
               {% endif %}
             {% endfor %}
             {{ ns.list | tojson }}
@@ -2293,7 +2319,7 @@ automation:
           # is usable only when its text entity exists, so the assignment waits
           # for Home Assistant to register all 24 entities.
           assignments: >-
-            {% set ns = namespace(free=[], new=[], out=[]) %}
+            {% set ns = namespace(free=[], out=[]) %}
             {% for i in range(1, 25) %}
               {% set key = '%02d' | format(i) %}
               {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
@@ -2302,23 +2328,12 @@ automation:
                 {% set ns.free = ns.free + [key] %}
               {% endif %}
             {% endfor %}
-            {% for n in source_names %}
-              {% if n not in registered_names %}
-                {% set ns.new = ns.new + [n] %}
-              {% endif %}
-            {% endfor %}
-            {% for k in range([ns.free | length, ns.new | length] | min) %}
-              {% set ns.out = ns.out + [[ns.free[k], ns.new[k]]] %}
+            {% for k in range([ns.free | length, new_names | length] | min) %}
+              {% set ns.out = ns.out + [[ns.free[k], new_names[k]]] %}
             {% endfor %}
             {{ ns.out | tojson }}
           unmapped: >-
-            {% set ns = namespace(list=[]) %}
-            {% for n in source_names %}
-              {% if n not in registered_names %}
-                {% set ns.list = ns.list + [n] %}
-              {% endif %}
-            {% endfor %}
-            {{ (ns.list[(assignments | length):] if ns.list | length > assignments | length else []) | tojson }}
+            {{ (new_names[(assignments | length):] if new_names | length > assignments | length else []) | tojson }}
           # Last seen is kept only for offline devices, as a compact
           # "NN:day" map in one input_text. Online devices are seen now.
           seen_before: >-
@@ -2337,9 +2352,13 @@ automation:
             {% for i in range(1, 25) %}
               {% set key = '%02d' | format(i) %}
               {% set name = states('text.' ~ prefix ~ '_device_' ~ key) | trim %}
-              {% if name not in blank and name not in source_names %}
-                {% set prev = seen_before.get(key) %}
-                {% set ns.d = dict(ns.d, **{key: (prev if prev is number else today)}) %}
+              {% if name not in blank %}
+                {% set t = name | replace('’', "'") | replace('‘', "'") | replace('ʼ', "'") | replace('`', "'") | replace('´', "'") | lower %}
+                {% set nn = t.split() | join(' ') %}
+                {% if nn not in source_norms %}
+                  {% set prev = seen_before.get(key) %}
+                  {% set ns.d = dict(ns.d, **{key: (prev if prev is number else today)}) %}
+                {% endif %}
               {% endif %}
             {% endfor %}
             {{ ns.d | tojson }}
@@ -2366,7 +2385,9 @@ automation:
               {% set entity = 'text.' ~ prefix ~ '_device_' ~ key %}
               {% set name = states(entity) | trim %}
               {% if name not in blank and state_attr(entity, 'friendly_name') is not none %}
-                {% set suffix = '' if name in source_names else ' (offline)' %}
+                {% set t = name | replace('’', "'") | replace('‘', "'") | replace('ʼ', "'") | replace('`', "'") | replace('´', "'") | lower %}
+                {% set nn = t.split() | join(' ') %}
+                {% set suffix = '' if nn in source_norms else ' (offline)' %}
                 {% set ns.opts = ns.opts + [key ~ ' - ' ~ name ~ suffix] %}
               {% endif %}
             {% endfor %}
@@ -2399,6 +2420,20 @@ automation:
                     entity_id: "text.@@PREFIX@@_device_{{ repeat.item[0] }}"
                   data:
                     value: "{{ repeat.item[1] }}"
+          # Keep the run alive until every assignment lands. With queued mode,
+          # a run that arrives during the wait executes after the writes and
+          # re-reads the settled registry, so it cannot assign the same
+          # normalised name to a second slot.
+          - wait_template: >-
+              {% set ns = namespace(ok=true) %}
+              {% for pair in assignments %}
+                {% if states('text.' ~ prefix ~ '_device_' ~ pair[0]) | trim != pair[1] %}
+                  {% set ns.ok = false %}
+                {% endif %}
+              {% endfor %}
+              {{ ns.ok }}
+            timeout: "00:00:10"
+            continue_on_timeout: true
       # 2. Retain offline devices with a last-seen day. Online devices carry
       # no entry because they are seen now. One helper holds the whole map.
       - if:

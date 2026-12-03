@@ -84,7 +84,7 @@ Internal entities that Home Assistant does not see as device entities:
 | `sensor.<prefix>_random_pick` | Imported. Chosen cartridge name for the `Random:` line. |
 | `sensor.<prefix>_resume_context` | Imported. Context for the `Resume:` line. |
 | `sensor.<prefix>_devices_offline` | Imported. Two-digit comma-separated offline device numbers, for example `02,07`. |
-| `RFID Status LED` light | Internal actuator for the RGB LED. |
+| `RFID Status LED` light | Internal actuator for the 15-pixel 5 V WS2812B status strip. |
 | `Play Stop Input` binary sensor | Internal raw GPIO input. |
 
 The firmware also exposes a local web page at `http://<device>.local/` or the device IP. It exposes the device's entities and accepts the same writes as Home Assistant.
@@ -645,9 +645,23 @@ The user and device labels, the Play Mode icon, the volume screen, and the brigh
 
 ## 10. LED
 
+### Strip and wiring
+
+The status light is a 5 V WS2812B RGB 5050 strip cut to fifteen individually addressable pixels. Every LED has its own controller IC, so all fifteen animate independently. This is a 5 V strip, not a 12 V WS2811 strip, and it has no three-LED groups.
+
+The `rgb` package drives it with `esp32_rmt_led_strip`, chipset `WS2812`, `rgb_order: GRB`, and `num_leds: ${led_count}`. The data line is the `rgb_data` substitution, which defaults to GPIO21. The pixel count is the `led_count` substitution, which defaults to 15. A shorter strip needs only that number changed. The extra pixel bytes are simply not consumed by a shorter strip. A longer strip leaves pixels beyond `led_count` dark.
+
+Each LED runs the same palette and the same breathing and drift, but with its own random rate, phase, and drift offset generated at boot. The rate stays within plus or minus 8 percent of the base period, and the phase and drift offset cover a full period. The bounds keep the strip reading as one installation while the pixels look independent. The firmware writes the fifteen-pixel buffer directly every 50 ms with no transition.
+
+Fifteen pixels at full white draw about 900 mA worst case. Power the strip from a dedicated 5 V supply rated at 1 A or more and tie its ground to the board ground. Do not power the strip from the ESP. Fit a 330 Ω series resistor on the data line and a capacitor across the strip close to the first pixel.
+
+A 3.3 V data signal into a 5 V WS2812B strip is marginal and is a likely cause of corrupted colours. Use a 74AHCT125 or equivalent powered from the same 5 V supply as the strip, with the strip supply and the ESP sharing ground.
+
+The current byte order is GRB. If white still reads wrong after the level fix, the strip's order is not GRB. Do not try orders at random. Report the current order and the colour that appears for pure red, green, and blue, and the correct order will be chosen once.
+
 ### Modes and colours
 
-The RGB package owns the LED. The light entity is internal. The only exposed control is `number.<prefix>_led_brightness`.
+The RGB package owns the strip. The light entity is internal. The only exposed control is `number.<prefix>_led_brightness`.
 
 | State | Colour family |
 |---|---|
@@ -656,13 +670,11 @@ The RGB package owns the LED. The light entity is internal. The only exposed con
 | Playing, Play Mode Random | Purple |
 | Playing, Play Mode Random Enhanced | Blue |
 
-The LED breathes on a 2 second sine between 70% and 100% of the brightness number. Cyan, purple, and blue drift through three tones of their family on a 6 second cycle. White breathes without drifting.
+Each pixel breathes on a 2 second sine between 70% and 100% of the brightness number and, for cyan, purple, and blue, drifts through three tones of its family on a 6 second cycle. The rate, phase, and drift offset are randomised per pixel at boot, so the pixels look independent while the strip still reads as one installation. White breathes without drifting.
 
 ### Brightness
 
-The brightness number runs from 0 to 100, defaults to 100, and is restored across reboots. Zero is an explicit off state, not a dim frame. While the number is zero, the animation drives the light off once and keeps it off.
-
-`led_invert` in `firmware/jukeslot.yaml` selects the polarity. The default `"false"` is active high. Flip it for a true common-anode LED.
+The brightness number runs from 0 to 100, defaults to 100, and is restored across reboots. Zero is an explicit off state, not a dim frame. While the number is zero, the animation drives the whole strip off once and keeps it off.
 
 ### Rejection and acknowledgement
 
@@ -671,7 +683,7 @@ The brightness number runs from 0 to 100, defaults to 100, and is restored acros
 | Unmatched tag and no free RFID slot | Red | 250 ms on, 250 ms off, then solid while the tag stays |
 | Matched `user:` or `device:` cartridge | Green | 250 ms on, 250 ms off, then solid while the tag stays |
 
-Both patterns run at full level and ignore brightness 0. Red is checked before green, so a rejection suppresses an acknowledgement. A different tag replaces the current pattern. Removing the tag clears it after 250 ms. A repeated read of the same tag does not restart the pulse.
+Both patterns are uniform across all fifteen pixels, run at full level, and ignore brightness 0. Red is checked before green, so a rejection suppresses an acknowledgement. A different tag replaces the current pattern. Removing the tag clears it after 250 ms. A repeated read of the same tag does not restart the pulse.
 
 ### Optimistic colour
 
@@ -751,10 +763,8 @@ These live in `firmware/jukeslot.yaml`.
 | `spi_mosi` | `GPIO7` | RC522 SPI MOSI. |
 | `spi_miso` | `GPIO20` | RC522 SPI MISO. |
 | `rc522_cs` | `GPIO10` | RC522 chip select. |
-| `rgb_red` | `GPIO0` | RGB red channel. |
-| `rgb_green` | `GPIO1` | RGB green channel. |
-| `rgb_blue` | `GPIO21` | RGB blue channel. |
-| `led_invert` | `"false"` | LED polarity. `false` is active high. |
+| `rgb_data` | `GPIO21` | Data line for the 15-pixel 5 V WS2812B strip. |
+| `led_count` | `15` | Number of addressable pixels driven by the rgb package. Set lower for a shorter strip. |
 
 ### Pins and buses
 
@@ -767,15 +777,15 @@ These live in `firmware/jukeslot.yaml`.
 | RC522 MISO | 20 | Free because the logger uses USB-Serial/JTAG. |
 | RC522 CS | 10 | Toggled for every SPI transaction. |
 | RC522 RST | 3.3 V | Tied high. The reader has no software reset. |
-| RGB red | 0 | PWM. |
-| RGB green | 1 | PWM. |
-| RGB blue | 21 | PWM. |
+| Strip data | 21 | RMT output to the 15-pixel 5 V WS2812B strip. |
 | Play/Stop | 3 | Direct button, active low. |
 | Forward | 2 | Direct button, active low. |
 | Backward | 9 | Direct button, active low. |
 | Config | 8 | Direct button, active low. |
 
 The I2C and SPI buses are compiled into the core. GPIO4, GPIO5, GPIO6, GPIO7, GPIO20, and GPIO10 are reserved even in a minimal build. The I2C bus scans at boot and runs at 400 kHz. The OLED is the only expected device at 0x3C.
+
+GPIO21 is safe for the strip data line. It is not a strapping pin, not a USB pin, and not an ADC channel. It is the C3 default U0TXD, but the logger runs on USB Serial/JTAG and UART0 is already unusable because GPIO20 is SPI MISO. GPIO0 and GPIO1 are free. Both are ADC1 channels and 32 kHz crystal pins, so they are left clear for analog use.
 
 The RC522 runs at 10 MHz and polls every 50 ms. A tag removal is confirmed after 250 ms without a read.
 
