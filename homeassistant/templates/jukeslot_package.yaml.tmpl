@@ -823,14 +823,18 @@ automation:
     triggers:
       - id: tag_placed
         trigger: state
-        entity_id: sensor.@@PREFIX@@_active_rfid_tag
+        entity_id:
+          - sensor.@@PREFIX@@_active_rfid_tag
+          - sensor.@@PREFIX@@_active_rfid_tag_2
         not_to:
           - "none"
           - "unknown"
           - "unavailable"
       - id: tag_removed
         trigger: state
-        entity_id: sensor.@@PREFIX@@_active_rfid_tag
+        entity_id:
+          - sensor.@@PREFIX@@_active_rfid_tag
+          - sensor.@@PREFIX@@_active_rfid_tag_2
         to: "none"
       - id: btn_play_stop
         trigger: state
@@ -857,7 +861,7 @@ automation:
                 id: tag_placed
             sequence:
               - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag_2', '') | replace('_active_rfid_tag', '') }}"
                   tag: "{{ trigger.to_state.state | trim }}"
                   tag_norm: "{{ trigger.to_state.state | trim | upper }}"
                   tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
@@ -1423,8 +1427,10 @@ automation:
               - condition: trigger
                 id: tag_removed
             sequence:
+              # Give a single missed poll time to recover before acting.
+              - delay: "00:00:01"
               - variables:
-                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag', '') }}"
+                  prefix: "{{ trigger.entity_id.split('.')[1] | replace('_active_rfid_tag_2', '') | replace('_active_rfid_tag', '') }}"
                   blank: ['', 'unknown', 'unavailable', 'none']
                   speaker: >-
                     {% set num = states('text.' ~ prefix ~ '_device') | trim %}
@@ -1438,6 +1444,28 @@ automation:
                     {{ spotify_players | select('is_state', 'playing')
                        | select('is_state_attr', 'source', speaker)
                        | list | first | default('', true) }}
+                  # True while either sensor still holds a cartridge that can
+                  # be playing: any playlist that is not a user:/device: command.
+                  audio_remaining: >-
+                    {% set ns = namespace(found=false) %}
+                    {% for t in [states('sensor.' ~ prefix ~ '_active_rfid_tag'),
+                                 states('sensor.' ~ prefix ~ '_active_rfid_tag_2')] %}
+                      {% set uid = t | trim | upper %}
+                      {% if uid not in ['NONE', 'UNKNOWN', 'UNAVAILABLE', ''] %}
+                        {% for i in range(1, 33) %}
+                          {% set key = '%02d' | format(i) %}
+                          {% set rfid = states('text.' ~ prefix ~ '_' ~ key ~ '_rfid') | trim | upper %}
+                          {% if ns.found == false and rfid == uid %}
+                            {% set pl = states('text.' ~ prefix ~ '_' ~ key ~ '_playlist') | trim %}
+                            {% set pll = pl | lower %}
+                            {% if pl not in blank and not pll.startswith('user:') and not pll.startswith('device:') %}
+                              {% set ns.found = true %}
+                            {% endif %}
+                          {% endif %}
+                        {% endfor %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.found }}
               - action: input_text.set_value
                 target:
                   entity_id: "input_text.{{ prefix }}_last_tag"
@@ -1450,7 +1478,7 @@ automation:
                   value: ""
               - if:
                   - condition: template
-                    value_template: "{{ playing != '' }}"
+                    value_template: "{{ playing != '' and not audio_remaining }}"
                 then:
                   - action: media_player.media_pause
                     target:
