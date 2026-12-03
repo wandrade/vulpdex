@@ -1,32 +1,50 @@
-# Jukeslot — optional four direct-GPIO buttons (ESP32-C3 SuperMini)
+# Jukeslot — optional five direct-GPIO buttons (ESP32-C3 SuperMini)
 #
-# Wire the four buttons directly to spare GPIOs.
-# The RC522 RST pin is tied to 3.3 V on the board, which frees GPIO3.
+# Wire four buttons as one block, GPIO0 through GPIO3, plus Repeat on GPIO8.
+# Every input is active low to GND and uses the internal pull-up.
 #
 # Pin map:
-#   Play/Stop  GPIO3
-#   Forward    GPIO2
-#   Backward   GPIO9
-#   Config     GPIO8
+#   Play/Stop  GPIO0   tap: play/pause             hold 0.6 s: user menu
+#   Backward   GPIO1   tap: previous track         hold 0.6 s: volume down
+#   Forward    GPIO2   tap: next track             hold 0.6 s: volume up
+#   Random     GPIO3   tap: Normal <-> Random      hold 0.6 s: device menu
+#   Repeat     GPIO8   tap: repeat off->all->one   hold 0.6 s: LED configure*
+#
+# * While Repeat is held in LED configure, Forward and Backward ramp the LED
+#   brightness by 10 % per second in their direction and keep the brightness
+#   screen up. During that hold they do not skip tracks or change volume.
+#   Releasing Repeat leaves LED configure and returns the status screen.
 #
 # STRAPPING RISKS (ESP32-C3)
-# - GPIO2, GPIO8 and GPIO9 are strapping pins. The internal pull-ups hold
-#   them high at boot, which is the required state. Do not hold a button
-#   during power-up.
-# - GPIO9 is the BOOT pin. Holding Backward at power-up drops the board
-#   into download mode instead of starting the firmware.
-# - GPIO8 may drive the onboard RGB LED on some SuperMini revisions. If
-#   this board has one, that LED is repurposed by the Config button.
+# - GPIO2 and GPIO8 are strapping pins. The internal pull-ups hold both high at
+#   boot, which is the required state. Do not hold Forward or Repeat during
+#   power-up. GPIO9 is the BOOT pin and is unused by this layout.
+# - GPIO8 may drive the onboard RGB LED on some SuperMini revisions. If this
+#   board has one, the Repeat button repurposes that LED.
 # - Wire every button to GND only, never to 3.3 V. The inputs use
 #   INPUT_PULLUP with inverted: true, so a press pulls the pin low.
+#
+# Suppression rules:
+# - While the user or device menu is open, Forward and Backward scroll it.
+# - While a menu is open, Forward/Backward holds do not ramp volume or LED
+#   brightness, a Random hold does not open the device menu, and a Repeat hold
+#   does not enter LED configure.
+# - Play hold opens the user menu. Its release commits the highlighted user
+#   when the selection changed.
+# - Random hold opens the device menu. Its release runs device_menu_commit,
+#   which commits the highlighted device only when the selection changed.
 #
 # Decisions live on the device. The device imports the target player from
 # Home Assistant and keeps its own volume, chooses the action, and sends the
 # service call. Play/Stop stays a plain button because the cartridge mapping
 # and LED live in Home Assistant.
 #
-# The volume_ramp_* globals live in jukeslot-core.yaml so the OLED volume
-# screen can read them even when this package is disabled.
+# The volume_ramp_* and brightness_until globals live in jukeslot-core.yaml so
+# the OLED screens can read them even when this package is disabled. The LED
+# Brightness number lives in jukeslot-rgb.yaml, so include that package with
+# this one. While Repeat is held, brightness_until is pushed far into the
+# future to hold the OLED on its brightness screen. Releasing Repeat zeroes it
+# so the status screen returns.
 
 globals:
   - id: play_press_start
@@ -41,14 +59,37 @@ globals:
     type: bool
     restore_value: false
     initial_value: "false"
-  - id: play_tap_count
+  # Repeat hold puts the buttons into LED configure. Forward/Backward then
+  # ramp led_brightness instead of volume, and must not fall through to their
+  # track-skip taps. The two tap blocks latch a Forward/Backward press made
+  # during LED configure, so releasing Repeat first still cannot skip a track.
+  - id: repeat_led_mode
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  # True from the Repeat press until its release. This covers the 0.6 s before
+  # LED configure is armed, so a simultaneous Forward/Backward hold cannot
+  # start a volume ramp in that window.
+  - id: repeat_press_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: led_ramp_active
+    type: bool
+    restore_value: false
+    initial_value: "false"
+  - id: led_ramp_direction
     type: int
     restore_value: false
     initial_value: "0"
-  - id: play_tap_deadline
-    type: uint32_t
+  - id: fwd_led_tap_block
+    type: bool
     restore_value: false
-    initial_value: "0"
+    initial_value: "false"
+  - id: bwd_led_tap_block
+    type: bool
+    restore_value: false
+    initial_value: "false"
 
 script:
   - id: play_pause_pulse
@@ -85,32 +126,17 @@ script:
       - binary_sensor.template.publish:
           id: btn_play_stop
           state: OFF
-  - id: play_tap_flush
-    then:
-      - lambda: |-
-          int taps = id(play_tap_count);
-          id(play_tap_count) = 0;
-          id(play_tap_deadline) = 0;
-          if (taps == 1) {
-            id(play_pause_pulse)->execute();
-          } else if (taps >= 2) {
-            float cur = id(led_brightness).state;
-            float next = (cur < 25.0f) ? 50.0f : (cur < 75.0f ? 100.0f : 0.0f);
-            auto call = id(led_brightness).make_call();
-            call.set_value(next);
-            call.perform();
-            id(brightness_until) = millis() + 1000;
-          }
 
 interval:
   # One volume step of 0.02 every 200 ms (about 10% per second, five calls per
-  # second) while a Forward/Backward hold is active.
+  # second) while a Forward/Backward volume hold is active. LED configure owns
+  # the same buttons while Repeat is held, so the volume ramp stands down.
   - interval: 200ms
     then:
       - if:
           condition:
             and:
-              - lambda: 'return id(volume_ramp_active);'
+              - lambda: 'return id(volume_ramp_active) && !id(repeat_led_mode) && !id(repeat_press_active);'
               - lambda: |-
                   std::string p = id(target_player).state;
                   return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
@@ -125,6 +151,25 @@ interval:
                 data:
                   entity_id: !lambda 'return id(target_player).state.c_str();'
                   volume_level: !lambda 'return id(stored_volume);'
+  # LED configure: 2 percentage points every 200 ms, also 10% per second. The
+  # brightness screen is held up for the whole Repeat press by the far-future
+  # brightness_until deadline set when the mode starts.
+  - interval: 200ms
+    then:
+      - if:
+          condition:
+            lambda: 'return id(repeat_led_mode) && id(led_ramp_active);'
+          then:
+            - lambda: |-
+                float cur = id(led_brightness).state;
+                float next = cur + (float) id(led_ramp_direction) * 2.0f;
+                next = std::min(100.0f, std::max(0.0f, next));
+                if (next != cur) {
+                  auto call = id(led_brightness).make_call();
+                  call.set_value(next);
+                  call.perform();
+                }
+                id(brightness_until) = millis() + 3600000;
   - interval: 50ms
     then:
       # Play hold: 0.6 s while still pressed opens the user menu.
@@ -136,8 +181,6 @@ interval:
           then:
             - lambda: |-
                 id(play_hold_fired) = true;
-                id(play_tap_count) = 0;
-                id(play_tap_deadline) = 0;
                 id(volume_ramp_active) = false;
             - script.execute: user_menu_start
             - lambda: |-
@@ -147,12 +190,6 @@ interval:
                   ESP_LOGW("jukeslot.menu", "user open start=%d",
                            id(user_menu_index) + 1);
                 }
-      # Play tap deadline: 400 ms after the last short release.
-      - if:
-          condition:
-            lambda: 'return id(play_tap_count) > 0 && millis() >= id(play_tap_deadline);'
-          then:
-            - script.execute: play_tap_flush
 
 
 binary_sensor:
@@ -164,7 +201,7 @@ binary_sensor:
     id: btn_play_stop_input
     internal: true
     pin:
-      number: GPIO3
+      number: GPIO0
       mode: INPUT_PULLUP
       inverted: true
     filters:
@@ -173,10 +210,6 @@ binary_sensor:
     on_press:
       - script.execute: warning_clear
       - lambda: |-
-          // A press after the deadline closes the previous tap cluster first.
-          if (id(play_tap_count) > 0 && millis() >= id(play_tap_deadline)) {
-            id(play_tap_flush)->execute();
-          }
           id(play_press_start) = millis();
           id(play_press_active) = true;
           id(play_hold_fired) = false;
@@ -204,14 +237,11 @@ binary_sensor:
           bool hold = id(play_hold_fired) || held >= 600;
           id(play_hold_fired) = false;
           if (hold) {
-            // Hold: menu already handled; never play/pause.
-            id(play_tap_count) = 0;
-            id(play_tap_deadline) = 0;
+            // Hold: the menu was handled while held; never play/pause.
             return;
           }
-          // Short release: add to the current tap cluster.
-          id(play_tap_count)++;
-          id(play_tap_deadline) = millis() + 400;
+          // Single tap: play or pause now. There is no tap window.
+          id(play_pause_pulse)->execute();
   - platform: template
     name: "Play/Stop Button"
     id: btn_play_stop
@@ -228,6 +258,9 @@ binary_sensor:
       - delayed_off: 30ms
     on_press:
       - script.execute: warning_clear
+      # Latch whether this press belongs to LED configure, so a tap can never
+      # reach the track skip if Repeat is released first.
+      - lambda: 'id(fwd_led_tap_block) = id(repeat_led_mode) || id(repeat_press_active);'
       # Forward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
@@ -245,32 +278,50 @@ binary_sensor:
                       id: device_menu_move
                       dir: 1
     on_multi_click:
-      # Hold: ramp the stored box volume up every 200 ms until on_release
-      # stops it. Listed first so the ramp starts at the 0.6 s threshold
-      # instead of waiting for the release. Ignored while the user menu is
-      # open or Config is held.
+      # Hold: in LED configure, ramp brightness up. Otherwise ramp the stored
+      # box volume up every 200 ms. Listed first so the ramp starts at the
+      # 0.6 s threshold instead of waiting for the release.
       - timing:
           - ON for at least 0.6s
         then:
           - if:
               condition:
-                lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
+                lambda: 'return id(repeat_led_mode) && !id(user_menu_open) && !id(device_menu_open);'
               then:
                 - lambda: |-
-                    id(volume_ramp_direction) = 1;
-                    id(volume_ramp_active) = true;
-      # Tap: next track on the imported target player.
+                    id(led_ramp_direction) = 1;
+                    id(led_ramp_active) = true;
+                    id(volume_ramp_active) = false;
+                    id(brightness_until) = millis() + 3600000;
+              else:
+                - if:
+                    condition:
+                      lambda: |-
+                        bool blocked = id(fwd_led_tap_block);
+                        id(fwd_led_tap_block) = false;
+                        return !blocked && !id(repeat_led_mode) &&
+                               !id(repeat_press_active) &&
+                               !id(user_menu_open) && !id(device_menu_open);
+                    then:
+                      - lambda: |-
+                          id(volume_ramp_direction) = 1;
+                          id(volume_ramp_active) = true;
+                          id(led_ramp_active) = false;
+      # Tap: next track on the imported target player. Suppressed inside a menu
+      # and for any press tied to LED configure.
       - timing:
           - ON for at most 0.6s
           - OFF for at least 0.3s
         then:
           - if:
               condition:
-                and:
-                  - lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
-                  - lambda: |-
-                      std::string p = id(target_player).state;
-                      return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+                lambda: |-
+                  bool blocked = id(fwd_led_tap_block);
+                  id(fwd_led_tap_block) = false;
+                  if (blocked || id(repeat_led_mode) || id(repeat_press_active)) return false;
+                  if (id(user_menu_open) || id(device_menu_open)) return false;
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
               then:
                 - homeassistant.action:
                     action: media_player.media_next_track
@@ -279,12 +330,13 @@ binary_sensor:
     on_release:
       - lambda: |-
           id(volume_ramp_active) = false;
+          id(led_ramp_active) = false;
 
   - platform: gpio
-    name: "Backward Button"
-    id: btn_backward
+    name: "Random Button"
+    id: btn_random
     pin:
-      number: GPIO9
+      number: GPIO3
       mode: INPUT_PULLUP
       inverted: true
     filters:
@@ -292,6 +344,153 @@ binary_sensor:
       - delayed_off: 30ms
     on_press:
       - script.execute: warning_clear
+    on_release:
+      - script.execute: device_menu_commit
+    on_multi_click:
+      # Tap: cycle the local Play Mode select Normal <-> Random. No HA round
+      # trip, and no other gesture shares this button.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.3s
+        then:
+          - lambda: |-
+              std::string mode = id(play_mode).current_option();
+              std::string next = (mode == "Normal") ? "Random" : "Normal";
+              auto call = id(play_mode)->make_call();
+              call.set_option(next);
+              call.perform();
+      # Hold: open the device menu, populated-only and wrapping. If no device
+      # is registered the menu does not open. Suppressed while another menu or
+      # LED configure is active.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - if:
+              condition:
+                lambda: 'return !id(user_menu_open) && !id(device_menu_open) && !id(repeat_led_mode);'
+              then:
+                - lambda: |-
+                    esphome::text::Text *devices[] = {
+                        id(device_01), id(device_02), id(device_03), id(device_04),
+                        id(device_05), id(device_06), id(device_07), id(device_08),
+                        id(device_09), id(device_10), id(device_11), id(device_12),
+                        id(device_13), id(device_14), id(device_15), id(device_16),
+                        id(device_17), id(device_18), id(device_19), id(device_20),
+                        id(device_21), id(device_22), id(device_23), id(device_24),
+                    };
+                    int first = -1;
+                    int sel = -1;
+                    std::string num = id(device)->state;
+                    int n = -1;
+                    if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
+                      n = num[1] - '0';
+                    } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '9') {
+                      n = 10 + (num[1] - '0');
+                    } else if (num.size() == 2 && num[0] == '2' && num[1] >= '0' && num[1] <= '4') {
+                      n = 20 + (num[1] - '0');
+                    } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
+                      n = num[0] - '0';
+                    }
+                    if (n >= 1 && n <= 24) sel = n - 1;
+                    bool sel_ok = false;
+                    for (int i = 0; i < 24; i++) {
+                      std::string e = devices[i]->state;
+                      if (e.empty() || e == "unknown" || e == "unavailable" ||
+                          e == "none") {
+                        continue;
+                      }
+                      if (first < 0) first = i;
+                      if (i == sel) sel_ok = true;
+                    }
+                    if (first < 0) return;
+                    id(device_menu_index) = num.empty() ? -1 : (sel_ok ? sel : first);
+                    id(device_menu_start_index) = id(device_menu_index);
+                    id(device_menu_dirty) = false;
+                    id(device_menu_open) = true;
+                    ESP_LOGW("jukeslot.menu", "device open start=%d",
+                             id(device_menu_index) < 0 ? 0 : id(device_menu_index) + 1);
+
+  - platform: gpio
+    name: "Repeat Button"
+    id: btn_repeat
+    pin:
+      number: GPIO8
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+    on_press:
+      - script.execute: warning_clear
+      - lambda: |-
+          id(repeat_press_active) = true;
+          id(volume_ramp_active) = false;
+          id(led_ramp_active) = false;
+    on_release:
+      - lambda: |-
+          id(repeat_press_active) = false;
+          // Releasing Repeat leaves LED configure and returns the status
+          // screen by dropping the brightness deadline.
+          if (id(repeat_led_mode)) {
+            id(repeat_led_mode) = false;
+            id(led_ramp_active) = false;
+            id(volume_ramp_active) = false;
+            id(brightness_until) = 0;
+            ESP_LOGW("jukeslot.buttons", "led configure exit");
+          }
+    on_multi_click:
+      # Tap: cycle repeat off -> all -> one -> off on the device, then send
+      # repeat_set for the imported target player.
+      - timing:
+          - ON for at most 0.6s
+          - OFF for at least 0.3s
+        then:
+          - if:
+              condition:
+                lambda: |-
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+              then:
+                - homeassistant.action:
+                    action: media_player.repeat_set
+                    data:
+                      entity_id: !lambda 'return id(target_player).state.c_str();'
+                      repeat: !lambda |-
+                        std::string rs = id(repeat_state).state;
+                        if (rs == "off") return "all";
+                        if (rs == "all") return "one";
+                        return "off";
+      # Hold: enter LED configure. Forward and Backward then own brightness
+      # until this button is released. Suppressed while a menu is open.
+      - timing:
+          - ON for at least 0.6s
+        then:
+          - if:
+              condition:
+                lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
+              then:
+                - lambda: |-
+                    id(repeat_led_mode) = true;
+                    id(led_ramp_active) = false;
+                    id(volume_ramp_active) = false;
+                    id(brightness_until) = millis() + 3600000;
+                    ESP_LOGW("jukeslot.buttons", "led configure enter");
+
+  - platform: gpio
+    name: "Backward Button"
+    id: btn_backward
+    pin:
+      number: GPIO1
+      mode: INPUT_PULLUP
+      inverted: true
+    filters:
+      - delayed_on: 30ms
+      - delayed_off: 30ms
+    on_press:
+      - script.execute: warning_clear
+      # Latch whether this press belongs to LED configure, so a tap can never
+      # reach the track skip if Repeat is released first.
+      - lambda: 'id(bwd_led_tap_block) = id(repeat_led_mode) || id(repeat_press_active);'
       # Backward scrolls whichever menu is open: user first, then device.
       - if:
           condition:
@@ -309,30 +508,49 @@ binary_sensor:
                       id: device_menu_move
                       dir: -1
     on_multi_click:
-      # Hold: ramp the stored box volume down every 200 ms until release.
-      # Ignored while the user menu is open or Config is held.
+      # Hold: in LED configure, ramp brightness down. Otherwise ramp the stored
+      # box volume down every 200 ms.
       - timing:
           - ON for at least 0.6s
         then:
           - if:
               condition:
-                lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
+                lambda: 'return id(repeat_led_mode) && !id(user_menu_open) && !id(device_menu_open);'
               then:
                 - lambda: |-
-                    id(volume_ramp_direction) = -1;
-                    id(volume_ramp_active) = true;
-      # Tap: previous track on the imported target player.
+                    id(led_ramp_direction) = -1;
+                    id(led_ramp_active) = true;
+                    id(volume_ramp_active) = false;
+                    id(brightness_until) = millis() + 3600000;
+              else:
+                - if:
+                    condition:
+                      lambda: |-
+                        bool blocked = id(bwd_led_tap_block);
+                        id(bwd_led_tap_block) = false;
+                        return !blocked && !id(repeat_led_mode) &&
+                               !id(repeat_press_active) &&
+                               !id(user_menu_open) && !id(device_menu_open);
+                    then:
+                      - lambda: |-
+                          id(volume_ramp_direction) = -1;
+                          id(volume_ramp_active) = true;
+                          id(led_ramp_active) = false;
+      # Tap: previous track on the imported target player. Suppressed inside a
+      # menu and for any press tied to LED configure.
       - timing:
           - ON for at most 0.6s
           - OFF for at least 0.3s
         then:
           - if:
               condition:
-                and:
-                  - lambda: 'return !id(user_menu_open) && !id(device_menu_open);'
-                  - lambda: |-
-                      std::string p = id(target_player).state;
-                      return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
+                lambda: |-
+                  bool blocked = id(bwd_led_tap_block);
+                  id(bwd_led_tap_block) = false;
+                  if (blocked || id(repeat_led_mode) || id(repeat_press_active)) return false;
+                  if (id(user_menu_open) || id(device_menu_open)) return false;
+                  std::string p = id(target_player).state;
+                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
               then:
                 - homeassistant.action:
                     action: media_player.media_previous_track
@@ -341,103 +559,4 @@ binary_sensor:
     on_release:
       - lambda: |-
           id(volume_ramp_active) = false;
-
-  - platform: gpio
-    name: "Config Button"
-    id: btn_config
-    pin:
-      number: GPIO8
-      mode: INPUT_PULLUP
-      inverted: true
-    filters:
-      - delayed_on: 10ms
-      - delayed_off: 10ms
-    on_press:
-      - script.execute: warning_clear
-    on_release:
-      - script.execute: device_menu_commit
-    on_multi_click:
-      # Double press: cycle repeat off -> all -> one -> off on the device,
-      # then send repeat_set for the imported target player. Listed before
-      # the single press so a double is not swallowed as a single.
-      - timing:
-          - ON for at most 0.6s
-          - OFF for at most 0.4s
-          - ON for at most 0.6s
-          - OFF for at least 0.1s
-        then:
-          - if:
-              condition:
-                lambda: |-
-                  std::string p = id(target_player).state;
-                  return !p.empty() && p != "unknown" && p != "unavailable" && p != "none";
-              then:
-                - homeassistant.action:
-                    action: media_player.repeat_set
-                    data:
-                      entity_id: !lambda 'return id(target_player).state.c_str();'
-                      repeat: !lambda |-
-                        std::string rs = id(repeat_state).state;
-                        if (rs == "off") return "all";
-                        if (rs == "all") return "one";
-                        return "off";
-      # Single press: cycle the local Play Mode select Normal <-> Random.
-      # No HA round trip.
-      - timing:
-          - ON for at most 0.6s
-          - OFF for at least 0.4s
-        then:
-          - lambda: |-
-              std::string mode = id(play_mode).current_option();
-              std::string next = "Normal";
-              if (mode == "Normal") {
-                next = "Random";
-              }
-              auto call = id(play_mode).make_call();
-              call.set_option(next);
-              call.perform();
-      # Hold: open the device menu, populated-only and wrapping. If no
-      # device is registered the menu does not open.
-      - timing:
-          - ON for at least 0.6s
-        then:
-          - lambda: |-
-              esphome::text::Text *devices[] = {
-                  id(device_01), id(device_02), id(device_03), id(device_04),
-                  id(device_05), id(device_06), id(device_07), id(device_08),
-                  id(device_09), id(device_10), id(device_11), id(device_12),
-                  id(device_13), id(device_14), id(device_15), id(device_16),
-                  id(device_17), id(device_18), id(device_19), id(device_20),
-                  id(device_21), id(device_22), id(device_23), id(device_24),
-              };
-              int first = -1;
-              int sel = -1;
-              std::string num = id(device)->state;
-              int n = -1;
-              if (num.size() == 2 && num[0] == '0' && num[1] >= '1' && num[1] <= '9') {
-                n = num[1] - '0';
-              } else if (num.size() == 2 && num[0] == '1' && num[1] >= '0' && num[1] <= '9') {
-                n = 10 + (num[1] - '0');
-              } else if (num.size() == 2 && num[0] == '2' && num[1] >= '0' && num[1] <= '4') {
-                n = 20 + (num[1] - '0');
-              } else if (num.size() == 1 && num[0] >= '1' && num[0] <= '9') {
-                n = num[0] - '0';
-              }
-              if (n >= 1 && n <= 24) sel = n - 1;
-              bool sel_ok = false;
-              for (int i = 0; i < 24; i++) {
-                std::string e = devices[i]->state;
-                if (e.empty() || e == "unknown" || e == "unavailable" ||
-                    e == "none") {
-                  continue;
-                }
-                if (first < 0) first = i;
-                if (i == sel) sel_ok = true;
-              }
-              if (first < 0) return;
-              id(device_menu_index) = num.empty() ? -1 : (sel_ok ? sel : first);
-              id(device_menu_start_index) = id(device_menu_index);
-              id(device_menu_dirty) = false;
-              id(device_menu_open) = true;
-              ESP_LOGW("jukeslot.menu", "device open start=%d",
-                       id(device_menu_index) < 0 ? 0 : id(device_menu_index) + 1);
+          id(led_ramp_active) = false;

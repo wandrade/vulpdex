@@ -12,7 +12,7 @@
 #   2. Enable `homeassistant: packages:` in configuration.yaml.
 #   3. Restart HA.
 #
-# Tag UID format must match the firmware exactly. The ESPHome RC522 component
+# Tag UID format must match the firmware exactly. The ESPHome PN532 reader
 # publishes uppercase hex with hyphens, for example: 74-10-37-94
 #
 # Entity contract (all of these are provided by the ESPHome device):
@@ -897,7 +897,7 @@ automation:
                   - action: script.@@PREFIX@@_register_user
                     data:
                       player: "{{ player }}"
-              # A momentary RC522 dropout republishes the same tag. If it is
+              # A momentary reader dropout republishes the same tag. If it is
               # already the last-started mapping, do not restart the track.
               - if:
                   - condition: template
@@ -1877,6 +1877,17 @@ automation:
           - "unavailable"
           - "none"
           - "None"
+    conditions:
+      # A boot, reconnect or restored state must not move playback. Only a
+      # manual change (user context) or a real number-to-number change counts.
+      - condition: template
+        value_template: >-
+          {% set prev = trigger.from_state.state | string | trim if trigger.from_state else '' %}
+          {% set prev_valid = prev.isdigit() and 1 <= prev | int <= 12 %}
+          {% set new = trigger.to_state.state | string | trim %}
+          {% set new_valid = new.isdigit() and 1 <= new | int <= 12 %}
+          {% set user_change = trigger.to_state.context.user_id is not none %}
+          {{ new_valid and (user_change or prev_valid) }}
     actions:
       # Let a near-simultaneous text.device change land first, so this run
       # resolves the final device and stays the last actor.
@@ -1978,6 +1989,11 @@ automation:
         then:
           - if:
               - condition: template
+                value_template: "{{ player == playing }}"
+            then:
+              - stop: "Same player, selection only"
+          - if:
+              - condition: template
                 value_template: "{{ player_ok and speaker not in ['', 'unknown', 'unavailable', 'none'] }}"
             then:
               - action: media_player.select_source
@@ -2052,19 +2068,25 @@ automation:
           - "none"
           - "None"
     conditions:
+      # A boot, reconnect or restored state must not transfer the Spotify
+      # session. Allow only a manual change (user context) or a real
+      # number-to-number change. An unavailable previous state is rejected.
       - condition: template
         value_template: >-
           {% set blank = ['', 'unknown', 'unavailable', 'none'] %}
           {% set new_num = trigger.to_state.state | string | trim %}
           {% set prev_num = trigger.from_state.state | string | trim if trigger.from_state else '' %}
           {% set valid = new_num.isdigit() and 1 <= new_num | int <= 24 %}
+          {% set prev_valid = prev_num.isdigit() and 1 <= prev_num | int <= 24 %}
+          {% set user_change = trigger.to_state.context.user_id is not none %}
           {% set new_name = states('text.@@PREFIX@@_device_' ~ new_num) | trim if valid else '' %}
           {% set prev_name = '' %}
-          {% if prev_num.isdigit() and 1 <= prev_num | int <= 24 %}
+          {% if prev_valid %}
             {% set prev_name = states('text.@@PREFIX@@_device_' ~ prev_num) | trim %}
           {% endif %}
           {{ valid
              and new_name not in blank
+             and (user_change or prev_valid)
              and new_name != prev_name }}
     actions:
       - variables:
@@ -2135,6 +2157,186 @@ automation:
                 data:
                   title: "Jukeslot: device transfer refused"
                   message: "{{ refusal }}"
+
+  # Two-tag pairing: one reader holds a media cartridge and the other a
+  # user:/device: command. The command changes only the selection. It never
+  # starts, restarts or pauses playback. A boot, reconnect or restored pair
+  # is rejected by the previous-state and pair-age guards.
+  - alias: "@@DISPLAY@@: apply secondary tag"
+    id: @@PREFIX@@_apply_secondary_tag
+    mode: queued
+    max: 2
+    triggers:
+      - trigger: state
+        entity_id: sensor.@@PREFIX@@_active_rfid_tag
+      - trigger: state
+        entity_id: sensor.@@PREFIX@@_active_rfid_tag_2
+    actions:
+      # Let both tag sensors settle when the firmware publishes a new pair.
+      - delay: "00:00:00.5"
+      - variables:
+          blank: ['', 'unknown', 'unavailable', 'none']
+          tag_blank: ['', 'NONE', 'UNKNOWN', 'UNAVAILABLE']
+          types: ['playlist', 'album', 'artist', 'track', 'show', 'episode']
+          tag_a: "{{ states('sensor.@@PREFIX@@_active_rfid_tag') | string | trim | upper }}"
+          tag_b: "{{ states('sensor.@@PREFIX@@_active_rfid_tag_2') | string | trim | upper }}"
+          other_entity: >-
+            {{ 'sensor.@@PREFIX@@_active_rfid_tag_2'
+               if trigger.entity_id == 'sensor.@@PREFIX@@_active_rfid_tag'
+               else 'sensor.@@PREFIX@@_active_rfid_tag' }}
+          trigger_from: "{{ trigger.from_state.state | string | trim if trigger.from_state else '' }}"
+          other_age: >-
+            {% set st = states[other_entity] %}
+            {% if st is not none %}{{ (as_timestamp(now()) - as_timestamp(st.last_changed)) | int }}{% else %}0{% endif %}
+          slot_a: >-
+            {% set ns = namespace(slot='none') %}
+            {% for i in range(1, 33) %}
+              {% set key = '%02d' | format(i) %}
+              {% set rfid = states('text.@@PREFIX@@_' ~ key ~ '_rfid') | trim | upper %}
+              {% if ns.slot == 'none' and rfid not in tag_blank and rfid == tag_a %}
+                {% set ns.slot = key %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.slot }}
+          slot_b: >-
+            {% set ns = namespace(slot='none') %}
+            {% for i in range(1, 33) %}
+              {% set key = '%02d' | format(i) %}
+              {% set rfid = states('text.@@PREFIX@@_' ~ key ~ '_rfid') | trim | upper %}
+              {% if ns.slot == 'none' and rfid not in tag_blank and rfid == tag_b %}
+                {% set ns.slot = key %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.slot }}
+          playlist_a: >-
+            {% if slot_a != 'none' %}
+              {% set v = states('text.@@PREFIX@@_' ~ slot_a ~ '_playlist') | trim %}
+              {{ '' if v in blank else v }}
+            {% endif %}
+          playlist_b: >-
+            {% if slot_b != 'none' %}
+              {% set v = states('text.@@PREFIX@@_' ~ slot_b ~ '_playlist') | trim %}
+              {{ '' if v in blank else v }}
+            {% endif %}
+          kind_a: >-
+            {% set p = playlist_a | lower %}
+            {% if p.startswith('user:') %}user
+            {% elif p.startswith('device:') %}device
+            {% elif p.startswith('spotify:') %}media
+            {% elif ':' in p and p.split(':', 1)[0] in types %}media
+            {% else %}other{% endif %}
+          kind_b: >-
+            {% set p = playlist_b | lower %}
+            {% if p.startswith('user:') %}user
+            {% elif p.startswith('device:') %}device
+            {% elif p.startswith('spotify:') %}media
+            {% elif ':' in p and p.split(':', 1)[0] in types %}media
+            {% else %}other{% endif %}
+          pair_ok: >-
+            {{ tag_a not in tag_blank and tag_b not in tag_blank
+               and tag_a != tag_b
+               and (trigger_from | lower) not in ['unavailable', 'unknown', '']
+               and (other_age | int) > 3
+               and ((kind_a == 'media' and kind_b in ['user', 'device'])
+                    or (kind_b == 'media' and kind_a in ['user', 'device'])) }}
+          command_kind: >-
+            {% if kind_a in ['user', 'device'] and kind_b == 'media' %}{{ kind_a }}
+            {% elif kind_b in ['user', 'device'] and kind_a == 'media' %}{{ kind_b }}
+            {% else %}{{ '' }}{% endif %}
+          command_playlist: >-
+            {% if kind_a in ['user', 'device'] and kind_b == 'media' %}{{ playlist_a }}
+            {% elif kind_b in ['user', 'device'] and kind_a == 'media' %}{{ playlist_b }}
+            {% else %}{{ '' }}{% endif %}
+          command_arg: >-
+            {{ command_playlist.split(':', 1)[1] | trim if ':' in command_playlist else '' }}
+          target_user: >-
+            {% set arg = command_arg %}
+            {% set ns = namespace(num='') %}
+            {% if arg.isdigit() and 1 <= arg | int <= 12 %}
+              {% set key = '%02d' | format(arg | int) %}
+              {% if states('text.@@PREFIX@@_user_' ~ key) | trim not in blank %}
+                {% set ns.num = key %}
+              {% endif %}
+            {% else %}
+              {% for i in range(1, 13) %}
+                {% set key = '%02d' | format(i) %}
+                {% set raw = states('text.@@PREFIX@@_user_' ~ key) | trim %}
+                {% if ns.num == '' and raw not in blank %}
+                  {% set parts = raw.split('|', 1) %}
+                  {% set entity = parts[0] | trim %}
+                  {% set label = parts[1] | trim if parts | length > 1 else '' %}
+                  {% set tail = entity.split('media_player.')[-1] %}
+                  {% if (label != '' and arg | lower == label | lower)
+                        or arg | lower == tail | lower %}
+                    {% set ns.num = key %}
+                  {% endif %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.num }}
+          target_device: >-
+            {% set arg = command_arg %}
+            {% set ns = namespace(num='') %}
+            {% if arg.isdigit() and 1 <= arg | int <= 24 %}
+              {% set key = '%02d' | format(arg | int) %}
+              {% if states('text.@@PREFIX@@_device_' ~ key) | trim not in blank %}
+                {% set ns.num = key %}
+              {% endif %}
+            {% else %}
+              {% for i in range(1, 25) %}
+                {% set key = '%02d' | format(i) %}
+                {% set name = states('text.@@PREFIX@@_device_' ~ key) | trim %}
+                {% if ns.num == '' and name not in blank and arg | lower == name | lower %}
+                  {% set ns.num = key %}
+                {% endif %}
+              {% endfor %}
+            {% endif %}
+            {{ ns.num }}
+      - if:
+          - condition: template
+            value_template: "{{ pair_ok }}"
+        then:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ command_kind == 'user' }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ target_user != '' }}"
+                    then:
+                      - action: text.set_value
+                        target:
+                          entity_id: text.@@PREFIX@@_user
+                        data:
+                          value: "{{ target_user }}"
+                    else:
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: unknown user tag"
+                          message: >-
+                            No registered user matches '{{ command_arg }}' from the
+                            paired command tag. Nothing was changed.
+              - conditions:
+                  - condition: template
+                    value_template: "{{ command_kind == 'device' }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        value_template: "{{ target_device != '' }}"
+                    then:
+                      - action: text.set_value
+                        target:
+                          entity_id: text.@@PREFIX@@_device
+                        data:
+                          value: "{{ target_device }}"
+                    else:
+                      - action: persistent_notification.create
+                        data:
+                          title: "Jukeslot: unknown device tag"
+                          message: >-
+                            No registered device matches '{{ command_arg }}' from the
+                            paired command tag. Nothing was changed.
 
   # Keep a current user selected whenever at least one user is registered.
   # An empty text.user, or a number whose entry is blank, selects the first

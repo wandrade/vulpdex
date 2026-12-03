@@ -1,18 +1,18 @@
 # Jukeslot — Setup and Usage
 
-Jukeslot is a physical jukebox for Spotify. A 13.56 MHz RFID cartridge sits on an RC522 reader. The reader identifies the cartridge, the firmware maps it to a Spotify reference, and Home Assistant starts that playlist on the selected Spotify Connect speaker. The cartridge is the physical handle, the reader is the input, and the speaker is the output.
+Jukeslot is a physical jukebox for Spotify. A 13.56 MHz RFID cartridge sits on a PN532 reader. The reader returns up to two tags, so a user tag and a media cartridge can sit on the antenna together. The reader identifies the cartridge, the firmware maps it to a Spotify reference, and Home Assistant starts that playlist on the selected Spotify Connect speaker. The cartridge is the physical handle, the reader is the input, and the speaker is the output.
 
 The device owns the cartridge table, the user and device registries, the selections, the play mode, the LED, and its volume. Home Assistant owns the Spotify calls, the mapping automation, the registry refresh, and the dashboard. The in-depth reference is [docs/guide_.md](docs/guide_.md).
 
 ## What you need
 
-The required platform is an ESP32-C3 SuperMini, an RC522 13.56 MHz reader, one RFID tag per cartridge, a 5 V USB supply, a Spotify Connect speaker, and a Spotify account with Premium. One account cannot stream to two Connect devices at once, so two boxes playing different music need two accounts and two speakers.
+The required platform is an ESP32-C3 SuperMini, a PN532 13.56 MHz reader, one MIFARE Classic S50 tag per cartridge, a 5 V USB supply, a Spotify Connect speaker, and a Spotify account with Premium. One account cannot stream to two Connect devices at once, so two boxes playing different music need two accounts and two speakers.
 
 | Part | Role | Notes |
 |---|---|---|
 | ESP32-C3 SuperMini | Controller and Wi-Fi | The firmware targets the `esp32-c3-devkitm-1` board with ESP-IDF. |
-| RC522 reader | Reads the cartridge | 3.3 V only. SPI at 10 MHz. The reset pin ties to 3.3 V. |
-| 13.56 MHz tags | One per cartridge | MIFARE Classic, MIFARE Ultralight, or NTAG. A 125 kHz tag will not read. |
+| PN532 NFC RFID V3 module | Reads the cartridges | SPI. SCK GPIO6, MOSI GPIO7, MISO GPIO20, SS/CS GPIO10. VCC 5 V, GND common. DIP switch 1 off, switch 2 on. |
+| 13.56 MHz tags | One per cartridge | MIFARE Classic S50. The reader returns up to two tags at once, so one user cartridge and one media cartridge can be paired. A 125 kHz tag will not read. |
 | 5 V USB supply | Power | |
 | Spotify Connect speaker | Audio output | The box selects it by its Spotify source name. |
 | Spotify Premium account | Playback | Required for play, pause, skip, volume, and source selection. |
@@ -24,7 +24,27 @@ Optional hardware:
 |---|---|---|
 | SSD1306 128×64 OLED | Status display | I2C address 0x3C on GPIO4 and GPIO5. |
 | 15-pixel 5 V WS2812B strip | Status colour | RGB 5050, 144 pixels per metre, cut to 15 individually addressable pixels. Single data line on GPIO21. Use a dedicated 5 V 1 A supply with a common ground, a 74AHCT125 level shifter, a 330 Ω series resistor on data, and a capacitor across the strip. |
-| Four direct buttons | Play/Stop, Forward, Backward, Config | GPIO3, GPIO2, GPIO9, GPIO8. Active low to GND. |
+| Five direct buttons | Play/Stop, Backward, Forward, Random, Repeat | Play/Stop GPIO0, Backward GPIO1, Forward GPIO2, Random GPIO3, Repeat GPIO8. Active low to GND with internal pull-ups. |
+
+Reader wiring summary:
+
+| PN532 pin | Connects to |
+|---|---|
+| SCK | GPIO6 |
+| MOSI | GPIO7 |
+| MISO | GPIO20 |
+| SS/CS | GPIO10 |
+| VCC | 5 V |
+| GND | GND, common with the ESP and the OLED |
+
+Before first power-up:
+
+1. Mount the PN532 and the OLED.
+2. Wire SCK to GPIO6, MOSI to GPIO7, MISO to GPIO20, SS/CS to GPIO10, VCC to 5 V, and GND to common ground.
+3. Set the DIP switch to SPI: switch 1 off, switch 2 on. If the silkscreen numbering differs, check the module's printed table.
+4. Power the board.
+
+The module reads the selector only at power-up, so a DIP change needs a power cycle. GPIO9 is the BOOT pin and is unused by this build. The OLED alone stays on I2C GPIO4 and GPIO5 at address 0x3C, so the reader can no longer affect the display. Full wiring is in [`hardware/wiring/README_.md`](hardware/wiring/README_.md).
 
 The bill of materials, wiring notes, and enclosure models live in [`hardware/bom/README_.md`](hardware/bom/README_.md), [`hardware/wiring/README_.md`](hardware/wiring/README_.md), and [`hardware/3d-models/README_.md`](hardware/3d-models/README_.md). The tag mapping worksheet is [`docs/tag-mapping-template_.csv`](docs/tag-mapping-template_.csv).
 
@@ -94,7 +114,7 @@ A plain `esphome compile firmware/jukeslot.yaml` leaves `device_slug` at `jukesl
 
 1. Open **Settings → Devices & Services → Add Integration** and choose **ESPHome**.
 2. Enter the host (`jukeslot-<suffix>.local` or the IP), port `6053`, and the `api_encryption_key` from `firmware/secrets.yaml`.
-3. Open the integration entry, choose **Configure**, and enable **Allow the device to perform Home Assistant actions**. Forward, Backward, Config, and the volume ramp send service calls from the device. Without this option those calls are rejected.
+3. Open the integration entry, choose **Configure**, and enable **Allow the device to perform Home Assistant actions**. Forward, Backward, Repeat, and the volume ramp send service calls from the device. Without this option those calls are rejected.
 
 The box serves its own entity page at `http://jukeslot-<suffix>.local/` or the device IP. The page is optional. Home Assistant remains the main configuration surface.
 
@@ -197,7 +217,7 @@ To add a cartridge:
    ```
 
    The value is `rfid|name|playlist`. The script trims the fields and stores the RFID in uppercase.
-4. Lift the cartridge off the reader for at least 250 ms and place it again. With a user and a device selected, the playlist starts.
+4. Lift the cartridge off the reader for at least 750 ms and place it again. With a user and a device selected, the playlist starts.
 
 If all 32 RFID fields are full, the device shows **No free slot** for three seconds, pulses the LED red, and the package raises **Jukeslot: no free slots**.
 
@@ -216,7 +236,7 @@ The four reserved commands are described below. Write them in lowercase.
 
 Devices are the Spotify Connect sources the box can start playback on. The package fills `device_01` through `device_24` from the union of the configured players' `source_list` attributes. New source names take the lowest free number. Existing numbers are never rewritten by a poll, and removed entries leave gaps.
 
-Choose a device from the **Device** dropdown in the dashboard Config card, or hold Config for at least 0.6 seconds to open the device menu. The dropdown shows `NN - Name`, with ` (offline)` appended when the stored name is absent from every current source list.
+Choose a device from the **Device** dropdown in the dashboard Config card, or hold Random for at least 0.6 seconds to open the device menu. The dropdown shows `NN - Name`, with ` (offline)` appended when the stored name is absent from every current source list.
 
 There is no automatic device selection. Pick one explicitly. With a user selected, a box with no selected device refuses playback and shows **No device selected** on the OLED.
 
@@ -227,9 +247,22 @@ The stored name must match the Spotify Connect source name exactly, including ca
 ### Place a cartridge
 
 - Placing a configured cartridge with a valid user, device, and playlist starts playback.
-- Lifting it off for at least 250 ms pauses any player that is playing to the selected device.
+- Lifting it off for at least 750 ms pauses any player that is playing to the selected device.
 - A cartridge with no name shows **Unconfigured**. A cartridge with a name but no playlist does not start and raises **Jukeslot: playback refused**.
 - A cartridge whose playlist is a reserved command runs that command instead of treating the value as a Spotify reference.
+
+### Two tags at once
+
+The PN532 returns up to two tags in one poll. The firmware publishes both UIDs, both kinds, and the tag count. Home Assistant applies the selection rule.
+
+A pair is one user tag plus one other cartridge. A user tag is a cartridge whose playlist starts with `user:` or `device:`. The other cartridge is normally a media cartridge.
+
+- Both tags present. If the user tag differs from the current selection, the box switches to the user or device it names and resumes or continues whatever that user was playing. The other tag behaves normally.
+- One tag present. The behaviour is exactly the single-tag behaviour described above.
+- Two music tags or two user tags. Home Assistant ignores one tag and keeps the existing user and playlist. If both tags differ from the current selection, it takes one and replaces the current value.
+- Presence hysteresis. A tag counts as present for 750 ms after its last successful read, so an intermittent second tag does not flap the selection.
+
+When a pair is present, the user tag owns line one of the OLED. The media cartridge does not replace the `User:` or `Device:` form.
 
 ### Playlist field formats
 
@@ -259,16 +292,19 @@ Inserting a `user:` or `device:` cartridge pulses the LED green once and then ho
 
 ### Buttons
 
-| Button | Tap | Double or multi tap | Hold |
-|---|---|---|---|
-| Play/Stop | Play or pause. The box waits about 400 ms after the last short release to confirm the gesture. | Cycles LED brightness 0 → 50 → 100 → 0 and shows the Brightness screen for about one second. | Opens the user menu after 0.6 s. |
-| Forward | Next track on the target player. | | Ramps volume up after 0.6 s, 0.02 every 200 ms. |
-| Backward | Previous track on the target player. | | Ramps volume down after 0.6 s, 0.02 every 200 ms. |
-| Config | Cycles Play Mode Normal ↔ Random. | Cycles repeat off → all → one → off. | Opens the device menu after 0.6 s. |
+| Button | Tap | Hold |
+|---|---|---|
+| Play/Stop | Play or pause immediately. | Opens the user menu after 0.6 s. |
+| Backward | Previous track on the target player. | Ramps volume down 10 percent per second. |
+| Forward | Next track on the target player. | Ramps volume up 10 percent per second. |
+| Random | Cycles Play Mode Normal ↔ Random. | Opens the device menu after 0.6 s. |
+| Repeat | Cycles repeat off → all → one → off. | Enters LED configure after 0.6 s. While held, Forward brightens and Backward dims the LED 10 percent per second. |
 
-While the user menu or device menu is open, Forward and Backward scroll the menu. Track skip and the volume ramp are suppressed. Releasing the held button commits the highlighted entry only when the selection moved. If the relevant registry is empty, the menu does not open. A button press also clears a warning screen.
+Play/Stop has no tap counter and no double-tap brightness. Brightness is changed with Repeat held and Forward or Backward.
 
-Play/Stop stays in Home Assistant because it needs the cartridge mapping and the last-started playlist. The device exposes a momentary **Play/Stop Button** entity for a confirmed short tap. Forward, Backward, and Config send their service calls from the device and need **Allow the device to perform Home Assistant actions**.
+While the user menu or device menu is open, Forward and Backward scroll the menu. Track skip and the volume ramp are suppressed. While Repeat is held for LED configure, Forward and Backward adjust brightness instead of skipping or ramping volume. Releasing the held button commits the highlighted menu entry only when the selection moved. If the relevant registry is empty, the menu does not open. A button press also clears a warning screen.
+
+Play/Stop stays in Home Assistant because it needs the cartridge mapping and the last-started playlist. The device exposes a momentary **Play/Stop Button** entity for a short tap. Forward, Backward, and Repeat send their service calls from the device and need **Allow the device to perform Home Assistant actions**.
 
 ### LED
 
@@ -300,16 +336,16 @@ The OLED is a 128×64 SSD1306 at I2C address 0x3C and refreshes every 250 ms.
 | Wi-Fi setup | Before the first successful Wi-Fi connection. Shows the AP name, AP password, and `192.168.4.1`. |
 | Connecting | Saved credentials but no IP address. Shows the saved SSID. |
 | User menu | Play/Stop held, with at least one registered user. |
-| Device menu | Config held, with at least one registered device. |
+| Device menu | Random held, with at least one registered device. |
 | No free slot | An unknown tag arrived and all 32 RFID fields are full. |
 | Warning | The package reported no selected device or an unavailable device. |
-| Brightness | After a Play/Stop multi tap. |
+| Brightness | While Repeat is held for LED configure. |
 | Volume | During a volume ramp or briefly after an external volume change. |
 | Boot splash | Four seconds after the first Home Assistant connection in a boot. |
 | Home Assistant link | Wi-Fi is up but no Home Assistant client is connected. |
 | Status | The normal screen. |
 
-The status screen shows the cartridge line, the now-playing `song - artist` line, the selected user on the left, the selected device on the right, and four icons: cartridge, transport, shuffle, and repeat. Command cartridges show `User:`, `Device:`, `Random:`, or `Resume:` on line one. Only those command lines scroll when they are too wide. An ordinary cartridge name is shortened with `..` instead.
+The status screen shows the cartridge line, the now-playing `song - artist` line, the selected user on the left, the selected device on the right, and four icons: cartridge, transport, shuffle, and repeat. Command cartridges show `User:`, `Device:`, `Random:`, or `Resume:` on line one. When a user tag and a media cartridge are both present, the user tag owns line one. Only those command lines scroll when they are too wide. An ordinary cartridge name is shortened with `..` instead.
 
 See [docs/guide_.md](docs/guide_.md) for the exact layout, priority order, marquee speeds, clipping rules, and icon behaviour.
 
@@ -318,15 +354,16 @@ See [docs/guide_.md](docs/guide_.md) for the exact layout, priority order, marqu
 | Symptom | Check |
 |---|---|
 | No entities after adding the integration | Check the host, port, encryption key, and ESPHome log. If the name is wrong, remove the entry, reflash with the correct `device_name` and `device_slug`, regenerate the package, and add the box again. |
-| Forward, Backward, or Config does nothing | Enable **Allow the device to perform Home Assistant actions** in the ESPHome integration options. |
-| Play does not respond immediately | The box waits about 400 ms to confirm a single tap. A second quick tap is read as a brightness change. |
+| Forward, Backward, or Repeat does nothing | Enable **Allow the device to perform Home Assistant actions** in the ESPHome integration options. |
+| Brightness does not change | Hold Repeat, then tap or hold Forward to brighten or Backward to dim. |
 | A cartridge is detected but nothing plays | Check the selected user, the selected device, the slot playlist, and Spotify Premium. Read the persistent notification for the exact refusal. |
 | Register me is missing | At least one user is already registered. Run `script.<prefix>_register_user` from Developer Tools while logged in as the person to add. |
 | User dropdown shows `--` | No user is registered. Use Register me or the registration script. |
 | Device dropdown shows `--` | No device is registered or selected. Start playback on the speaker from the Spotify app, then reopen the dashboard and pick the device. |
 | Device shows `(offline)` | Its stored name is absent from every player's `source_list`. Start playback on it from Spotify so it reappears. |
 | OLED shows `Unconfigured` | The tag is on the reader but its slot has no name. Fill the name field. |
-| OLED shows `Insert cartridge` | The reader does not see a tag. Check placement and the RC522 wiring. |
+| OLED shows `Insert cartridge` | The reader does not see a tag. Check placement and the PN532 wiring. |
+| A second tag is ignored | Check the pair rule. Two music tags or two user tags resolve to one tag, and the existing user and playlist stay. Place one user tag and one media cartridge for a pair. |
 | A slot write is ignored | The write arrived during the first five seconds after boot, tried to empty a non-empty field, or used an unknown playlist type. Check the ESPHome log. |
 | A slot number changed after an edit | The ordering pass re-packs slots by class about 500 ms after the last edit. The cartridge moved as a unit. |
 | No free slot | All 32 RFID fields are full. Remove a cartridge or clear a slot before adding another. |

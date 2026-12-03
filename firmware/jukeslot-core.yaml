@@ -11,8 +11,21 @@ esphome:
       - text_sensor.template.publish:
           id: active_tag
           state: "none"
-      - lambda: |-
-          ESP_LOGW("jukeslot.i2c", "I2C bus frequency 400000 Hz, OLED only");
+      - text_sensor.template.publish:
+          id: active_tag_2
+          state: "none"
+      - text_sensor.template.publish:
+          id: active_tag_kind
+          state: "none"
+      - text_sensor.template.publish:
+          id: active_tag_2_kind
+          state: "none"
+      - sensor.template.publish:
+          id: tags_read
+          state: 0
+      - sensor.template.publish:
+          id: poll_time
+          state: 0
       - lambda: |-
           id(wifi_screen) = id(wifi_provisioned) ? 1 : 0;
       # The four fields restore during setup. Build the guard snapshot from
@@ -33,7 +46,7 @@ esp32:
 logger:
   level: WARN
   # Keep boot-time errors so a log client that connects after boot can see
-  # whether the RC522 reset succeeded.
+  # whether the PN532 initialized.
   boot_log_buffer_size: 8192
   # The C3 SuperMini uses USB-Serial/JTAG, which keeps GPIO20/21 free.
   hardware_uart: USB_SERIAL_JTAG
@@ -189,6 +202,77 @@ api:
             id(warning_code) = code;
             id(warning_until) = millis() + 4000;
 script:
+  - id: tag_placed
+    parameters:
+      tag: string
+    then:
+      - lambda: |-
+          id(tag_read_until) = millis() + 1500;
+          esphome::text::Text *rfids[] = {
+              id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
+              id(slot_05_rfid), id(slot_06_rfid), id(slot_07_rfid), id(slot_08_rfid),
+              id(slot_09_rfid), id(slot_10_rfid), id(slot_11_rfid), id(slot_12_rfid),
+              id(slot_13_rfid), id(slot_14_rfid), id(slot_15_rfid), id(slot_16_rfid),
+              id(slot_17_rfid), id(slot_18_rfid), id(slot_19_rfid), id(slot_20_rfid),
+              id(slot_21_rfid), id(slot_22_rfid), id(slot_23_rfid), id(slot_24_rfid),
+              id(slot_25_rfid), id(slot_26_rfid), id(slot_27_rfid), id(slot_28_rfid),
+              id(slot_29_rfid), id(slot_30_rfid), id(slot_31_rfid), id(slot_32_rfid),
+          };
+          esphome::text::Text *playlists[] = {
+              id(slot_01_playlist), id(slot_02_playlist), id(slot_03_playlist), id(slot_04_playlist),
+              id(slot_05_playlist), id(slot_06_playlist), id(slot_07_playlist), id(slot_08_playlist),
+              id(slot_09_playlist), id(slot_10_playlist), id(slot_11_playlist), id(slot_12_playlist),
+              id(slot_13_playlist), id(slot_14_playlist), id(slot_15_playlist), id(slot_16_playlist),
+              id(slot_17_playlist), id(slot_18_playlist), id(slot_19_playlist), id(slot_20_playlist),
+              id(slot_21_playlist), id(slot_22_playlist), id(slot_23_playlist), id(slot_24_playlist),
+              id(slot_25_playlist), id(slot_26_playlist), id(slot_27_playlist), id(slot_28_playlist),
+              id(slot_29_playlist), id(slot_30_playlist), id(slot_31_playlist), id(slot_32_playlist),
+          };
+          bool matched = false;
+          std::string matched_playlist;
+          int unused = 0;
+          for (int i = 0; i < 32; i++) {
+            std::string r = rfids[i]->state;
+            if (r == tag) {
+              matched = true;
+              matched_playlist = playlists[i]->state;
+            }
+            if (r.empty()) unused++;
+          }
+          bool command_tag =
+              matched &&
+              (matched_playlist.rfind("user:", 0) == 0 ||
+               matched_playlist.rfind("device:", 0) == 0);
+          bool rejected_tag = !matched && unused == 0;
+          bool same_tag = (id(led_status_tag) == tag);
+          if (!same_tag) {
+            id(led_status_tag) = tag;
+            id(led_ack_active) = false;
+            id(led_reject_active) = false;
+          }
+          if (command_tag) {
+            // One green pulse, then solid while this tag remains. Do not
+            // restart the pulse on a repeated read of the same tag.
+            if (!id(led_ack_active)) {
+              id(led_ack_start) = millis();
+              id(led_ack_active) = true;
+            }
+            id(led_reject_active) = false;
+          } else if (rejected_tag) {
+            // One red pulse, then solid. Red is checked first in the LED
+            // loop, so it outranks green.
+            if (!id(led_reject_active)) {
+              id(led_reject_start) = millis();
+              id(led_reject_active) = true;
+            }
+            id(led_ack_active) = false;
+            id(reject_tag) = tag;
+            id(reject_screen_until) = millis() + 3000;
+          } else {
+            // Music or blank cartridge: no status solid.
+            id(led_ack_active) = false;
+            id(led_reject_active) = false;
+          }
   - id: device_menu_commit
     then:
       - lambda: |-
@@ -845,20 +929,16 @@ i2c:
   - id: bus_a
     sda: ${i2c_sda}
     scl: ${i2c_scl}
-    scan: true
-    # The OLED is the only device on the bus, so it runs at 400 kHz.
+    # The OLED at 0x3C is the only device on the I2C bus. The PN532 is on SPI.
     frequency: 400kHz
 
 spi:
-  clk_pin: ${spi_clk}
-  mosi_pin: ${spi_mosi}
-  miso_pin: ${spi_miso}
+  - id: bus_spi
+    clk_pin: ${pn532_sck}
+    mosi_pin: ${pn532_mosi}
+    miso_pin: ${pn532_miso}
 
 globals:
-  - id: last_tag_ms
-    type: uint32_t
-    restore_value: false
-    initial_value: "0"
   - id: wifi_screen
     type: int
     restore_value: false
@@ -1227,107 +1307,103 @@ globals:
     restore_value: false
     initial_value: "0"
 
-rc522_spi:
-  id: rc522_reader
-  cs_pin: ${rc522_cs}
-  # RC522 maximum is 10 MHz. 10 MHz replaces the 1 MHz default.
-  data_rate: 10MHz
-  update_interval: 50ms
-  on_tag:
-    then:
-      - lambda: |-
-          id(last_tag_ms) = millis();
-          id(tag_read_until) = millis() + 1500;
-      - lambda: |-
-          esphome::text::Text *rfids[] = {
-              id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
-              id(slot_05_rfid), id(slot_06_rfid), id(slot_07_rfid), id(slot_08_rfid),
-              id(slot_09_rfid), id(slot_10_rfid), id(slot_11_rfid), id(slot_12_rfid),
-              id(slot_13_rfid), id(slot_14_rfid), id(slot_15_rfid), id(slot_16_rfid),
-              id(slot_17_rfid), id(slot_18_rfid), id(slot_19_rfid), id(slot_20_rfid),
-              id(slot_21_rfid), id(slot_22_rfid), id(slot_23_rfid), id(slot_24_rfid),
-              id(slot_25_rfid), id(slot_26_rfid), id(slot_27_rfid), id(slot_28_rfid),
-              id(slot_29_rfid), id(slot_30_rfid), id(slot_31_rfid), id(slot_32_rfid),
-          };
-          esphome::text::Text *playlists[] = {
-              id(slot_01_playlist), id(slot_02_playlist), id(slot_03_playlist), id(slot_04_playlist),
-              id(slot_05_playlist), id(slot_06_playlist), id(slot_07_playlist), id(slot_08_playlist),
-              id(slot_09_playlist), id(slot_10_playlist), id(slot_11_playlist), id(slot_12_playlist),
-              id(slot_13_playlist), id(slot_14_playlist), id(slot_15_playlist), id(slot_16_playlist),
-              id(slot_17_playlist), id(slot_18_playlist), id(slot_19_playlist), id(slot_20_playlist),
-              id(slot_21_playlist), id(slot_22_playlist), id(slot_23_playlist), id(slot_24_playlist),
-              id(slot_25_playlist), id(slot_26_playlist), id(slot_27_playlist), id(slot_28_playlist),
-              id(slot_29_playlist), id(slot_30_playlist), id(slot_31_playlist), id(slot_32_playlist),
-          };
-          bool matched = false;
-          std::string matched_playlist;
-          int unused = 0;
+pn532_multi:
+  id: pn532_reader
+  spi_id: bus_spi
+  cs_pin: ${pn532_cs}
+  update_interval: 200ms
+  on_tags:
+    - lambda: |-
+        std::string t1 = tag1;
+        std::string t2 = tag2;
+        if (t1 == "none") t1.clear();
+        if (t2 == "none") t2.clear();
+
+        esphome::text::Text *rfids[] = {
+            id(slot_01_rfid), id(slot_02_rfid), id(slot_03_rfid), id(slot_04_rfid),
+            id(slot_05_rfid), id(slot_06_rfid), id(slot_07_rfid), id(slot_08_rfid),
+            id(slot_09_rfid), id(slot_10_rfid), id(slot_11_rfid), id(slot_12_rfid),
+            id(slot_13_rfid), id(slot_14_rfid), id(slot_15_rfid), id(slot_16_rfid),
+            id(slot_17_rfid), id(slot_18_rfid), id(slot_19_rfid), id(slot_20_rfid),
+            id(slot_21_rfid), id(slot_22_rfid), id(slot_23_rfid), id(slot_24_rfid),
+            id(slot_25_rfid), id(slot_26_rfid), id(slot_27_rfid), id(slot_28_rfid),
+            id(slot_29_rfid), id(slot_30_rfid), id(slot_31_rfid), id(slot_32_rfid),
+        };
+        esphome::text::Text *playlists[] = {
+            id(slot_01_playlist), id(slot_02_playlist), id(slot_03_playlist), id(slot_04_playlist),
+            id(slot_05_playlist), id(slot_06_playlist), id(slot_07_playlist), id(slot_08_playlist),
+            id(slot_09_playlist), id(slot_10_playlist), id(slot_11_playlist), id(slot_12_playlist),
+            id(slot_13_playlist), id(slot_14_playlist), id(slot_15_playlist), id(slot_16_playlist),
+            id(slot_17_playlist), id(slot_18_playlist), id(slot_19_playlist), id(slot_20_playlist),
+            id(slot_21_playlist), id(slot_22_playlist), id(slot_23_playlist), id(slot_24_playlist),
+            id(slot_25_playlist), id(slot_26_playlist), id(slot_27_playlist), id(slot_28_playlist),
+            id(slot_29_playlist), id(slot_30_playlist), id(slot_31_playlist), id(slot_32_playlist),
+        };
+
+        auto kind_of = [&](const std::string &uid) -> std::string {
+          if (uid.empty()) return "none";
           for (int i = 0; i < 32; i++) {
-            std::string r = rfids[i]->state;
-            if (r == x) {
-              matched = true;
-              matched_playlist = playlists[i]->state;
+            if (rfids[i]->state != uid) continue;
+            const std::string &playlist = playlists[i]->state;
+            if (playlist.rfind("user:", 0) == 0) return "user";
+            if (playlist.rfind("device:", 0) == 0) return "device";
+            if (playlist.rfind("spotify:", 0) == 0) return "media";
+            const auto colon = playlist.find(':');
+            if (colon != std::string::npos && colon + 1 < playlist.size()) {
+              const std::string type = playlist.substr(0, colon);
+              if (type == "playlist" || type == "album" || type == "artist" ||
+                  type == "track" || type == "show" || type == "episode")
+                return "media";
             }
-            if (r.empty()) unused++;
+            return "other";
           }
-          bool command_tag =
-              matched &&
-              (matched_playlist.rfind("user:", 0) == 0 ||
-               matched_playlist.rfind("device:", 0) == 0);
-          bool rejected_tag = !matched && unused == 0;
-          bool same_tag = (id(led_status_tag) == x);
-          if (!same_tag) {
-            id(led_status_tag) = x;
-            id(led_ack_active) = false;
-            id(led_reject_active) = false;
-          }
-          if (command_tag) {
-            // One green pulse, then solid while this tag remains. Do not
-            // restart the pulse on a repeated read of the same tag.
-            if (!id(led_ack_active)) {
-              id(led_ack_start) = millis();
-              id(led_ack_active) = true;
-            }
-            id(led_reject_active) = false;
-          } else if (rejected_tag) {
-            // One red pulse, then solid. Red is checked first in the LED
-            // loop, so it outranks green.
-            if (!id(led_reject_active)) {
-              id(led_reject_start) = millis();
-              id(led_reject_active) = true;
-            }
-            id(led_ack_active) = false;
-            id(reject_tag) = x;
-            id(reject_screen_until) = millis() + 3000;
-          } else {
-            // Music or blank cartridge: no status solid.
-            id(led_ack_active) = false;
-            id(led_reject_active) = false;
-          }
-      - text_sensor.template.publish:
-          id: active_tag
-          state: !lambda 'return x;'
-  on_tag_removed:
-    then:
-      # Ignore a single missed poll. A stable tag is re-read every 100 ms.
-      - delay: 250ms
-      - if:
-          condition:
-            lambda: 'return (millis() - id(last_tag_ms)) > 250;'
-          then:
-            - lambda: |-
-                id(led_ack_active) = false;
-                id(led_reject_active) = false;
-                id(led_status_tag) = "";
-            - text_sensor.template.publish:
-                id: active_tag
-                state: "none"
+          return "other";
+        };
+
+        const std::string kind1 = kind_of(t1);
+        const std::string kind2 = kind_of(t2);
+        const bool command1 = kind1 == "user" || kind1 == "device";
+        const bool command2 = kind2 == "user" || kind2 == "device";
+        const bool swap = !t2.empty() && (t1.empty() || (command2 && !command1));
+
+        const std::string primary = swap ? t2 : t1;
+        const std::string secondary = swap ? t1 : t2;
+        const std::string primary_kind = swap ? kind2 : kind1;
+        const std::string secondary_kind = swap ? kind1 : kind2;
+        const int count = (t1.empty() ? 0 : 1) + (t2.empty() ? 0 : 1);
+
+        if (!primary.empty()) {
+          id(tag_placed)->execute(primary);
+        } else {
+          id(led_ack_active) = false;
+          id(led_reject_active) = false;
+          id(led_status_tag) = "";
+        }
+
+        id(active_tag).publish_state(primary.empty() ? "none" : primary);
+        id(active_tag_2).publish_state(secondary.empty() ? "none" : secondary);
+        id(active_tag_kind).publish_state(primary_kind);
+        id(active_tag_2_kind).publish_state(secondary_kind);
+        id(tags_read).publish_state(count);
+        id(poll_time).publish_state(poll_ms);
 
 text_sensor:
   - platform: template
     name: "Active RFID Tag"
     id: active_tag
-    # State is published by the RC522 triggers and the boot sequence.
+    # State is published by the PN532 trigger and the boot sequence.
+    update_interval: never
+  - platform: template
+    name: "Active RFID Tag 2"
+    id: active_tag_2
+    update_interval: never
+  - platform: template
+    name: "Active RFID Tag Kind"
+    id: active_tag_kind
+    update_interval: never
+  - platform: template
+    name: "Active RFID Tag 2 Kind"
+    id: active_tag_2_kind
     update_interval: never
   - platform: wifi_info
     ip_address:
@@ -1441,6 +1517,17 @@ interval:
 
 
 sensor:
+  - platform: template
+    name: "Tags Read"
+    id: tags_read
+    accuracy_decimals: 0
+    update_interval: never
+  - platform: template
+    name: "Poll Time"
+    id: poll_time
+    unit_of_measurement: "ms"
+    accuracy_decimals: 0
+    update_interval: never
   - platform: homeassistant
     # Volume as reported by the player currently routed to this box. Adopt
     # changes made from Spotify or the speaker into the box-owned memory, but

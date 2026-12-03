@@ -27,10 +27,11 @@ The OLED resolves the cartridge name from the device's own slot table. It does n
 | LED brightness | `number.<prefix>_led_brightness` | Restored, RGB package only |
 | Stored volume | `stored_volume` global | Restored, default 0.5 |
 | Provisioning flag | `wifi_provisioned` global | Restored |
+| Reader interface | PN532 on SPI | Not restored |
 
 The per-slot last-known-good cache is RAM only. The three text fields are the sole persisted slot data.
 
-The device also owns the RC522 reader, the tag polling loop, the class-ordering pass, the menus, the LED animation, the volume ramp, and the OLED frame.
+The device also owns the PN532 reader, the two-tag polling loop, the class-ordering pass, the menus, the LED animation, the volume ramp, and the OLED frame. The PN532 is on SPI. The OLED alone is on I2C at address 0x3C.
 
 ### What Home Assistant does
 
@@ -57,7 +58,12 @@ Two boxes with different names, players, or labels therefore need two generated 
 
 | Entity | Type | Notes |
 |---|---|---|
-| `sensor.<prefix>_active_rfid_tag` | Template text sensor | Uppercase UID with hyphens, or `none`. |
+| `sensor.<prefix>_active_rfid_tag` | Text sensor | First tag UID, uppercase hex with hyphens, or `none`. |
+| `sensor.<prefix>_active_rfid_tag_2` | Text sensor | Second tag UID, uppercase hex with hyphens, or `none`. |
+| `sensor.<prefix>_active_rfid_tag_kind` | Text sensor | `user`, `device`, `media`, `other`, or `none`. |
+| `sensor.<prefix>_active_rfid_tag_2_kind` | Text sensor | The same kinds for the second tag. |
+| `sensor.<prefix>_tags_read` | Sensor | Tag count currently present after the 750 ms hold, 0 through 2. |
+| `sensor.<prefix>_poll_time` | Sensor | Duration of the latest reader poll. |
 | `text.<prefix>_user` | Text, 2 characters | Selected user number, `01` through `12`, empty when none. |
 | `text.<prefix>_device` | Text, 2 characters | Selected device number, `01` through `24`, empty when none. |
 | `text.<prefix>_user_01` … `_user_12` | Text, 128 characters | Player entity id, a vertical bar, and the display label. |
@@ -67,10 +73,13 @@ Two boxes with different names, players, or labels therefore need two generated 
 | `text.<prefix>_01_playlist` … `_32_playlist` | Text, 255 characters | Spotify reference or reserved command. |
 | `select.<prefix>_play_mode` | Select | `Normal`, `Random`, `Random Enhanced`. |
 | `number.<prefix>_led_brightness` | Number, 0–100 | RGB package only. Default 100. |
-| `binary_sensor.<prefix>_play_stop_button` | Template binary sensor | Momentary 200 ms pulse for a confirmed Play/Stop tap. Buttons package only. |
-| `binary_sensor.<prefix>_forward_button` | GPIO binary sensor | Buttons package only. |
+| `binary_sensor.<prefix>_play_stop_button` | Template binary sensor | Momentary 200 ms pulse for a Play/Stop tap. Buttons package only. |
 | `binary_sensor.<prefix>_backward_button` | GPIO binary sensor | Buttons package only. |
-| `binary_sensor.<prefix>_config_button` | GPIO binary sensor | Buttons package only. |
+| `binary_sensor.<prefix>_forward_button` | GPIO binary sensor | Buttons package only. |
+| `binary_sensor.<prefix>_random_button` | GPIO binary sensor | Buttons package only. |
+| `binary_sensor.<prefix>_repeat_button` | GPIO binary sensor | Buttons package only. |
+
+The six reader sensors are supplied by the PN532 component. The kind sensors classify each UID from the cartridge table: `user` for a `user:` playlist, `device` for a `device:` playlist, `media` for a real Spotify reference, `other` for any other cartridge or command, and `none` when no tag is present.
 
 Internal entities that Home Assistant does not see as device entities:
 
@@ -79,7 +88,7 @@ Internal entities that Home Assistant does not see as device entities:
 | `sensor.<prefix>_playback_state` | Imported from the package. Drives the transport icon, LED, and shuffle logic. |
 | `sensor.<prefix>_now_playing` | Imported. Song title and artist for line two. |
 | `sensor.<prefix>_repeat_state` | Imported. Repeat icon. |
-| `sensor.<prefix>_target_player` | Imported. Player for Forward, Backward, Config double, and the volume ramp. |
+| `sensor.<prefix>_target_player` | Imported. Player for Forward, Backward, Repeat, and the volume ramp. |
 | `sensor.<prefix>_volume_level` | Imported. External volume adoption. |
 | `sensor.<prefix>_random_pick` | Imported. Chosen cartridge name for the `Random:` line. |
 | `sensor.<prefix>_resume_context` | Imported. Context for the `Resume:` line. |
@@ -183,6 +192,8 @@ These are callable as `esphome.<prefix>_<action>`.
 
 The user registry holds 12 entries, `user_01` through `user_12`, each stored as `entity_id|label`. Entries are empty by default.
 
+A `user:` cartridge selects one of these entries. A `device:` cartridge selects a device entry. In a two-tag pair the user tag is the cartridge whose playlist starts with `user:` or `device:`, and the pair rule in section 4 applies.
+
 - Registration fills the lowest free entry.
 - An existing player keeps its number. Registration refreshes its label in place.
 - Removal clears the entry and leaves a gap. Entries are never compacted.
@@ -247,7 +258,7 @@ So a scan can move a cartridge to a different slot number through the ordering p
 
 Three ordinary paths write `text.<prefix>_device`:
 
-1. The Config-hold device menu commit on release.
+1. The Random-hold device menu commit on release.
 2. The Device dropdown, through the `apply device` automation.
 3. A `device:` cartridge, through the main automation.
 
@@ -279,7 +290,7 @@ This is the user self-heal to `01`: removing the selected user normally lands on
 
 - The Device dropdown shows `--`.
 - Line three of the status screen has no device label.
-- `sensor.<prefix>_target_player` falls back to the last player, so Forward, Backward, and Config double can still act on that player.
+- `sensor.<prefix>_target_player` falls back to the last player, so Forward, Backward, and Repeat can still act on that player.
 - A playback start is refused. If the user is available, the package sends warning code 0 and raises **Jukeslot: playback refused**.
 - The device menu still opens when the registry has at least one entry. It starts with no dot. Forward selects the lowest populated entry, Backward the highest. A release commits only after a move.
 
@@ -299,6 +310,19 @@ The warning screen lasts four seconds. Any button press clears it early. The `wa
 The ghost attempt is the playback start path for an offline or missing device. Home Assistant still calls `media_player.select_source` once with the stored source name, even when the name is absent from the current `source_list`. It waits up to 10 seconds for the player's `source` attribute to match. If the source does not take, it sends warning 1, raises **Jukeslot: device unavailable**, and stops. It never falls back to a different device.
 
 If the ESPHome device itself is offline, the warning call fails silently. The persistent notification still appears.
+
+### Two-tag pairs
+
+The PN532 returns up to two tags in one poll. The firmware publishes both UIDs, both kinds, and `sensor.<prefix>_tags_read`. Home Assistant applies the selection rule.
+
+A pair is one user tag plus one other cartridge. A user tag is a cartridge whose playlist starts with `user:` or `device:`. The other cartridge is normally a media cartridge.
+
+- Both tags present. If the user tag differs from the current selection, the box switches to the user or device it names and resumes or continues whatever that user was playing. The other tag behaves normally.
+- One tag present. The single-tag rules above apply unchanged.
+- Two music tags or two user tags. Home Assistant ignores one tag and keeps the existing user and playlist. If both tags differ from the current selection, it takes one and replaces the current value.
+- Presence hysteresis. A tag counts as present for 750 ms after its last successful read, so an intermittent second tag does not flap the selection.
+
+The user tag owns the OLED line one while a pair is present. The media cartridge does not replace the `User:` or `Device:` form.
 
 ## 5. Cartridge classes and the ordering pass
 
@@ -427,7 +451,7 @@ The `resume` context is the first non-empty value among the matched player's `me
 
 ### Acknowledgement
 
-A matched `user:` or `device:` cartridge pulses the LED green once and then holds solid green while the tag stays on the reader. The pulse is 250 ms on and 250 ms off, at full level. A different tag replaces the acknowledgement. Removing the tag clears it after 250 ms. Red rejection outranks green acknowledgement.
+A matched `user:` or `device:` cartridge pulses the LED green once and then holds solid green while the tag stays on the reader. The pulse is 250 ms on and 250 ms off, at full level. A different tag replaces the acknowledgement. Removing the tag clears it after 750 ms. Red rejection outranks green acknowledgement.
 
 The OLED has no acknowledgement menu or scrolling animation. Line one changes to the `User:` or `Device:` form through the normal status screen.
 
@@ -450,7 +474,7 @@ The chosen name is stored in `input_text.<prefix>_random_pick` and mirrored to `
 | Menu | Gesture | Registry |
 |---|---|---|
 | User menu | Hold Play/Stop for at least 0.6 s | `user_01` through `user_12` |
-| Device menu | Hold Config for at least 0.6 s | `device_01` through `device_24` |
+| Device menu | Hold Random for at least 0.6 s | `device_01` through `device_24` |
 
 A menu opens only when its registry has at least one populated entry. A hold with an empty registry has no effect. The device menu includes offline entries.
 
@@ -478,12 +502,12 @@ A menu writes a selection only when the highlighted entry moved away from the en
 While a user menu or device menu is open:
 
 - Forward and Backward scroll the menu. They do not skip tracks.
-- The Forward and Backward volume ramps are suppressed.
+- The volume ramp and the LED brightness ramp are suppressed.
 - Releasing Play/Stop commits the user menu and is not treated as a play/pause tap.
 - A button press clears any warning screen.
-- Releasing Config commits the device menu.
+- Releasing Random commits the device menu.
 
-The device menu exists only while Config is held. The user menu exists only while Play/Stop is held.
+The device menu exists only while Random is held. The user menu exists only while Play/Stop is held.
 
 ## 9. Screens
 
@@ -539,7 +563,7 @@ The layout is described in section 8. The selected row draws a filled dot at x=4
 
 ### Brightness
 
-Shown for about one second after a Play/Stop multi tap. The title is `App.get_name()` plus `.local`. A bar spans x=8 to x=119, with a fill inset two pixels. The percentage is the LED Brightness number rounded to a whole percent. The screen reads the device's own brightness number.
+Shown while Repeat is held for LED configure. It also appears while Forward or Backward adjusts brightness during that hold. The title is `App.get_name()` plus `.local`. A bar spans x=8 to x=119, with a fill inset two pixels. The percentage is the LED Brightness number rounded to a whole percent. The screen reads the device's own brightness number.
 
 ### Volume
 
@@ -574,6 +598,8 @@ The normal screen.
 - Four icons at y=44.
 
 Line one:
+
+With a pair on the reader, line one follows the user tag, so the `User:` or `Device:` form below applies. The media cartridge does not replace it.
 
 - With a tag and a slot name, the name is centred. A name wider than 128 px is shortened from the right and ends with `..`. It never scrolls.
 - With a tag whose slot has no name, the line reads `Unconfigured`.
@@ -683,7 +709,7 @@ The brightness number runs from 0 to 100, defaults to 100, and is restored acros
 | Unmatched tag and no free RFID slot | Red | 250 ms on, 250 ms off, then solid while the tag stays |
 | Matched `user:` or `device:` cartridge | Green | 250 ms on, 250 ms off, then solid while the tag stays |
 
-Both patterns are uniform across all fifteen pixels, run at full level, and ignore brightness 0. Red is checked before green, so a rejection suppresses an acknowledgement. A different tag replaces the current pattern. Removing the tag clears it after 250 ms. A repeated read of the same tag does not restart the pulse.
+Both patterns are uniform across all fifteen pixels, run at full level, and ignore brightness 0. Red is checked before green, so a rejection suppresses an acknowledgement. A different tag replaces the current pattern. Removing the tag clears it after 750 ms. A repeated read of the same tag does not restart the pulse.
 
 ### Optimistic colour
 
@@ -691,56 +717,67 @@ A Play/Stop short press sets an optimistic colour family before the real playbac
 
 ## 11. Buttons
 
-The direct-button package uses four GPIO inputs. Every input is `INPUT_PULLUP` with `inverted: true`, so a press pulls the pin low. Wire every button to GND only.
+The direct-button package uses five GPIO inputs. Every input is `INPUT_PULLUP` with `inverted: true`, so a press pulls the pin low. Wire every button to GND only.
 
 ### Map
 
-| Button | GPIO | Tap | Double or multi tap | Hold |
-|---|---:|---|---|---|
-| Play/Stop | 3 | Play or pause | Brightness cycle | User menu |
-| Forward | 2 | Next track | | Volume up |
-| Backward | 9 | Previous track | | Volume down |
-| Config | 8 | Play Mode Normal ↔ Random | Repeat off → all → one → off | Device menu |
+| Button | GPIO | Tap | Hold |
+|---|---:|---|---|
+| Play/Stop | 0 | Play or pause immediately | User menu |
+| Backward | 1 | Previous track | Volume down |
+| Forward | 2 | Next track | Volume up |
+| Random | 3 | Play Mode Normal ↔ Random | Device menu |
+| Repeat | 8 | Repeat off → all → one → off | LED configure |
 
-### Play/Stop timing
+The five button pins are GPIO0, GPIO1, GPIO2, GPIO3, and GPIO8.
 
-The Play/Stop input is debounced by 30 ms. A short release adds to a tap cluster. The cluster flushes 400 ms after the last short release.
+### Play/Stop
 
-- One tap publishes the momentary `binary_sensor.<prefix>_play_stop_button` for 200 ms. The main automation then pauses a player that is already playing to the selected source, or starts the cartridge or last-played mapping.
-- Two or more taps cycle the brightness number. The threshold tests are below 25, below 75, and otherwise, so the ordinary cycle is 0 → 50 → 100 → 0. The Brightness screen shows for about one second.
-- A hold of at least 0.6 s opens the user menu. It cancels the tap cluster and the volume ramp. Release commits the menu selection when it moved.
+The Play/Stop input is debounced by 30 ms. A tap publishes the momentary `binary_sensor.<prefix>_play_stop_button` immediately for 200 ms. There is no tap counter and no double-tap gesture. The main automation then pauses a player that is already playing to the selected source, or starts the cartridge or last-played mapping.
 
-The short tap also sets the optimistic transport state and LED colour family. The imported playback state clears them.
+A hold of at least 0.6 s opens the user menu. Release commits the menu selection when it moved.
+
+The tap also sets the optimistic transport state and LED colour family. The imported playback state clears them.
 
 ### Forward and Backward
 
-Both inputs are debounced by 30 ms. On press, they clear a warning screen and scroll an open menu. While a menu is open, the tap and hold actions are suppressed.
+Both inputs are debounced by 30 ms. On press, they clear a warning screen and scroll an open menu. While a user menu or device menu is open, the tap and hold actions are suppressed.
 
 - A tap with no menu open sends `media_player.media_next_track` or `media_player.media_previous_track` to `sensor.<prefix>_target_player`.
-- A hold of at least 0.6 s starts a volume ramp. Forward ramps up, Backward ramps down. The ramp changes `stored_volume` by 0.02 every 200 ms, about 10 points per second, and calls `media_player.volume_set` on the target player each step.
+- A hold of at least 0.6 s starts a volume ramp. Forward ramps up, Backward ramps down. The ramp changes `stored_volume` by 0.10 per second, in 0.02 steps every 200 ms, and calls `media_player.volume_set` on the target player each step.
 - Release stops the ramp.
 - The ramp needs a real target player. With no target, it does nothing.
+- While Repeat is held for LED configure, Forward raises and Backward lowers the LED brightness by 10 percentage points per second. No track skip and no volume ramp occurs.
 
-### Config
+### Random
 
-The Config input is debounced by 10 ms. On press, it clears a warning screen. On release, it commits the device menu when one is open.
+The Random input is debounced by 30 ms. On press, it clears a warning screen. On release, it commits the device menu when one is open.
 
-- A tap cycles the local Play Mode between `Normal` and `Random`. Random Enhanced is selected from Home Assistant.
-- A double press reads the imported repeat state and sends `media_player.repeat_set` to the target player with `off → all → one → off`. It needs a real target player.
+- A tap toggles the local Play Mode between `Normal` and `Random`. Random Enhanced is selected from Home Assistant.
 - A hold of at least 0.6 s opens the device menu when at least one device entry is populated.
+
+### Repeat
+
+The Repeat input is debounced by 30 ms. On press, it clears a warning screen.
+
+- A tap reads the imported repeat state and sends `media_player.repeat_set` to the target player with `off → all → one → off`. It needs a real target player.
+- A hold of at least 0.6 s enters LED configure and shows the Brightness screen. While the hold continues, Forward raises and Backward lowers the LED brightness by 10 percentage points per second. Release leaves the new brightness in place and returns the status screen.
+- LED configure needs no target player.
 
 ### Menu interaction and suppression
 
-While a user menu or device menu is open, Forward and Backward scroll, and the volume ramp is suppressed. Play release commits the user menu. Config release commits the device menu. A Play hold cancels the tap cluster.
+While a user menu or device menu is open, Forward and Backward scroll, and the volume and LED brightness ramps are suppressed. Play release commits the user menu. Random release commits the device menu.
 
-Play/Stop stays in Home Assistant for the play and pause decision because that decision needs the cartridge mapping and the last-started playlist. The device exposes only the confirmed short tap. Forward, Backward, and Config send their service calls from the device and require **Allow the device to perform Home Assistant actions**.
+While Repeat is held for LED configure, Forward and Backward adjust brightness instead of skipping or ramping volume.
+
+Play/Stop stays in Home Assistant for the play and pause decision because that decision needs the cartridge mapping and the last-started playlist. The device exposes only the short tap. Forward, Backward, and Repeat send their service calls from the device and require **Allow the device to perform Home Assistant actions**.
 
 ### Boot strapping
 
-GPIO2, GPIO8, and GPIO9 are ESP32-C3 strapping pins. The internal pull-ups hold them high at boot, which is the required state. Do not hold a button during power-up.
+GPIO2 and GPIO8 are ESP32-C3 strapping pins. GPIO2 is Forward and GPIO8 is Repeat. The internal pull-ups hold them high at boot, which is the required state. Do not hold Forward or Repeat during power-up.
 
-- GPIO9 is the BOOT pin. Holding Backward at power-up drops the board into download mode.
-- GPIO8 may drive the onboard RGB LED on some SuperMini revisions. The Config button repurposes that pin.
+- GPIO9 is the BOOT pin and is unused by this build.
+- GPIO8 may drive the onboard RGB LED on some SuperMini revisions. The Repeat button repurposes that pin.
 - Wire buttons to GND only, never to 3.3 V.
 
 ## 12. Configuration reference
@@ -757,12 +794,12 @@ These live in `firmware/jukeslot.yaml`.
 | `wifi_ssid_text` | `!secret wifi_ssid` | Saved SSID shown on the Connecting screen. |
 | `ha_heartbeat_url` | `http://10.55.41.6:8123/` | Home Assistant root URL for the link heartbeat. |
 | `board` | `esp32-c3-devkitm-1` | ESPHome board identifier. |
-| `i2c_sda` | `GPIO4` | I2C data. |
-| `i2c_scl` | `GPIO5` | I2C clock. |
-| `spi_clk` | `GPIO6` | RC522 SPI clock. |
-| `spi_mosi` | `GPIO7` | RC522 SPI MOSI. |
-| `spi_miso` | `GPIO20` | RC522 SPI MISO. |
-| `rc522_cs` | `GPIO10` | RC522 chip select. |
+| `i2c_sda` | `GPIO4` | I2C data for the OLED. |
+| `i2c_scl` | `GPIO5` | I2C clock for the OLED. |
+| `spi_sck` | `GPIO6` | PN532 SPI clock. |
+| `spi_mosi` | `GPIO7` | PN532 SPI MOSI. |
+| `spi_miso` | `GPIO20` | PN532 SPI MISO. |
+| `pn532_cs` | `GPIO10` | PN532 chip select. |
 | `rgb_data` | `GPIO21` | Data line for the 15-pixel 5 V WS2812B strip. |
 | `led_count` | `15` | Number of addressable pixels driven by the rgb package. Set lower for a shorter strip. |
 
@@ -771,23 +808,30 @@ These live in `firmware/jukeslot.yaml`.
 | Signal | GPIO | Notes |
 |---|---:|---|
 | I2C SDA | 4 | OLED at 0x3C, 400 kHz. |
-| I2C SCL | 5 | |
-| RC522 SCK | 6 | |
-| RC522 MOSI | 7 | |
-| RC522 MISO | 20 | Free because the logger uses USB-Serial/JTAG. |
-| RC522 CS | 10 | Toggled for every SPI transaction. |
-| RC522 RST | 3.3 V | Tied high. The reader has no software reset. |
+| I2C SCL | 5 | OLED clock. |
+| PN532 SCK | 6 | SPI clock. |
+| PN532 MOSI | 7 | SPI data to the reader. |
+| PN532 MISO | 20 | SPI data from the reader. |
+| PN532 SS/CS | 10 | Chip select. |
 | Strip data | 21 | RMT output to the 15-pixel 5 V WS2812B strip. |
-| Play/Stop | 3 | Direct button, active low. |
+| BOOT | 9 | Unused by this build. |
+| Play/Stop | 0 | Direct button, active low. |
+| Backward | 1 | Direct button, active low. |
 | Forward | 2 | Direct button, active low. |
-| Backward | 9 | Direct button, active low. |
-| Config | 8 | Direct button, active low. |
+| Random | 3 | Direct button, active low. |
+| Repeat | 8 | Direct button, active low. |
 
-The I2C and SPI buses are compiled into the core. GPIO4, GPIO5, GPIO6, GPIO7, GPIO20, and GPIO10 are reserved even in a minimal build. The I2C bus scans at boot and runs at 400 kHz. The OLED is the only expected device at 0x3C.
+The I2C bus is compiled into the core, scans at boot, and runs at 400 kHz. The OLED at 0x3C is the only device on it. The PN532 uses SPI on GPIO6, GPIO7, GPIO20, and GPIO10. GPIO4 and GPIO5 are reserved even in a minimal build. The five direct buttons use GPIO0, GPIO1, GPIO2, GPIO3, and GPIO8.
 
-GPIO21 is safe for the strip data line. It is not a strapping pin, not a USB pin, and not an ADC channel. It is the C3 default U0TXD, but the logger runs on USB Serial/JTAG and UART0 is already unusable because GPIO20 is SPI MISO. GPIO0 and GPIO1 are free. Both are ADC1 channels and 32 kHz crystal pins, so they are left clear for analog use.
+GPIO21 is safe for the strip data line. It is not a strapping pin, not a USB pin, and not an ADC channel. It is the C3 default U0TXD, but the logger runs on USB Serial/JTAG. GPIO9 is the BOOT pin and is unused by this build.
 
-The RC522 runs at 10 MHz and polls every 50 ms. A tag removal is confirmed after 250 ms without a read.
+The PN532 polls over SPI. A tag counts as present for 750 ms after its last successful read, and removal is confirmed only after that window.
+
+### Reader
+
+The reader is a PN532 NFC RFID V3 module on SPI. The SPI pins are SCK GPIO6, MOSI GPIO7, MISO GPIO20, and SS/CS GPIO10. VCC is 5 V and GND is common with the ESP and the OLED. The PN532 is the only reader path in this build. Its DIP switch is switch 1 off and switch 2 on for SPI. The module reads the selector only at power-up, so a DIP change needs a power cycle. The OLED alone stays on I2C GPIO4 and GPIO5, so the reader can no longer affect the display. The PN532 returns up to two targets in one command, which is what makes two-tag pairs possible.
+
+The reader publishes `sensor.<prefix>_active_rfid_tag`, `sensor.<prefix>_active_rfid_tag_2`, `sensor.<prefix>_active_rfid_tag_kind`, `sensor.<prefix>_active_rfid_tag_2_kind`, `sensor.<prefix>_tags_read`, and `sensor.<prefix>_poll_time`. Kinds are `user`, `device`, `media`, `other`, and `none`. A tag counts as present for 750 ms after its last successful read. Home Assistant applies the two-tag selection rule in section 4.
 
 ### Heartbeat
 
@@ -809,7 +853,7 @@ Point the URL at the Home Assistant root. A wrong or unreachable URL can mark th
 
 Random Enhanced is local to the box. Smart Shuffle is read-only in the Spotify Web API, so the box does not change Spotify's shuffle setting in that mode.
 
-The Config button cycles only Normal and Random.
+The Random button toggles only Normal and Random.
 
 ### Optional package dependencies
 
@@ -817,10 +861,10 @@ The Config button cycles only Normal and Random.
 
 | Build | Packages | Notes |
 |---|---|---|
-| Minimal | `core` | RC522 and Home Assistant entities only. |
+| Minimal | `core` | PN532 and Home Assistant entities only. |
 | LED only | `core`, `rgb` | Valid. |
 | Screen | `core`, `rgb`, `oled` | The screen reads the LED Brightness number from `rgb`. |
-| Buttons | `core`, `rgb`, `buttons_direct` | The brightness gesture reads the LED Brightness number from `rgb`. |
+| Buttons | `core`, `rgb`, `buttons_direct` | The Repeat-hold brightness gesture reads the LED Brightness number from `rgb`. |
 | Full | `core`, `rgb`, `oled`, `buttons_direct` | Standard build. |
 
 The OLED and the direct buttons do not depend on each other. Both depend on `rgb`. Including either without `rgb` leaves `led_brightness` undefined at compile time.
@@ -859,6 +903,8 @@ Devices are retained for 14 days. The prune automation runs daily at 03:00 and a
 
 ### The main automation
 
+The tag triggers watch `sensor.<prefix>_active_rfid_tag` and `sensor.<prefix>_active_rfid_tag_2` and read their kind sensors. Home Assistant applies the two-tag selection rule in section 4.
+
 The main automation has four triggers:
 
 | Trigger | Effect |
@@ -870,7 +916,7 @@ The main automation has four triggers:
 
 Tag placement:
 
-1. Reads the tag and the selected user and device.
+1. Reads both tags, their kinds, and the selected user and device.
 2. If the caller is a person and a user is selected, registers that player in the user registry.
 3. Stops if the tag is the last started tag. This suppresses a duplicate read.
 4. Re-reads the RFID fields. If the tag is unknown, writes it to the lowest free slot, raises **Jukeslot: new cartridge**, and stops. An unknown tag never starts playback on its first placement.
@@ -1045,13 +1091,13 @@ The prune automation runs at Home Assistant start and daily at 03:00. A device a
 
 **OLED choices that are deliberately absent.** The OLED has no acknowledgement menu or scrolling animation for `user:` and `device:` cartridges. The green LED pulse and the status line are the only confirmation. Ordinary cartridge names are truncated with `..` and never scroll. Only the four reserved forms marquee. There is no `(offline)` word on the OLED, only the Zz mark. Apart from the 300 ms cartridge slide, the warning screen, and the rejection screen, there are no transitions or overlays. The display is a status surface, not a control surface.
 
-**I2C single-bus constraints.** The core compiles one I2C bus at 400 kHz on GPIO4 and GPIO5. The OLED is the only expected device, at address 0x3C, and the bus scans at boot. Any additional I2C device shares that bus and must tolerate 400 kHz. GPIO4 and GPIO5 are reserved even when no OLED is installed.
+**OLED I2C bus.** The core compiles one I2C bus at 400 kHz on GPIO4 and GPIO5. The SSD1306 at address 0x3C is the only device on it. The PN532 is on SPI. The bus scans at boot. Any additional I2C device must tolerate 400 kHz and use a different address. GPIO4 and GPIO5 are reserved even when no OLED is installed.
 
 **Registry limits.** The box holds 32 cartridges, 12 users, and 24 devices. New source names that exceed the free device numbers are dropped and named in a notification. The Advanced dashboard card for the device registry lists all 24 entries.
 
 **One Spotify account per Connect stream.** A single Spotify account cannot stream to two Spotify Connect devices at once. Two boxes playing different music need two accounts and two speakers. A start also pauses any other configured player already playing to the same source.
 
-**No RC522 software reset.** The reader reset pin ties to 3.3 V, which frees GPIO3 for Play/Stop. A hung reader needs a power cycle. The reader is 3.3 V only, and 5 V damages it.
+**The reader is polled.** The PN532 is on SPI. A hung reader needs a power cycle. VCC is 5 V. The DIP switch must stay at switch 1 off and switch 2 on for SPI.
 
 **Random Enhanced is local.** It changes the LED family and the shuffle icon but leaves Spotify's shuffle setting alone. Smart Shuffle is read-only in the Spotify Web API.
 
@@ -1065,4 +1111,6 @@ The prune automation runs at Home Assistant start and daily at 03:00. A device a
 
 **The provisioning AP name is shared.** The AP SSID is the base `device_name`, `jukeslot`, not the suffixed name. Several boxes provisioned at the same time present the same AP name.
 
-**Tag removal is fast.** The device publishes `none` after 250 ms without a tag. A brief lift pauses playback and clears the last tag. A re-place starts the cartridge again through the normal path.
+**Tag removal waits for the presence window.** The device publishes `none` after 750 ms without a tag. A lift shorter than that does not clear the tag. A lift long enough to clear it pauses playback, and a re-place starts the cartridge again through the normal path.
+
+**Two tags at most.** The PN532 resolves up to two tags at rest. A third tag is not reported. Two tags of the same kind resolve to one tag by the rule in section 4.
