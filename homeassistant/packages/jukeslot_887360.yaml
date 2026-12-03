@@ -519,6 +519,14 @@ script:
             {{ '%02d' | format(n | int) if n.isdigit() and 1 <= n | int <= 32 else '' }}
           rfid: >-
             {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_rfid') | trim }}{% else %}{{ '' }}{% endif %}
+          name: >-
+            {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_name') | trim }}{% else %}{{ '' }}{% endif %}
+          playlist: >-
+            {% if valid %}{{ states('text.jukeslot_887360_' ~ num ~ '_playlist') | trim }}{% else %}{{ '' }}{% endif %}
+          unavailable: >-
+            {{ valid and (rfid == 'unavailable' or name == 'unavailable' or playlist == 'unavailable') }}
+          occupied: >-
+            {{ valid and not unavailable and (rfid not in blank or name not in blank or playlist not in blank) }}
       - choose:
           - conditions:
               - condition: template
@@ -530,7 +538,7 @@ script:
                   message: "'{{ slot }}' is not a slot number 01-32. Nothing was removed."
           - conditions:
               - condition: template
-                value_template: "{{ valid and rfid == 'unavailable' }}"
+                value_template: "{{ unavailable }}"
             sequence:
               - action: persistent_notification.create
                 data:
@@ -538,15 +546,15 @@ script:
                   message: "Slot {{ num }} could not be cleared because the device is unavailable."
           - conditions:
               - condition: template
-                value_template: "{{ valid and rfid in blank }}"
+                value_template: "{{ valid and not unavailable and not occupied }}"
             sequence:
               - action: persistent_notification.create
                 data:
                   title: "Jukeslot: slot already empty"
-                  message: "Slot {{ num }} has no cartridge. Nothing was removed."
+                  message: "Slot {{ num }} has no cartridge, name or playlist. Nothing was removed."
           - conditions:
               - condition: template
-                value_template: "{{ valid and rfid not in blank }}"
+                value_template: "{{ occupied }}"
             sequence:
               - action: esphome.jukeslot_887360_remove_slot
                 data:
@@ -912,6 +920,7 @@ automation:
                   - condition: template
                     value_template: "{{ tag_norm not in tag_blank }}"
                 then:
+                  - delay: "00:00:00.7"
                   - variables:
                       existing_slot: >-
                         {% set ns = namespace(slot='none') %}
@@ -939,19 +948,34 @@ automation:
                             {{ ns.slot }}
                       - if:
                           - condition: template
-                            value_template: "{{ free_slot != '' }}"
+                            value_template: >-
+                              {{ free_slot != ''
+                                 and states('text.' ~ prefix ~ '_' ~ free_slot ~ '_rfid') | trim | lower in ['', 'unknown', 'unavailable', 'none'] }}
                         then:
                           - action: text.set_value
                             target:
                               entity_id: "text.{{ prefix }}_{{ free_slot }}_rfid"
                             data:
                               value: "{{ tag_norm }}"
-                          - action: persistent_notification.create
-                            data:
-                              title: "Jukeslot: new cartridge"
-                              message: >-
-                                A cartridge was added to slot {{ free_slot }}.
-                                Set its name and playlist fields to enable playback.
+                          - delay: "00:00:00.4"
+                          - if:
+                              - condition: template
+                                value_template: >-
+                                  {{ states('text.' ~ prefix ~ '_' ~ free_slot ~ '_rfid') | trim | upper == tag_norm }}
+                            then:
+                              - action: persistent_notification.create
+                                data:
+                                  title: "Jukeslot: new cartridge"
+                                  message: >-
+                                    A cartridge was added to slot {{ free_slot }}.
+                                    Set its name and playlist fields to enable playback.
+                            else:
+                              - action: persistent_notification.create
+                                data:
+                                  title: "Jukeslot: cartridge not added"
+                                  message: >-
+                                    Slot {{ free_slot }} refused the cartridge, so its existing value was kept.
+                                    Nothing was overwritten.
                         else:
                           - action: persistent_notification.create
                             data:
@@ -3100,9 +3124,11 @@ automation:
             {% for i in range(1, 33) %}
               {% set key = '%02d' | format(i) %}
               {% set rfid = states('text.jukeslot_887360_' ~ key ~ '_rfid') | trim %}
-              {% if rfid not in blank %}
-                {% set name = states('text.jukeslot_887360_' ~ key ~ '_name') | trim %}
-                {% set suffix = ' - ' ~ name if name not in blank else '' %}
+              {% set nm = states('text.jukeslot_887360_' ~ key ~ '_name') | trim %}
+              {% set pl = states('text.jukeslot_887360_' ~ key ~ '_playlist') | trim %}
+              {% if rfid not in blank or nm not in blank or pl not in blank %}
+                {% set label = nm if nm not in blank else pl %}
+                {% set suffix = ' - ' ~ label if label not in blank else '' %}
                 {% set ns.opts = ns.opts + [key ~ suffix] %}
               {% endif %}
             {% endfor %}
