@@ -1362,9 +1362,17 @@ pn532_multi:
 
         const std::string kind1 = kind_of(t1);
         const std::string kind2 = kind_of(t2);
-        const bool command1 = kind1 == "user" || kind1 == "device";
-        const bool command2 = kind2 == "user" || kind2 == "device";
-        const bool swap = !t2.empty() && (t1.empty() || (command2 && !command1));
+        // Priority for the primary tag: a media cartridge always leads, an
+        // unrecognised tag next, a user:/device: command last. That way the
+        // media tag starts playback whichever sensor it arrived on, and the
+        // command tag is only ever secondary.
+        auto rank = [](const std::string &k) {
+          if (k == "media") return 2;
+          if (k == "other") return 1;
+          if (k == "user" || k == "device") return 0;
+          return -1;
+        };
+        const bool swap = !t2.empty() && (t1.empty() || rank(kind2) > rank(kind1));
 
         const std::string primary = swap ? t2 : t1;
         const std::string secondary = swap ? t1 : t2;
