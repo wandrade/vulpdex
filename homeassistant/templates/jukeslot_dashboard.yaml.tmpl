@@ -14,6 +14,22 @@ views:
     icon: mdi:music-box
     cards:
       - type: entities
+        title: Reader
+        entities:
+          - entity: sensor.@@PREFIX@@_active_rfid_tag
+            name: Tag 1
+          - entity: sensor.@@PREFIX@@_active_rfid_tag_kind
+            name: Tag 1 kind
+          - entity: sensor.@@PREFIX@@_active_rfid_tag_2
+            name: Tag 2
+          - entity: sensor.@@PREFIX@@_active_rfid_tag_2_kind
+            name: Tag 2 kind
+          - entity: sensor.@@PREFIX@@_tags_read
+            name: Tags read
+          - entity: sensor.@@PREFIX@@_poll_time
+            name: Poll time
+
+      - type: entities
         title: Now playing
         entities:
           - entity: sensor.@@PREFIX@@_playback_state
@@ -54,7 +70,7 @@ views:
                                         and pparts | length > 1
                                         and pparts[0] in types
                                         and pparts[1] | trim != '')) -%}
-                {%- set row = '<tr><td>' ~ key ~ '</td><td>' ~ (row_name | e) ~ '</td><td>' ~ (row_playlist | e) ~ '</td></tr>' -%}
+                {%- set row = '<tr><td>' ~ key ~ '</td><td><code>' ~ (rfid | e) ~ '</code></td><td>' ~ (row_name | e) ~ '</td><td>' ~ (row_playlist | e) ~ '</td></tr>' -%}
                 {%- if is_music -%}
                   {%- set ns.music = ns.music + [row] -%}
                 {%- else -%}
@@ -67,13 +83,13 @@ views:
           _No cartridges configured._
           {%- else -%}
           <table>
-          <thead><tr><th>Slot</th><th>Name</th><th>Playlist</th></tr></thead>
+          <thead><tr><th>Slot</th><th>RFID</th><th>Name</th><th>Playlist</th></tr></thead>
           <tbody>
           {%- for row in ns.music %}
           {{ row }}
           {%- endfor %}
           {%- if ns.music | length > 0 and ns.other | length > 0 %}
-          <tr><td colspan="3" align="center">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</td></tr>
+          <tr><td colspan="4" align="center">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</td></tr>
           {%- endif %}
           {%- for row in ns.other %}
           {{ row }}

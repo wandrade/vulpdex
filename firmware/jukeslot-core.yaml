@@ -569,11 +569,14 @@ script:
             playlist = id(slot_norm_value);
           }
           if (playlist != playlists[i]->state) {
+            // Preserve an outer internal-write scope (re-pack, move, repair)
+            // when this normalization runs from the resulting on_value.
+            const bool was_internal = id(slot_internal_write);
             id(slot_internal_write) = true;
             auto pcall = playlists[i]->make_call();
             pcall.set_value(playlist);
             pcall.perform();
-            id(slot_internal_write) = false;
+            id(slot_internal_write) = was_internal;
           }
           *caches[i] = rfids[i]->state + "|" + names[i]->state + "|" + playlist;
 
@@ -814,10 +817,7 @@ script:
           if (slot < 1 || slot > 32) return;
           uint32_t bit = 1u << (slot - 1);
           if (kind == 0) {
-            if (!(id(slot_warn_rfid_mask) & bit)) {
-              ESP_LOGW("jukeslot.slots", "Dropped incoming write to slot %d rfid", slot);
-              id(slot_warn_rfid_mask) |= bit;
-            }
+            // The per-slot RFID guard logs slot, old value and attempted value.
           } else if (kind == 1) {
             if (!(id(slot_warn_name_mask) & bit)) {
               ESP_LOGW("jukeslot.slots", "Dropped incoming write to slot %d name", slot);
@@ -1991,21 +1991,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_01);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_01);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 01: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -2136,21 +2140,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_02);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_02);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 02: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -2281,21 +2289,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_03);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_03);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 03: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -2426,21 +2438,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_04);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_04);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 04: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -2571,21 +2587,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_05);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_05);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 05: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -2716,21 +2736,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_06);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_06);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 06: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -2861,21 +2885,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_07);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_07);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 07: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3006,21 +3034,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_08);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_08);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 08: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3151,21 +3183,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_09);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_09);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 09: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3296,21 +3332,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_10);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_10);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 10: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3441,21 +3481,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_11);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_11);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 11: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3586,21 +3630,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_12);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_12);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 12: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3731,21 +3779,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_13);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_13);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 13: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -3876,21 +3928,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_14);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_14);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 14: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4021,21 +4077,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_15);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_15);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 15: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4166,21 +4226,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_16);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_16);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 16: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4311,21 +4375,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_17);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_17);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 17: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4456,21 +4524,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_18);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_18);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 18: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4601,21 +4673,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_19);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_19);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 19: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4746,21 +4822,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_20);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_20);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 20: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -4891,21 +4971,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_21);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_21);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 21: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5036,21 +5120,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_22);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_22);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 22: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5181,21 +5269,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_23);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_23);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 23: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5326,21 +5418,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_24);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_24);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 24: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5471,21 +5567,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_25);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_25);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 25: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5616,21 +5716,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_26);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_26);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 26: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5761,21 +5865,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_27);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_27);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 27: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -5906,21 +6014,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_28);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_28);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 28: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -6051,21 +6163,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_29);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_29);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 29: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -6196,21 +6312,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_30);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_30);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 30: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -6341,21 +6461,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_31);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_31);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 31: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
@@ -6486,21 +6610,25 @@ text:
               if (!id(slot_ready)) return false;
               if (id(slot_internal_write)) return false;
               if (millis() < 5000) return true;
-              if (x.empty()) {
-                std::string cache = id(slot_cache_32);
-                std::string parts[3] = {"", "", ""};
-                int count = 0;
-                size_t start = 0;
-                while (count < 3) {
-                  size_t bar = cache.find('|', start);
-                  if (bar == std::string::npos) {
-                    parts[count++] = cache.substr(start);
-                    break;
-                  }
-                  parts[count++] = cache.substr(start, bar - start);
-                  start = bar + 1;
+              std::string cache = id(slot_cache_32);
+              std::string parts[3] = {"", "", ""};
+              int count = 0;
+              size_t start = 0;
+              while (count < 3) {
+                size_t bar = cache.find('|', start);
+                if (bar == std::string::npos) {
+                  parts[count++] = cache.substr(start);
+                  break;
                 }
-                if (!parts[0].empty()) return true;
+                parts[count++] = cache.substr(start, bar - start);
+                start = bar + 1;
+              }
+              const std::string &old = parts[0];
+              if (!old.empty() && x != old) {
+                ESP_LOGW("jukeslot.slots",
+                         "Refused RFID overwrite slot 32: old=%s attempted=%s",
+                         old.c_str(), x.empty() ? "<empty>" : x.c_str());
+                return true;
               }
               return false;
           then:
