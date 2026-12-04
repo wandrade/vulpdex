@@ -7,7 +7,10 @@
 #include "version.h"
 
 namespace {
-constexpr const char* kNamespace = "jukeslot";
+constexpr const char* kNamespace = "vulpdex";
+// Pre-0.12.0 settings namespace. It is read once for the migration and then
+// left untouched as a fallback. Generic data namespaces never change.
+constexpr const char* kLegacyNamespace = "jukeslot";
 constexpr const char* kNetworkNamespace = "net";
 constexpr const char* kMqttNamespace = "mqtt";
 
@@ -15,8 +18,8 @@ constexpr const char* kMqttNamespace = "mqtt";
 // these. "last" holds the last-played resume record; it is not in the plan's
 // table list but it is device state and must not survive a factory reset.
 const char* const kAllNamespaces[] = {
-    "jukeslot", "net",  "mqtt", "slots", "users",
-    "devices",  "sel",  "counters", "spotify", "last"};
+    "vulpdex", "jukeslot", "net", "mqtt", "slots", "users",
+    "devices", "sel",      "counters", "spotify", "last"};
 constexpr size_t kAllNamespaceCount =
     sizeof(kAllNamespaces) / sizeof(kAllNamespaces[0]);
 
@@ -80,6 +83,14 @@ bool ConfigStore::begin() {
   }
 
   if (!exists) {
+    // One-time 0.12.0 migration. Fresh units and earlier factory resets have
+    // no legacy namespace, so this is a no-op there.
+    if (migrateLegacyNamespace()) {
+      exists = true;
+    }
+  }
+
+  if (!exists) {
     log_.info("NVS", "no schema found, writing defaults");
     if (!writeDefaults()) {
       return false;
@@ -101,7 +112,7 @@ bool ConfigStore::begin() {
 
   boot_count_ = prefs_.getULong("boot", 0) + 1;
   size_t boot_written = prefs_.putULong("boot", boot_count_);
-  prefs_.putString("version", JUKESLOT_VERSION);
+  prefs_.putString("version", VULPDEX_VERSION);
   log_.info("NVS", "boot counter %lu (raw %lu, stored %u bytes)",
             static_cast<unsigned long>(boot_count_),
             static_cast<unsigned long>(raw_boot),
@@ -112,6 +123,87 @@ bool ConfigStore::begin() {
 
   ready_ = true;
   logSummary();
+  return true;
+}
+
+bool ConfigStore::migrateLegacyNamespace() {
+  Preferences legacy;
+  if (!legacy.begin(kLegacyNamespace, true)) {
+    return false;
+  }
+  if (!legacy.isKey("schema")) {
+    legacy.end();
+    return false;
+  }
+
+  bool ok = true;
+  unsigned copied = 0;
+
+  // Scalars. Every key the pre-0.12.0 firmware writes is covered here.
+  if (legacy.isKey("schema")) {
+    ok = prefs_.putUShort("schema", legacy.getUShort("schema", kSchemaVersion)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("play_mode")) {
+    ok = prefs_.putUChar("play_mode", legacy.getUChar("play_mode", 0)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("led_brightness")) {
+    ok = prefs_.putUChar("led_brightness", legacy.getUChar("led_brightness", 100)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("repeat")) {
+    ok = prefs_.putUChar("repeat", legacy.getUChar("repeat", 0)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("shuffle")) {
+    ok = prefs_.putBool("shuffle", legacy.getBool("shuffle", false)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("web_pin_enabled")) {
+    ok = prefs_.putBool("web_pin_enabled",
+                        legacy.getBool("web_pin_enabled", false)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("stored_volume")) {
+    ok = prefs_.putFloat("stored_volume",
+                         legacy.getFloat("stored_volume", 0.5f)) && ok;
+    ++copied;
+  }
+  if (legacy.isKey("boot")) {
+    ok = prefs_.putULong("boot", legacy.getULong("boot", 0)) && ok;
+    ++copied;
+  }
+
+  // Strings, including the PIN. An absent/empty value stays an absent key.
+  const char* const kStringKeys[] = {"user", "device", "pin", "version",
+                                     "probe"};
+  for (const char* key : kStringKeys) {
+    if (!legacy.isKey(key)) {
+      continue;
+    }
+    String value = legacy.getString(key, "");
+    if (value.length() == 0) {
+      prefs_.remove(key);
+    } else {
+      ok = prefs_.putString(key, value) > 0 && ok;
+    }
+    ++copied;
+  }
+
+  legacy.end();
+
+  if (!ok) {
+    log_.error("NVS",
+               "legacy namespace migration incomplete; keeping jukeslot as a "
+               "fallback");
+    return false;
+  }
+
+  log_.info("NVS",
+            "one-time migration: copied %u keys from legacy 'jukeslot' to "
+            "'vulpdex'; legacy namespace left untouched",
+            copied);
   return true;
 }
 
@@ -355,7 +447,7 @@ bool ConfigStore::clearNetwork() {
   }
 
   network_ = NetworkConfig();
-  log_.info("NVS", "net namespace cleared, jukeslot settings untouched");
+  log_.info("NVS", "net namespace cleared, vulpdex settings untouched");
   return true;
 }
 

@@ -8,6 +8,6 @@
 // device hotspot or LAN without a CDN.
 //
 // The PIN is kept in sessionStorage after a successful POST /api/pin/verify.
-// Every API call carries X-Jukeslot-Pin. A 401 clears it and reopens the gate.
+// Every API call carries X-Vulpdex-Pin. A 401 clears it and reopens the gate.
 // A 403 with must_change opens the mandatory PIN change form.
 #include "web_spa_generated.h"

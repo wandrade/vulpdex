@@ -122,7 +122,7 @@ String MqttBridge::topicId() const {
 }
 
 String MqttBridge::topic(const char* suffix) const {
-  String out = "jukeslot/";
+  String out = "vulpdex/";
   out += topicId();
   out += '/';
   out += suffix;
@@ -428,7 +428,7 @@ String MqttBridge::stateJson() {
   out += "{\"id\":\"";
   out += identity_->deviceName();
   out += "\",\"version\":\"";
-  out += JUKESLOT_VERSION;
+  out += VULPDEX_VERSION;
   out += "\",\"uptime\":";
   out += static_cast<unsigned long>(millis() / 1000);
 
@@ -661,13 +661,13 @@ String MqttBridge::statusJson() {
 }
 
 void MqttBridge::publishDiscovery() {
-  const String node = String("jukeslot_") + identity_->suffixLower();
-  const String prefix = String("jukeslot/") + identity_->suffixLower() + "/";
+  const String node = String("vulpdex_") + identity_->suffixLower();
+  const String prefix = String("vulpdex/") + identity_->suffixLower() + "/";
   String device = "\"dev\":{\"ids\":[\"";
   device += node;
-  device += "\"],\"name\":\"Jukeslot ";
+  device += "\"],\"name\":\"Vulpdex ";
   device += identity_->suffixUpper();
-  device += "\",\"mf\":\"Jukeslot\",\"mdl\":\"ESP32-C3\"},\"avty_t\":\"";
+  device += "\",\"mf\":\"Vulpdex\",\"mdl\":\"ESP32-C3\"},\"avty_t\":\"";
   device += prefix;
   device += "availability\",\"pl_avail\":\"online\",\"pl_not_avail\":\"offline\"";
 
@@ -738,7 +738,7 @@ void MqttBridge::publishDiscovery() {
 }
 
 void MqttBridge::clearDiscovery() {
-  const String node = String("jukeslot_") + identity_->suffixLower();
+  const String node = String("vulpdex_") + identity_->suffixLower();
   static const char* kPaths[] = {"button/x/play",   "button/x/pause",
                                  "button/x/next",   "button/x/previous",
                                  "number/x/volume", "sensor/x/tags",

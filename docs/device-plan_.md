@@ -12,8 +12,9 @@ Ground rules:
 - Every behaviour of the reference implementation appears here or is listed in
   section 12 as a deliberate deviation.
 - The reference is the current tree: `firmware/`, `firmware/components/pn532_multi`
-  and `homeassistant/templates/jukeslot_package.yaml.tmpl`. Where this plan and
-  the reference disagree, section 12 records it.
+  and `homeassistant/templates/jukeslot_package.yaml.tmpl`. Those legacy paths
+  keep their original `jukeslot` name on purpose. Where this plan and the
+  reference disagree, section 12 records it.
 - Constants in section 5 are the reference values. Do not invent different ones.
 
 ---
@@ -86,11 +87,11 @@ under the guard in 5.5.
 
 - Board MAC read at boot. Suffix is the last six uppercase hex digits, lowercase
   in identifiers: `887360`.
-- Device name `jukeslot-<suffix>`, hostname the same, AP SSID
-  `jukeslot-<suffix>`, MQTT client id `jukeslot-<suffix>`.
+- Device name `vulpdex-<suffix>`, hostname the same, AP SSID
+  `vulpdex-<suffix>`, MQTT client id `vulpdex-<suffix>`.
 - The MAC suffix must be computed at runtime; it is not a build constant.
 - A collision is impossible in practice with six digits. If one ever occurs,
-  `JUKESLOT_SUFFIX` build flag overrides it.
+  `VULPDEX_SUFFIX` build flag overrides it.
 
 ### 1.5 Pins
 
@@ -334,7 +335,7 @@ requires it.
 
 ## 4. MQTT contract
 
-Off by default. Prefix `jukeslot/<id>/`, retained where noted.
+Off by default. Prefix `vulpdex/<id>/`, retained where noted.
 
 | Topic | Direction | Payload | Retain |
 |---|---|---|---|
@@ -449,7 +450,7 @@ Export format, versioned:
 
 ```json
 {
-  "format": "jukeslot-config",
+  "format": "vulpdex-config",
   "version": 1,
   "captured_at": "...",
   "slots": { "01": { "rfid": "...", "name": "...", "playlist": "..." } },

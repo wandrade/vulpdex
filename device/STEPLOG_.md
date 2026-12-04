@@ -4,10 +4,13 @@ Phase 0 evidence below was captured on `0.1.6`. Phase 1 is recorded on `0.2.0`,
 Phase 2 on `0.3.0` and Phase 3 on `0.4.2` at the end of this file.
 
 Device: ESP32-C3 SuperMini, 4 MB flash, MAC `64:E8:33:88:73:60`, suffix `887360`.
-Final firmware in this log: `0.4.2`.
-LAN address at test time: `10.55.41.176`, mDNS `jukeslot-887360.local`.
+Final firmware in this log: `0.12.0` (see "Phase 11 — Vulpdex rebrand" at the
+end). Earlier sections keep the original `jukeslot` identifiers verbatim as
+historical evidence; they are not current runtime names.
+LAN address: `10.55.41.176`. mDNS is `vulpdex-887360.local` from 0.12.0 on;
+earlier sections were captured when it was `jukeslot-887360.local`.
 Toolchain: PlatformIO 6.2.0 in `localhost/jukeslot-tools`, invoked only through
-`device/tools/pio.sh`.
+`device/tools/pio.sh`. The container image keeps its original name.
 
 ## Deliverables
 
@@ -4222,3 +4225,196 @@ soak running on 0.11.2, verdict PENDING
 - Second reader unit, a real second Spotify account, and follow-user transfer.
 - Registration append and list-full paths (single account string).
 
+
+---
+
+## Phase 11 — Vulpdex rebrand
+
+Firmware `0.12.0`. The repository owner renamed the project to Vulpdex
+(`https://github.com/wandrade/vulpdex`). The active firmware, web UI, docs and
+tooling now use the Vulpdex identity. The legacy ESPHome tree under `firmware/`
+and the Home Assistant package under `homeassistant/` keep the original
+`jukeslot` names as reference and fallback.
+
+Identity: `vulpdex-887360` for the device name, mDNS hostname, AP SSID, MQTT
+client id and MQTT topic prefix. The MAC suffix `887360` and the static IP
+`10.55.41.176` are unchanged. The AP/hostname change is a deliberate breaking
+identity change.
+
+### Build
+
+```
+$ device/tools/pio.sh run
+RAM:   [==        ]  24.2% (used 79380 bytes from 327680 bytes)
+Flash: [========  ]  83.3% (used 1419232 bytes from 1703936 bytes)
+========================= [SUCCESS] =========================
+firmware.bin: 1,495,904 bytes
+sha256: 6dbab0477f2b61fe8a9515b028f9128b0f5c9abd8e907857036b0489477b8171
+```
+
+Under the 1664 KiB app limit. The embedded SPA is the new page: 48,821 bytes
+plain. The host generator emits a 12,634-byte gzip stream and the tool
+container emits 12,590 bytes for the same HTML, which is the size the served
+`Content-Length` reports.
+
+### Install path and the reader hang
+
+OTA was attempted four times. Three attempts died at
+`Authenticating...FAIL` / `No Answer to our Authentication`. A later attempt,
+made while the loop was briefly responsive, reached
+`Authenticating...OK` and then failed at `Waiting for device` /
+`No response from device` while the image was being transferred. The device
+loop was not sustaining ArduinoOTA (see the open bug below). The running
+firmware stayed intact after the failed transfer (`running app0`, version
+`0.12.0`, settings unchanged). The firmware was therefore installed over USB
+serial:
+
+```
+$ device/tools/pio.sh run -t upload
+Wrote 1495904 bytes (860021 compressed) at 0x00020000 ...
+Hash of data verified.
+========================= [SUCCESS] =========================
+```
+
+The serial upload wrote the app to app0 and left NVS intact.
+
+### Boot evidence and NVS migration
+
+Serial capture after the upload and a controlled reset:
+
+```
+#1 I BOOT: Vulpdex firmware 0.12.0
+#2 I BOOT: reset reason 0
+#3 I IDENT: MAC 64:E8:33:88:73:60 suffix 887360 name vulpdex-887360
+#4 I NVS: probe namespace=1 schema_key=1 raw_boot=13
+#5 I NVS: boot counter 14 (raw 13, stored 4 bytes)
+#6 I NVS: net namespace ssid='Wild Wifi Appeared' password_set=1 static=1 ip='10.55.41.176'
+#8 I NVS: schema=1 user='' device='' play=0 bright=100 volume=0.50 shuffle=0 repeat=0 web_pin=0 boot=14 defaults_written=0 pin_set=0
+#9 I COUNT: counters loaded: adds=2 rejects=1 repacks=18
+#13 I SLOTS: slot store ready, 16 rfid slots used, boot re-pack done
+#14 I SEL: selections user='01' device='01'
+#15 I REG: registries ready, users=2 devices=5
+#16 W READER: No ACK for command 0x02
+#17 W READER: GetFirmwareVersion attempt 1 failed
+#18 I READER: PN532 firmware: IC=0x32 version=1.6 support=0x07
+#19 I READER: PN532 ready on SPI (... MaxTg 2, poll 200 ms, hold 1500 ms)
+#31 I NET: connect: setting mode STA
+#33 I NET: static addressing ip=10.55.41.176 mask=255.255.255.0 gw=10.55.41.1 dns=1.1.1.1
+#34 I NET: joining SSID 'Wild Wifi Appeared' as vulpdex-887360 (credentials: stored)
+```
+
+The first 0.12.0 boot ran the one-time copy from the legacy `jukeslot`
+namespace. The evidence is that the next boot already finds `schema_key=1` in
+`vulpdex` with `raw_boot=13`, continues the boot counter at 14, and leaves
+`defaults_written=0`. A failed migration would instead have written defaults
+on the first boot: boot counter 1, `defaults_written=1`, and empty settings.
+The legacy `jukeslot` namespace was not written or cleared.
+
+Migration survivors:
+
+| Item | Before (0.11.2) | After (0.12.0) |
+|---|---|---|
+| Schema | 1 | 1 |
+| Boot counter | continued | 14, then 22 after the later restart |
+| `defaults_written` | false | false |
+| Settings user/device | 01 / 01 | 01 / 01 |
+| Stored volume | 0.50 | 0.50 |
+| LED brightness / mode | 100 / 0 | 100 / 0 |
+| Web PIN | `000000`, gate off | `pin_set=true`, `is_default=true`, `web_pin_enabled=false` |
+| Users | 2 (01 Werner, 02 Marcela) | 2 (01 Werner, 02 Marcela) |
+| Devices | 5 | 5 |
+| Slots with RFID | 16 (19 configured) | 16 (19 configured) |
+
+The PIN was at its factory default, which the firmware stores as an absent
+`pin` key, so there was no non-default PIN value to carry over. The PIN state
+(`000000`, default, gate off) survived and `/api/pin/status` reports
+`must_change=false`.
+
+### Post-install tests
+
+| Test | Result |
+|---|---|
+| `/api/version` | `0.12.0`, `id vulpdex-887360`, `app_size 1495904`, `running app0`, static IP, NTP synced, `web_pin_enabled false` |
+| mDNS | `vulpdex-887360.local -> 10.55.41.176`; `jukeslot-887360.local` no longer resolves |
+| AP SSID | `vulpdex-887360`, WPA2, portal at `192.168.4.1`; portal closed after a restart (`portal_open false`, `wifi_mode 1`) |
+| SPA | full 12,590-byte gzip body, `Content-Encoding gzip`, `<title>Vulpdex</title>`, `<h1>Vulpdex`, 6 `Vulpdex` strings and 0 `Jukeslot`/`jukeslot` strings |
+| PIN prompt | none; `web_pin_enabled=false`, `must_change=false` |
+| JSON export format | `vulpdex-config` in `/api/config/export` and `/api/status`; the importer accepts both `vulpdex-config` and `jukeslot-config` |
+| Slots | 16 RFID entries, 19 configured, `free_rfid 16`, `pending_repack false` |
+| Users and devices | 2 users, 5 devices |
+| Settings | user 01, device 01, volume 0.50, brightness 100, mode 0 |
+| Playback | `playing=false` throughout. No audio was played |
+| MQTT | disabled; `state.client_id` is `vulpdex-887360`; `MqttBridge::topic()` builds `vulpdex/<suffix>/...` (code-verified; broker off, no publish) |
+| Reader | initialized, 0 failures, 0 recoveries, 0 consecutive failures |
+
+The SPA body needed six attempts because of the reader hang: successful
+partial bodies were 1,436, 2,048, 8,192 and 10,542 bytes before one full
+12,590-byte body arrived.
+
+Reader/tag state at the end of the session: only the third tag is on the
+antenna. `GET /api/debug/reader` reports
+`tag1 6C-46-56-23, tag2 "", count 1`. That UID is the `device:01` (bazzite)
+cartridge from the recovered table. The two previous resting tags
+(`DB-C3-87-FE` media, `CC-4C-23-49` user) are not being reported while the
+third tag is present. The reader is healthy by its counters and playback stays
+stopped, but the expected media + user pair is not visible. The third tag was
+left in place; it is physical and was not moved.
+
+### Open bug — third tag on a MaxTg=2 reader wedges HTTP and OTA
+
+This is not part of the rebrand. It is recorded here for a separate fix.
+
+Conditions: a third RFID tag is placed on the PN532 antenna while the firmware
+reads `InListPassiveTarget` with MaxTg=2. The reader sees tag churn and one
+boot logged `No ACK for command 0x02` / `GetFirmwareVersion attempt 1 failed`
+before recovering.
+
+Symptoms observed:
+
+- HTTP responses larger than about 1.4 KB truncate at TCP segment boundaries.
+  `/api/status` stopped at 2,868 bytes, and the 12,590-byte SPA stopped at
+  1,436 / 2,048 / 8,192 / 10,542 bytes. Small responses (`/api/version`,
+  `/api/settings`, `/api/users`, `/api/pin/status`, `/api/debug/reader`) still
+  answer, eventually, on retry.
+- ArduinoOTA accepts the invitation but never answers authentication, so OTA
+  cannot complete. Serial recovery is required.
+- The 0.11.2 soak captured the onset at `2026-12-04T12:47:00Z`: reader
+  `recoveries` went from 0 to 2, `tags` from 2 to 1, and `web=000/0` with
+  `READER_RECOVERY`. Earlier rows served `web=200/48831 gzip wire=12590`.
+- After a client aborts mid-body, the WebServer can stay busy until the client
+  connection times out. A serial reset clears it.
+- The serial log can go silent for tens of seconds while the loop is blocked,
+  then resume.
+
+The reader stop hook (`POST /api/debug/reader/stop`) answers, but a following
+SPA fetch still stalled, so stopping polling alone does not clear the wedge.
+The third tag is the only physical difference from the 0.11.2 run that passed
+the earlier soak.
+
+### Soak status
+
+The 0.11.2 soak (host PID 372862, started `2026-12-04T08:31:14Z`) was stopped
+during this session after the `12:47:00Z` recovery sample. The run is invalid
+after the 0.12.0 rebrand and NVS migration, and the reader hang makes its
+remaining samples unrepresentative. **Do not restart it yet.** A fresh
+24-hour soak must start once the owner finishes testing and the reader hang is
+fixed.
+
+### Intentional legacy and compatibility references
+
+These are the only `jukeslot` identifiers left in the active tree:
+
+- `device/src/config_store.cpp`: `kLegacyNamespace = "jukeslot"`, the read-only
+  migration source, and the `jukeslot` entry in the factory-reset namespace
+  list.
+- `device/src/main.cpp`: acceptance of the legacy `X-Jukeslot-Pin` header and
+  the legacy `jukeslot-config` import format.
+- `device/tools/pio.sh`, `device/tools/ota.sh`, `device/tools/soak.sh`:
+  fallback reads of `JUKESLOT_OTA_HOST` / `JUKESLOT_HOST`.
+- `device/platformio.ini`: documentation of the old env names.
+- `localhost/jukeslot-tools:latest`: the committed tool container image name.
+- `firmware/` and `homeassistant/`: the legacy ESPHome implementation and the
+  `jukeslot_package.yaml.tmpl` path, both retained as fallback.
+- `backups/jukeslot_887360_config_2026-12-03.json`: the historical backup
+  filename referenced by the plan.
+- Historical sections of this log quote pre-0.12.0 runtime output verbatim.

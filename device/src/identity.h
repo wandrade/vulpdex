@@ -5,7 +5,7 @@
 class LogService;
 
 // Identity from plan 1.4. The MAC suffix is computed at runtime; the
-// JUKESLOT_SUFFIX build flag overrides it in the unlikely event of a collision.
+// VULPDEX_SUFFIX build flag overrides it in the unlikely event of a collision.
 class Identity {
  public:
   void begin(LogService& log);
@@ -24,7 +24,7 @@ class Identity {
   char mac_[18] = "00:00:00:00:00:00";
   char suffixUpper_[7] = "000000";
   char suffixLower_[7] = "000000";
-  char name_[24] = "jukeslot-000000";
-  char hostname_[24] = "jukeslot-000000";
-  char apSsid_[24] = "jukeslot-000000";
+  char name_[24] = "vulpdex-000000";
+  char hostname_[24] = "vulpdex-000000";
+  char apSsid_[24] = "vulpdex-000000";
 };

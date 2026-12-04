@@ -6,7 +6,7 @@
 class LogService;
 
 // Network settings live in their own NVS namespace ("net") so a factory reset
-// can clear only the network and leave the jukeslot settings (and later the
+// can clear only the network and leave the Vulpdex settings (and later the
 // slots, users and devices tables) untouched. Empty strings are never stored:
 // NVS rejects them, so an empty field is represented by an absent key.
 struct NetworkConfig {
@@ -105,6 +105,10 @@ class ConfigStore {
  private:
   bool loadExisting();
   bool writeDefaults();
+  // One-time 0.12.0 migration: copy the settings and PIN from the legacy
+  // "jukeslot" namespace into "vulpdex" when the new namespace has no schema
+  // key. The legacy namespace is read only and stays untouched as a fallback.
+  bool migrateLegacyNamespace();
   bool loadNetwork();
   bool loadMqtt();
 

@@ -738,7 +738,7 @@ SpotifyClient::Result SpotifyClient::doRequest(
     }
     return result;
   }
-  http.addHeader("User-Agent", "jukeslot/" JUKESLOT_VERSION);
+  http.addHeader("User-Agent", "vulpdex/" VULPDEX_VERSION);
   if (bearer != nullptr && bearer[0] != '\0') {
     http.addHeader("Authorization", String("Bearer ") + bearer);
   } else if (basic != nullptr && basic[0] != '\0') {

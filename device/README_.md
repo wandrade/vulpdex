@@ -1,16 +1,44 @@
-# Jukeslot device firmware
+# Vulpdex device firmware
 
-Self-contained firmware for the Jukeslot jukebox on an ESP32-C3 SuperMini
+Self-contained firmware for the Vulpdex jukebox on an ESP32-C3 SuperMini
 (4 MB flash). The device owns configuration, the web UI, RFID cartridge
 reads, playback decisions, the OLED, the LED strip and the buttons. Home
 Assistant is optional through MQTT. The ESPHome tree is not a build or run
 time dependency.
 
-Current firmware: **0.11.2** (Phase 10.1). It adds gzip SPA delivery, the
-single-fetch soak, the reference MDI status icons and the opt-in web PIN.
-The release candidate stays below 1.0.0 because the 10-second Random-hold
+Repository: <https://github.com/wandrade/vulpdex>
+
+Current firmware: **0.12.0**. It rebrands the active firmware and web UI from
+Jukeslot to Vulpdex and adds the one-time NVS migration from the old
+`jukeslot` settings namespace. It keeps the 0.11.2 gzip SPA delivery, the
+single-fetch soak tooling, the reference MDI status icons and the opt-in web
+PIN. The release candidate stays below 1.0.0 because the 10-second Random-hold
 factory reset and a true VBUS loss are physical tests that cannot be
 exercised remotely. See "Phase status" below.
+
+The legacy ESPHome implementation under `firmware/` and the Home Assistant
+package under `homeassistant/` are reference and fallback only. They keep the
+original `jukeslot` names internally and are deliberately not renamed.
+
+## Rebrand and migration (0.12.0)
+
+- Product, mDNS hostname, AP SSID and MQTT client id are now
+  `vulpdex-<suffix>`. On this unit that is `vulpdex-887360.local` and
+  `vulpdex-887360`. The static IP stays `10.55.41.176`.
+- MQTT topics are `vulpdex/<suffix>/...`. The JSON export format is
+  `vulpdex-config`; the importer still accepts the old `jukeslot-config`.
+- Settings and the web PIN move from the `jukeslot` NVS namespace to
+  `vulpdex`. On the first boot of 0.12.0, if `vulpdex` has no schema key, the
+  firmware copies every known settings key (including `pin` and
+  `web_pin_enabled`) from `jukeslot`. The old namespace is left untouched as a
+  fallback. The generic data namespaces (`net`, `slots`, `users`, `devices`,
+  `sel`, `counters`, `spotify`, `mqtt`, `last`) are unchanged, so the data
+  survives the rename.
+- The `X-Vulpdex-Pin` header replaces `X-Jukeslot-Pin`. The server still
+  accepts the old header, and the wrapper scripts still accept the old
+  `JUKESLOT_OTA_HOST` environment variable.
+- The container image `localhost/jukeslot-tools:latest` keeps its name. It is
+  tooling, not product identity.
 
 ## Hardware
 
@@ -53,7 +81,7 @@ convention.
 ## Prerequisites
 
 - Podman and the committed tool image `localhost/jukeslot-tools:latest`
-  (PlatformIO 6.2.0, ESP32 Arduino 2.x).
+  (PlatformIO 6.2.0, ESP32 Arduino 2.x). The image keeps its original name.
 - The device on `/dev/ttyACM0` for serial work. OTA needs no USB, but
   `tools/ota.sh` uses the port for its keepalive.
 - `device/secrets.h`, copied from `secrets.example.h` and filled in:
@@ -70,8 +98,8 @@ persistent PlatformIO cache, and the OTA password read from `secrets.h`.
 device/tools/pio.sh run
 ```
 
-The app must stay under 1664 KiB (1,703,936 bytes). The 0.11.2 image is
-1,494,576 bytes with 79,380 bytes of static RAM and about 112 KB free heap
+The app must stay under 1664 KiB (1,703,936 bytes). The 0.12.0 image is
+1,495,904 bytes with 79,380 bytes of static RAM and about 72-109 KB free heap
 after boot. The build generates `src/web_spa_generated.h` from
 `src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
 font when Pillow is available. The linker figure and `firmware.bin` size are
@@ -103,14 +131,14 @@ Notes from the original bring-up:
 Preferred:
 
 ```sh
-JUKESLOT_OTA_HOST=10.55.41.176 device/tools/ota.sh
+VULPDEX_OTA_HOST=10.55.41.176 device/tools/ota.sh
 ```
 
 If the keepalive container resets the board mid-transfer (observed at about
 87 percent), use the direct PlatformIO OTA environment:
 
 ```sh
-JUKESLOT_OTA_HOST=10.55.41.176 device/tools/pio.sh run -e ota -t upload
+VULPDEX_OTA_HOST=10.55.41.176 device/tools/pio.sh run -e ota -t upload
 ```
 
 Web OTA: open the SPA, go to Firmware update, choose the `.bin`, upload. The
@@ -127,9 +155,9 @@ overwritten by the next OTA.
 ## First login
 
 1. The device joins the compiled WiFi credentials on first boot. If they
-   fail, it opens the AP `jukeslot-<suffix>` after 5 seconds. The AP password
+   fail, it opens the AP `vulpdex-<suffix>` after 5 seconds. The AP password
    is `AP_PASSWORD` from `secrets.h`.
-2. Open `http://<device-ip>/` or `http://jukeslot-<suffix>.local/`.
+2. Open `http://<device-ip>/` or `http://vulpdex-<suffix>.local/`.
 3. The page opens straight to **Status**. The web PIN is **off by default**:
    every API route is open and there is no login overlay or forced change.
    The PIN value is still stored as **000000** but is inert.
@@ -167,7 +195,8 @@ The SPA tabs:
 The REST contract is in `docs/device-plan_.md` section 3. When the web PIN is
 enabled, all `/api` routes except `/api/version`, `/api/pin/status`,
 `/api/pin/verify`, `/api/pin` and the provisioning routes require
-`X-Jukeslot-Pin: <six digits>` or `?pin=<six digits>`. When it is disabled
+`X-Vulpdex-Pin: <six digits>` or `?pin=<six digits>` (the old
+`X-Jukeslot-Pin` header is also accepted). When it is disabled
 (the default) every route is open. The raw OTA path needs the header only
 when the gate is enabled.
 
@@ -178,7 +207,7 @@ page. The page is generated at build time from `src/web_spa.html`.
 
 ### MQTT
 
-Topics are `jukeslot/<suffix>/state`, `slots`, `users`, `devices` and
+Topics are `vulpdex/<suffix>/state`, `slots`, `users`, `devices` and
 `availability`, retained. Commands are `cmd/play`, `pause`, `next`,
 `previous`, `volume`, `user`, `device` and `slot`. The bridge never polls the
 REST API. The retained tables use a 20,480-byte PubSubClient buffer, enough
@@ -210,9 +239,9 @@ are kept. Use it when the WiFi changed but the jukebox configuration is good.
 - Physical: hold **Random** for 10 seconds at boot, then release. The device
   clears everything and reboots.
 
-This clears every namespace the firmware owns: `jukeslot` (settings and PIN),
-`net`, `slots`, `users`, `devices`, `sel`, `counters`, `spotify`, `mqtt` and
-`last` (the last-played resume record). It reboots into compiled defaults
+This clears every namespace the firmware owns: `vulpdex` (settings and PIN),
+the legacy `jukeslot` namespace, `net`, `slots`, `users`, `devices`, `sel`,
+`counters`, `spotify`, `mqtt` and `last` (the last-played resume record). It reboots into compiled defaults
 with the PIN **000000**. The opt-in web PIN gate stays **off** until it is
 enabled again. Network settings are gone, so the device rejoins with the
 compiled credentials (or opens the provisioning AP). This is also the PIN
@@ -236,7 +265,7 @@ handles a controller that stops answering without unplugging the device.
 | Spotify requests fail with a TLS error | The pinned roots are DigiCert Global Root G2 and Starfield Root CA G2 (`src/spotify_ca.h`). If Spotify changes its chain, update the bundle. Do not disable verification. |
 | Spotify DNS failures | The device uses static addressing with DNS 1.1.1.1 because the router resolver returned bogus Spotify addresses. Check the Network page. |
 | Reader reports failures | The firmware recovers in place after five failures. Persistent failures point at wiring or power. Check the serial log. |
-| Device offline after a full factory reset | The `net` namespace is empty. The device uses compiled credentials and DHCP. Resolve `jukeslot-<suffix>.local`, or join the provisioning AP. |
+| Device offline after a full factory reset | The `net` namespace is empty. The device uses compiled credentials and DHCP. Resolve `vulpdex-<suffix>.local`, or join the provisioning AP. |
 | NVS data after a power loss | Slots, users and devices are stored as one atomic NVS blob per record. A power loss leaves the previous complete record or the new complete record. |
 
 ## Power-loss behaviour
@@ -289,11 +318,13 @@ off (the default) and with the factory PIN when the gate is on.
 | 7 | Spotify | PASS |
 | 8 | Device behaviour, pair, follow, auto-pause | PASS (random no-candidate and real rejection closed in 10.1, audio-safety exception recorded) |
 | 9 | MQTT | PASS |
-| 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) RUNNING on 0.11.2, verdict PENDING |
+| 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) verdict PENDING. The 0.11.2 run was invalidated by the 0.12.0 rebrand; a fresh soak must start after the owner's testing and the reader hang are settled. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two
 closed Phase 8 tests, the reference MDI status icons and the opt-in web PIN.
+The 0.12.0 rebrand evidence, including the NVS migration and the post-OTA
+checks, is under "Phase 11 — Vulpdex rebrand" at the end of `STEPLOG_.md`.
 The remaining physical tests are the 10-second Random hold, true VBUS power
 loss, physical OTA interruption by cable pull, and the visual/feel checks
 carried over from earlier phases.

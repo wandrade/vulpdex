@@ -79,23 +79,28 @@ void ReaderService::begin(SlotStore* slots) {
   }
 }
 
-bool ReaderService::initialize() {
+bool ReaderService::initialize(bool quick) {
   ++init_attempts_;
+  // A quick recovery stage must not hold the cooperative loop. One attempt
+  // with short backoff bounds it to a few hundred milliseconds even when the
+  // PN532 is completely unresponsive.
+  const int attempts = quick ? 1 : 3;
+  const uint32_t backoff_ms = quick ? 5 : 100;
   bool version_ok = false;
-  for (int attempt = 0; attempt < 3 && !version_ok; ++attempt) {
+  for (int attempt = 0; attempt < attempts && !version_ok; ++attempt) {
     version_ok = getFirmwareVersionBlocking();
     if (!version_ok) {
       log_.warn("READER", "GetFirmwareVersion attempt %d failed", attempt + 1);
-      delay(100);
+      delay(backoff_ms);
     }
   }
   bool sam_ok = false;
   if (version_ok) {
-    for (int attempt = 0; attempt < 3 && !sam_ok; ++attempt) {
+    for (int attempt = 0; attempt < attempts && !sam_ok; ++attempt) {
       sam_ok = samConfigurationBlocking();
       if (!sam_ok) {
         log_.warn("READER", "SAMConfiguration attempt %d failed", attempt + 1);
-        delay(100);
+        delay(backoff_ms);
       }
     }
   }
@@ -355,6 +360,9 @@ bool ReaderService::isPresent(const String& uid) const {
 void ReaderService::startPoll() {
   observed_.clear();
   poll_start_ms_ = millis();
+  // One transaction may never run longer than this, even if a malformed reply
+  // keeps the frame parser looking for a start code.
+  poll_deadline_ms_ = poll_start_ms_ + 500;
   retried_ = false;
   beginCommand();
 }
@@ -385,7 +393,7 @@ void ReaderService::beginCommand() {
   state_deadline_ms_ = now;  // next status check
 }
 
-void ReaderService::failPoll() {
+void ReaderService::failPoll(bool transport_failure) {
   if (!retried_) {
     retried_ = true;
     spiRealign();
@@ -393,7 +401,7 @@ void ReaderService::failPoll() {
     retry_at_ms_ = millis() + 2;
     return;
   }
-  finishPoll(false);
+  finishPoll(false, transport_failure);
 }
 
 void ReaderService::forcePollFailures(uint32_t count) {
@@ -402,19 +410,29 @@ void ReaderService::forcePollFailures(uint32_t count) {
             static_cast<unsigned long>(count));
 }
 
-void ReaderService::finishPoll(bool ok) {
+void ReaderService::finishPoll(bool ok, bool transport_failure) {
   ++polls_;
   Counters.inc("polls");
   if (!ok) {
     ++failures_;
-    ++consecutive_failures_;
-    log_.warn("READER", "InListPassiveTarget failed after retry (%lu in a row)",
-              static_cast<unsigned long>(consecutive_failures_));
+    if (transport_failure) {
+      ++consecutive_failures_;
+      log_.warn("READER", "InListPassiveTarget failed after retry (%lu in a row)",
+                static_cast<unsigned long>(consecutive_failures_));
+    } else {
+      // The PN532 answered, just not with a usable target list. That is tag
+      // churn or bus noise, not a stall; do not escalate to a recovery.
+      consecutive_failures_ = 0;
+      log_.warn("READER", "InListPassiveTarget returned an unusable frame");
+    }
   } else {
     ++successes_;
     consecutive_failures_ = 0;
   }
   poll_ms_ = static_cast<float>(millis() - poll_start_ms_);
+  if (static_cast<uint32_t>(poll_ms_) > poll_max_ms_) {
+    poll_max_ms_ = static_cast<uint32_t>(poll_ms_);
+  }
   applyDebounce(ok ? observed_ : std::vector<String>{});
   publish();
   for (const String& uid : newly_seen_) {
@@ -446,6 +464,22 @@ void ReaderService::finishPoll(bool ok) {
 }
 
 void ReaderService::recoverReader() {
+  const uint32_t now = millis();
+  // Phase 12: rate-limit recoveries. A third tag can produce a burst of
+  // unusable frames, and re-initialising the PN532 while tags are coupling
+  // must never turn into a recovery storm that starves HTTP and OTA.
+  if (static_cast<int32_t>(now - next_recovery_ms_) < 0) {
+    ++recoveries_blocked_;
+    log_.debug("READER",
+               "recovery suppressed by backoff (%lu ms remaining, %lu blocked)",
+               static_cast<unsigned long>(next_recovery_ms_ - now),
+               static_cast<unsigned long>(recoveries_blocked_));
+    consecutive_failures_ = 0;
+    state_ = State::Idle;
+    next_poll_ms_ = now + 100;
+    return;
+  }
+
   log_.warn("READER",
             "%lu consecutive poll failures; re-running PN532 wake/SAM sequence",
             static_cast<unsigned long>(consecutive_failures_));
@@ -454,27 +488,55 @@ void ReaderService::recoverReader() {
   digitalWrite(kPinCs, LOW);
   delay(10);
   digitalWrite(kPinCs, HIGH);
-  delay(50);
+  delay(20);
 
-  const bool ok = initialize();
+  // Quick stage: one attempt, short backoff. The whole call stays well under
+  // the 500 ms poll bound so the loop, HTTP and OTA keep running.
+  const bool ok = initialize(true);
   ++recoveries_;
   consecutive_failures_ = 0;
   retried_ = false;
   state_ = State::Idle;
   initialized_ = ok;
   next_poll_ms_ = millis() + (ok ? 0 : 1000);
-  next_init_ms_ = millis() + 5000;
   if (ok) {
+    recovery_backoff_ms_ = 15000;
+    next_recovery_ms_ = millis() + recovery_backoff_ms_;
+    next_init_ms_ = millis() + 5000;
     log_.info("READER", "reader recovered in place (recovery %lu)",
               static_cast<unsigned long>(recoveries_));
   } else {
+    // Exponential backoff, capped at two minutes. A disconnected or wedged
+    // PN532 must not be hammered on every failed poll.
+    recovery_backoff_ms_ *= 2;
+    if (recovery_backoff_ms_ > 120000) {
+      recovery_backoff_ms_ = 120000;
+    }
+    next_recovery_ms_ = millis() + recovery_backoff_ms_;
+    next_init_ms_ = next_recovery_ms_;
     log_.error("READER",
-               "reader recovery failed (recovery %lu); retrying every 5 s",
-               static_cast<unsigned long>(recoveries_));
+               "reader recovery failed (recovery %lu); next attempt in %lu ms",
+               static_cast<unsigned long>(recoveries_),
+               static_cast<unsigned long>(recovery_backoff_ms_));
   }
 }
 
 void ReaderService::loop() {
+  // If another service held the cooperative loop, extend the poll deadlines by
+  // that gap. The PN532 transaction was not late; this loop simply was not
+  // scheduled. Without this, one long HTTP send looks like a reader stall and
+  // makes a resting tag disappear and reappear (tag churn).
+  const uint32_t service_now = millis();
+  if (last_service_ms_ != 0 && state_ != State::Idle) {
+    const uint32_t gap = service_now - last_service_ms_;
+    if (gap > 50) {
+      poll_deadline_ms_ += gap;
+      state_deadline_ms_ += gap;
+      retry_at_ms_ += gap;
+    }
+  }
+  last_service_ms_ = service_now;
+
   if (!initialized_) {
     if (static_cast<int32_t>(millis() - next_init_ms_) >= 0) {
       initialized_ = initialize();
@@ -511,6 +573,16 @@ void ReaderService::loop() {
   }
 
   uint32_t now = millis();
+  // Hard bound: a single poll can never run past its deadline. This covers a
+  // wedged ACK wait, a response that never arrives, and repeated retries.
+  if (state_ != State::Idle &&
+      static_cast<int32_t>(now - poll_deadline_ms_) >= 0) {
+    log_.warn("READER", "poll exceeded %lu ms; abandoning transaction",
+              static_cast<unsigned long>(now - poll_start_ms_));
+    spiRealign();
+    finishPoll(false, true);
+    return;
+  }
   switch (state_) {
     case State::Idle:
       if (static_cast<int32_t>(now - next_poll_ms_) >= 0) {
@@ -541,7 +613,8 @@ void ReaderService::loop() {
         }
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
-          failPoll();
+          // A non-ACK frame still proves the PN532 is answering.
+          failPoll(false);
           break;
         }
         state_deadline_ms_ = now + 5;
@@ -551,7 +624,7 @@ void ReaderService::loop() {
       if (static_cast<int32_t>(now - ack_deadline_ms_) >= 0) {
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
-          failPoll();
+          failPoll(true);
           break;
         }
         ack_deadline_ms_ = now + ACK_WAIT_MS;
@@ -569,13 +642,15 @@ void ReaderService::loop() {
         size_t response_len = 0;
         if (!parseFrame(buffer, sizeof(buffer), PN532_RESPONSE_IN_LIST_PASSIVE_TARGET,
                         response, sizeof(response), response_len)) {
-          failPoll();
+          // The controller responded with something unusable (typically tag
+          // churn or an error frame), so this is not a stall.
+          failPoll(false);
           break;
         }
         observed_.clear();
         finishPoll(parseTargets(response, response_len));
       } else if (static_cast<int32_t>(now - state_deadline_ms_) >= 0) {
-        failPoll();
+        failPoll(true);
       }
       break;
 

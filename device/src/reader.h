@@ -50,6 +50,11 @@ class ReaderService {
   // wake/SAM sequence in place instead of waiting for a reboot.
   uint32_t consecutiveFailures() const { return consecutive_failures_; }
   uint32_t recoveries() const { return recoveries_; }
+  // Phase 12: recovery rate limiting and poll timing. recoveriesBlocked counts
+  // recovery attempts suppressed by the backoff gate, which is what an extra
+  // tag on the antenna must never be able to accumulate.
+  uint32_t recoveriesBlocked() const { return recoveries_blocked_; }
+  uint32_t pollMaxMs() const { return poll_max_ms_; }
   bool isPresent(const String& uid) const;
   // Monotonic change counter bumped when the published tag set or kinds
   // change. The MQTT bridge uses it as the state change hook (no REST polling).
@@ -89,14 +94,20 @@ class ReaderService {
   void spiRealign();
   bool getFirmwareVersionBlocking();
   bool samConfigurationBlocking();
-  bool initialize();
+  // Stage the wake/SAM sequence. Boot uses three attempts; an in-place
+  // recovery uses one quick attempt so a stuck PN532 cannot hold the loop.
+  bool initialize(bool quick = false);
   static void formatUid(const uint8_t* uid, size_t length, String& out);
 
   // Runtime state machine.
   void startPoll();
   void beginCommand();
-  void failPoll();
-  void finishPoll(bool ok);
+  // transport_failure is true only when the PN532 stopped answering (no ACK or
+  // no response). A malformed or unexpected frame proves the chip is alive and
+  // must not advance the stall-recovery counter: extra RF tags can produce
+  // such frames, and they must never trigger a recovery storm.
+  void failPoll(bool transport_failure = true);
+  void finishPoll(bool ok, bool transport_failure = true);
   bool parseTargets(const uint8_t* response, size_t response_len);
   void applyDebounce(const std::vector<String>& tags);
   void publish();
@@ -119,6 +130,13 @@ class ReaderService {
   State state_ = State::Idle;
   uint32_t next_poll_ms_ = 0;
   uint32_t poll_start_ms_ = 0;
+  // Last time loop() was entered. A cooperative stall elsewhere in the main
+  // loop (a long HTTP send, a Spotify operation) must not be charged to the
+  // PN532 as a poll timeout: doing so churns tags and fires tag events.
+  uint32_t last_service_ms_ = 0;
+  // Hard per-poll deadline. The state machine normally advances or fails well
+  // before this, but the bound guarantees one poll cannot monopolise loop().
+  uint32_t poll_deadline_ms_ = 0;
   uint32_t state_deadline_ms_ = 0;
   uint32_t retry_at_ms_ = 0;
   uint32_t ack_deadline_ms_ = 0;
@@ -129,8 +147,12 @@ class ReaderService {
   uint32_t failures_ = 0;
   uint32_t consecutive_failures_ = 0;
   uint32_t recoveries_ = 0;
+  uint32_t recoveries_blocked_ = 0;
+  uint32_t next_recovery_ms_ = 0;
+  uint32_t recovery_backoff_ms_ = 15000;
   uint32_t forced_failures_ = 0;
   float poll_ms_ = 0;
+  uint32_t poll_max_ms_ = 0;
 
   std::vector<String> observed_;
   std::vector<String> newly_seen_;

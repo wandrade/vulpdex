@@ -214,10 +214,10 @@ there for SSID and password.
 
 Off by default. When enabled, the device publishes:
 
-- `jukeslot/<id>/state` as one retained JSON: tags, kinds, count, selections,
+- `vulpdex/<id>/state` as one retained JSON: tags, kinds, count, selections,
   playback, LED, firmware version.
-- `jukeslot/<id>/slots`, `/users`, `/devices` retained JSON, the full tables.
-- `jukeslot/<id>/availability` with a last will.
+- `vulpdex/<id>/slots`, `/users`, `/devices` retained JSON, the full tables.
+- `vulpdex/<id>/availability` with a last will.
 - Optional Home Assistant discovery topics `homeassistant/.../config`, retained.
 
 Commands are optional too: `play`, `pause`, `next`, `previous`, `volume`,

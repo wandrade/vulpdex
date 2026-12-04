@@ -27,14 +27,16 @@ fi
 
 # The OTA environment needs the password from device/secrets.h. Parse it on the
 # host and pass it into the container so platformio.ini can use
-# ${sysenv.JUKESLOT_OTA_PASSWORD} without a committed secret.
+# ${sysenv.VULPDEX_OTA_PASSWORD} without a committed secret. The old
+# JUKESLOT_OTA_HOST name is still accepted for script compatibility.
 PODMAN_ENV=()
 SECRETS_FILE="${ROOT}/device/secrets.h"
 if [[ -f "$SECRETS_FILE" ]]; then
   OTA_PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+"/ {print $2; exit}' "$SECRETS_FILE")"
-  [[ -n "$OTA_PASSWORD" ]] && PODMAN_ENV+=(-e "JUKESLOT_OTA_PASSWORD=${OTA_PASSWORD}")
+  [[ -n "$OTA_PASSWORD" ]] && PODMAN_ENV+=(-e "VULPDEX_OTA_PASSWORD=${OTA_PASSWORD}")
 fi
-PODMAN_ENV+=(-e "JUKESLOT_OTA_HOST=${JUKESLOT_OTA_HOST:-jukeslot-887360.local}")
+OTA_HOST="${VULPDEX_OTA_HOST:-${JUKESLOT_OTA_HOST:-vulpdex-887360.local}}"
+PODMAN_ENV+=(-e "VULPDEX_OTA_HOST=${OTA_HOST}")
 
 [[ -e "$PORT" ]] || { printf 'pio.sh: %s not found\n' "$PORT" >&2; exit 1; }
 [[ -r "$PORT" && -w "$PORT" ]] || {

@@ -12,8 +12,8 @@ void Identity::begin(LogService& log) {
   snprintf(mac_, sizeof(mac_), "%02X:%02X:%02X:%02X:%02X:%02X",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-#ifdef JUKESLOT_SUFFIX
-  snprintf(suffixUpper_, sizeof(suffixUpper_), "%s", JUKESLOT_SUFFIX);
+#ifdef VULPDEX_SUFFIX
+  snprintf(suffixUpper_, sizeof(suffixUpper_), "%s", VULPDEX_SUFFIX);
 #else
   snprintf(suffixUpper_, sizeof(suffixUpper_), "%02X%02X%02X",
            mac[3], mac[4], mac[5]);
@@ -28,9 +28,9 @@ void Identity::begin(LogService& log) {
     suffixLower_[i + 1] = '\0';
   }
 
-  snprintf(name_, sizeof(name_), "jukeslot-%s", suffixLower_);
-  snprintf(hostname_, sizeof(hostname_), "jukeslot-%s", suffixLower_);
-  snprintf(apSsid_, sizeof(apSsid_), "jukeslot-%s", suffixLower_);
+  snprintf(name_, sizeof(name_), "vulpdex-%s", suffixLower_);
+  snprintf(hostname_, sizeof(hostname_), "vulpdex-%s", suffixLower_);
+  snprintf(apSsid_, sizeof(apSsid_), "vulpdex-%s", suffixLower_);
 
   log.info("IDENT", "MAC %s suffix %s name %s", mac_, suffixUpper_, name_);
 }

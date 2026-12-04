@@ -22,7 +22,7 @@
 #   nohup device/tools/soak.sh > device/soak-YYYYMMDD.log 2>&1 &
 set -uo pipefail
 
-HOST="${JUKESLOT_HOST:-10.55.41.176}"
+HOST="${VULPDEX_HOST:-${JUKESLOT_HOST:-10.55.41.176}}"
 INTERVAL="${SOAK_INTERVAL:-300}"
 STAMP="$(date -u +%Y%m%d)"
 OUT="${SOAK_OUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/soak-${STAMP}.csv}"
@@ -122,8 +122,8 @@ sample_once() {
   # One browser-style fetch per sample: --compressed sends Accept-Encoding with
   # gzip and decodes the body, so web_size is the decoded SPA length. Headers
   # give the on-the-wire Content-Length and the Content-Encoding actually used.
-  web_headers=$(mktemp) || web_headers="/tmp/jukeslot-web-$$.h"
-  web_body=$(mktemp) || web_body="/tmp/jukeslot-web-$$.b"
+  web_headers=$(mktemp) || web_headers="/tmp/vulpdex-web-$$.h"
+  web_body=$(mktemp) || web_body="/tmp/vulpdex-web-$$.b"
   web_code=$(curl -s --compressed --max-time 15 -D "$web_headers" -o "$web_body" \
                   -w '%{http_code}' "http://${HOST}/" 2>/dev/null || true)
   [ -n "$web_code" ] || web_code="000"

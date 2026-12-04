@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Jukeslot</title>
+<title>Vulpdex</title>
 <style>
 :root{color-scheme:light dark;--bg:#f5f5f2;--fg:#1d1d1b;--muted:#666;--line:#c9c9c2;--card:#fff;--accent:#0b6e4f;--accentfg:#fff;--danger:#b3261e;--warn:#8a5a00;--soft:#ebeae4}
 @media (prefers-color-scheme:dark){:root{--bg:#171714;--fg:#ecece5;--muted:#a2a29a;--line:#3b3b36;--card:#22221e;--accent:#5fd1a4;--accentfg:#09251b;--danger:#ff8b82;--warn:#ffc46b;--soft:#2c2c27}}
@@ -64,7 +64,7 @@ a{color:var(--accent)}
 </style></head>
 <body>
 <header>
-<h1>Jukeslot <small id="devid"></small></h1>
+<h1>Vulpdex <small id="devid"></small></h1>
 <nav id="tabs">
 <button data-tab="status" class="active">Status</button>
 <button data-tab="cartridges">Cartridges</button>
@@ -183,13 +183,13 @@ a{color:var(--accent)}
 <label class="grow"><input id="mqtt-discovery" type="checkbox"> Home Assistant discovery</label>
 </div>
 <div class="row"><button id="mqtt-save" class="primary">Save MQTT settings</button><button id="mqtt-refresh">Refresh</button></div>
-<p class="hint">Off by default. When enabled the device publishes jukeslot/&lt;id&gt;/state and the slots, users and devices tables, retained, plus availability with a last will. Commands are cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device and cmd/slot.</p>
+<p class="hint">Off by default. When enabled the device publishes vulpdex/&lt;id&gt;/state and the slots, users and devices tables, retained, plus availability with a last will. Commands are cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device and cmd/slot.</p>
 <p id="mqtt-msg" class="msg"></p>
 </div>
 </section>
 
 <section id="panel-config"><div class="card"><h2>Export</h2>
-<p class="muted">Downloads the full configuration document: format jukeslot-config, version 1, captured_at, slots, users, devices and settings.</p>
+<p class="muted">Downloads the full configuration document: format vulpdex-config, version 1, captured_at, slots, users, devices and settings.</p>
 <div class="row"><button id="export-btn" class="primary">Download configuration</button></div>
 <p id="export-msg" class="msg"></p></div>
 <div class="card"><h2>Import</h2>
@@ -221,7 +221,7 @@ a{color:var(--accent)}
 
 <div id="gate" class="modal hidden">
 <div class="card">
-<h2>Unlock Jukeslot</h2>
+<h2>Unlock Vulpdex</h2>
 <p class="muted">Enter the six-digit PIN. The factory PIN is 000000 and must be changed on first login.</p>
 <input id="gate-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" placeholder="000000">
 <p id="gate-msg" class="msg"></p>
@@ -243,7 +243,7 @@ a{color:var(--accent)}
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
-const PIN_KEY = 'jukeslot_pin';
+const PIN_KEY = 'vulpdex_pin';
 let pin = sessionStorage.getItem(PIN_KEY) || '';
 let webPinEnabled = false;
 let started = false;
@@ -259,7 +259,7 @@ function esc(v) {
   return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 function pad2(n) { return String(n).padStart(2, '0'); }
-function pinHeader() { return (webPinEnabled && pin) ? {'X-Jukeslot-Pin': pin} : {}; }
+function pinHeader() { return (webPinEnabled && pin) ? {'X-Vulpdex-Pin': pin} : {}; }
 function fmtUptime(sec) {
   sec = Number(sec) || 0;
   const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
@@ -805,7 +805,7 @@ async function exportConfig() {  try {
     const blob = await r.blob();
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = 'jukeslot-config-' + new Date().toISOString().slice(0, 10) + '.json';
+    a.download = 'vulpdex-config-' + new Date().toISOString().slice(0, 10) + '.json';
     document.body.appendChild(a);
     a.click();
     setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
@@ -866,7 +866,7 @@ async function uploadOta() {
   } catch (e) {}
   const xhr = new XMLHttpRequest();
   xhr.open('POST', '/api/ota');
-  if (webPinEnabled && pin) xhr.setRequestHeader('X-Jukeslot-Pin', pin);
+  if (webPinEnabled && pin) xhr.setRequestHeader('X-Vulpdex-Pin', pin);
   xhr.setRequestHeader('Content-Type', 'application/octet-stream');
   xhr.upload.onprogress = (e) => { if (e.lengthComputable) otaProgress(e.loaded / e.total * 100); };
   xhr.onload = () => {
@@ -947,7 +947,7 @@ async function changePin() {
   if (next === '000000') { $('change-msg').textContent = 'Choose a PIN other than 000000.'; return; }
   if (next !== confirmValue) { $('change-msg').textContent = 'The two entries do not match.'; return; }
   try {
-    const r = await fetch('/api/pin', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Jukeslot-Pin': pin}, body: JSON.stringify({new: next})});
+    const r = await fetch('/api/pin', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Vulpdex-Pin': pin}, body: JSON.stringify({new: next})});
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.ok) { $('change-msg').textContent = (j && j.error) || 'PIN change failed'; return; }
     pin = next;

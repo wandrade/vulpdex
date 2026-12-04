@@ -1,6 +1,13 @@
-# Jukeslot — Reference Guide
+# Vulpdex — Reference Guide
 
-This guide documents the current firmware, Home Assistant package, dashboard, and tools in this repository. The code is the authority. Each box runs one ESPHome device and one generated Home Assistant package.
+> **Legacy implementation.** This guide documents the original ESPHome plus
+> Home Assistant implementation, which is retained as a reference and fallback
+> under `firmware/` and `homeassistant/`. Those directories and their generated
+> identifiers keep the original `jukeslot` name on purpose so the old fallback
+> keeps working. The active, self-contained device firmware is Vulpdex and
+> lives in `device/`; see `device/README_.md`.
+
+This guide documents the legacy firmware, Home Assistant package, dashboard, and tools in this repository. The code is the authority. Each box runs one ESPHome device and one generated Home Assistant package.
 
 ## 1. Architecture
 

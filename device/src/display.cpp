@@ -1101,7 +1101,7 @@ void DisplayService::renderSplash() {
   const String host = String(identity_->deviceName()) + ".local";
   textTopCenter(20, kFont10, host);
   textTopCenter(38, kFont10, network_->ip());
-  textTopCenter(52, kFont8, String("v") + JUKESLOT_VERSION);
+  textTopCenter(52, kFont8, String("v") + VULPDEX_VERSION);
 }
 
 void DisplayService::renderLinkDown() {
@@ -1847,7 +1847,7 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += "\",\"ip\":\"";
   appendEscaped(out, network_->ip());
   out += "\",\"version\":\"";
-  appendEscaped(out, String("v") + JUKESLOT_VERSION);
+  appendEscaped(out, String("v") + VULPDEX_VERSION);
   out += "\",\"line_ys\":[20,38,52]}";
   out += ",\"link_down\":{\"active\":";
   out += linkDown() ? "true" : "false";
