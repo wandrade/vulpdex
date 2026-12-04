@@ -24,7 +24,9 @@ class RegistrationService {
              Registries& registries, SelectionStore& selections,
              PlaybackController& playback);
 
-  void onPersonTagRead(const String& uid);
+  // cartridge_user is resolved from the cartridge playlist's user:<name|number>
+  // command before this call. It is the authoritative identity for a user tag.
+  void onPersonTagRead(const String& uid, int cartridge_user, int slot);
 
   uint32_t attempts() const { return attempts_; }
   uint32_t refreshed() const { return refreshed_; }

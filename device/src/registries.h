@@ -90,6 +90,9 @@ class Registries {
   // Phase 8 registration: find the first entry whose account matches, and
   // refresh its label in place without touching the account or the selection.
   int userIndexForAccount(const String& account) const;  // 1-based, 0 none
+  // Number of used entries with the same normalized account. Registration
+  // refuses to derive a label from a shared account (count > 1).
+  int accountUserCount(const String& account) const;
   bool refreshUserLabel(int user, const String& label, bool& changed);
   bool userUsed(int user) const;
   int userCount() const;

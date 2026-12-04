@@ -378,9 +378,6 @@ void TagHandler::onAddition(const String& uid, uint32_t now,
                    other_uid.length() > 0 ? now - other_since : 0));
   }
 
-  // Feature 35: every person-initiated read is a registration opportunity.
-  registration.onPersonTagRead(uid);
-
   if (uid == last_tag_) {
     ++duplicate_suppressions_;
     log_->info("TAGS", "duplicate of current mapping %s suppressed",
@@ -398,6 +395,14 @@ void TagHandler::onAddition(const String& uid, uint32_t now,
   }
 
   Kind kind = kindOfPlaylist(playlist);
+
+  // Feature 35: every person-initiated user-tag read is a registration
+  // opportunity. The cartridge's user:<name|number> command is the
+  // authoritative identity, so resolve it before the account-based refresh.
+  if (kind == Kind::UserCommand) {
+    int cartridge_user = resolveUser(playlist.substring(5), *registries_);
+    registration.onPersonTagRead(uid, cartridge_user, slot);
+  }
 
   // Feature 56: one media plus one user/device command, with the other tag
   // already present for more than 3 s. Apply the command only. This also

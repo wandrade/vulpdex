@@ -707,6 +707,24 @@ int Registries::userIndexForAccount(const String& account) const {
   return 0;
 }
 
+int Registries::accountUserCount(const String& account) const {
+  StateGuard guard(__FILE__, __LINE__);
+  String target = normalizeDeviceName(account);
+  if (target.length() == 0) {
+    return 0;
+  }
+  int count = 0;
+  for (int i = 0; i < kUserCount; ++i) {
+    if (!users_[i].used()) {
+      continue;
+    }
+    if (normalizeDeviceName(String(users_[i].account)) == target) {
+      ++count;
+    }
+  }
+  return count;
+}
+
 bool Registries::refreshUserLabel(int user, const String& label,
                                   bool& changed) {
   StateGuard guard(__FILE__, __LINE__);
