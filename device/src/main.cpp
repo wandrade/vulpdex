@@ -76,9 +76,9 @@ constexpr UBaseType_t kReaderTaskPriority = 3;
 constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
 constexpr UBaseType_t kLedTaskPriority = 0;
-constexpr uint32_t kReaderTaskStack = 12288;
-constexpr uint32_t kWebTaskStack = 12288;
-constexpr uint32_t kLedTaskStack = 4096;
+constexpr uint32_t kReaderTaskStack = 10240;
+constexpr uint32_t kWebTaskStack = 10240;
+constexpr uint32_t kLedTaskStack = 3072;
 
 TaskHandle_t reader_task = nullptr;
 TaskHandle_t web_task = nullptr;
@@ -108,7 +108,9 @@ void webTaskThunk(void*) {
     server.handleClient();
     httpWatchdog();
     ++web_task_loops;
-    vTaskDelay(1);
+    // 2 ms keeps accept/handler latency negligible while leaving CPU for the
+    // priority-0 LED task. HTTP measured well under the 500 ms budget.
+    vTaskDelay(2);
   }
 }
 
@@ -4120,5 +4122,7 @@ void loop() {
     ESP.restart();
   }
 
-  delay(1);
+  // Leave CPU for the priority-0 LED task. Display refresh is 50 ms, buttons
+  // debounce in tens of ms; a 2 ms loop period changes neither.
+  delay(2);
 }
