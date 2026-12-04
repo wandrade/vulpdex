@@ -4418,3 +4418,164 @@ These are the only `jukeslot` identifiers left in the active tree:
 - `backups/jukeslot_887360_config_2026-12-03.json`: the historical backup
   filename referenced by the plan.
 - Historical sections of this log quote pre-0.12.0 runtime output verbatim.
+
+## Phase 12 — reader wedge fix
+
+Firmware `0.12.2`. This phase closes the Phase 11 open bug and corrects its
+premise.
+
+### Corrected reproduction
+
+The Phase 11 note assumed a third tag was resting on the PN532. The owner has
+confirmed there has been **no tag on the reader since the bazzite tag was
+removed around 12:47**; any UID the firmware reported after that was stale or
+came from a debug injection, not the antenna. Every measurement below was
+therefore taken with **no tag physically present**, which is the real baseline.
+
+### No-tag diagnosis
+
+With no tag, the PN532 ACKs every `InListPassiveTarget` (0x4A) command frame
+but never raises the ready bit, so no target frame is returned. The failure is
+specific to 0x4A:
+
+- `GetFirmwareVersion` (0x02) answers normally:
+  `IC=0x32 version=1.6 support=0x07`.
+- `SAMConfiguration` (0x14) answers normally.
+- `InListPassiveTarget` is ACKed, then `status=0x00` forever.
+- Counters: `ack_failures=0`, `response_timeouts` climbing, `frame_errors=0`.
+- The same silence occurs with the two-byte 0.12.0 command, with the
+  three-byte `MxRtyPassiveActivation=1` variant, and with response waits up to
+  2 s.
+- A full cold power cycle of the whole box (boot 47, 10 s uptime) did not clear
+  it.
+- The exact 0.12.0 `reader.cpp`/`reader.h` from `7ef4c7e` was built and flashed
+  over serial. It fails identically: polls 4/4 failed, recoveries climbing, no
+  target frame. **The reader regression is not in the 0.12.2 code path.** The
+  PN532's RF/antenna path is silent while its digital command interface works,
+  which points at the module supply, antenna connection, or a damaged RF stage.
+  The owner can verify VCC/GND at the module, the antenna coil connector, and
+  continuity of SCK GPIO6 / MOSI GPIO7 / MISO GPIO20 / CS GPIO10.
+
+### Firmware fix for the silent controller
+
+A controller that ACKs but never answers must not be allowed to wedge the
+device. In `WaitResponse`, after the bounded 300 ms response window:
+
+1. Send `InRelease` (0x52) to stop the passive activation.
+2. Drain any pending response bytes and realign the SPI read pointer.
+3. Complete the poll as a **successful zero-target read**, not a failure.
+
+This keeps the tag set empty (or ages a previously seen tag out after the
+1500 ms hold), resets the consecutive-failure counter, and never triggers a
+recovery. A true transport failure (no ACK at all) still increments
+`ack_failures` and goes through the rate-limited recovery path.
+
+Reader bounds kept from the first 0.12.2 build:
+
+- Hard per-poll deadline 800 ms; a poll is a state machine and never blocks
+  `loop()`.
+- Recovery rate limit 15 s, exponential to 120 s; quick one-attempt wake/SAM.
+- Poll-deadline compensation for cooperative stalls; a gap above 1 s abandons
+  the stale transaction and drains the PN532.
+- Transport failures and unusable frames are counted separately; unusable
+  frames do not escalate to recovery.
+- New `/api/debug/reader` and `/api/version` health fields:
+  `silent_polls`, `ack_failures`, `response_timeouts`, `frame_errors`,
+  `gaps_abandoned`, `poll_max_ms`, `reader_poll_max_ms`,
+  `loop_gap_max_ms`, `loop_busy_max_ms`, `loop_stalls`.
+
+No-tag baseline after OTA (boot 55, app1):
+
+```
+polls 36 / failures 0 / consecutive 0 / recoveries 0 / silent_polls 36
+tags 0 / poll_max_ms 601 / response_timeouts 0 / ack_failures 0
+loop_gap_max_ms 281 / loop_busy_max_ms 77 / loop_stalls 0
+free_heap 114,956
+```
+
+The 601 ms is transaction duration (300 ms wait plus abort/drain) while the
+reader state machine is serviced across loop passes; it is not a loop block.
+The worst observed loop gap stayed at 281 ms and the loop busy time at 90 ms.
+
+### HTTP send hardening (retained from the first 0.12.2 build)
+
+The Phase 11 truncation was a send-side stall: `WiFiClient::write()` can spin
+for 10 s (1 s select timeout x 10 retries) and the stock `WebServer` ignores
+short writes, holds the single client slot for up to 5 s, and the Phase 10
+reaper called `stop()` on a copy (which leaves the socket open). The firmware
+now uses a `BoundedWebServer` that:
+
+- writes headers and small bodies non-blocking with a progress deadline;
+- queues bodies above 256 bytes and streams them from `loop()` in bounded
+  slices, so a slow TCP window never blocks the loop;
+- reimplements `handleClient()` to keep the client until a deferred body is
+  complete, then force-closes the real member socket;
+- makes the reaper close the member socket, and exempts an in-flight deferred
+  body.
+
+Final no-tag verification with the third-tag-era HTTP load removed:
+
+- `/api/status`: **20/20** HTTP 200, full body 5,808 bytes, JSON parses,
+  0.15-0.18 s each.
+- `/` gzip: **20/20** HTTP 200, 12,590 bytes wire, gzip valid, decoded 48,821
+  bytes, 6 `Vulpdex` / 0 `jukeslot` strings, 0.25-0.30 s each.
+- `http_send_aborts=0`, `loop_stalls=0`, `loop_gap_max_ms=281`.
+
+The earlier Phase 11 partial bodies (1,436 / 2,048 / 8,192 / 10,542) are gone.
+
+### ArduinoOTA
+
+The device-side connect failure was not reachability: a manual probe from the
+device to the host on a LAN port succeeded in 54 ms. The stock espota accepts
+the device's callback only for 10 s, but `Update.begin()` erases the OTA
+partition **before** ArduinoOTA opens that callback connection; on this board
+the erase exceeded 10 s, the host closed the listener, and the device saw a
+refused connection (`OTA: error 2`, then `error 4`).
+
+`device/tools/espota_long.py` is the framework espota with the accept timeout
+raised to 120 s, and `device/tools/ota.sh` now builds the `ota` environment and
+runs that script directly. `platformio.ini` also moves the host port to 54322
+because the VS Code Copilot bridge holds 54321.
+
+Result: ArduinoOTA authenticated, uploaded 1,499,360 bytes, completed, and the
+device rebooted from `app0` to `app1` (`boot_count 55`, version `0.12.2`).
+
+### Hardware/tag milestone still open
+
+The no-tag baseline is healthy, but a **two-tag read is not healthy** because
+the PN532 never returns an `InListPassiveTarget` frame on this unit. Until the
+owner resolves the module supply/antenna/wiring (or replaces the module), tags
+cannot be read and the unknown-tag add path cannot be exercised. The reader
+reports `silent_polls` with `count 0`.
+
+### Phase 13 (next, not started)
+
+A dedicated FreeRTOS `readerTask` is scoped to own the PN532 poll plus the
+entire tag-to-slot-to-selection path: pair rule, commands, selections, the
+unknown-tag add (lowest empty RFID slot, write, 400 ms readback, mismatch
+notification, never overwrite a name/playlist, never start playback, duplicate
+suppression, reject only when all 32 RFID fields are used), follow, auto-pause,
+optimistic state and notifications. It must not touch the WebServer or publish
+MQTT; shared state is mutex-protected with snapshot-then-release critical
+sections, and a revision counter drives display/MQTT/status refreshes.
+
+Explicit priority scheme required for that phase (ESP32-C3, single core), to
+be confirmed by measurement and then recorded here and in `README_.md`:
+
+| Task | Priority | Owns |
+|---|---|---|
+| `readerTask` (reader + tag rules + unknown-tag add) | 3 | PN532, tag-to-slot-to-selection path |
+| Web/main loop (HTTP, display refresh, buttons, OTA, MQTT publish, Spotify glue) | 2 | WebServer, display I2C/U8g2, MQTT |
+| Spotify worker | 1 | TLS/HTTP worker only |
+| LED manager | 0 (or 1 if the scheduler needs it) | 50 ms tick and RMT show, lowest |
+
+If the Arduino `loopTask` remains at priority 1 it must be raised to 2, or the
+web UI moved to its own task above the LED and below the reader. Shared state
+uses a recursive mutex so priority inheritance applies. No task may hold a
+lock across I2C/U8g2 drawing, NVS writes, HTTP sends or network waits: snapshot
+under the lock, release, then do the slow work. The lock map and measured
+worst-case hold time go in STEPLOG and README when the phase starts.
+
+**Not started**: the precondition in the owner's scope is a healthy no-tag
+baseline **and a healthy two-tag read**, and the latter is blocked on the
+hardware finding above.

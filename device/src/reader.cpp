@@ -28,7 +28,7 @@ constexpr uint8_t PN532_RESPONSE_IN_LIST_PASSIVE_TARGET = 0x4B;
 
 constexpr uint32_t TAG_HOLD_MS = 1500;
 constexpr uint32_t POLL_INTERVAL_MS = 200;
-constexpr uint32_t RESPONSE_WAIT_MS = 150;
+constexpr uint32_t RESPONSE_WAIT_MS = 300;
 constexpr uint32_t ACK_WAIT_MS = 10;
 constexpr uint8_t MAX_TARGETS = 2;
 
@@ -290,6 +290,49 @@ void ReaderService::spiRealign() {
   delay(2);
 }
 
+void ReaderService::drainPending() {
+  // A response left unread by an interrupted transaction must be consumed
+  // before the next command frame, or its bytes are mistaken for an ACK. Read
+  // until the PN532's ready bit clears, then realign the read pointer.
+  for (int i = 0; i < 8; ++i) {
+    const uint8_t status = spiStatus();
+    if ((status & 0x01) == 0) {
+      break;
+    }
+    uint8_t buffer[64];
+    readWindow(buffer, sizeof(buffer));
+  }
+  spiRealign();
+}
+
+void ReaderService::abortPollCommand() {
+  // InRelease (0x52) is the PN532's documented way to stop a running
+  // InListPassiveTarget. If the controller is stuck inside a passive
+  // activation (it ACKs new commands but never raises the ready bit), this is
+  // the only command-level escape short of removing its power. Adafruit's
+  // driver sends one zero target byte to release all targets.
+  const uint8_t command = 0x52;
+  const uint8_t data[] = {0x00};
+  uint8_t frame[16];
+  const uint8_t len = static_cast<uint8_t>(2 + sizeof(data));
+  frame[0] = PN532_PREAMBLE;
+  frame[1] = PN532_STARTCODE1;
+  frame[2] = PN532_STARTCODE2;
+  frame[3] = len;
+  frame[4] = static_cast<uint8_t>(~len + 1);
+  frame[5] = PN532_HOST_TO_PN532;
+  frame[6] = command;
+  uint8_t sum = PN532_HOST_TO_PN532 + command + data[0];
+  frame[7] = data[0];
+  frame[8] = static_cast<uint8_t>(~sum + 1);
+  frame[9] = PN532_POSTAMBLE;
+  spiWrite(frame, 10);
+  // InRelease may or may not produce a normal response frame. Do not wait for
+  // one; the ACK is enough to know the controller took the command.
+  readAckBlocking();
+  drainPending();
+}
+
 bool ReaderService::getFirmwareVersionBlocking() {
   uint8_t response[8];
   size_t response_len = 0;
@@ -362,13 +405,14 @@ void ReaderService::startPoll() {
   poll_start_ms_ = millis();
   // One transaction may never run longer than this, even if a malformed reply
   // keeps the frame parser looking for a start code.
-  poll_deadline_ms_ = poll_start_ms_ + 500;
+  poll_deadline_ms_ = poll_start_ms_ + 800;
   retried_ = false;
   beginCommand();
 }
 
 void ReaderService::beginCommand() {
-  const uint8_t data[] = {MAX_TARGETS, 0x00};  // MaxTg=2, BrTy=ISO14443A/106k
+  // Known-good 0.12.0 wire format: MaxTg=2, BrTy=ISO14443A/106k.
+  const uint8_t data[] = {MAX_TARGETS, 0x00};
   uint8_t frame[16];
   const uint8_t len = static_cast<uint8_t>(2 + sizeof(data));
   frame[0] = PN532_PREAMBLE;
@@ -489,6 +533,12 @@ void ReaderService::recoverReader() {
   delay(10);
   digitalWrite(kPinCs, HIGH);
   delay(20);
+  // Stop any passive-activation command the controller is still running, then
+  // drain its response buffer before GetFirmwareVersion. A host pause can
+  // leave a response the old transaction never read; the next command would
+  // then consume those bytes instead of its ACK.
+  abortPollCommand();
+  drainPending();
 
   // Quick stage: one attempt, short backoff. The whole call stays well under
   // the 500 ms poll bound so the loop, HTTP and OTA keep running.
@@ -529,7 +579,21 @@ void ReaderService::loop() {
   const uint32_t service_now = millis();
   if (last_service_ms_ != 0 && state_ != State::Idle) {
     const uint32_t gap = service_now - last_service_ms_;
-    if (gap > 50) {
+    if (gap > 1000) {
+      // A long host pause (ArduinoOTA's 3 s connect timeout, a flash erase)
+      // means the in-flight response is stale. Abandon it cleanly instead of
+      // reading bytes that no longer match the state machine, and drain the
+      // PN532 before the next command.
+      ++gaps_abandoned_;
+      log_.warn("READER",
+                "abandoning poll after %lu ms loop gap; aborting/draining",
+                static_cast<unsigned long>(gap));
+      abortPollCommand();
+      drainPending();
+      state_ = State::Idle;
+      retried_ = false;
+      next_poll_ms_ = service_now + 50;
+    } else if (gap > 50) {
       poll_deadline_ms_ += gap;
       state_deadline_ms_ += gap;
       retry_at_ms_ += gap;
@@ -539,7 +603,10 @@ void ReaderService::loop() {
 
   if (!initialized_) {
     if (static_cast<int32_t>(millis() - next_init_ms_) >= 0) {
-      initialized_ = initialize();
+      // Runtime retries use the quick stage. Only begin() may spend three
+      // attempts; a dead PN532 must not add a long boot-style stall to every
+      // five-second retry while HTTP and OTA need the loop.
+      initialized_ = initialize(true);
       next_init_ms_ = millis() + 5000;
       if (initialized_) {
         log_.info("READER", "PN532 recovered after %lu attempts",
@@ -577,9 +644,12 @@ void ReaderService::loop() {
   // wedged ACK wait, a response that never arrives, and repeated retries.
   if (state_ != State::Idle &&
       static_cast<int32_t>(now - poll_deadline_ms_) >= 0) {
-    log_.warn("READER", "poll exceeded %lu ms; abandoning transaction",
-              static_cast<unsigned long>(now - poll_start_ms_));
-    spiRealign();
+    log_.warn("READER",
+              "poll exceeded %lu ms; abandoning transaction (status=0x%02X)",
+              static_cast<unsigned long>(now - poll_start_ms_),
+              static_cast<unsigned>(spiStatus()));
+    ++response_timeouts_;
+    abortPollCommand();
     finishPoll(false, true);
     return;
   }
@@ -614,6 +684,7 @@ void ReaderService::loop() {
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
           // A non-ACK frame still proves the PN532 is answering.
+          ++ack_failures_;
           failPoll(false);
           break;
         }
@@ -624,6 +695,7 @@ void ReaderService::loop() {
       if (static_cast<int32_t>(now - ack_deadline_ms_) >= 0) {
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
+          ++ack_failures_;
           failPoll(true);
           break;
         }
@@ -644,13 +716,34 @@ void ReaderService::loop() {
                         response, sizeof(response), response_len)) {
           // The controller responded with something unusable (typically tag
           // churn or an error frame), so this is not a stall.
+          ++frame_errors_;
           failPoll(false);
           break;
+        }
+        if (silent_state_) {
+          silent_state_ = false;
+          log_.info("READER", "InListPassiveTarget responding again");
         }
         observed_.clear();
         finishPoll(parseTargets(response, response_len));
       } else if (static_cast<int32_t>(now - state_deadline_ms_) >= 0) {
-        failPoll(true);
+        // This PN532 ACKs InListPassiveTarget but can stay inside the passive
+        // activation with no response (observed with no target present and
+        // with more tags than MaxTg). Waiting longer does not help. Abort the
+        // command and treat the poll as a successful zero-target read: the
+        // loop stays responsive, the tag set ages out normally, and a silent
+        // controller cannot trigger a recovery storm. A real transport
+        // failure (no ACK) still goes through failPoll().
+        ++silent_polls_;
+        if (!silent_state_) {
+          silent_state_ = true;
+          log_.info("READER",
+                    "no response from InListPassiveTarget; treating polls as "
+                    "zero targets (silent)");
+        }
+        abortPollCommand();
+        observed_.clear();
+        finishPoll(true);
       }
       break;
 

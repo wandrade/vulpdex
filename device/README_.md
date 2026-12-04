@@ -249,22 +249,32 @@ recovery path: a lost PIN can always be cleared with the physical hold.
 
 ### Reader stall recovery
 
-Five consecutive failed PN532 polls trigger an in-place wake/SAM sequence
-without a reboot. The log records the failure run, the recovery attempt and
-the recovery counter. Normal polling resumes immediately on success. This
-handles a controller that stops answering without unplugging the device.
+A poll is a bounded state machine, so the main loop keeps serving HTTP and OTA
+while the PN532 is polled. A real transport failure (no ACK for the command
+frame) counts toward the stall-recovery threshold: five in a row trigger an
+in-place wake/InRelease/SAM sequence without a reboot, rate-limited to one
+attempt per 15 s with exponential backoff to 120 s.
+
+Some PN532 modules ACK `InListPassiveTarget` but never return the target frame,
+even with no tag present and after a cold power cycle. That is treated as a
+successful zero-target poll, not a failure: the firmware sends `InRelease`,
+drains the SPI response, reports no tags and keeps polling. `/api/debug/reader`
+shows `silent_polls` rising with `failures 0` and `recoveries 0`. If
+`silent_polls` never falls after a tag is placed, the module's RF/antenna path
+is not working (check VCC/GND, the antenna connector and the four SPI wires);
+the firmware cannot read a UID the controller never sends.
 
 ## Troubleshooting
 
 | Symptom | Cause and action |
 |---|---|
 | OTA dies near 90 percent with a USB reset | Host autosuspend of the CDC interface. Use `tools/ota.sh` (keepalive) or the direct `pio run -e ota` path. Retry once. |
-| OTA authentication timeout | Known first-attempt behaviour after the keepalive opens the port. Retry. |
+| OTA authentication timeout | Known first-attempt behaviour after the keepalive opens the port. Retry. `tools/ota.sh` uses `tools/espota_long.py` (120 s accept) because `Update.begin()` erases the OTA partition before the device connects back. |
 | Web page loads but `/api/log` returns an empty body | The 8 KB ring response is larger than the hotspot reliably carries. Request a smaller window with `?since=<recent seq>`. |
 | A request hangs for up to about 5 seconds | The ESP32 WebServer is single-client. The firmware reaps an idle client after 4 seconds. A partial header line or body is bounded by the library's own 5-second read timeout. Retry. |
 | Spotify requests fail with a TLS error | The pinned roots are DigiCert Global Root G2 and Starfield Root CA G2 (`src/spotify_ca.h`). If Spotify changes its chain, update the bundle. Do not disable verification. |
 | Spotify DNS failures | The device uses static addressing with DNS 1.1.1.1 because the router resolver returned bogus Spotify addresses. Check the Network page. |
-| Reader reports failures | The firmware recovers in place after five failures. Persistent failures point at wiring or power. Check the serial log. |
+| Reader reports failures | Check `/api/debug/reader`: `ack_failures > 0` means the SPI command is not acknowledged (wiring/power). `silent_polls` with `failures 0` means the controller ACKs but never returns a target frame; check the antenna/RF path. Recoveries are rate-limited and bounded. |
 | Device offline after a full factory reset | The `net` namespace is empty. The device uses compiled credentials and DHCP. Resolve `vulpdex-<suffix>.local`, or join the provisioning AP. |
 | NVS data after a power loss | Slots, users and devices are stored as one atomic NVS blob per record. A power loss leaves the previous complete record or the new complete record. |
 

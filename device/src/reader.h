@@ -55,6 +55,16 @@ class ReaderService {
   // tag on the antenna must never be able to accumulate.
   uint32_t recoveriesBlocked() const { return recoveries_blocked_; }
   uint32_t pollMaxMs() const { return poll_max_ms_; }
+  // Phase 12 diagnostics: why polls fail and how many in-flight transactions
+  // were abandoned after a long cooperative stall.
+  uint32_t ackFailures() const { return ack_failures_; }
+  uint32_t responseTimeouts() const { return response_timeouts_; }
+  uint32_t frameErrors() const { return frame_errors_; }
+  uint32_t gapsAbandoned() const { return gaps_abandoned_; }
+  // Polls where the PN532 ACKed but never returned a target frame. These are
+  // completed as successful zero-target reads so a silent controller cannot
+  // wedge the reader.
+  uint32_t silentPolls() const { return silent_polls_; }
   bool isPresent(const String& uid) const;
   // Monotonic change counter bumped when the published tag set or kinds
   // change. The MQTT bridge uses it as the state change hook (no REST polling).
@@ -92,6 +102,15 @@ class ReaderService {
   bool parseFrame(const uint8_t* buffer, size_t length, uint8_t expected_code,
                   uint8_t* response, size_t capacity, size_t& response_len);
   void spiRealign();
+  // Drain any response frame left pending by an interrupted transaction. A
+  // host pause (an ArduinoOTA connect timeout, a flash erase) can leave the
+  // PN532 with a response the old state machine never read; the next command
+  // then reads that stale frame instead of its ACK. Draining before a new
+  // command is what lets the reader come back without a power cycle.
+  void drainPending();
+  // Send InRelease (0x52) to stop a stuck InListPassiveTarget. See the
+  // implementation for why this is the only command-level recovery.
+  void abortPollCommand();
   bool getFirmwareVersionBlocking();
   bool samConfigurationBlocking();
   // Stage the wake/SAM sequence. Boot uses three attempts; an in-place
@@ -153,6 +172,12 @@ class ReaderService {
   uint32_t forced_failures_ = 0;
   float poll_ms_ = 0;
   uint32_t poll_max_ms_ = 0;
+  uint32_t ack_failures_ = 0;
+  uint32_t response_timeouts_ = 0;
+  uint32_t frame_errors_ = 0;
+  uint32_t gaps_abandoned_ = 0;
+  uint32_t silent_polls_ = 0;
+  bool silent_state_ = false;
 
   std::vector<String> observed_;
   std::vector<String> newly_seen_;

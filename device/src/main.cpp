@@ -54,8 +54,11 @@ namespace {
 // deferred queue and streamed from loop() in bounded slices, so a slow TCP
 // window never blocks the loop at all.
 constexpr uint32_t kHttpSendStallMs = 1500;
-constexpr uint32_t kHttpPendingStallMs = 6000;
-constexpr uint32_t kHttpPendingTotalMs = 30000;
+// The link in this installation shows RTT spikes of 400-800 ms and TCP RTO
+// backoff above a second. A deferred body therefore tolerates a 12 s window
+// with no progress before giving up; it never blocks the loop while waiting.
+constexpr uint32_t kHttpPendingStallMs = 12000;
+constexpr uint32_t kHttpPendingTotalMs = 90000;
 constexpr size_t kHttpSendChunk = 1024;
 constexpr size_t kHttpPendingSlice = 4096;
 constexpr size_t kHttpDeferThreshold = 256;
@@ -80,26 +83,73 @@ class BoundedWebServer : public WebServer {
  public:
   explicit BoundedWebServer(uint16_t port) : WebServer(port) {}
 
-  // The library keeps the single client slot for up to HTTP_MAX_DATA_WAIT
-  // (5 s) after a response because it only closes on a peer FIN. Every
-  // response here declares Connection: close, so release the slot as soon as
-  // the handler returns. A deferred body is streamed across loop passes first,
-  // then closed. This is what lets back-to-back requests work while a reader
-  // or Spotify operation is in flight.
+  // Reimplementation of WebServer::handleClient() with one change: a handler
+  // that queues a deferred body keeps the client slot until that body has been
+  // streamed from loop(). The stock implementation drops the client as soon as
+  // the handler returns, which is why a deferred body cannot use it directly.
+  // Everything else (accept, parse, close) matches the 2.0.17 state machine.
   void handleClient() override {
     if (pending_.active) {
       servicePending();
       return;
     }
-    response_written_ = false;
-    WebServer::handleClient();
+    if (_currentStatus == HC_NONE) {
+      _currentClient = _server.available();
+      if (!_currentClient) {
+        if (_nullDelay) {
+          delay(1);
+        }
+        return;
+      }
+      _currentStatus = HC_WAIT_READ;
+      _statusChange = millis();
+    }
+
+    bool keep_current = false;
+    bool call_yield = false;
+
+    if (_currentClient.connected()) {
+      switch (_currentStatus) {
+        case HC_NONE:
+          break;
+        case HC_WAIT_READ:
+          if (_currentClient.available()) {
+            if (_parseRequest(_currentClient)) {
+              _currentClient.setTimeout(HTTP_MAX_SEND_WAIT / 1000);
+              _contentLength = CONTENT_LENGTH_NOT_SET;
+              _handleRequest();
+            }
+          } else {
+            if (millis() - _statusChange <= HTTP_MAX_DATA_WAIT) {
+              keep_current = true;
+            }
+            call_yield = true;
+          }
+          break;
+        case HC_WAIT_CLOSE:
+          if (millis() - _statusChange <= HTTP_MAX_CLOSE_WAIT) {
+            keep_current = true;
+            call_yield = true;
+          }
+          break;
+      }
+    }
+
     if (pending_.active) {
+      // A large response is in flight. Keep the client and push another slice.
       servicePending();
       return;
     }
-    if (response_written_) {
-      response_written_ = false;
-      abortResponse();
+
+    if (!keep_current) {
+      _currentClient = WiFiClient();
+      _currentStatus = HC_NONE;
+      _currentUpload.reset();
+      _currentRaw.reset();
+    }
+
+    if (call_yield) {
+      yield();
     }
   }
 
@@ -186,9 +236,6 @@ class BoundedWebServer : public WebServer {
     const uint32_t elapsed = millis() - start;
     if (elapsed > http_send_max_ms) {
       http_send_max_ms = elapsed;
-    }
-    if (sent > 0) {
-      response_written_ = true;
     }
     if (sent < length) {
       ++http_send_aborts;
@@ -295,7 +342,6 @@ class BoundedWebServer : public WebServer {
                  static_cast<unsigned long>(total), reason != nullptr ? reason : "");
       }
     }
-    response_written_ = false;
     abortResponse();
   }
 
@@ -317,7 +363,6 @@ class BoundedWebServer : public WebServer {
     uint32_t last_progress_ms = 0;
   };
 
-  bool response_written_ = false;
   PendingBody pending_;
 };
 
@@ -656,6 +701,9 @@ void handleVersion() {
            "\"health\":{\"reader_polls\":%lu,\"reader_failures\":%lu,"
            "\"reader_recoveries\":%lu,\"reader_consecutive\":%lu,"
            "\"reader_poll_max_ms\":%lu,\"reader_recoveries_blocked\":%lu,"
+           "\"reader_ack_failures\":%lu,\"reader_response_timeouts\":%lu,"
+           "\"reader_frame_errors\":%lu,\"reader_gaps_abandoned\":%lu,"
+           "\"reader_silent_polls\":%lu,"
            "\"playing\":%s,\"tags\":%d,\"mqtt_enabled\":%s,"
            "\"http_idle_kills\":%lu,\"http_send_aborts\":%lu,"
            "\"http_send_max_ms\":%lu,\"loop_gap_max_ms\":%lu,"
@@ -686,6 +734,11 @@ void handleVersion() {
            static_cast<unsigned long>(reader.consecutiveFailures()),
            static_cast<unsigned long>(reader.pollMaxMs()),
            static_cast<unsigned long>(reader.recoveriesBlocked()),
+           static_cast<unsigned long>(reader.ackFailures()),
+           static_cast<unsigned long>(reader.responseTimeouts()),
+           static_cast<unsigned long>(reader.frameErrors()),
+           static_cast<unsigned long>(reader.gapsAbandoned()),
+           static_cast<unsigned long>(reader.silentPolls()),
            boolJson(playback.playing()), reader.count(),
            boolJson(config.mqtt().enabled),
            static_cast<unsigned long>(http_idle_kills),
@@ -3063,6 +3116,20 @@ void handleDebugReader() {
   body += jsonEscape(reader.tag2().c_str());
   body += "\",\"count\":";
   body += reader.count();
+  body += ",\"poll_max_ms\":";
+  body += static_cast<unsigned long>(reader.pollMaxMs());
+  body += ",\"recoveries_blocked\":";
+  body += static_cast<unsigned long>(reader.recoveriesBlocked());
+  body += ",\"ack_failures\":";
+  body += static_cast<unsigned long>(reader.ackFailures());
+  body += ",\"response_timeouts\":";
+  body += static_cast<unsigned long>(reader.responseTimeouts());
+  body += ",\"frame_errors\":";
+  body += static_cast<unsigned long>(reader.frameErrors());
+  body += ",\"gaps_abandoned\":";
+  body += static_cast<unsigned long>(reader.gapsAbandoned());
+  body += ",\"silent_polls\":";
+  body += static_cast<unsigned long>(reader.silentPolls());
   body += "}";
   sendJson(200, body);
 }
@@ -4070,8 +4137,10 @@ void startNetworkServicesOnce() {
   ArduinoOTA.setHostname(identity.hostname());
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.setPort(3232);
-  // The LAN link can stall for more than the 1 s default between packets.
-  ArduinoOTA.setTimeout(10000);
+  // The LAN link can stall for far more than the 1 s default between packets.
+  // The Phase 12 HTTP fix keeps the loop responsive; this timeout keeps a
+  // multi-second Wi-Fi retransmit from aborting the OTA stream.
+  ArduinoOTA.setTimeout(30000);
   ArduinoOTA.onStart([]() { Log.warn("OTA", "update started"); });
   ArduinoOTA.onEnd([]() { Log.warn("OTA", "update finished, rebooting"); });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
