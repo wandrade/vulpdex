@@ -53,12 +53,12 @@ String SelectionStore::canonical(int number) {
 }
 
 String SelectionStore::user() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return user_;
 }
 
 String SelectionStore::device() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return device_;
 }
 
@@ -112,7 +112,7 @@ bool SelectionStore::save(const char* key, const String& value) {
 }
 
 bool SelectionStore::setUser(const String& value, bool* repaired) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   if (repaired != nullptr) {
     *repaired = false;
@@ -141,7 +141,7 @@ bool SelectionStore::setUser(const String& value, bool* repaired) {
 }
 
 bool SelectionStore::setDevice(const String& value, bool* repaired) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   if (repaired != nullptr) {
     *repaired = false;
@@ -170,14 +170,14 @@ bool SelectionStore::setDevice(const String& value, bool* repaired) {
 }
 
 void SelectionStore::clearUser() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   user_ = "";
   save("user", user_);
 }
 
 void SelectionStore::clearDevice() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   device_ = "";
   save("device", device_);

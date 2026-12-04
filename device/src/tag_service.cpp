@@ -21,12 +21,12 @@ void TagService::begin(LogService& log, ReaderService& reader, SlotStore& slots,
 }
 
 String TagService::rejectTag() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return reject_tag_;
 }
 
 bool TagService::pendingVerify() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   for (const Pending& pending : pending_) {
     if (pending.active) {
       return true;
@@ -36,7 +36,7 @@ bool TagService::pendingVerify() const {
 }
 
 void TagService::loop() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   // Duplicate suppression ends when the tag that started the mapping leaves.
   if (last_started_tag_.length() > 0 && reader_ != nullptr &&
       !reader_->isPresent(last_started_tag_)) {
@@ -82,7 +82,7 @@ void TagService::loop() {
 }
 
 void TagService::onSighted(const String& uid) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (uid.length() == 0) {
     return;
   }

@@ -68,18 +68,25 @@ MqttBridge mqtt;
 // PN532 gives a target 150 ms to answer, so it must preempt HTTP, drawing and
 // playback state machines. The loop task handles HTTP/display/buttons/OTA at
 // 2. The Spotify worker already runs at 1 (spotify.cpp). The LED manager owns
-// its own 50 ms animation task at 1: the same priority as Spotify is the
-// lowest usable one, because priority 0 is the FreeRTOS idle priority on this
-// core and would starve under continuous loop work.
+// its own 50 ms animation task at 0 (tskIDLE_PRIORITY), the lowest FreeRTOS
+// priority on this core. It shares the idle level but still gets scheduled
+// because every higher-priority task yields (the reader task delays 1 tick and
+// loopTask delays 1 ms per pass); its tick counter is the proof.
 constexpr UBaseType_t kReaderTaskPriority = 3;
+constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
-constexpr UBaseType_t kLedTaskPriority = 1;
+constexpr UBaseType_t kLedTaskPriority = 0;
 constexpr uint32_t kReaderTaskStack = 12288;
+constexpr uint32_t kWebTaskStack = 12288;
 constexpr uint32_t kLedTaskStack = 4096;
 
 TaskHandle_t reader_task = nullptr;
+TaskHandle_t web_task = nullptr;
 TaskHandle_t led_task = nullptr;
 volatile uint32_t reader_task_loops = 0;
+volatile uint32_t web_task_loops = 0;
+
+void httpWatchdog();
 
 void readerTaskThunk(void*) {
   for (;;) {
@@ -94,6 +101,17 @@ void readerTaskThunk(void*) {
   }
 }
 
+void webTaskThunk(void*) {
+  // The WebServer is single-client and every REST handler, the idle-client
+  // reaper and the raw web-OTA upload path run here, not in the loop task.
+  for (;;) {
+    server.handleClient();
+    httpWatchdog();
+    ++web_task_loops;
+    vTaskDelay(1);
+  }
+}
+
 void ledTaskThunk(void*) {
   TickType_t last = xTaskGetTickCount();
   for (;;) {
@@ -103,8 +121,9 @@ void ledTaskThunk(void*) {
 }
 
 bool services_started = false;
-bool restart_pending = false;
-uint32_t restart_at_ms = 0;
+// Set by the web task and consumed by the loop task.
+volatile bool restart_pending = false;
+volatile uint32_t restart_at_ms = 0;
 
 // Web OTA state. The raw upload callback streams the body straight into the
 // Update library; the normal POST handler replies after the body is complete.
@@ -116,16 +135,16 @@ size_t ota_total = 0;
 size_t ota_written = 0;
 bool ota_multipart = false;
 
-bool net_apply_pending = false;
-bool net_reset_pending = false;
-uint32_t net_action_at_ms = 0;
+volatile bool net_apply_pending = false;
+volatile bool net_reset_pending = false;
+volatile uint32_t net_action_at_ms = 0;
 // Deferred Phase 9 link-drop test hook: let the HTTP response flush before the
 // radio is switched off, because the client cannot be reached afterwards.
-bool link_action_pending = false;
-bool link_action_down = false;
-uint32_t link_action_at_ms = 0;
-uint32_t link_hold_ms = 45000;
-bool littlefs_mounted = false;
+volatile bool link_action_pending = false;
+volatile bool link_action_down = false;
+volatile uint32_t link_action_at_ms = 0;
+volatile uint32_t link_hold_ms = 45000;
+volatile bool littlefs_mounted = false;
 
 // Phase 10 HTTP watchdog. The ESP32 WebServer is single-client: a half-open
 // request (headers or body never completed) can hold the only slot until its
@@ -406,12 +425,14 @@ void handleVersion() {
            "\"reader_recoveries\":%lu,\"reader_consecutive\":%lu,"
            "\"playing\":%s,\"tags\":%d,\"mqtt_enabled\":%s,"
            "\"http_idle_kills\":%lu,"
-           "\"task_reader_prio\":%u,\"task_main_prio\":%u,"
-           "\"task_led_prio\":%u,"
-           "\"reader_stack_free\":%u,\"led_stack_free\":%u,"
-           "\"reader_loops\":%lu,"
+           "\"task_reader_prio\":%u,\"task_web_prio\":%u,"
+           "\"task_main_prio\":%u,\"task_led_prio\":%u,"
+           "\"reader_stack_free\":%u,\"web_stack_free\":%u,"
+           "\"led_stack_free\":%u,"
+           "\"reader_loops\":%lu,\"web_loops\":%lu,"
            "\"lock_wait_max_us\":%lu,\"lock_hold_max_us\":%lu,"
-           "\"lock_contention\":%lu}}",
+           "\"lock_contention\":%lu,"
+           "\"lock_hold_file\":\"%s\",\"lock_hold_line\":%lu}}",
            VULPDEX_VERSION, identity.deviceName(),
            static_cast<unsigned long>(ESP.getSketchSize()),
            static_cast<unsigned long>(ESP.getFreeHeap()),
@@ -440,18 +461,25 @@ void handleVersion() {
            boolJson(config.mqtt().enabled),
            static_cast<unsigned long>(http_idle_kills),
            static_cast<unsigned>(kReaderTaskPriority),
+           static_cast<unsigned>(kWebTaskPriority),
            static_cast<unsigned>(kMainTaskPriority),
            static_cast<unsigned>(kLedTaskPriority),
            static_cast<unsigned>(reader_task != nullptr
                                       ? uxTaskGetStackHighWaterMark(reader_task)
                                       : 0),
+           static_cast<unsigned>(web_task != nullptr
+                                      ? uxTaskGetStackHighWaterMark(web_task)
+                                      : 0),
            static_cast<unsigned>(led_task != nullptr
                                       ? uxTaskGetStackHighWaterMark(led_task)
                                       : 0),
            static_cast<unsigned long>(reader_task_loops),
+           static_cast<unsigned long>(web_task_loops),
            static_cast<unsigned long>(stateLockWaitMaxUs()),
            static_cast<unsigned long>(stateLockHoldMaxUs()),
-           static_cast<unsigned long>(stateLockContentionCount()));
+           static_cast<unsigned long>(stateLockContentionCount()),
+           stateLockMaxHoldFile(),
+           static_cast<unsigned long>(stateLockMaxHoldLine()));
   sendJson(200, body);
 }
 
@@ -4024,6 +4052,14 @@ void setup() {
   server.collectHeaders(header_keys, 4);
   server.begin();
 
+  // Web task: priority 2, same as the loop task, after the server and every
+  // route exist. Its stack is measured at runtime via the health block.
+  if (xTaskCreate(webTaskThunk, "web", kWebTaskStack, nullptr, kWebTaskPriority,
+                  &web_task) != pdPASS) {
+    web_task = nullptr;
+    Log.error("SYS", "cannot start the web task");
+  }
+
   Log.info("HTTP", "server listening on port 80");
   Log.info("SYS", "setup complete, free heap %lu",
            static_cast<unsigned long>(ESP.getFreeHeap()));
@@ -4052,8 +4088,6 @@ void loop() {
   }
 
   ArduinoOTA.handle();
-  server.handleClient();
-  httpWatchdog();
 
   if (link_action_pending &&
       static_cast<int32_t>(millis() - link_action_at_ms) >= 0) {

@@ -90,7 +90,7 @@ void LedService::begin(LogService& log, ConfigStore& config) {
 }
 
 void LedService::loop() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (!begun_) {
     return;
   }
@@ -204,7 +204,7 @@ uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
 }
 
 void LedService::setPlaybackPlaying(bool playing) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (playing == playing_) {
     return;
   }
@@ -219,7 +219,7 @@ void LedService::setPlaybackPlaying(bool playing) {
 }
 
 void LedService::onOptimisticPlay(bool playing, uint8_t play_mode) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   optimistic_active_ = true;
   optimistic_playing_ = playing;
   optimistic_family_ = playing ? familyFor(true, play_mode) : kFamilyWhite;
@@ -232,7 +232,7 @@ void LedService::onOptimisticPlay(bool playing, uint8_t play_mode) {
 }
 
 void LedService::setOptimisticFamily(uint8_t family) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (family < kFamilyCyan || family > kFamilyWhite) {
     return;
   }
@@ -243,12 +243,12 @@ void LedService::setOptimisticFamily(uint8_t family) {
 }
 
 void LedService::clearOptimistic() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   optimistic_active_ = false;
 }
 
 void LedService::acknowledge() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   const uint32_t now = millis();
   ack_active_ = true;
   ack_start_ms_ = now;
@@ -267,7 +267,7 @@ void LedService::acknowledge() {
 }
 
 void LedService::reject() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   const uint32_t now = millis();
   reject_active_ = true;
   reject_start_ms_ = now;
@@ -285,7 +285,7 @@ void LedService::reject() {
 }
 
 void LedService::clearTagFeedback() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   const bool was_active = ack_active_ || reject_active_;
   ack_active_ = false;
   reject_active_ = false;
@@ -297,7 +297,7 @@ void LedService::clearTagFeedback() {
 }
 
 uint8_t LedService::effectiveFamily() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (optimisticValid()) {
     return optimistic_family_;
   }
@@ -471,7 +471,7 @@ void LedService::logTransition(uint8_t kind, bool on,
 }
 
 String LedService::statusJson() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   const uint8_t family = effectiveFamily();
   String out;
   out.reserve(260);
@@ -508,7 +508,7 @@ String LedService::statusJson() const {
 }
 
 String LedService::debugJson() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   const uint32_t now = millis();
   const uint8_t family = effectiveFamily();
   const uint8_t brightness =

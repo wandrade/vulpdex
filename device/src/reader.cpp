@@ -315,27 +315,27 @@ bool ReaderService::samConfigurationBlocking() {
 }
 
 String ReaderService::tag1() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return published_tag1_;
 }
 
 String ReaderService::tag2() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return published_tag2_;
 }
 
 String ReaderService::kind1() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return published_kind1_;
 }
 
 String ReaderService::kind2() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return published_kind2_;
 }
 
 void ReaderService::setEnabled(bool enabled) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (enabled_ == enabled) {
     return;
   }
@@ -353,7 +353,7 @@ void ReaderService::setEnabled(bool enabled) {
 
 void ReaderService::inject(const String& tag1, const String& tag2,
                            uint32_t hold_ms) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   injected_tag1_ = tag1;
   injected_tag2_ = tag2;
   injected_until_ = millis() + (hold_ms == 0 ? 3000 : hold_ms);
@@ -363,7 +363,7 @@ void ReaderService::inject(const String& tag1, const String& tag2,
 }
 
 void ReaderService::clearInjected() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   injected_tag1_ = "";
   injected_tag2_ = "";
   injected_until_ = 0;
@@ -371,7 +371,7 @@ void ReaderService::clearInjected() {
 }
 
 bool ReaderService::isPresent(const String& uid) const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (uid.length() == 0) {
     return false;
   }
@@ -423,7 +423,7 @@ void ReaderService::failPoll() {
 }
 
 void ReaderService::forcePollFailures(uint32_t count) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   forced_failures_ = count;
   log_.warn("READER", "test hook: forcing %lu poll failure(s)",
             static_cast<unsigned long>(count));
@@ -653,7 +653,7 @@ void ReaderService::formatUid(const uint8_t* uid, size_t length, String& out) {
 }
 
 void ReaderService::applyDebounce(const std::vector<String>& input) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   newly_seen_.clear();
   std::vector<String> tags = input;
   uint32_t now = millis();
@@ -787,7 +787,7 @@ String ReaderService::kindOf(const String& uid) const {
 }
 
 void ReaderService::publish() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   String tag1 = debounced_[0];
   String tag2 = debounced_[1];
   String kind1 = kindOf(tag1);

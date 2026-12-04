@@ -57,7 +57,7 @@ const CounterStore::Entry* CounterStore::find(const char* key) const {
 }
 
 void CounterStore::inc(const char* key) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   Entry* entry = find(key);
   if (entry != nullptr) {
     ++entry->value;
@@ -66,13 +66,13 @@ void CounterStore::inc(const char* key) {
 }
 
 uint32_t CounterStore::get(const char* key) const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   const Entry* entry = find(key);
   return entry != nullptr ? entry->value : 0;
 }
 
 void CounterStore::loop() {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (!dirty_ || !nvs_open_) {
     return;
   }
@@ -93,7 +93,7 @@ void CounterStore::loop() {
 }
 
 String CounterStore::json() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   String out;
   out.reserve(200);
   out += '{';

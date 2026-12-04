@@ -30,12 +30,17 @@ uint32_t stateLockWaitMaxUs();
 uint32_t stateLockHoldMaxUs();
 uint32_t stateLockContentionCount();
 uint32_t stateLockDepth();
+// Longest outer guarded section, as the call site's basename and line.
+const char* stateLockMaxHoldFile();
+uint32_t stateLockMaxHoldLine();
 
 // RAII guard. A null mutex (before stateLockBegin, e.g. static construction)
 // is a no-op so initialisation order cannot crash a getter.
 class StateGuard {
  public:
-  StateGuard();
+  // Call sites pass __FILE__/__LINE__ so /api/version can name the section
+  // responsible for the worst measured hold.
+  explicit StateGuard(const char* file = nullptr, int line = 0);
   ~StateGuard();
 
   StateGuard(const StateGuard&) = delete;

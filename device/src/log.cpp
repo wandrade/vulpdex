@@ -30,7 +30,7 @@ char LogService::levelChar(LogLevel level) {
 }
 
 void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list ap) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   char msg[160];
   vsnprintf(msg, sizeof(msg), fmt, ap);
 
@@ -159,7 +159,7 @@ static void appendJsonEscaped(String& out, const char* s, size_t len) {
 }
 
 String LogService::json(uint32_t since) const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   String out;
   out.reserve(len_ + 96);
   out += "{\"lines\":[";

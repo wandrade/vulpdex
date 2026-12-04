@@ -415,12 +415,12 @@ void DisplayService::debugSetTrayVisible(bool visible) {
 }
 
 void DisplayService::setRandomPick(const String& text) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   random_pick_ = text;
 }
 
 void DisplayService::showWarning(int code, bool force) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (code < 0 || code > 1) {
     return;
   }
@@ -1235,7 +1235,7 @@ void DisplayService::renderStatus(uint32_t now) {
   } else if (present && playlist == "random") {
     String random_pick;
     {
-      StateGuard guard;
+      StateGuard guard(__FILE__, __LINE__);
       random_pick = random_pick_;
     }
     if (random_pick.length() > 0) {

@@ -60,12 +60,12 @@ bool validPinString(const char* value) {
 }  // namespace
 
 DeviceConfig ConfigStore::config() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return config_;
 }
 
 bool ConfigStore::webPinEnabled() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return config_.web_pin_enabled;
 }
 
@@ -283,21 +283,21 @@ bool ConfigStore::writeDefaults() {
 }
 
 bool ConfigStore::setUser(const char* value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   copyString(config_.user, sizeof(config_.user), String(value));
   ++revision_;
   return ready_ && putOptionalString(prefs_, "user", config_.user);
 }
 
 bool ConfigStore::setDevice(const char* value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   copyString(config_.device, sizeof(config_.device), String(value));
   ++revision_;
   return ready_ && putOptionalString(prefs_, "device", config_.device);
 }
 
 bool ConfigStore::setPlayMode(uint8_t value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (value > 2) {
     return false;
   }
@@ -307,7 +307,7 @@ bool ConfigStore::setPlayMode(uint8_t value) {
 }
 
 bool ConfigStore::setLedBrightness(uint8_t value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (value > 100) {
     return false;
   }
@@ -317,7 +317,7 @@ bool ConfigStore::setLedBrightness(uint8_t value) {
 }
 
 bool ConfigStore::setStoredVolume(float value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (value < 0.0f || value > 1.0f) {
     return false;
   }
@@ -327,14 +327,14 @@ bool ConfigStore::setStoredVolume(float value) {
 }
 
 bool ConfigStore::setShuffle(bool value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   config_.shuffle = value;
   ++revision_;
   return ready_ && prefs_.putBool("shuffle", value);
 }
 
 bool ConfigStore::setRepeat(uint8_t value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (value > 2) {
     return false;
   }
@@ -344,19 +344,19 @@ bool ConfigStore::setRepeat(uint8_t value) {
 }
 
 bool ConfigStore::setWebPinEnabled(bool value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   config_.web_pin_enabled = value;
   ++revision_;
   return ready_ && prefs_.putBool("web_pin_enabled", value);
 }
 
 bool ConfigStore::pinIsDefault() const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   return strcmp(pin_, "000000") == 0;
 }
 
 bool ConfigStore::verifyPin(const String& candidate) const {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (candidate.length() != 6) {
     return false;
   }
@@ -370,7 +370,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
 }
 
 bool ConfigStore::setPin(const String& value) {
-  StateGuard guard;
+  StateGuard guard(__FILE__, __LINE__);
   if (!validPinString(value.c_str())) {
     return false;
   }
