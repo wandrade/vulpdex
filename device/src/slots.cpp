@@ -7,6 +7,7 @@
 
 #include "counter_store.h"
 #include "log.h"
+#include "state_lock.h"
 #include "notification.h"
 
 namespace {
@@ -372,7 +373,16 @@ void SlotStore::canonicaliseAll() {
   }
 }
 
+SlotRecord SlotStore::at(int index) const {
+  StateGuard guard;
+  if (index < 0 || index >= kCount) {
+    return SlotRecord();
+  }
+  return slots_[index];
+}
+
 bool SlotStore::slotEmpty(int index) const {
+  StateGuard guard;
   if (index < 0 || index >= kCount) {
     return true;
   }
@@ -381,6 +391,7 @@ bool SlotStore::slotEmpty(int index) const {
 }
 
 bool SlotStore::findByUid(const String& uid, int& index) const {
+  StateGuard guard;
   if (uid.length() == 0) {
     return false;
   }
@@ -394,12 +405,14 @@ bool SlotStore::findByUid(const String& uid, int& index) const {
 }
 
 String SlotStore::playlistForUid(const String& uid, bool& found) const {
+  StateGuard guard;
   int index = -1;
   found = findByUid(uid, index);
   return found ? String(slots_[index].playlist) : String();
 }
 
 int SlotStore::freeRfidSlot() const {
+  StateGuard guard;
   for (int i = 0; i < kCount; ++i) {
     if (slots_[i].rfid[0] == '\0') {
       return i;
@@ -409,6 +422,7 @@ int SlotStore::freeRfidSlot() const {
 }
 
 int SlotStore::usedRfidCount() const {
+  StateGuard guard;
   int count = 0;
   for (int i = 0; i < kCount; ++i) {
     if (slots_[i].rfid[0] != '\0') {
@@ -419,10 +433,12 @@ int SlotStore::usedRfidCount() const {
 }
 
 void SlotStore::noteTagRead() {
+  StateGuard guard;
   tag_read_until_ = millis() + kTagReadHoldMs;
 }
 
 void SlotStore::scheduleRepack() {
+  StateGuard guard;
   if (!ready_ || internal_ || packing_) {
     return;
   }
@@ -444,6 +460,7 @@ void SlotStore::warnOnce(int index, int field, const char* what) {
 }
 
 void SlotStore::runRepack() {
+  StateGuard guard;
   if (packing_) {
     return;
   }
@@ -609,6 +626,7 @@ void SlotStore::runRepack() {
 }
 
 void SlotStore::loop() {
+  StateGuard guard;
   uint32_t now = millis();
   repairPending();
 
@@ -625,6 +643,7 @@ void SlotStore::loop() {
 }
 
 uint32_t SlotStore::tagReadHoldMs() const {
+  StateGuard guard;
   uint32_t now = millis();
   if (static_cast<int32_t>(tag_read_until_ - now) <= 0) {
     return 0;
@@ -633,6 +652,7 @@ uint32_t SlotStore::tagReadHoldMs() const {
 }
 
 uint32_t SlotStore::repackDueMs() const {
+  StateGuard guard;
   if (repack_due_ == 0) {
     return 0;
   }
@@ -647,6 +667,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
                          std::vector<SlotFieldResult>& applied,
                          std::vector<SlotFieldResult>& rejected,
                          String& error) {
+  StateGuard guard;
   applied.clear();
   rejected.clear();
   error = "";
@@ -818,6 +839,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
 }
 
 bool SlotStore::replaceAll(const std::vector<SlotRecord>& records) {
+  StateGuard guard;
   if (records.size() != static_cast<size_t>(kCount)) {
     return false;
   }
@@ -834,6 +856,7 @@ bool SlotStore::replaceAll(const std::vector<SlotRecord>& records) {
 }
 
 bool SlotStore::removeSlot(int slot, bool& ok, String& message) {
+  StateGuard guard;
   ok = false;
   if (slot < 1 || slot > kCount) {
     message = "invalid slot";
@@ -861,6 +884,7 @@ bool SlotStore::removeSlot(int slot, bool& ok, String& message) {
 }
 
 bool SlotStore::moveSlot(int from, int to, bool& ok, String& message) {
+  StateGuard guard;
   ok = false;
   if (from < 1 || from > kCount || to < 1 || to > kCount) {
     message = "invalid move";
@@ -904,6 +928,7 @@ bool SlotStore::moveSlot(int from, int to, bool& ok, String& message) {
 }
 
 bool SlotStore::addTagToFreeSlot(const String& uid, int& slot) {
+  StateGuard guard;
   slot = 0;
   if (uid.length() == 0 || uid.length() > 64) {
     return false;
@@ -923,6 +948,7 @@ bool SlotStore::addTagToFreeSlot(const String& uid, int& slot) {
 }
 
 bool SlotStore::readRfid(int slot, String& out) const {
+  StateGuard guard;
   out = "";
   if (slot < 1 || slot > kCount) {
     return false;
@@ -933,6 +959,7 @@ bool SlotStore::readRfid(int slot, String& out) const {
 
 bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
                                       String& reason) {
+  StateGuard guard;
   reason = "";
   if (!ready_ || slot < 1 || slot > kCount || field < 0 || field > 2) {
     reason = "slots not ready";
@@ -1011,6 +1038,7 @@ bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
 }
 
 bool SlotStore::setRawField(int slot, int field, const String& value) {
+  StateGuard guard;
   if (!ready_ || slot < 1 || slot > kCount || field < 0 || field > 2) {
     return false;
   }
@@ -1043,6 +1071,7 @@ void SlotStore::repairPending() {
 }
 
 String SlotStore::tableJson() const {
+  StateGuard guard;
   String out;
   out.reserve(32 * 380 + 32);
   out += "{\"slots\":{";

@@ -75,9 +75,7 @@ class Registries {
   void setProvider(DeviceSourceProvider* provider) { provider_ = provider; }
   DeviceSourceProvider* provider() { return provider_; }
 
-  bool anyPlayerAvailable() const {
-    return provider_ != nullptr && provider_->available();
-  }
+  bool anyPlayerAvailable() const;
 
   // Users.
   bool putUsers(const JsonValue* usersObject,
@@ -96,7 +94,7 @@ class Registries {
   bool userUsed(int user) const;
   int userCount() const;
   // 0-based read access for the export document.
-  const UserRecord& userAt(int index) const { return users_[index]; }
+  UserRecord userAt(int index) const;
   String usersTableJson() const;
   String usersSummaryJson() const;
   // Import path: replace the whole table. The caller validates the document
@@ -114,7 +112,7 @@ class Registries {
   bool deviceUsed(int device) const;
   int deviceCount() const;
   // 0-based read access for the export document.
-  const DeviceRecord& deviceAt(int index) const { return devices_[index]; }
+  DeviceRecord deviceAt(int index) const;
   String devicesTableJson() const;
   String devicesSummaryJson() const;
   // Monotonic change counter bumped by every persisted user or device write.

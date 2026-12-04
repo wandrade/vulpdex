@@ -4548,7 +4548,52 @@ owner resolves the module supply/antenna/wiring (or replaces the module), tags
 cannot be read and the unknown-tag add path cannot be exercised. The reader
 reports `silent_polls` with `count 0`.
 
-### Phase 13 (next, not started)
+### 0.12.3 — silent-run reinit, MxRty and PowerDown evidence
+
+`0.12.3` adds the diagnostics the owner asked for. Raw evidence, no conclusion:
+
+- **Consecutive silent polls** are counted separately from real zero-target
+  frames. A real frame with `NbTg=0` increments `zero_target_polls`; an
+  ACK-with-no-frame increments `silent_consecutive` and `silent_polls`.
+  Both appear in `/api/debug/reader` and `/api/version`.
+- **Status bytes over time** are captured in a 16-entry ring and exposed as
+  `status_history`. During the silence it is all `00` (RDY bit never sets),
+  with rare `08` samples. `00` and `08` never carry bit 0.
+- **Two-byte form** (`MxRtyPassiveActivation` omitted): continuous silence,
+  `zero_target_polls 0`, `silent_consecutive` climbing.
+- **Three-byte form `MxRty=1`**: identical silence. With a tag reported present
+  on the reader, the controller still never returned `NbTg` and never set RDY.
+  Silence is therefore not explained by the default infinite-retry parameter
+  alone.
+- **Forced RF reinit after 10 silent polls** was implemented exactly as
+  requested: `InRelease` (0x52), `RFConfiguration` (0x32) CfgItem 0x01 field
+  off then on, `SAMConfiguration` (0x14), resume polling. It ran three times
+  (`reinit_attempts 3`, `reinit_successes 0`) with 10 s / 20 s backoff.
+  Silence continued and RDY never set.
+- **PowerDown (0x16, WakeUpEnable=0x80)** was tested as the stronger path.
+  This changed the observable state: the status history changed from `00`/`08`
+  to `AA`, then ACKs stopped (`ack_failures` rose), so the controller entered
+  PowerDown. The wake pattern (0x55 0x55 + zeros; both one 16-byte burst and a
+  256-byte, ~2 ms burst, with the wake sent first in `initialize`) did not
+  restore communication. The PN532 now needs a **physical power cycle** to
+  leave PowerDown on this module.
+- Automatic reinit therefore never uses PowerDown now; the strong path is
+  debug-only (`POST /api/debug/reader/reinit?strong=1`). Adding a PowerDown that
+  cannot be woken makes the reader worse, not better.
+- New debug hooks: `POST /api/debug/reader/reinit[?strong=1]` and
+  `POST /api/debug/reader/mode?mxrty=N` (N = -1 omits the third byte, 0..255
+  sends it). The 0.12.3 default is `mxrty=1`, so the next cold start tests the
+  finite-retry form as the first poll.
+
+**PENDING USER TEST**: power-cycle the box to wake the PN532, then read
+`/api/debug/reader`. If `zero_target_polls` starts increasing and
+`silent_polls` stops, the finite-retry form works and the earlier silence was
+the parameter/activation path. If `silent_consecutive` keeps climbing with
+`status_history` showing `00`/`08`, the controller is not executing 0x4A and
+the RF/antenna/power path remains the open item. HTTP and OTA are unchanged and
+keep their 0.12.2 verification (20/20 status and SPA, successful ArduinoOTA).
+
+### Phase 13 scope (implemented as 0.13.0 below)
 
 A dedicated FreeRTOS `readerTask` is scoped to own the PN532 poll plus the
 entire tag-to-slot-to-selection path: pair rule, commands, selections, the
@@ -4576,6 +4621,151 @@ lock across I2C/U8g2 drawing, NVS writes, HTTP sends or network waits: snapshot
 under the lock, release, then do the slow work. The lock map and measured
 worst-case hold time go in STEPLOG and README when the phase starts.
 
-**Not started**: the precondition in the owner's scope is a healthy no-tag
-baseline **and a healthy two-tag read**, and the latter is blocked on the
-hardware finding above.
+**Superseded**: 0.13.0 restores the proven 0.11.2 reader protocol and
+implements this task split. The two-tag precondition recorded here was met on
+the 0.11.2 baseline (tag `0A-E8-05-88` plus an injected second tag) before the
+0.13.0 branch was built. See the Phase 13 section appended below.
+
+
+## Phase 13 — 0.13.0 dedicated reader/tag and LED tasks
+
+**Date:** 2026-12-04
+**Device:** `vulpdex-887360` at `10.55.41.176`, ESP32-C3 SuperMini, 4 MB flash.
+**Base:** commit `7ef4c7e` (0.11.2), extracted at `/tmp/jukeslot-0.11.2`.
+**Backup before any change:** `/tmp/vulpdex-0.12.3-worktree.tar` (87 MB,
+the whole working-tree `device/`).
+
+### Why 0.13.0 starts from 0.11.2 again
+
+The 0.12.2/0.12.3 reader changes (`MxRtyPassiveActivation=1`, treating a
+silent poll as zero targets, the bounded state machine and the forced RF
+re-init) were the suspected regression. They are not in this build. The
+reader protocol bytes and timings are byte-for-byte the 0.11.2 path:
+
+- `InListPassiveTarget`, `MaxTg=2`, `BrTy=0x00`, no `MxRty` byte.
+- 150 ms response wait, 64-byte read window.
+- 10 ms ACK window with three attempts, one immediate retry, then stall
+  recovery after five consecutive failures.
+- 200 ms poll interval, 1500 ms per-tag presence hold.
+
+The reader task only changed *who calls* `loop()`, `publish()` and the tag
+layer. It did not change a frame, command byte, deadline or SPI setting.
+
+### Rebrand carried over
+
+The 0.11.2 tree was installed first. The naming files were then taken from
+`c273c91` where they were pure rebrand or NVS migration, never from its
+`reader.cpp`/`reader.h`:
+
+- `identity.cpp/h`: `vulpdex-<suffix>` for device name, hostname, AP SSID and
+  MQTT client id.
+- `config_store.cpp/h`: current namespace `vulpdex`, one-time copy from the
+  preserved `jukeslot` namespace, legacy namespace left intact.
+- `mqtt_bridge.cpp`, `spotify.cpp`, `display.cpp`, `web_spa.html/h`,
+  `version.h`, `platformio.ini`: Vulpdex strings/topics/env names.
+- `main.cpp`: manual rebrand so the 0.12.x HTTP-send and reader-stat code did
+  not come along. `vulpdex-config` is emitted, `jukeslot-config` still
+  imports. `X-Vulpdex-Pin` is current, `X-Jukeslot-Pin` is still accepted.
+- `firmware/` and `homeassistant/` are untouched.
+
+### Architecture
+
+One task owns the whole tag path:
+
+```
+reader task (prio 3, 12288 B)
+  reader.loop()        PN532 poll/debounce/publish + inject/stop hooks
+  tag_service.loop()   unknown-tag add, 400 ms readback, duplicate suppression
+  tag_handler.loop()   pair rule, commands, selections, follow, auto-pause,
+                       removal settle, notifications, display input requests
+
+loop task (prio 2, Arduino loopTask raised in setup)
+  HTTP/WebServer, U8g2/I2C, buttons, OTA, slots.loop (re-pack timer),
+  playback.loop, registries.loop, counters.loop, display.loop, mqtt.loop
+
+spotify worker (prio 1, 16384 B)   TLS/HTTP only (pre-existing)
+led task      (prio 1, 4096 B)     50 ms tick, animation + RMT strip.show()
+```
+
+The reader task never serves HTTP, serialises JSON, draws the OLED or
+publishes MQTT. It calls only `PlaybackController` methods that enqueue work.
+MQTT is still published only from the loop task, driven by each service's
+revision counter.
+
+Priority 2 is the Arduino `loopTask` explicitly raised with
+`vTaskPrioritySet(nullptr, 2)`. Priority 1 is shared by the Spotify worker and
+the LED task: priority 0 is the idle priority on this single-core part and is
+not a usable application level.
+
+### Lock map
+
+`src/state_lock.cpp` creates one recursive mutex with priority inheritance at
+the start of `setup()`.
+
+| Protected state | Guard sites |
+|---|---|
+| Reader publish: tag1/tag2, kinds, count, revision, `isPresent`, inject/stop hooks | `reader.cpp` getters, `publish()`, `applyDebounce()`, hooks |
+| Slots: RAM table, NVS writes, `at()` | every public `SlotStore` method, value-snapshot `at()` |
+| Users/devices | `Registries` accessors and mutators, value-snapshot `userAt()`/`deviceAt()` |
+| Selections | `SelectionStore` getters and setters |
+| Settings | `ConfigStore::config()` value snapshot and setters |
+| Playback | all `PlaybackController` public methods and `loop()` |
+| Display inputs | `showWarning()`, `setRandomPick()`, random-pick read at render |
+| Notification ring | `emit()`, `emitDemo()`, `json()`, `lastJson()` |
+| Log ring | `vlogf()`, `json()` |
+| Counters | `inc()`, `get()`, `loop()`, `json()` |
+| LED | animation, ack/reject, brightness, `loop()` |
+| Tag layer | `TagHandler` public entries and `TagService` loop/onSighted/status |
+
+Lock order is always tag/playback/slot/notification -> state lock. The only
+nested locks are the state lock recursively and the Spotify worker's private
+queues/mutexes, which never call back into the services.
+
+Not held across: PN532 SPI transactions, U8g2/I2C drawing, HTTP sends, network
+calls. The remaining NVS holds are one key or one packed slot blob. Measured
+under load after the final build: **hold max 5,969 us, wait max 7,414 us** (the contention counter is
+diagnostic, not an error count).
+
+### Build and device evidence
+
+Each OTA kept the physical tag on the reader. No tag-read failure appeared in
+any run.
+
+| Build | Step | Result |
+|---|---|---|
+| 0.13.0 baseline (0.11.2 reader still in `loop()`) | ArduinoOTA | version `0.13.0`, id `vulpdex-887360`, tag1 `0A-E8-05-88`, kind `user`, count 1, polls 23, failures 0. `/api/status` 165 ms, SPA 243 ms / 12,590 B gzip. Heap 114,204 B. Config format `vulpdex-config`, slots/users/devices preserved. |
+| 0.13.0 tasks + lock | ArduinoOTA | tag1 `0A-E8-05-88`, kind `user`, count 1, failures 0. Priorities 3/2/1 reported by `/api/version`. Reader stack free 9,664 B, LED 3,424 B. Status 142 ms. SPA 194-317 ms. Heap oscillated 45-94 KB as TLS buffers came and went, minimum above 40 KB. Lock hold 3,117 us, wait 2,758 us. |
+| 0.13.0 tasks + lock | Web OTA (`POST /api/ota`, raw body) | `{"ok":true,"size":1510992,"reboot":true}`, 38.7 s. After reboot version `0.13.0`, tag1 `0A-E8-05-88`, kind `user`, count 1. |
+| 0.13.0 final (reader stop race closed) | Web OTA | `{"ok":true,"size":1510976,"reboot":true}`, 29.46 s. Uptime 3 s: version `0.13.0`, tag1 `0A-E8-05-88`, kind `user`, count 1, polls 10, failures 0. |
+
+Final-build checks:
+
+- **Reader stop/start across tasks:** stop gave count 0 within 2 s. Start
+  returned tag `0A-E8-05-88` in **308 ms**.
+- **Unknown-tag add:** injected `0A-E8-05-8A` for 5 s. It appeared as tag1
+  within 300 ms, was written to the lowest free RFID slot (`10`), and the
+  400 ms readback completed with `adds=1`, `verifies_failed=0`. The test took
+  1,039 ms end to end including HTTP polling. It did not overwrite a name or
+  playlist and did not start playback (`media_starts=0`, `randoms=0`). Slot 10
+  was removed afterwards and verified empty, leaving the original 16-RFID
+  table intact.
+- **Latency while polling:** 20 samples each. `/api/status` average **111 ms**,
+  max **201 ms**. Full gzip SPA average **158 ms**, max **257 ms** (12,590 B
+  on the wire). Both are under the 500 ms target.
+- **Heap:** final idle sample 45,744 B free and oscillating up to about 94 KB
+  with Spotify TLS allocations. The minimum observed stayed above 40 KB.
+- **Stacks:** reader high-water free 9,172 B, LED 2,112 B.
+- **Read stability:** polls 106, failures 0 at the final measurement. No
+  recovery, no reboot loop.
+- **No host network change:** only HTTP/OTA to `10.55.41.176` and the local
+  espota listener on port 54322.
+
+### Pending
+
+- A second *physical* tag was not available. The second-tag path is covered by
+  the reader inject hook on the device (count 2, correct kinds), not by a
+  second cartridge on the antenna.
+- The 24-hour soak was deliberately **not** restarted. It starts after the
+  owner confirms normal use.
+- The physical 10-second Random-hold reset, a true VBUS loss and the
+  visual/feel checks remain as recorded in Phase 10.

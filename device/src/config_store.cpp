@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "state_lock.h"
 #include "version.h"
 
 namespace {
@@ -57,6 +58,16 @@ bool validPinString(const char* value) {
   return true;
 }
 }  // namespace
+
+DeviceConfig ConfigStore::config() const {
+  StateGuard guard;
+  return config_;
+}
+
+bool ConfigStore::webPinEnabled() const {
+  StateGuard guard;
+  return config_.web_pin_enabled;
+}
 
 bool ConfigStore::begin() {
   defaults_written_ = false;
@@ -272,18 +283,21 @@ bool ConfigStore::writeDefaults() {
 }
 
 bool ConfigStore::setUser(const char* value) {
+  StateGuard guard;
   copyString(config_.user, sizeof(config_.user), String(value));
   ++revision_;
   return ready_ && putOptionalString(prefs_, "user", config_.user);
 }
 
 bool ConfigStore::setDevice(const char* value) {
+  StateGuard guard;
   copyString(config_.device, sizeof(config_.device), String(value));
   ++revision_;
   return ready_ && putOptionalString(prefs_, "device", config_.device);
 }
 
 bool ConfigStore::setPlayMode(uint8_t value) {
+  StateGuard guard;
   if (value > 2) {
     return false;
   }
@@ -293,6 +307,7 @@ bool ConfigStore::setPlayMode(uint8_t value) {
 }
 
 bool ConfigStore::setLedBrightness(uint8_t value) {
+  StateGuard guard;
   if (value > 100) {
     return false;
   }
@@ -302,6 +317,7 @@ bool ConfigStore::setLedBrightness(uint8_t value) {
 }
 
 bool ConfigStore::setStoredVolume(float value) {
+  StateGuard guard;
   if (value < 0.0f || value > 1.0f) {
     return false;
   }
@@ -311,12 +327,14 @@ bool ConfigStore::setStoredVolume(float value) {
 }
 
 bool ConfigStore::setShuffle(bool value) {
+  StateGuard guard;
   config_.shuffle = value;
   ++revision_;
   return ready_ && prefs_.putBool("shuffle", value);
 }
 
 bool ConfigStore::setRepeat(uint8_t value) {
+  StateGuard guard;
   if (value > 2) {
     return false;
   }
@@ -326,14 +344,19 @@ bool ConfigStore::setRepeat(uint8_t value) {
 }
 
 bool ConfigStore::setWebPinEnabled(bool value) {
+  StateGuard guard;
   config_.web_pin_enabled = value;
   ++revision_;
   return ready_ && prefs_.putBool("web_pin_enabled", value);
 }
 
-bool ConfigStore::pinIsDefault() const { return strcmp(pin_, "000000") == 0; }
+bool ConfigStore::pinIsDefault() const {
+  StateGuard guard;
+  return strcmp(pin_, "000000") == 0;
+}
 
 bool ConfigStore::verifyPin(const String& candidate) const {
+  StateGuard guard;
   if (candidate.length() != 6) {
     return false;
   }
@@ -347,6 +370,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
 }
 
 bool ConfigStore::setPin(const String& value) {
+  StateGuard guard;
   if (!validPinString(value.c_str())) {
     return false;
   }

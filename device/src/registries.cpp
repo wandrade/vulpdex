@@ -9,6 +9,7 @@
 
 #include "counter_store.h"
 #include "log.h"
+#include "state_lock.h"
 #include "notification.h"
 
 namespace {
@@ -209,6 +210,27 @@ uint32_t Registries::todayUtcDay() {
   return static_cast<uint32_t>(time(nullptr) / 86400);
 }
 
+UserRecord Registries::userAt(int index) const {
+  StateGuard guard;
+  if (index < 0 || index >= kUserCount) {
+    return UserRecord();
+  }
+  return users_[index];
+}
+
+DeviceRecord Registries::deviceAt(int index) const {
+  StateGuard guard;
+  if (index < 0 || index >= kDeviceCount) {
+    return DeviceRecord();
+  }
+  return devices_[index];
+}
+
+bool Registries::anyPlayerAvailable() const {
+  StateGuard guard;
+  return provider_ != nullptr && provider_->available();
+}
+
 void Registries::begin(LogService& log, NotificationService& notifications,
                        SelectionStore& selections) {
   log_ = &log;
@@ -358,6 +380,7 @@ void Registries::saveUser(int index) {
 }
 
 bool Registries::replaceUsers(const std::vector<UserRecord>& records) {
+  StateGuard guard;
   if (records.size() != static_cast<size_t>(kUserCount)) {
     return false;
   }
@@ -371,6 +394,7 @@ bool Registries::replaceUsers(const std::vector<UserRecord>& records) {
 }
 
 bool Registries::replaceDevices(const std::vector<DeviceRecord>& records) {
+  StateGuard guard;
   if (records.size() != static_cast<size_t>(kDeviceCount)) {
     return false;
   }
@@ -407,14 +431,17 @@ void Registries::saveDevice(int index) {
 }
 
 bool Registries::userUsed(int user) const {
+  StateGuard guard;
   return user >= 1 && user <= kUserCount && users_[user - 1].used();
 }
 
 bool Registries::deviceUsed(int device) const {
+  StateGuard guard;
   return device >= 1 && device <= kDeviceCount && devices_[device - 1].used();
 }
 
 int Registries::userCount() const {
+  StateGuard guard;
   int count = 0;
   for (int i = 0; i < kUserCount; ++i) {
     if (users_[i].used()) {
@@ -425,6 +452,7 @@ int Registries::userCount() const {
 }
 
 int Registries::deviceCount() const {
+  StateGuard guard;
   int count = 0;
   for (int i = 0; i < kDeviceCount; ++i) {
     if (devices_[i].used()) {
@@ -453,6 +481,7 @@ int Registries::lowestFreeDevice() const {
 }
 
 void Registries::healUserSelection(const char* reason) {
+  StateGuard guard;
   if (selections_ == nullptr) {
     return;
   }
@@ -489,6 +518,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
                           std::vector<RegistryFieldResult>& applied,
                           std::vector<RegistryFieldResult>& rejected,
                           String& error) {
+  StateGuard guard;
   applied.clear();
   rejected.clear();
   error = "";
@@ -602,6 +632,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
 }
 
 bool Registries::removeUser(int user, bool& ok, String& message) {
+  StateGuard guard;
   ok = false;
   if (user < 1 || user > kUserCount) {
     message = "invalid user";
@@ -625,6 +656,7 @@ bool Registries::removeUser(int user, bool& ok, String& message) {
 
 bool Registries::appendUser(const String& account, const String& label, int& slot,
                             String& message) {
+  StateGuard guard;
   slot = 0;
   String trimmed_account = trimCopy(account);
   String trimmed_label = trimCopy(label);
@@ -659,6 +691,7 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
 }
 
 int Registries::userIndexForAccount(const String& account) const {
+  StateGuard guard;
   String target = normalizeDeviceName(account);
   if (target.length() == 0) {
     return 0;
@@ -676,6 +709,7 @@ int Registries::userIndexForAccount(const String& account) const {
 
 bool Registries::refreshUserLabel(int user, const String& label,
                                   bool& changed) {
+  StateGuard guard;
   changed = false;
   if (user < 1 || user > kUserCount || !users_[user - 1].used()) {
     return false;
@@ -698,6 +732,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
                             std::vector<RegistryFieldResult>& applied,
                             std::vector<RegistryFieldResult>& rejected,
                             String& error) {
+  StateGuard guard;
   applied.clear();
   rejected.clear();
   error = "";
@@ -802,6 +837,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
 }
 
 bool Registries::removeDevice(int device, bool& ok, String& message) {
+  StateGuard guard;
   ok = false;
   if (device < 1 || device > kDeviceCount) {
     message = "invalid device";
@@ -882,6 +918,7 @@ bool Registries::normalizedRegistered(const String& norm) const {
 
 bool Registries::refreshDevices(bool force, int& added,
                                 std::vector<String>& unmapped, String& status) {
+  StateGuard guard;
   added = 0;
   unmapped.clear();
   status = "";
@@ -962,6 +999,7 @@ bool Registries::refreshDevices(bool force, int& added,
 }
 
 bool Registries::pruneDevices(bool force, int& pruned, String& status) {
+  StateGuard guard;
   pruned = 0;
   status = "";
   if (provider_ == nullptr || !provider_->available()) {
@@ -1023,6 +1061,7 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
 }
 
 void Registries::loop() {
+  StateGuard guard;
   uint32_t now = millis();
 
   // Plan feature 30: prune at boot, once the clock is usable. With no player
@@ -1071,6 +1110,7 @@ void Registries::loop() {
 }
 
 bool Registries::ageDevice(int device, uint32_t days, String& message) {
+  StateGuard guard;
   if (device < 1 || device > kDeviceCount) {
     message = "invalid device";
     return false;
@@ -1094,6 +1134,7 @@ bool Registries::ageDevice(int device, uint32_t days, String& message) {
 }
 
 void Registries::setLastSeen(int device, uint32_t day) {
+  StateGuard guard;
   if (device < 1 || device > kDeviceCount) {
     return;
   }
@@ -1102,6 +1143,7 @@ void Registries::setLastSeen(int device, uint32_t day) {
 }
 
 String Registries::usersTableJson() const {
+  StateGuard guard;
   String out;
   out.reserve(kUserCount * 160 + 24);
   out += "{\"users\":{";
@@ -1122,6 +1164,7 @@ String Registries::usersTableJson() const {
 }
 
 String Registries::usersSummaryJson() const {
+  StateGuard guard;
   String out;
   out.reserve(64 + userCount() * 120);
   out += "{\"count\":";
@@ -1149,6 +1192,7 @@ String Registries::usersSummaryJson() const {
 }
 
 String Registries::devicesTableJson() const {
+  StateGuard guard;
   String out;
   out.reserve(kDeviceCount * 200 + 24);
   out += "{\"devices\":{";
@@ -1172,6 +1216,7 @@ String Registries::devicesTableJson() const {
 }
 
 String Registries::devicesSummaryJson() const {
+  StateGuard guard;
   int online = 0;
   for (int i = 0; i < kDeviceCount; ++i) {
     if (devices_[i].used() && devices_[i].last_seen_day == 0) {

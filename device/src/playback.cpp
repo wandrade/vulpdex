@@ -9,6 +9,7 @@
 #include "json_util.h"
 #include "led.h"
 #include "log.h"
+#include "state_lock.h"
 #include "notification.h"
 #include "selections.h"
 
@@ -177,6 +178,7 @@ void PlaybackController::saveLastPlayed() {
 
 void PlaybackController::setLastPlayed(const String& player,
                                        const String& playlist) {
+  StateGuard guard;
   last_player_ = player;
   last_playlist_ = playlist;
   saveLastPlayed();
@@ -185,17 +187,22 @@ void PlaybackController::setLastPlayed(const String& player,
 }
 
 bool PlaybackController::available() const {
+  StateGuard guard;
   return devices_valid_ && !devices_.empty();
 }
 
 void PlaybackController::sources(std::vector<String>& out) const {
+  StateGuard guard;
   out.clear();
   for (const SpotifyDeviceInfo& device : devices_) {
     out.push_back(device.name);
   }
 }
 
-bool PlaybackController::hasTarget() const { return targetOnline(); }
+bool PlaybackController::hasTarget() const {
+  StateGuard guard;
+  return targetOnline();
+}
 
 bool PlaybackController::targetOnline() const {
   return target_.found && target_.online && !target_.restricted &&
@@ -203,6 +210,7 @@ bool PlaybackController::targetOnline() const {
 }
 
 String PlaybackController::targetName() const {
+  StateGuard guard;
   return target_.found ? target_.name : String("none");
 }
 
@@ -1185,6 +1193,7 @@ void PlaybackController::finishJob() {
 }
 
 void PlaybackController::cancelJob(const char* reason) {
+  StateGuard guard;
   if (job_.kind == JobKind::None) {
     return;
   }
@@ -1235,6 +1244,7 @@ void PlaybackController::maybePoll() {
 }
 
 void PlaybackController::loop() {
+  StateGuard guard;
   if (!begun_) {
     return;
   }
@@ -1262,6 +1272,7 @@ void PlaybackController::loop() {
 bool PlaybackController::playContext(const String& playlist_uri,
                                      const String& source_name, uint8_t mode,
                                      String& message, long position_ms) {
+  StateGuard guard;
   message = "";
   if (playlist_uri.length() == 0) {
     message = "playlist is empty";
@@ -1322,6 +1333,7 @@ bool PlaybackController::playContext(const String& playlist_uri,
 }
 
 bool PlaybackController::resumeSession(String& message) {
+  StateGuard guard;
   message = "";
   if (!targetOnline()) {
     message = "no target player";
@@ -1358,6 +1370,7 @@ bool PlaybackController::resumeSession(String& message) {
 }
 
 bool PlaybackController::pausePlayback(String& message) {
+  StateGuard guard;
   message = "";
   if (!targetOnline()) {
     message = "no target player";
@@ -1377,6 +1390,7 @@ bool PlaybackController::pausePlayback(String& message) {
 
 bool PlaybackController::userPlayer(const String& account, const String& label,
                                     String& name, bool& online) const {
+  StateGuard guard;
   name = "";
   online = false;
   SpotifyDeviceInfo device;
@@ -1389,6 +1403,7 @@ bool PlaybackController::userPlayer(const String& account, const String& label,
 }
 
 bool PlaybackController::selectedUserPlayer(String& name, bool& online) const {
+  StateGuard guard;
   name = "";
   online = false;
   if (selections_ == nullptr || registries_ == nullptr) {
@@ -1406,6 +1421,7 @@ bool PlaybackController::selectedUserPlayer(String& name, bool& online) const {
 }
 
 bool PlaybackController::selectedDeviceSource(String& source) const {
+  StateGuard guard;
   source = "";
   if (selections_ == nullptr || registries_ == nullptr) {
     return false;
@@ -1424,6 +1440,7 @@ bool PlaybackController::selectedDeviceSource(String& source) const {
 }
 
 bool PlaybackController::realPlaying(String& player) const {
+  StateGuard guard;
   player = "";
   if (!current_.valid || !current_.playing) {
     return false;
@@ -1433,6 +1450,7 @@ bool PlaybackController::realPlaying(String& player) const {
 }
 
 bool PlaybackController::playingToSelectedDevice(String& player) const {
+  StateGuard guard;
   player = "";
   String source;
   if (!selectedDeviceSource(source)) {
@@ -1451,6 +1469,7 @@ bool PlaybackController::playingToSelectedDevice(String& player) const {
 }
 
 bool PlaybackController::userPlayerPlaying() const {
+  StateGuard guard;
   String player;
   bool online = false;
   if (!selectedUserPlayer(player, online) || !online) {
@@ -1465,6 +1484,7 @@ bool PlaybackController::userPlayerPlaying() const {
 }
 
 bool PlaybackController::deviceAvailable(const String& name) const {
+  StateGuard guard;
   SpotifyDeviceInfo device;
   bool online = false;
   return deviceByName(name, device, &online) && online && !device.restricted &&
@@ -1473,6 +1493,7 @@ bool PlaybackController::deviceAvailable(const String& name) const {
 
 bool PlaybackController::pauseDeviceByName(const String& name,
                                            String& message) {
+  StateGuard guard;
   message = "";
   String trimmed = name;
   trimmed.trim();
@@ -1511,6 +1532,7 @@ bool PlaybackController::pauseDeviceByName(const String& name,
 
 
 bool PlaybackController::playPause(bool playing) {
+  StateGuard guard;
   if (spotify_ == nullptr) {
     return false;
   }
@@ -1527,6 +1549,7 @@ bool PlaybackController::playPause(bool playing) {
 }
 
 bool PlaybackController::next() {
+  StateGuard guard;
   if (!targetOnline()) {
     notifications_->emit("play.no_target", "next track");
     return false;
@@ -1543,6 +1566,7 @@ bool PlaybackController::next() {
 }
 
 bool PlaybackController::previous() {
+  StateGuard guard;
   if (!targetOnline()) {
     notifications_->emit("play.no_target", "previous track");
     return false;
@@ -1559,6 +1583,7 @@ bool PlaybackController::previous() {
 }
 
 bool PlaybackController::volumeStep(float delta) {
+  StateGuard guard;
   (void)delta;
   if (!targetOnline()) {
     notifications_->emit("play.no_target", "volume change");
@@ -1577,6 +1602,7 @@ bool PlaybackController::volumeStep(float delta) {
 }
 
 bool PlaybackController::setVolumeAbsolute(float level, String& message) {
+  StateGuard guard;
   message = "";
   if (level < 0.0f) {
     level = 0.0f;
@@ -1596,6 +1622,7 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
 }
 
 bool PlaybackController::setShuffleNow(bool on, String& message) {
+  StateGuard guard;
   message = "";
   if (!targetOnline()) {
     message = "no target player";
@@ -1620,6 +1647,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
 }
 
 bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
+  StateGuard guard;
   message = "";
   if (value > 2) {
     value = 2;
@@ -1632,6 +1660,7 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
 }
 
 bool PlaybackController::refreshDevicesNow(String& message) {
+  StateGuard guard;
   devices_due_ = true;
   if (requestDevices()) {
     devices_due_ = false;
@@ -1644,6 +1673,7 @@ bool PlaybackController::refreshDevicesNow(String& message) {
 }
 
 bool PlaybackController::pollNow(String& message) {
+  StateGuard guard;
   if (requestPlayer()) {
     last_poll_ms_ = millis();
     have_polled_ = true;
@@ -1656,6 +1686,7 @@ bool PlaybackController::pollNow(String& message) {
 
 bool PlaybackController::transferTo(const String& source_name,
                                     bool ghost_allowed, String& message) {
+  StateGuard guard;
   message = "";
   if (spotify_ == nullptr || !spotify_->configured()) {
     message = "spotify is not configured";
@@ -1712,6 +1743,7 @@ bool PlaybackController::transferTo(const String& source_name,
 }
 
 String PlaybackController::statusJson() {
+  StateGuard guard;
   String out;
   out.reserve(1600);
   out += "{\"available\":";
@@ -1829,6 +1861,7 @@ String PlaybackController::statusJson() {
 }
 
 bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
+  StateGuard guard;
   message = "";
   if (root == nullptr || !root->isObject()) {
     message = "body must be an object";

@@ -8,6 +8,7 @@
 #include "display.h"
 #include "led.h"
 #include "log.h"
+#include "state_lock.h"
 #include "notification.h"
 #include "playback.h"
 #include "reader.h"
@@ -198,6 +199,7 @@ bool TagHandler::present(const String& uid) const {
 }
 
 bool TagHandler::readerAvailable() const {
+  StateGuard guard;
   return reader_ != nullptr && reader_->enabled() && reader_->initialized();
 }
 
@@ -274,6 +276,7 @@ void TagHandler::clearRandomPick() {
 }
 
 void TagHandler::loop() {
+  StateGuard guard;
   if (!begun_ || reader_ == nullptr) {
     return;
   }
@@ -911,6 +914,7 @@ void TagHandler::processFollow(uint32_t now) {
 }
 
 bool TagHandler::playStop(String& message, bool& playing) {
+  StateGuard guard;
   message = "";
   playing = false;
   if (!readerAvailable()) {
@@ -975,11 +979,13 @@ bool TagHandler::playStop(String& message, bool& playing) {
 
 bool TagHandler::debugCommand(const String& op, const String& arg,
                               String& message) {
+  StateGuard guard;
   return command(op, arg, message, "debug");
 }
 
 bool TagHandler::command(const String& op, const String& arg, String& message,
                          const String& source) {
+  StateGuard guard;
   message = "";
   if (op == "resume") {
     message = handleResume(source) ? "resume accepted" : "resume refused";
@@ -1008,6 +1014,7 @@ bool TagHandler::command(const String& op, const String& arg, String& message,
 }
 
 String TagHandler::statusJson() {
+  StateGuard guard;
   String out;
   out.reserve(900);
   out += "{\"startup_done\":";

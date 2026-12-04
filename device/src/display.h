@@ -98,7 +98,7 @@ class DisplayService {
   }
   // Status line 1 sources for the random and resume command cartridges
   // (Phase 8 supplies them; the debug hooks use them now).
-  void setRandomPick(const String& text) { random_pick_ = text; }
+  void setRandomPick(const String& text);
   void setResumeContext(const String& text) { resume_context_ = text; }
   void setPlaybackState(const String& text) { playback_state_ = text; }
 

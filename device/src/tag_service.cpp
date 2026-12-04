@@ -3,6 +3,7 @@
 #include "counter_store.h"
 #include "led.h"
 #include "log.h"
+#include "state_lock.h"
 #include "notification.h"
 #include "reader.h"
 #include "slots.h"
@@ -19,7 +20,13 @@ void TagService::begin(LogService& log, ReaderService& reader, SlotStore& slots,
   notifications_ = &notifications;
 }
 
+String TagService::rejectTag() const {
+  StateGuard guard;
+  return reject_tag_;
+}
+
 bool TagService::pendingVerify() const {
+  StateGuard guard;
   for (const Pending& pending : pending_) {
     if (pending.active) {
       return true;
@@ -29,6 +36,7 @@ bool TagService::pendingVerify() const {
 }
 
 void TagService::loop() {
+  StateGuard guard;
   // Duplicate suppression ends when the tag that started the mapping leaves.
   if (last_started_tag_.length() > 0 && reader_ != nullptr &&
       !reader_->isPresent(last_started_tag_)) {
@@ -74,6 +82,7 @@ void TagService::loop() {
 }
 
 void TagService::onSighted(const String& uid) {
+  StateGuard guard;
   if (uid.length() == 0) {
     return;
   }

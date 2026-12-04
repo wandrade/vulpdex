@@ -6,10 +6,10 @@
 #include <WebServer.h>
 #include <WiFiClient.h>
 #include <ctype.h>
-#include <errno.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
-#include <lwip/sockets.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
 #include <string.h>
 #include <time.h>
 
@@ -30,6 +30,7 @@
 #include "selections.h"
 #include "slots.h"
 #include "spotify.h"
+#include "state_lock.h"
 #include "tag_handler.h"
 #include "tag_service.h"
 #include "version.h"
@@ -43,333 +44,10 @@
 
 namespace {
 
-// Phase 12 HTTP send bounds. The Arduino WebServer's WiFiClient::write() can
-// block for up to 10 s per call (1 s select timeout x 10 retries) when the
-// peer's TCP window stops moving, and WebServer ignores short writes. That
-// stalled the cooperative loop, truncated bodies at TCP segment boundaries and
-// kept the single-client server from accepting another request.
-//
-// Headers and small replies use writeBounded(): short non-blocking sends with
-// a progress deadline. Bodies larger than kHttpDeferThreshold are handed to a
-// deferred queue and streamed from loop() in bounded slices, so a slow TCP
-// window never blocks the loop at all.
-constexpr uint32_t kHttpSendStallMs = 1500;
-// The link in this installation shows RTT spikes of 400-800 ms and TCP RTO
-// backoff above a second. A deferred body therefore tolerates a 12 s window
-// with no progress before giving up; it never blocks the loop while waiting.
-constexpr uint32_t kHttpPendingStallMs = 12000;
-constexpr uint32_t kHttpPendingTotalMs = 90000;
-constexpr size_t kHttpSendChunk = 1024;
-constexpr size_t kHttpPendingSlice = 4096;
-constexpr size_t kHttpDeferThreshold = 256;
-
-uint32_t http_send_aborts = 0;
-uint32_t http_send_max_ms = 0;
-uint32_t http_bytes_sent = 0;
-bool http_send_aborted = false;
-
-// Phase 12 loop diagnostics. gap_max is the longest interval between loop()
-// entries (the tail of a blocked service), busy_max the longest single pass.
-uint32_t loop_last_entry_ms = 0;
-uint32_t loop_gap_max_ms = 0;
-uint32_t loop_busy_max_ms = 0;
-uint32_t loop_stalls = 0;
-uint32_t loop_last_stall_log_ms = 0;
-uint32_t reader_loop_max_ms = 0;
-uint32_t http_loop_max_ms = 0;
-uint32_t ota_loop_max_ms = 0;
-
-class BoundedWebServer : public WebServer {
- public:
-  explicit BoundedWebServer(uint16_t port) : WebServer(port) {}
-
-  // Reimplementation of WebServer::handleClient() with one change: a handler
-  // that queues a deferred body keeps the client slot until that body has been
-  // streamed from loop(). The stock implementation drops the client as soon as
-  // the handler returns, which is why a deferred body cannot use it directly.
-  // Everything else (accept, parse, close) matches the 2.0.17 state machine.
-  void handleClient() override {
-    if (pending_.active) {
-      servicePending();
-      return;
-    }
-    if (_currentStatus == HC_NONE) {
-      _currentClient = _server.available();
-      if (!_currentClient) {
-        if (_nullDelay) {
-          delay(1);
-        }
-        return;
-      }
-      _currentStatus = HC_WAIT_READ;
-      _statusChange = millis();
-    }
-
-    bool keep_current = false;
-    bool call_yield = false;
-
-    if (_currentClient.connected()) {
-      switch (_currentStatus) {
-        case HC_NONE:
-          break;
-        case HC_WAIT_READ:
-          if (_currentClient.available()) {
-            if (_parseRequest(_currentClient)) {
-              _currentClient.setTimeout(HTTP_MAX_SEND_WAIT / 1000);
-              _contentLength = CONTENT_LENGTH_NOT_SET;
-              _handleRequest();
-            }
-          } else {
-            if (millis() - _statusChange <= HTTP_MAX_DATA_WAIT) {
-              keep_current = true;
-            }
-            call_yield = true;
-          }
-          break;
-        case HC_WAIT_CLOSE:
-          if (millis() - _statusChange <= HTTP_MAX_CLOSE_WAIT) {
-            keep_current = true;
-            call_yield = true;
-          }
-          break;
-      }
-    }
-
-    if (pending_.active) {
-      // A large response is in flight. Keep the client and push another slice.
-      servicePending();
-      return;
-    }
-
-    if (!keep_current) {
-      _currentClient = WiFiClient();
-      _currentStatus = HC_NONE;
-      _currentUpload.reset();
-      _currentRaw.reset();
-    }
-
-    if (call_yield) {
-      yield();
-    }
-  }
-
-  // Queue a body that is too large to push safely from inside a request
-  // handler. The data must stay valid until the response finishes; the String
-  // overload takes a copy, the raw overload is for the flash SPA image.
-  bool deferBody(const String& body) {
-    if (body.length() == 0 || pending_.active) {
-      return false;
-    }
-    pending_.owned = body;
-    pending_.raw = nullptr;
-    pending_.total = pending_.owned.length();
-    pending_.offset = 0;
-    pending_.started_ms = millis();
-    pending_.last_progress_ms = pending_.started_ms;
-    pending_.active = true;
-    return true;
-  }
-
-  bool deferBody(const uint8_t* data, size_t length) {
-    if (data == nullptr || length == 0 || pending_.active) {
-      return false;
-    }
-    pending_.owned = "";
-    pending_.raw = data;
-    pending_.total = length;
-    pending_.offset = 0;
-    pending_.started_ms = millis();
-    pending_.last_progress_ms = pending_.started_ms;
-    pending_.active = true;
-    return true;
-  }
-
-  bool pendingActive() const { return pending_.active; }
-
-  size_t writeBounded(const uint8_t* data, size_t length) {
-    if (data == nullptr || length == 0) {
-      return 0;
-    }
-    const int fd = _currentClient.fd();
-    if (fd < 0) {
-      abortResponse();
-      return 0;
-    }
-    const uint32_t start = millis();
-    uint32_t last_progress = start;
-    size_t sent = 0;
-    while (sent < length) {
-      fd_set writable;
-      FD_ZERO(&writable);
-      FD_SET(fd, &writable);
-      struct timeval tv;
-      tv.tv_sec = 0;
-      tv.tv_usec = 25000;  // 25 ms: long enough to be cheap, short enough to yield
-      const int ready = select(fd + 1, nullptr, &writable, nullptr, &tv);
-      if (ready < 0) {
-        break;
-      }
-      if (ready == 0) {
-        if (millis() - last_progress >= kHttpSendStallMs) {
-          break;
-        }
-        yield();
-        continue;
-      }
-      size_t want = length - sent;
-      if (want > kHttpSendChunk) {
-        want = kHttpSendChunk;
-      }
-      const int written = ::send(fd, data + sent, want, MSG_DONTWAIT);
-      if (written > 0) {
-        sent += static_cast<size_t>(written);
-        http_bytes_sent += static_cast<uint32_t>(written);
-        last_progress = millis();
-        continue;
-      }
-      if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        yield();
-        continue;
-      }
-      break;
-    }
-    const uint32_t elapsed = millis() - start;
-    if (elapsed > http_send_max_ms) {
-      http_send_max_ms = elapsed;
-    }
-    if (sent < length) {
-      ++http_send_aborts;
-      http_send_aborted = true;
-      // Rate-limit the log: a flapping link must not fill the ring.
-      if (http_send_aborts <= 5 || (http_send_aborts % 20) == 0) {
-        Log.warn("HTTP",
-                 "send stalled at %lu/%lu bytes after %lu ms; closing client",
-                 static_cast<unsigned long>(sent),
-                 static_cast<unsigned long>(length),
-                 static_cast<unsigned long>(elapsed));
-      }
-      abortResponse();
-    }
-    return sent;
-  }
-
-  // Drop the current connection for real. Calling stop() on a copy returned by
-  // client() only clears the copy's shared handle, so the socket stays open;
-  // only the member close releases it.
-  void abortResponse() {
-    _currentClient.stop();
-    _currentStatus = HC_NONE;
-  }
-
-  bool currentClientConnected() { return _currentClient.connected(); }
-  int currentClientAvailable() { return _currentClient.available(); }
-
- protected:
-  void servicePending() {
-    if (!pending_.active) {
-      return;
-    }
-    const uint8_t* data = pending_.owned.length() > 0
-                              ? reinterpret_cast<const uint8_t*>(
-                                    pending_.owned.c_str())
-                              : pending_.raw;
-    const int fd = _currentClient.fd();
-    if (fd < 0 || data == nullptr) {
-      finishPending(false, "client closed");
-      return;
-    }
-
-    const uint32_t started = millis();
-    while (pending_.offset < pending_.total &&
-           static_cast<uint32_t>(millis() - started) < 15) {
-      fd_set writable;
-      FD_ZERO(&writable);
-      FD_SET(fd, &writable);
-      struct timeval tv;
-      tv.tv_sec = 0;
-      tv.tv_usec = 0;  // poll only: never wait inside a loop pass
-      const int ready = select(fd + 1, nullptr, &writable, nullptr, &tv);
-      if (ready <= 0) {
-        break;
-      }
-      size_t want = pending_.total - pending_.offset;
-      if (want > kHttpPendingSlice) {
-        want = kHttpPendingSlice;
-      }
-      const int written =
-          ::send(fd, data + pending_.offset, want, MSG_DONTWAIT);
-      if (written > 0) {
-        pending_.offset += static_cast<size_t>(written);
-        pending_.last_progress_ms = millis();
-        http_bytes_sent += static_cast<uint32_t>(written);
-        continue;
-      }
-      if (written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-        break;
-      }
-      finishPending(false, "socket error");
-      return;
-    }
-
-    if (pending_.offset >= pending_.total) {
-      finishPending(true, nullptr);
-      return;
-    }
-    const uint32_t now = millis();
-    if (now - pending_.last_progress_ms >= kHttpPendingStallMs) {
-      finishPending(false, "TCP window stopped moving");
-      return;
-    }
-    if (now - pending_.started_ms >= kHttpPendingTotalMs) {
-      finishPending(false, "response exceeded the total send budget");
-    }
-  }
-
-  void finishPending(bool ok, const char* reason) {
-    const size_t sent = pending_.offset;
-    const size_t total = pending_.total;
-    pending_.active = false;
-    pending_.owned = "";
-    pending_.raw = nullptr;
-    pending_.total = 0;
-    pending_.offset = 0;
-    if (!ok) {
-      ++http_send_aborts;
-      http_send_aborted = true;
-      if (http_send_aborts <= 5 || (http_send_aborts % 20) == 0) {
-        Log.warn("HTTP", "deferred response aborted at %lu/%lu bytes: %s",
-                 static_cast<unsigned long>(sent),
-                 static_cast<unsigned long>(total), reason != nullptr ? reason : "");
-      }
-    }
-    abortResponse();
-  }
-
-  size_t _currentClientWrite(const char* b, size_t l) override {
-    return writeBounded(reinterpret_cast<const uint8_t*>(b), l);
-  }
-  size_t _currentClientWrite_P(PGM_P b, size_t l) override {
-    return writeBounded(reinterpret_cast<const uint8_t*>(b), l);
-  }
-
- private:
-  struct PendingBody {
-    bool active = false;
-    String owned;
-    const uint8_t* raw = nullptr;
-    size_t total = 0;
-    size_t offset = 0;
-    uint32_t started_ms = 0;
-    uint32_t last_progress_ms = 0;
-  };
-
-  PendingBody pending_;
-};
-
 Identity identity;
 ConfigStore config(Log);
 NetworkService network(Log, identity, config);
-BoundedWebServer server(80);
+WebServer server(80);
 
 NotificationService notifications;
 SlotStore slots;
@@ -385,6 +63,44 @@ PlaybackController playback;
 LedService led;
 ButtonService buttons;
 MqttBridge mqtt;
+
+// Task plan for 0.13.0. The reader/tag path is the hard real-time work: the
+// PN532 gives a target 150 ms to answer, so it must preempt HTTP, drawing and
+// playback state machines. The loop task handles HTTP/display/buttons/OTA at
+// 2. The Spotify worker already runs at 1 (spotify.cpp). The LED manager owns
+// its own 50 ms animation task at 1: the same priority as Spotify is the
+// lowest usable one, because priority 0 is the FreeRTOS idle priority on this
+// core and would starve under continuous loop work.
+constexpr UBaseType_t kReaderTaskPriority = 3;
+constexpr UBaseType_t kMainTaskPriority = 2;
+constexpr UBaseType_t kLedTaskPriority = 1;
+constexpr uint32_t kReaderTaskStack = 12288;
+constexpr uint32_t kLedTaskStack = 4096;
+
+TaskHandle_t reader_task = nullptr;
+TaskHandle_t led_task = nullptr;
+volatile uint32_t reader_task_loops = 0;
+
+void readerTaskThunk(void*) {
+  for (;;) {
+    // One task owns the whole tag path: poll, debounce, publish, unknown-tag
+    // add and 400 ms verify, pair/command/removal/follow rules. This task
+    // never serves HTTP, serialises JSON, draws the display or publishes MQTT.
+    reader.loop();
+    tag_service.loop();
+    tag_handler.loop();
+    ++reader_task_loops;
+    vTaskDelay(1);
+  }
+}
+
+void ledTaskThunk(void*) {
+  TickType_t last = xTaskGetTickCount();
+  for (;;) {
+    led.loop();
+    vTaskDelayUntil(&last, pdMS_TO_TICKS(LedService::kTickMs));
+  }
+}
 
 bool services_started = false;
 bool restart_pending = false;
@@ -570,18 +286,6 @@ bool jsonExtractBool(const String& doc, const char* key, bool& out, bool& found)
 }
 
 void sendJson(int code, const String& body) {
-  http_send_aborted = false;
-  if (body.length() > kHttpDeferThreshold) {
-    // Large JSON is streamed from loop() so a slow TCP window cannot hold the
-    // cooperative loop. The header (with the exact Content-Length) still goes
-    // out synchronously; only the body is deferred.
-    server.setContentLength(body.length());
-    server.send(code, "application/json", "");
-    if (!http_send_aborted) {
-      server.deferBody(body);
-    }
-    return;
-  }
   server.send(code, "application/json", body);
 }
 
@@ -683,7 +387,7 @@ void handleVersion() {
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
   const char* running_label = running ? running->label : "none";
   const char* next_label = next ? next->label : "none";
-  char body[2300];
+  char body[3072];
   snprintf(body, sizeof(body),
            "{\"version\":\"%s\",\"id\":\"%s\",\"app_size\":%lu,"
            "\"free_heap\":%lu,\"uptime\":%lu,\"boot_count\":%lu,"
@@ -700,14 +404,14 @@ void handleVersion() {
            "\"littlefs\":{\"mounted\":%s,\"total\":%lu,\"used\":%lu},"
            "\"health\":{\"reader_polls\":%lu,\"reader_failures\":%lu,"
            "\"reader_recoveries\":%lu,\"reader_consecutive\":%lu,"
-           "\"reader_poll_max_ms\":%lu,\"reader_recoveries_blocked\":%lu,"
-           "\"reader_ack_failures\":%lu,\"reader_response_timeouts\":%lu,"
-           "\"reader_frame_errors\":%lu,\"reader_gaps_abandoned\":%lu,"
-           "\"reader_silent_polls\":%lu,"
            "\"playing\":%s,\"tags\":%d,\"mqtt_enabled\":%s,"
-           "\"http_idle_kills\":%lu,\"http_send_aborts\":%lu,"
-           "\"http_send_max_ms\":%lu,\"loop_gap_max_ms\":%lu,"
-           "\"loop_busy_max_ms\":%lu,\"loop_stalls\":%lu}}",
+           "\"http_idle_kills\":%lu,"
+           "\"task_reader_prio\":%u,\"task_main_prio\":%u,"
+           "\"task_led_prio\":%u,"
+           "\"reader_stack_free\":%u,\"led_stack_free\":%u,"
+           "\"reader_loops\":%lu,"
+           "\"lock_wait_max_us\":%lu,\"lock_hold_max_us\":%lu,"
+           "\"lock_contention\":%lu}}",
            VULPDEX_VERSION, identity.deviceName(),
            static_cast<unsigned long>(ESP.getSketchSize()),
            static_cast<unsigned long>(ESP.getFreeHeap()),
@@ -732,21 +436,22 @@ void handleVersion() {
            static_cast<unsigned long>(reader.failures()),
            static_cast<unsigned long>(reader.recoveries()),
            static_cast<unsigned long>(reader.consecutiveFailures()),
-           static_cast<unsigned long>(reader.pollMaxMs()),
-           static_cast<unsigned long>(reader.recoveriesBlocked()),
-           static_cast<unsigned long>(reader.ackFailures()),
-           static_cast<unsigned long>(reader.responseTimeouts()),
-           static_cast<unsigned long>(reader.frameErrors()),
-           static_cast<unsigned long>(reader.gapsAbandoned()),
-           static_cast<unsigned long>(reader.silentPolls()),
            boolJson(playback.playing()), reader.count(),
            boolJson(config.mqtt().enabled),
            static_cast<unsigned long>(http_idle_kills),
-           static_cast<unsigned long>(http_send_aborts),
-           static_cast<unsigned long>(http_send_max_ms),
-           static_cast<unsigned long>(loop_gap_max_ms),
-           static_cast<unsigned long>(loop_busy_max_ms),
-           static_cast<unsigned long>(loop_stalls));
+           static_cast<unsigned>(kReaderTaskPriority),
+           static_cast<unsigned>(kMainTaskPriority),
+           static_cast<unsigned>(kLedTaskPriority),
+           static_cast<unsigned>(reader_task != nullptr
+                                      ? uxTaskGetStackHighWaterMark(reader_task)
+                                      : 0),
+           static_cast<unsigned>(led_task != nullptr
+                                      ? uxTaskGetStackHighWaterMark(led_task)
+                                      : 0),
+           static_cast<unsigned long>(reader_task_loops),
+           static_cast<unsigned long>(stateLockWaitMaxUs()),
+           static_cast<unsigned long>(stateLockHoldMaxUs()),
+           static_cast<unsigned long>(stateLockContentionCount()));
   sendJson(200, body);
 }
 
@@ -1302,7 +1007,7 @@ void handleLog() {
   if (server.hasArg("since")) {
     since = static_cast<uint32_t>(strtoul(server.arg("since").c_str(), nullptr, 10));
   }
-  sendJson(200, Log.json(since));
+  server.send(200, "application/json", Log.json(since));
 }
 
 void handleNvsGet() {
@@ -3050,15 +2755,13 @@ bool clientAcceptsGzip() {
 
 void handleSpa() {
   // Serve the gzip image when the client accepts it, the plain page otherwise.
-  // Both carry an exact Content-Length and go out in bounded chunks. The
-  // BoundedWebServer write path yields between chunks, aborts a client whose
-  // TCP window stops moving, and force-closes it, so a stalled read cannot
-  // hold the loop or the single-client server.
+  // Both carry an exact Content-Length and go out in small chunks so one giant
+  // TCP write cannot be cut short on the lossy hotspot. The compressed body is
+  // about 12 KB instead of 47 KB, which is what this link carries reliably.
   const bool gzip = clientAcceptsGzip() && kSpaPageGzLen > 0;
   const char* body = gzip ? reinterpret_cast<const char*>(kSpaPageGz)
                           : kSpaPage;
   const size_t total = gzip ? kSpaPageGzLen : kSpaPageLen;
-  http_send_aborted = false;
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("X-Content-Type-Options", "nosniff");
   server.sendHeader("Vary", "Accept-Encoding");
@@ -3067,15 +2770,6 @@ void handleSpa() {
   }
   server.setContentLength(total);
   server.send(200, "text/html", "");
-  if (http_send_aborted) {
-    return;
-  }
-  // Stream the 12.5 KB gzip body across loop passes. The raw pointer is the
-  // flash image, so nothing is copied and no handler blocks on the socket.
-  if (server.deferBody(reinterpret_cast<const uint8_t*>(body), total)) {
-    return;
-  }
-  // Fallback: the deferred slot was busy (should not happen with one client).
   constexpr size_t kChunk = 2048;
   for (size_t offset = 0; offset < total; offset += kChunk) {
     size_t length = total - offset;
@@ -3083,12 +2777,6 @@ void handleSpa() {
       length = kChunk;
     }
     server.sendContent_P(body + offset, length);
-    if (http_send_aborted) {
-      Log.warn("HTTP", "SPA response aborted at %lu/%lu bytes",
-               static_cast<unsigned long>(offset + length),
-               static_cast<unsigned long>(total));
-      break;
-    }
     yield();
     delay(1);
   }
@@ -3116,20 +2804,6 @@ void handleDebugReader() {
   body += jsonEscape(reader.tag2().c_str());
   body += "\",\"count\":";
   body += reader.count();
-  body += ",\"poll_max_ms\":";
-  body += static_cast<unsigned long>(reader.pollMaxMs());
-  body += ",\"recoveries_blocked\":";
-  body += static_cast<unsigned long>(reader.recoveriesBlocked());
-  body += ",\"ack_failures\":";
-  body += static_cast<unsigned long>(reader.ackFailures());
-  body += ",\"response_timeouts\":";
-  body += static_cast<unsigned long>(reader.responseTimeouts());
-  body += ",\"frame_errors\":";
-  body += static_cast<unsigned long>(reader.frameErrors());
-  body += ",\"gaps_abandoned\":";
-  body += static_cast<unsigned long>(reader.gapsAbandoned());
-  body += ",\"silent_polls\":";
-  body += static_cast<unsigned long>(reader.silentPolls());
   body += "}";
   sendJson(200, body);
 }
@@ -4091,8 +3765,9 @@ void checkFactoryResetHold() {
 // Phase 10: close a client that holds the single WebServer slot without
 // sending data. A streaming OTA body is exempt. Called once per loop pass.
 void httpWatchdog() {
+  WiFiClient client = server.client();
   const uint32_t now = millis();
-  if (!server.currentClientConnected()) {
+  if (!client.connected()) {
     http_client_tracked = false;
     return;
   }
@@ -4100,13 +3775,7 @@ void httpWatchdog() {
     http_client_tracked = true;
     http_client_last_data_ms = now;
   }
-  if (server.currentClientAvailable() > 0) {
-    http_client_last_data_ms = now;
-    return;
-  }
-  if (server.pendingActive()) {
-    // A deferred large response is outgoing data; the client has nothing to
-    // send. Its own stall/total deadlines govern it.
+  if (client.available() > 0) {
     http_client_last_data_ms = now;
     return;
   }
@@ -4118,9 +3787,7 @@ void httpWatchdog() {
   if (now - http_client_last_data_ms >= kHttpIdleClientMs) {
     Log.warn("HTTP", "closing idle/half-open client after %lu ms",
              static_cast<unsigned long>(now - http_client_last_data_ms));
-    // Only the member close releases the socket. stop() on a copy leaves it
-    // open, which is how a half-open request used to survive the reaper.
-    server.abortResponse();
+    client.stop();
     ++http_idle_kills;
     http_client_tracked = false;
   }
@@ -4137,10 +3804,8 @@ void startNetworkServicesOnce() {
   ArduinoOTA.setHostname(identity.hostname());
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.setPort(3232);
-  // The LAN link can stall for far more than the 1 s default between packets.
-  // The Phase 12 HTTP fix keeps the loop responsive; this timeout keeps a
-  // multi-second Wi-Fi retransmit from aborting the OTA stream.
-  ArduinoOTA.setTimeout(30000);
+  // The LAN link can stall for more than the 1 s default between packets.
+  ArduinoOTA.setTimeout(10000);
   ArduinoOTA.onStart([]() { Log.warn("OTA", "update started"); });
   ArduinoOTA.onEnd([]() { Log.warn("OTA", "update finished, rebooting"); });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
@@ -4167,8 +3832,15 @@ void startNetworkServicesOnce() {
 }  // namespace
 
 void setup() {
+  stateLockBegin();
+  // Arduino creates loopTask at priority 1. Raise it so HTTP/display/buttons/OTA
+  // sit at 2, below the reader/tag task and above the Spotify/LED workers.
+  vTaskPrioritySet(nullptr, kMainTaskPriority);
   Log.begin(115200);
   delay(10);
+  if (!stateLockReady()) {
+    Log.error("SYS", "shared-state mutex unavailable; cross-task state is unsafe");
+  }
 
   Log.info("BOOT", "Vulpdex firmware %s", VULPDEX_VERSION);
   Log.info("BOOT", "reset reason %d", static_cast<int>(esp_reset_reason()));
@@ -4239,6 +3911,19 @@ void setup() {
   tag_handler.begin(Log, reader, slots, registries, selections, playback, config,
                     notifications, display, led);
   buttons.setPlayStopHandler(&tag_handler);
+
+  // Dedicated workers start only after every service has its final pointers.
+  // Reader first: it is the highest priority and owns the physical poll.
+  if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
+                  kReaderTaskPriority, &reader_task) != pdPASS) {
+    reader_task = nullptr;
+    Log.error("SYS", "cannot start the reader/tag task");
+  }
+  if (xTaskCreate(ledTaskThunk, "led", kLedTaskStack, nullptr, kLedTaskPriority,
+                  &led_task) != pdPASS) {
+    led_task = nullptr;
+    Log.error("SYS", "cannot start the LED task");
+  }
 
   // Phase 9: optional MQTT bridge. Off by default; it is begun after every
   // service it observes so the change hooks have their final pointers.
@@ -4345,47 +4030,17 @@ void setup() {
 }
 
 void loop() {
-  const uint32_t loop_entry_ms = millis();
-  if (loop_last_entry_ms != 0) {
-    const uint32_t gap = loop_entry_ms - loop_last_entry_ms;
-    if (gap > loop_gap_max_ms) {
-      loop_gap_max_ms = gap;
-    }
-    if (gap >= 1000) {
-      ++loop_stalls;
-      // Rate-limited serial evidence: one line per 5 s of stall activity.
-      if (loop_entry_ms - loop_last_stall_log_ms >= 5000) {
-        loop_last_stall_log_ms = loop_entry_ms;
-        Log.warn("SYS",
-                 "loop stall %lu ms (reader max %lu, http max %lu, ota max %lu)",
-                 static_cast<unsigned long>(gap),
-                 static_cast<unsigned long>(reader_loop_max_ms),
-                 static_cast<unsigned long>(http_loop_max_ms),
-                 static_cast<unsigned long>(ota_loop_max_ms));
-      }
-    }
-  }
-  loop_last_entry_ms = loop_entry_ms;
-
   network.loop();
 
-  // Cooperative Phase 2 services. The reader poll and the re-pack timer are
-  // state machines and never block the loop.
-  uint32_t service_start = millis();
-  reader.loop();
-  uint32_t service_ms = millis() - service_start;
-  if (service_ms > reader_loop_max_ms) {
-    reader_loop_max_ms = service_ms;
-  }
+  // The reader/tag path and the LED animation run in their own tasks. What is
+  // left here is the loop task: HTTP, display, buttons, OTA, the slot re-pack
+  // timer, Spotify state machines and MQTT (publish only from this task).
   slots.loop();
   // Spotify first so the registry refresh sees the current device union in
   // the same pass.
   playback.loop();
   registries.loop();
-  tag_service.loop();
-  tag_handler.loop();
   buttons.loop();
-  led.loop();
   Counters.loop();
   display.loop();
   // MQTT runs after the services so the revision-counter change hooks see this
@@ -4396,19 +4051,8 @@ void loop() {
     startNetworkServicesOnce();
   }
 
-  service_start = millis();
   ArduinoOTA.handle();
-  service_ms = millis() - service_start;
-  if (service_ms > ota_loop_max_ms) {
-    ota_loop_max_ms = service_ms;
-  }
-
-  service_start = millis();
   server.handleClient();
-  service_ms = millis() - service_start;
-  if (service_ms > http_loop_max_ms) {
-    http_loop_max_ms = service_ms;
-  }
   httpWatchdog();
 
   if (link_action_pending &&
@@ -4440,11 +4084,6 @@ void loop() {
     Log.warn("SYS", "restart requested, rebooting");
     delay(10);
     ESP.restart();
-  }
-
-  const uint32_t busy_ms = millis() - loop_entry_ms;
-  if (busy_ms > loop_busy_max_ms) {
-    loop_busy_max_ms = busy_ms;
   }
 
   delay(1);

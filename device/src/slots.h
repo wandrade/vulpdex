@@ -38,7 +38,9 @@ class SlotStore {
   void begin(LogService& log, NotificationService& notifications);
   void loop();
 
-  const SlotRecord& at(int index) const { return slots_[index]; }
+  // Value snapshot: the reader task may add a tag while the display or a web
+  // handler iterates the table.
+  SlotRecord at(int index) const;
   int count() const { return kCount; }
   bool slotEmpty(int index) const;
 

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "state_lock.h"
 
 CounterStore Counters;
 
@@ -56,6 +57,7 @@ const CounterStore::Entry* CounterStore::find(const char* key) const {
 }
 
 void CounterStore::inc(const char* key) {
+  StateGuard guard;
   Entry* entry = find(key);
   if (entry != nullptr) {
     ++entry->value;
@@ -64,11 +66,13 @@ void CounterStore::inc(const char* key) {
 }
 
 uint32_t CounterStore::get(const char* key) const {
+  StateGuard guard;
   const Entry* entry = find(key);
   return entry != nullptr ? entry->value : 0;
 }
 
 void CounterStore::loop() {
+  StateGuard guard;
   if (!dirty_ || !nvs_open_) {
     return;
   }
@@ -89,6 +93,7 @@ void CounterStore::loop() {
 }
 
 String CounterStore::json() const {
+  StateGuard guard;
   String out;
   out.reserve(200);
   out += '{';

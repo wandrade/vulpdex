@@ -8,6 +8,7 @@
 #include "config_store.h"
 #include "identity.h"
 #include "log.h"
+#include "state_lock.h"
 #include "mdi_icons.h"
 #include "network.h"
 #include "reader.h"
@@ -413,7 +414,13 @@ void DisplayService::debugSetTrayVisible(bool visible) {
   }
 }
 
+void DisplayService::setRandomPick(const String& text) {
+  StateGuard guard;
+  random_pick_ = text;
+}
+
 void DisplayService::showWarning(int code, bool force) {
+  StateGuard guard;
   if (code < 0 || code > 1) {
     return;
   }
@@ -1225,9 +1232,16 @@ void DisplayService::renderStatus(uint32_t now) {
     line1 = "Device: " + device_label;
     scrollable = true;
     line1_offline = device_offline;
-  } else if (present && playlist == "random" && random_pick_.length() > 0) {
-    line1 = "Random: " + random_pick_;
-    scrollable = true;
+  } else if (present && playlist == "random") {
+    String random_pick;
+    {
+      StateGuard guard;
+      random_pick = random_pick_;
+    }
+    if (random_pick.length() > 0) {
+      line1 = "Random: " + random_pick;
+      scrollable = true;
+    }
   } else if (present && playlist == "resume" && resume_context_.length() > 0) {
     const String combined = "Resume: " + resume_context_;
     line1 = textWidth(kFont10, combined) > 128 ? resume_context_ : combined;

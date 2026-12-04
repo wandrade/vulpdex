@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "state_lock.h"
 
 namespace {
 
@@ -267,6 +268,7 @@ void NotificationService::add(NotifyLevel level, const char* title,
 }
 
 void NotificationService::emit(const char* code, ...) {
+  StateGuard guard;
   const Definition* def = find(code);
   if (def == nullptr) {
     Log.error("NOTIFY", "unknown notification code '%s'",
@@ -285,6 +287,7 @@ void NotificationService::emit(const char* code, ...) {
 }
 
 bool NotificationService::emitDemo(const char* code) {
+  StateGuard guard;
   const Definition* def = find(code);
   if (def == nullptr) {
     return false;
@@ -312,6 +315,7 @@ void appendEntryJson(String& out, const NotificationService::Entry& entry) {
 }
 
 String NotificationService::json() const {
+  StateGuard guard;
   String out;
   out.reserve(128 + size_ * 220);
   out += "{\"count\":";
@@ -330,6 +334,7 @@ String NotificationService::json() const {
 }
 
 String NotificationService::lastJson() const {
+  StateGuard guard;
   if (size_ == 0) {
     return "null";
   }

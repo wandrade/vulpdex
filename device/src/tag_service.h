@@ -28,7 +28,7 @@ class TagService {
   uint32_t adds() const { return adds_; }
   uint32_t rejects() const { return rejects_; }
   uint32_t verifiesFailed() const { return verify_failed_; }
-  const String& rejectTag() const { return reject_tag_; }
+  String rejectTag() const;
   uint32_t rejectUntil() const { return reject_until_; }
   bool pendingVerify() const;
 

@@ -8,13 +8,18 @@ time dependency.
 
 Repository: <https://github.com/wandrade/vulpdex>
 
-Current firmware: **0.12.0**. It rebrands the active firmware and web UI from
-Jukeslot to Vulpdex and adds the one-time NVS migration from the old
-`jukeslot` settings namespace. It keeps the 0.11.2 gzip SPA delivery, the
-single-fetch soak tooling, the reference MDI status icons and the opt-in web
-PIN. The release candidate stays below 1.0.0 because the 10-second Random-hold
+Current firmware: **0.13.0**. It is built on the proven 0.11.2 reader base
+(the 0.12.2/0.12.3 reader experiments are deliberately absent), keeps the
+Vulpdex identity and NVS migration, and moves the reader plus the whole tag
+path and the LED animation into dedicated FreeRTOS tasks. The protocol bytes
+and timings are unchanged from 0.11.2: `InListPassiveTarget` with `MaxTg=2`
+and no `MxRtyPassiveActivation` byte, the 150 ms response wait, the 64-byte
+read window and the existing retry/recovery path. See "Task model and locking
+(0.13.0)" and "Phase status" below.
+
+The release candidate stays below 1.0.0 because the 10-second Random-hold
 factory reset and a true VBUS loss are physical tests that cannot be
-exercised remotely. See "Phase status" below.
+exercised remotely.
 
 The legacy ESPHome implementation under `firmware/` and the Home Assistant
 package under `homeassistant/` are reference and fallback only. They keep the
@@ -39,6 +44,50 @@ original `jukeslot` names internally and are deliberately not renamed.
   `JUKESLOT_OTA_HOST` environment variable.
 - The container image `localhost/jukeslot-tools:latest` keeps its name. It is
   tooling, not product identity.
+
+## Task model and locking (0.13.0)
+
+The ESP32-C3 has one core, so the task split is about ownership and
+preemption, not parallelism. The reader/tag task is the only task that touches
+the PN532 or the tag-to-slot-to-selection path. It never serves HTTP,
+serialises JSON, draws the OLED or publishes MQTT. It may call
+`PlaybackController` methods that enqueue work.
+
+| Task | Priority | Stack | Owns |
+|---|---|---|---|
+| `reader` (reader + tag rules + unknown-tag add) | 3 (highest) | 12288 B | PN532 poll/debounce/publish, unknown-tag add and 400 ms readback, pair rule, commands, selections, follow, auto-pause, notifications |
+| Arduino `loopTask` (HTTP, display, buttons, OTA, slot timer, Spotify state machines, MQTT publish) | 2 | Arduino default | WebServer, U8g2/I2C drawing, buttons, OTA, MQTT, registry/slot maintenance |
+| Spotify worker (`spotify.cpp`) | 1 | 16384 B | TLS/HTTP only |
+| `led` (50 ms animation and RMT show) | 1 | 4096 B | WS2812 animation and `strip.show()` |
+
+Arduino creates `loopTask` at priority 1. `setup()` raises it to 2 before the
+workers start. Priority 0 is the idle priority on this core, so the LED task
+uses 1 (the lowest usable level) rather than 0.
+
+One recursive FreeRTOS mutex with priority inheritance protects shared
+in-RAM state. The lock is only ever taken for a snapshot or a state update.
+
+| Locked state | Examples |
+|---|---|
+| Reader publish | tag1/tag2, kinds, count, revision, `isPresent`, inject/stop hooks |
+| Cartridge tables | slot RAM and NVS writes, `at()` snapshots |
+| Registries and selections | users, devices, selected user/device |
+| Settings | `DeviceConfig` snapshots and setters |
+| Playback | target/job/player state used by tags, buttons and HTTP |
+| Display inputs | warning request, random-pick label |
+| Notification ring, log ring, counters | all cross-task reads and writes |
+| LED | animation state, acknowledgement/rejection, brightness |
+
+The state lock is never held across a PN532 SPI transaction, a U8g2/I2C draw,
+an HTTP send or a network request. Store methods that persist to NVS hold it
+for one key or one packed slot blob; the measured worst case under tag and web
+load was **5.97 ms**. Maximum observed lock wait was **7.42 ms**. The reader's
+polling transaction itself runs outside the lock, so these holds cannot make
+the 150 ms PN532 response window expire.
+
+MQTT publishes only from the loop task. The bridge is driven by the services'
+monotonic revision counters (reader, slots, registries, selections, settings,
+playback), never by REST polling and never from the reader task.
 
 ## Hardware
 
@@ -98,9 +147,9 @@ persistent PlatformIO cache, and the OTA password read from `secrets.h`.
 device/tools/pio.sh run
 ```
 
-The app must stay under 1664 KiB (1,703,936 bytes). The 0.12.0 image is
-1,495,904 bytes with 79,380 bytes of static RAM and about 72-109 KB free heap
-after boot. The build generates `src/web_spa_generated.h` from
+The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.0 image is
+1,510,976 bytes with 79,420 bytes of static RAM. Free heap on the test unit
+ranged from about 45 KB during Spotify TLS allocations to about 94 KB idle. The build generates `src/web_spa_generated.h` from
 `src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
 font when Pillow is available. The linker figure and `firmware.bin` size are
 recorded in `STEPLOG_.md`.
@@ -329,12 +378,15 @@ off (the default) and with the factory PIN when the gate is on.
 | 8 | Device behaviour, pair, follow, auto-pause | PASS (random no-candidate and real rejection closed in 10.1, audio-safety exception recorded) |
 | 9 | MQTT | PASS |
 | 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) verdict PENDING. The 0.11.2 run was invalidated by the 0.12.0 rebrand; a fresh soak must start after the owner's testing and the reader hang are settled. |
+| 13 | Dedicated reader/tag task, LED task, priorities, locking, 0.13.0 | PASS on the device: tag `0A-E8-05-88` read as `user`, count 1, after every OTA. Unknown-tag add/400 ms verify, stop/start, and web OTA verified. The 24 h soak has not been restarted. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two
 closed Phase 8 tests, the reference MDI status icons and the opt-in web PIN.
 The 0.12.0 rebrand evidence, including the NVS migration and the post-OTA
-checks, is under "Phase 11 — Vulpdex rebrand" at the end of `STEPLOG_.md`.
+checks, is under "Phase 11 — Vulpdex rebrand" in `STEPLOG_.md`. The 0.13.0
+reader/tag task work, lock map and device evidence are under "Phase 13 —
+0.13.0 dedicated reader/tag and LED tasks".
 The remaining physical tests are the 10-second Random hold, true VBUS power
 loss, physical OTA interruption by cable pull, and the visual/feel checks
 carried over from earlier phases.

@@ -13,8 +13,8 @@ class SelectionStore {
  public:
   void begin(LogService& log);
 
-  const String& user() const { return user_; }
-  const String& device() const { return device_; }
+  String user() const;
+  String device() const;
 
   // Returns false when the input is outside the valid range. The stored value
   // is left unchanged in that case.

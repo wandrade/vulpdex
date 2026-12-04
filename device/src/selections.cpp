@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "log.h"
+#include "state_lock.h"
 
 namespace {
 
@@ -49,6 +50,16 @@ String SelectionStore::canonical(int number) {
   char value[4];
   snprintf(value, sizeof(value), "%02d", number);
   return String(value);
+}
+
+String SelectionStore::user() const {
+  StateGuard guard;
+  return user_;
+}
+
+String SelectionStore::device() const {
+  StateGuard guard;
+  return device_;
 }
 
 void SelectionStore::begin(LogService& log) {
@@ -101,6 +112,7 @@ bool SelectionStore::save(const char* key, const String& value) {
 }
 
 bool SelectionStore::setUser(const String& value, bool* repaired) {
+  StateGuard guard;
   ++revision_;
   if (repaired != nullptr) {
     *repaired = false;
@@ -129,6 +141,7 @@ bool SelectionStore::setUser(const String& value, bool* repaired) {
 }
 
 bool SelectionStore::setDevice(const String& value, bool* repaired) {
+  StateGuard guard;
   ++revision_;
   if (repaired != nullptr) {
     *repaired = false;
@@ -157,12 +170,14 @@ bool SelectionStore::setDevice(const String& value, bool* repaired) {
 }
 
 void SelectionStore::clearUser() {
+  StateGuard guard;
   ++revision_;
   user_ = "";
   save("user", user_);
 }
 
 void SelectionStore::clearDevice() {
+  StateGuard guard;
   ++revision_;
   device_ = "";
   save("device", device_);

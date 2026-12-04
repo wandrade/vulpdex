@@ -53,7 +53,9 @@ class ConfigStore {
   explicit ConfigStore(LogService& log) : log_(log) {}
 
   bool begin();
-  const DeviceConfig& config() const { return config_; }
+  // Value snapshot: the reader task reads play_mode while the loop task may
+  // change settings.
+  DeviceConfig config() const;
   uint32_t bootCount() const { return boot_count_; }
   bool defaultsWritten() const { return defaults_written_; }
 
@@ -65,7 +67,7 @@ class ConfigStore {
   bool setShuffle(bool value);
   bool setRepeat(uint8_t value);
   bool setWebPinEnabled(bool value);
-  bool webPinEnabled() const { return config_.web_pin_enabled; }
+  bool webPinEnabled() const;
 
   // Web PIN: six digits in NVS. The factory default is "000000" and forces a
   // change on first login when the gate is enabled. The value is never logged.
