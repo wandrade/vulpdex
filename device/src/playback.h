@@ -137,6 +137,7 @@ class PlaybackController : public DeviceSourceProvider,
     String source;
   };
 
+  void syncActiveUserToken();
   void tickJobs();
   void detectTargetChange();
   void maybeRefreshDevices();
@@ -215,6 +216,8 @@ class PlaybackController : public DeviceSourceProvider,
   SpotifyPlayerState current_;
   bool have_polled_ = false;
   uint32_t last_poll_ms_ = 0;
+  String last_user_token_;
+  int last_user_slot_ = -1;
   String poll_error_;
   bool real_state_seen_ = false;
   bool last_real_playing_ = false;

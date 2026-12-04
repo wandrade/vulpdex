@@ -20,7 +20,7 @@ constexpr const char* kMqttNamespace = "mqtt";
 // table list but it is device state and must not survive a factory reset.
 const char* const kAllNamespaces[] = {
     "vulpdex", "jukeslot", "net", "mqtt", "slots", "users",
-    "devices", "sel",      "counters", "spotify", "last"};
+    "devices", "sel",      "counters", "spotify", "utok", "last"};
 constexpr size_t kAllNamespaceCount =
     sizeof(kAllNamespaces) / sizeof(kAllNamespaces[0]);
 

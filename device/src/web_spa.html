@@ -69,6 +69,13 @@ button:disabled{opacity:.5;cursor:default}
 .toast button{float:right;padding:0 6px;border:0;background:none;color:var(--muted);font-size:1rem}
 .modal{position:fixed;inset:0;z-index:100;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px}
 .modal.hidden{display:none}
+body.provisioning #tabs,
+body.provisioning #settings-tabs,
+body.provisioning .settings-pane:not(#settings-pane-network),
+body.provisioning #network-static-block,
+body.provisioning #network-maintenance-card{display:none!important}
+body.provisioning main>section:not(#panel-settings){display:none!important}
+body.provisioning #panel-settings{display:block!important}
 .modal .card{width:min(380px,100%);margin:0}
 .modal h2{margin:0 0 6px}
 #gate-msg,#change-msg{min-height:1.3em}
@@ -123,15 +130,19 @@ a{color:var(--accent)}
 </section>
 
 <section id="panel-cartridges">
-<div class="card"><h2>Cartridges</h2><div id="cart-table"><span class="muted">loading...</span></div>
-<p class="hint">Every field is edited on its row. Name, playlist and (for an empty row) RFID save when you press Enter or leave the field. The RFID of an existing cartridge is fixed: use the bin to remove it first. All 32 slots are listed, with music first, other cartridges after the thick divider and unused rows at the bottom.</p>
+<div class="card"><h2>Cartridges</h2>
+<p class="hint" id="cart-instruction"><span id="cart-instruction-text">To register a new cartridge or configure a token, place it on the reader.</span> <span id="cart-reader-state" class="muted"></span></p>
+<div id="cart-table"><span class="muted">loading...</span></div>
+<p class="hint">Only configured cartridges are listed. Every field is edited on its row: name, playlist and (for a new entry) RFID save when you press Enter or leave the field. The RFID of an existing cartridge is fixed, so use the bin to remove it first. Place an unknown tag on the reader to create a cartridge in the lowest free RFID slot. Music is grouped first, then other cartridges after the thick divider.</p>
 <p id="cart-msg" class="msg"></p>
 </div>
 </section>
 
 <section id="panel-spotify">
 <div class="card"><h2>Users</h2><div id="user-table"><span class="muted">loading...</span></div>
-<p class="hint">Label and account save on Enter or blur. Empty rows can be filled to add a user. Use the bin to remove one; the confirmation asks first.</p>
+<div class="row"><button id="spotify-add-user" class="primary">Add User with Spotify</button><span id="spotify-user-count" class="muted"></span></div>
+<p class="hint">Only registered users are listed. Label and account save on Enter or blur. Use the bin to remove one; the confirmation asks first. Add User opens the Spotify login and stores that user's own refresh token in the user slot.</p>
+<p id="spotify-login-msg" class="msg"></p>
 <p id="user-msg" class="msg"></p>
 </div>
 <div class="card"><h2>App credentials</h2>
@@ -140,7 +151,7 @@ a{color:var(--accent)}
 <div class="row"><label class="grow">Client secret<input id="spotify-client-secret" type="password" maxlength="256" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><label class="grow">Refresh token<input id="spotify-refresh-token" type="password" maxlength="512" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><button id="spotify-save" class="primary">Save credentials</button><button id="spotify-test">Test connection</button></div>
-<p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error.</p>
+<p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error. For per-user login, register this exact redirect URI in the Spotify app dashboard and enable GitHub Pages: <code>https://wandrade.github.io/vulpdex/spotify-callback.html</code>.</p>
 <p id="spotify-msg" class="msg"></p>
 </div>
 </section>
@@ -176,6 +187,7 @@ a{color:var(--accent)}
 <p class="hint" id="wifi-pw-hint">Leave the password blank to keep the stored one. The fields and Save stay here after a successful or failed join.</p>
 <div id="scan-msg" class="msg"></div>
 <div id="wifi-scan-list" class="scan-list"></div>
+<div id="network-static-block">
 <div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="wifi-static" type="checkbox"> Use static addressing</label></div>
 <div class="grid">
 <label>IP<input id="wifi-ip" maxlength="15" placeholder="10.55.41.176" autocomplete="off"></label>
@@ -183,9 +195,10 @@ a{color:var(--accent)}
 <label>Gateway<input id="wifi-gw" maxlength="15" placeholder="10.55.41.1" autocomplete="off"></label>
 <label>DNS<input id="wifi-dns" maxlength="15" placeholder="10.55.41.1" autocomplete="off"></label>
 </div>
+</div>
 <p id="wifi-msg" class="msg"></p>
 </div>
-<div class="card"><h2>Provisioning</h2>
+<div class="card" id="network-maintenance-card"><h2>Provisioning</h2>
 <div class="row"><a href="/network">Open the provisioning page</a><button id="net-portal">Open setup AP</button><button id="net-refresh">Refresh</button></div>
 <p class="hint">The setup AP is <code id="ap-ssid-label">vulpdex</code> at <code>http://192.168.4.1/</code>. Its password is shown on the OLED provisioning screen. The AP, /api/network and /api/network/* are reachable without the PIN.</p>
 <div class="row"><button id="net-only-reset" class="danger">Clear network settings only</button></div>
@@ -469,6 +482,8 @@ async function loadStatus() {
       '<dt>MQTT</dt><dd>' + (mqtt.enabled ? esc(mqtt.state || 'enabled') + (mqtt.connected ? ' (connected)' : '') : 'off') + '</dd>' +
       '<dt>Notifications</dt><dd>' + esc((s.notifications || {}).count) + ' total</dd>';
     $('devid').textContent = s.id || '';
+    updateCartStatus(s);
+    applyProvisioningMode(!!(s.network && s.network.provisioning));
   } catch (e) {
     $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
   }
@@ -530,21 +545,21 @@ function renderCartridges(preserveFocus) {
   const focus = preserveFocus ? captureCartFocus() : null;
   const oldScroll = document.querySelector('#cart-table .scroll');
   const left = oldScroll ? oldScroll.scrollLeft : 0;
-  const music = [], other = [], empty = [];
+  const music = [], other = [];
   for (let n = 1; n <= 32; n++) {
     const key = pad2(n);
     const r = slotsCache[key] || {};
-    if (slotEmpty(r)) empty.push(key);
-    else (isMusic(r.playlist) ? music : other).push(key);
+    if (slotEmpty(r)) continue;
+    (isMusic(r.playlist) ? music : other).push(key);
   }
   const add = key => { body += cartRow(key, slotsCache[key] || {rfid: '', name: '', playlist: ''}); };
   let body = '';
   music.forEach(add);
-  if (music.length && (other.length || empty.length)) body += cartSep('Other cartridges');
+  if (music.length && other.length) body += cartSep('Other cartridges');
   other.forEach(add);
-  if ((music.length || other.length) && empty.length) body += cartSep('Unused slots');
-  empty.forEach(add);
-  $('cart-table').innerHTML = '<div class="scroll"><table class="cart-table"><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th><th>RFID</th><th class="cart-act"></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+  $('cart-table').innerHTML = (music.length || other.length)
+    ? '<div class="scroll"><table class="cart-table"><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th><th>RFID</th><th class="cart-act"></th></tr></thead><tbody>' + body + '</tbody></table></div>'
+    : '<p class="muted">No cartridges configured. To register a new cartridge or configure a token, place it on the reader.</p>';
   const newScroll = document.querySelector('#cart-table .scroll');
   if (newScroll) newScroll.scrollLeft = left;
   restoreCartFocus(focus);
@@ -601,17 +616,39 @@ async function deleteCartridge(key) {
     pollNotifications(false);
   } catch (e) { setMsg('cart-msg', e.message, true); }
 }
+function updateCartStatus(s) {
+  const text = $('cart-instruction-text');
+  const state = $('cart-reader-state');
+  if (!text || !state) return;
+  const slots = (s && s.slots) || {};
+  if (slots.free_rfid === 0) {
+    text.textContent = 'All slots full';
+    state.textContent = '';
+    return;
+  }
+  text.textContent = 'To register a new cartridge or configure a token, place it on the reader.';
+  const r = (s && s.reader) || {};
+  if (!r.enabled) { state.textContent = 'Reader state: stopped.'; return; }
+  if (!r.initialized) { state.textContent = 'Reader state: not initialised.'; return; }
+  if (s && s.tag1) {
+    state.textContent = 'Reader state: tag detected (' + s.tag1 + ', ' + (s.kind1 || 'none') + ')' + (s.tag2 ? ' and ' + s.tag2 : '') + '.';
+  } else {
+    state.textContent = 'Reader state: waiting for a tag.';
+  }
+}
 async function loadCartridges() {
   try {
-    const [s, u, d] = await Promise.all([api('/api/slots'), api('/api/users'), api('/api/devices')]);
+    const [s, u, d, st] = await Promise.all([api('/api/slots'), api('/api/users'), api('/api/devices'), api('/api/status')]);
     slotsCache = s.slots || {};
     usersCache = u.users || {};
     devicesCache = d.devices || {};
     renderCartridges(false);
+    updateCartStatus(st);
   } catch (e) {
     $('cart-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
   }
 }
+
 
 function userSetError(key, field, message) {
   const box = document.querySelector('[data-err="u' + key + ':' + field + '"]');
@@ -620,9 +657,11 @@ function userSetError(key, field, message) {
   if (input) input.classList.toggle('bad', !!message);
 }
 function renderUsers() {
-  let rows = '';
+  let rows = '', any = false;
   for (let n = 1; n <= 12; n++) {
     const key = pad2(n), u = usersCache[key] || {};
+    if (!u.account && !u.label) continue;
+    any = true;
     const err = field => '<div class="inline-err" data-err="u' + key + ':' + field + '"></div>';
     rows += '<tr data-slot="' + key + '">'
       + '<td class="slot">' + key + '</td>'
@@ -631,7 +670,9 @@ function renderUsers() {
       + '<td class="act"><button type="button" class="icon-btn danger user-del" data-slot="' + key + '" title="Remove user ' + key + '" aria-label="Remove user ' + key + '">' + CART_TRASH_SVG + '</button></td>'
       + '</tr>';
   }
-  $('user-table').innerHTML = '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
+  $('user-table').innerHTML = any
+    ? '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    : '<p class="muted">No users registered.</p>';
 }
 async function saveUserField(input) {
   const key = input.dataset.slot, field = input.dataset.field;
@@ -681,11 +722,30 @@ async function deleteUser(key) {
     pollNotifications(false);
   } catch (e) { setMsg('user-msg', e.message, true); }
 }
+function updateSpotifyAddUser() {
+  const btn = $('spotify-add-user');
+  const cap = $('spotify-user-count');
+  if (!btn) return;
+  let count = 0;
+  for (const key in usersCache) {
+    const u = usersCache[key] || {};
+    if (u.account || u.label) ++count;
+  }
+  if (cap) cap.textContent = count + ' / 12 users';
+  if (count >= 12) {
+    btn.disabled = true;
+    btn.textContent = 'All user slots used';
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Add User with Spotify';
+  }
+}
 async function loadUsers() {
   try {
     const u = await api('/api/users');
     usersCache = u.users || {};
     renderUsers();
+    updateSpotifyAddUser();
   } catch (e) { $('user-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
 
@@ -889,6 +949,7 @@ async function loadNetwork() {
       '<dt>Setup SSID</dt><dd>' + esc(s.ap_ssid || '(unknown)') + '</dd>' +
       '<dt>Static</dt><dd>' + (n.static ? esc(n.ip + ' / ' + n.mask + ' / ' + n.gw) : 'DHCP') + '</dd>';
     setMsg('net-msg', '', false);
+    applyProvisioningMode(!!s.provisioning);
   } catch (e) { setMsg('net-msg', e.message, true); }
 }
 async function waitForNetworkOutcome(ssid) {
@@ -1118,6 +1179,7 @@ async function loadSpotify() {
     $('spotify-client-id').value = '';
     $('spotify-client-secret').value = '';
     $('spotify-refresh-token').value = '';
+    updateSpotifyAddUser();
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
 async function saveSpotify() {
@@ -1181,6 +1243,18 @@ function showTab(name) {
   if (fn) try { fn(); } catch (e) {}
   try { history.replaceState(null, '', name === 'settings' ? '#settings/' + settingsSub : '#' + name); } catch (e) {}
 }
+let provisioningMode = false;
+function applyProvisioningMode(on) {
+  const next = !!on;
+  document.body.classList.toggle('provisioning', next);
+  if (next && !provisioningMode) {
+    provisioningMode = true;
+    showTab('settings');
+    showSettingsSub('network');
+  } else if (!next) {
+    provisioningMode = false;
+  }
+}
 function routeFromHash() {
   if (location.hash === '#settings/network') {
     showTab('settings');
@@ -1188,6 +1262,20 @@ function routeFromHash() {
     return true;
   }
   return false;
+}
+function handleSpotifyHash() {
+  if (!location.hash.startsWith('#spotify')) return false;
+  const hash = location.hash;
+  const q = hash.indexOf('?') >= 0 ? hash.substring(hash.indexOf('?') + 1) : '';
+  const params = new URLSearchParams(q);
+  const login = params.get('login');
+  showTab('spotify');
+  if (login === 'ok') {
+    setMsg('spotify-login-msg', 'Spotify user registered in slot ' + (params.get('slot') || '') + '.', false);
+  } else if (login === 'error') {
+    setMsg('spotify-login-msg', 'Spotify login failed (' + (params.get('code') || 'unknown') + '). Try again.', true);
+  }
+  return true;
 }
 function startApp() {
   if (started) { showTab(activeTab); return; }
@@ -1198,13 +1286,14 @@ function startApp() {
     $('devid').textContent = v.id || '';
     if (v.network && v.network.provisioning) {
       try { history.replaceState(null, '', '#settings/network'); } catch (e) {}
-      showTab('settings');
-      showSettingsSub('network');
+      applyProvisioningMode(true);
     } else if (!routeFromHash()) {
-      showTab('dashboard');
+      if (!handleSpotifyHash()) showTab('dashboard');
     }
   }).catch(() => {
-    if (!routeFromHash()) showTab('dashboard');
+    if (!routeFromHash()) {
+      if (!handleSpotifyHash()) showTab('dashboard');
+    }
   });
   initAdvancedStatus();
   pollNotifications(true);
@@ -1212,6 +1301,13 @@ function startApp() {
     timersStarted = true;
     setInterval(() => { if (activeTab === 'dashboard' && (pin || !webPinEnabled)) loadStatus(); }, 3500);
     setInterval(() => pollNotifications(false), 2500);
+    setInterval(() => {
+      api('/api/version').then(v => {
+        if (v.network && v.network.provisioning && !provisioningMode) {
+          applyProvisioningMode(true);
+        }
+      }).catch(() => {});
+    }, 5000);
   }
 }
 
@@ -1325,6 +1421,14 @@ $('wifi-scan-list').addEventListener('click', e => {
 });
 $('mqtt-save').addEventListener('click', saveMqtt);
 $('mqtt-refresh').addEventListener('click', loadMqtt);
+$('spotify-add-user').addEventListener('click', async () => {
+  try {
+    const j = await api('/api/spotify/login');
+    if (!j.ok || !j.url) throw new Error(j.error || 'login URL unavailable');
+    setMsg('spotify-login-msg', 'Opening Spotify login...', false);
+    window.location.href = j.url;
+  } catch (e) { setMsg('spotify-login-msg', e.message, true); }
+});
 $('spotify-save').addEventListener('click', saveSpotify);
 $('spotify-test').addEventListener('click', testSpotify);
 $('export-btn').addEventListener('click', exportConfig);

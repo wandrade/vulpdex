@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vulpdex Spotify login</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:640px;margin:48px auto;padding:0 18px}
+h1{font-size:1.25rem}
+code{font:13px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;background:#8881;padding:1px 5px;border-radius:4px;overflow-wrap:anywhere}
+p{overflow-wrap:anywhere}
+.error{color:#b3261e}
+</style>
+</head>
+<body>
+<h1>Vulpdex Spotify login</h1>
+<p id="status">Finishing the Spotify login...</p>
+<p><a id="fallback" href="#" hidden>Continue to the device</a></p>
+<script>
+'use strict';
+(function () {
+  const status = document.getElementById('status');
+  const fallback = document.getElementById('fallback');
+
+  function fail(message) {
+    status.className = 'error';
+    status.textContent = message;
+  }
+
+  function base64UrlDecode(value) {
+    const text = String(value || '').replace(/-/g, '+').replace(/_/g, '/');
+    const padded = text + '='.repeat((4 - (text.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  const params = new URLSearchParams(window.location.search);
+  const error = params.get('error');
+  const code = params.get('code');
+  const state = params.get('state');
+
+  if (error) {
+    fail(error === 'access_denied'
+      ? 'Spotify login was cancelled. You can close this page and try again from the Vulpdex Spotify tab.'
+      : 'Spotify login failed: ' + error + '. Return to Vulpdex and try again.');
+    return;
+  }
+  if (!code || !state) {
+    fail('This page is missing the Spotify authorization code or state. Start the login again from the Vulpdex Spotify tab.');
+    return;
+  }
+
+  let decoded;
+  try {
+    decoded = JSON.parse(base64UrlDecode(state));
+  } catch (e) {
+    fail('The login state could not be read. Start the login again from the Vulpdex Spotify tab.');
+    return;
+  }
+  const device = decoded && typeof decoded.d === 'string' ? decoded.d : '';
+  let deviceUrl = null;
+  try {
+    deviceUrl = new URL(device);
+  } catch (e) {
+    deviceUrl = null;
+  }
+  if (!deviceUrl || deviceUrl.protocol !== 'http:') {
+    fail('The login state does not contain a valid device address. Start the login again from the Vulpdex Spotify tab.');
+    return;
+  }
+  const host = deviceUrl.hostname.toLowerCase();
+  let privateHost = host.endsWith('.local');
+  if (!privateHost) {
+    const parts = host.split('.');
+    if (parts.length === 4 && parts.every(p => /^\d{1,3}$/.test(p) && Number(p) <= 255)) {
+      const a = Number(parts[0]), b = Number(parts[1]);
+      privateHost = a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+    }
+  }
+  if (!privateHost) {
+    fail('The login state points to an address that is not a private LAN device. Vulpdex only redirects to 10.x, 172.16-31.x, 192.168.x or *.local addresses.');
+    return;
+  }
+
+  const target = device.replace(/\/+$/, '') + '/api/spotify/callback?code=' +
+    encodeURIComponent(code) + '&state=' + encodeURIComponent(state);
+  fallback.href = target;
+  fallback.hidden = false;
+  status.textContent = 'Redirecting to the device...';
+  // Do not log or display the authorization code.
+  window.location.replace(target);
+})();
+</script>
+</body>
+</html>

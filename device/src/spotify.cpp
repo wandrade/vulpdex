@@ -2,6 +2,7 @@
 
 #include <HTTPClient.h>
 #include <WiFi.h>
+#include <mbedtls/sha256.h>
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -50,11 +51,91 @@ const char* opName(SpotifyOp op) {
       return "shuffle";
     case SpotifyOp::SetRepeat:
       return "repeat";
+    case SpotifyOp::Authorize:
+      return "authorize";
     case SpotifyOp::None:
     default:
       return "none";
   }
 }
+
+
+String base64UrlEncode(const uint8_t* data, size_t length) {
+  static const char* table =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+  String out;
+  out.reserve((length + 2) / 3 * 4);
+  size_t i = 0;
+  while (i + 3 <= length) {
+    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                       (static_cast<uint32_t>(data[i + 1]) << 8) |
+                       static_cast<uint32_t>(data[i + 2]);
+    out += table[(v >> 18) & 0x3F];
+    out += table[(v >> 12) & 0x3F];
+    out += table[(v >> 6) & 0x3F];
+    out += table[v & 0x3F];
+    i += 3;
+  }
+  const size_t rest = length - i;
+  if (rest == 1) {
+    const uint32_t v = static_cast<uint32_t>(data[i]) << 16;
+    out += table[(v >> 18) & 0x3F];
+    out += table[(v >> 12) & 0x3F];
+  } else if (rest == 2) {
+    const uint32_t v = (static_cast<uint32_t>(data[i]) << 16) |
+                       (static_cast<uint32_t>(data[i + 1]) << 8);
+    out += table[(v >> 18) & 0x3F];
+    out += table[(v >> 12) & 0x3F];
+    out += table[(v >> 6) & 0x3F];
+  }
+  return out;
+}
+
+int base64UrlValue(char c) {
+  if (c >= 'A' && c <= 'Z') return c - 'A';
+  if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+  if (c >= '0' && c <= '9') return c - '0' + 52;
+  if (c == '-') return 62;
+  if (c == '_') return 63;
+  return -1;
+}
+
+String base64UrlDecode(const String& input) {
+  String out;
+  out.reserve(input.length() * 3 / 4 + 4);
+  uint32_t value = 0;
+  int bits = -8;
+  for (size_t i = 0; i < input.length(); ++i) {
+    const int v = base64UrlValue(input[i]);
+    if (v < 0) {
+      continue;
+    }
+    value = (value << 6) | static_cast<uint32_t>(v);
+    bits += 6;
+    if (bits >= 0) {
+      out += static_cast<char>((value >> bits) & 0xFF);
+      bits -= 8;
+    }
+  }
+  return out;
+}
+
+String randomUrlToken(size_t length) {
+  static const char* alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
+  String out;
+  out.reserve(length);
+  for (size_t i = 0; i < length; ++i) {
+    out += alphabet[esp_random() % 64];
+  }
+  return out;
+}
+
+const char kAuthorizeScopes[] =
+    "user-read-private user-read-email playlist-read-private "
+    "playlist-read-collaborative user-modify-playback-state user-library-read "
+    "user-follow-read user-read-playback-state user-read-recently-played "
+    "user-read-playback-position user-top-read";
 
 }  // namespace
 
@@ -68,6 +149,9 @@ void SpotifyClient::begin(LogService& log) {
     }
   }
   loadCredentials();
+  // A login that was not completed before a reboot must not be reusable. The
+  // user simply starts it again from the Spotify tab.
+  clearAuthorization();
 
   // Phase 10: certificate verification is enabled with a pinned root bundle.
   // The custom connect-by-IP call in connectHost() passes the same bundle
@@ -83,9 +167,10 @@ void SpotifyClient::begin(LogService& log) {
   snapshot_mutex_ = xSemaphoreCreateMutex();
   cred_mutex_ = xSemaphoreCreateMutex();
   result_mutex_ = xSemaphoreCreateMutex();
+  auth_sem_ = xSemaphoreCreateBinary();
   queue_ = xQueueCreate(2, sizeof(Job*));
   if (snapshot_mutex_ != nullptr && cred_mutex_ != nullptr &&
-      result_mutex_ != nullptr && queue_ != nullptr) {
+      result_mutex_ != nullptr && auth_sem_ != nullptr && queue_ != nullptr) {
     BaseType_t created = xTaskCreate(workerThunk, "spotify", 10240, this, 1,
                                      &worker_);
     if (created != pdPASS) {
@@ -134,9 +219,16 @@ void SpotifyClient::workerLoop() {
                  result.ok ? "ok" : "failed",
                  result.ok ? "" : result.error.c_str());
     }
-    xSemaphoreTake(result_mutex_, portMAX_DELAY);
-    result_ = std::move(result);
-    xSemaphoreGive(result_mutex_);
+    if (result.op == SpotifyOp::Authorize) {
+      xSemaphoreTake(result_mutex_, portMAX_DELAY);
+      auth_result_ = std::move(result);
+      xSemaphoreGive(result_mutex_);
+      xSemaphoreGive(auth_sem_);
+    } else {
+      xSemaphoreTake(result_mutex_, portMAX_DELAY);
+      result_ = std::move(result);
+      xSemaphoreGive(result_mutex_);
+    }
   }
 }
 
@@ -177,6 +269,9 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
       break;
     case SpotifyOp::SetRepeat:
       result.ok = setRepeat(job.a, job.b, result.error);
+      break;
+    case SpotifyOp::Authorize:
+      result.ok = authorize(job.a, job.b, job.c, result);
       break;
     case SpotifyOp::None:
     default:
@@ -255,6 +350,50 @@ bool SpotifyClient::startSetShuffle(const String& device_id, bool on) {
 bool SpotifyClient::startSetRepeat(const String& device_id,
                                    const String& state) {
   return enqueue(SpotifyOp::SetRepeat, device_id, state);
+}
+
+bool SpotifyClient::startAuthorize(const String& code,
+                                   const String& verifier,
+                                   const String& redirect_uri) {
+  if (queue_ == nullptr || busy_) {
+    return false;
+  }
+  Job* job = new Job();
+  if (job == nullptr) {
+    return false;
+  }
+  job->op = SpotifyOp::Authorize;
+  job->a = code;
+  job->b = verifier;
+  job->c = redirect_uri;
+  busy_ = true;
+  if (xQueueSend(queue_, &job, 0) != pdTRUE) {
+    busy_ = false;
+    delete job;
+    return false;
+  }
+  return true;
+}
+
+bool SpotifyClient::takeAuthorizationResult(SpotifyResult& out,
+                                            uint32_t timeout_ms) {
+  if (auth_sem_ == nullptr) {
+    return false;
+  }
+  if (xSemaphoreTake(auth_sem_, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
+    busy_ = false;
+    return false;
+  }
+  if (result_mutex_ != nullptr) {
+    xSemaphoreTake(result_mutex_, portMAX_DELAY);
+  }
+  out = std::move(auth_result_);
+  auth_result_ = SpotifyResult();
+  if (result_mutex_ != nullptr) {
+    xSemaphoreGive(result_mutex_);
+  }
+  busy_ = false;
+  return true;
 }
 
 bool SpotifyClient::takeResult(SpotifyResult& out) {
@@ -357,6 +496,236 @@ bool SpotifyClient::loadCredentials() {
   configured_ = client_id_.length() > 0 && client_secret_.length() > 0 &&
                 refresh_token_.length() > 0;
   return configured_;
+}
+
+bool SpotifyClient::beginAuthorization(const String& device_url,
+                                       String& url, String& error) {
+  error = "";
+  url = "";
+  if (!nvs_open_) {
+    error = "spotify NVS namespace is unavailable";
+    return false;
+  }
+  String cid;
+  if (cred_mutex_ != nullptr) {
+    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
+  }
+  cid = client_id_;
+  if (cred_mutex_ != nullptr) {
+    xSemaphoreGive(cred_mutex_);
+  }
+  if (cid.length() == 0 || client_secret_.length() == 0) {
+    error = "save the Spotify client id and secret first";
+    return false;
+  }
+  String base = device_url;
+  base.trim();
+  while (base.endsWith("/")) {
+    base.remove(base.length() - 1);
+  }
+  if (!base.startsWith("http://")) {
+    error = "device URL must start with http://";
+    return false;
+  }
+  const String verifier = randomUrlToken(64);
+  const String nonce = randomUrlToken(32);
+  uint8_t digest[32];
+  mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(verifier.c_str()),
+                     verifier.length(), digest, 0);
+  const String challenge = base64UrlEncode(digest, sizeof(digest));
+  const String state_json = String("{\"n\":\"") + nonce + "\",\"d\":\"" +
+                            base + "\"}";
+  const String state = base64UrlEncode(
+      reinterpret_cast<const uint8_t*>(state_json.c_str()), state_json.length());
+  if (prefs_.putString("pkce_verifier", verifier) == 0 ||
+      prefs_.putString("pkce_nonce", nonce) == 0 ||
+      prefs_.putUInt("pkce_expiry", millis() + 600000) == 0) {
+    error = "could not store the login state";
+    return false;
+  }
+  url = "https://accounts.spotify.com/authorize?response_type=code";
+  url += "&client_id=";
+  url += urlEncode(cid);
+  url += "&redirect_uri=";
+  url += urlEncode(String(kRedirectUri));
+  url += "&scope=";
+  url += urlEncode(String(kAuthorizeScopes));
+  url += "&code_challenge_method=S256&code_challenge=";
+  url += challenge;
+  url += "&state=";
+  url += urlEncode(state);
+  log_->info("SPOT", "authorization URL created for %s", base.c_str());
+  return true;
+}
+
+bool SpotifyClient::validateAuthorizationState(const String& state,
+                                               String& device_url,
+                                               String& error) {
+  error = "";
+  device_url = "";
+  if (!nvs_open_) {
+    error = "spotify NVS namespace is unavailable";
+    return false;
+  }
+  const String nonce = prefs_.getString("pkce_nonce", "");
+  const uint32_t expiry = prefs_.getUInt("pkce_expiry", 0);
+  if (nonce.length() == 0 ||
+      static_cast<int32_t>(expiry - millis()) <= 0) {
+    error = "login state expired or was not started";
+    return false;
+  }
+  JsonDoc doc;
+  String parse_error;
+  const String decoded = base64UrlDecode(state);
+  if (!doc.parse(decoded, parse_error)) {
+    error = "login state is not valid JSON";
+    return false;
+  }
+  const JsonValue* n = doc.root()->get("n");
+  const JsonValue* d = doc.root()->get("d");
+  if (n == nullptr || !n->isString() || n->text != nonce) {
+    error = "login state nonce does not match";
+    return false;
+  }
+  if (d == nullptr || !d->isString() || !d->text.startsWith("http://")) {
+    error = "login state device URL is invalid";
+    return false;
+  }
+  device_url = d->text;
+  return true;
+}
+
+String SpotifyClient::authorizationVerifier() {
+  return prefs_.getString("pkce_verifier", "");
+}
+
+void SpotifyClient::clearAuthorization() {
+  if (!nvs_open_) {
+    return;
+  }
+  prefs_.remove("pkce_verifier");
+  prefs_.remove("pkce_nonce");
+  prefs_.remove("pkce_expiry");
+}
+
+bool SpotifyClient::authorize(const String& code, const String& verifier,
+                              const String& redirect_uri, SpotifyResult& out) {
+  out.op = SpotifyOp::Authorize;
+  const String cid = client_id_;
+  const String csec = client_secret_;
+  if (cid.length() == 0 || csec.length() == 0) {
+    out.error = "spotify app credentials are not configured";
+    return false;
+  }
+
+  String body = "grant_type=authorization_code&code=" + urlEncode(code);
+  body += "&redirect_uri=" + urlEncode(redirect_uri);
+  body += "&client_id=" + urlEncode(cid);
+  body += "&client_secret=" + urlEncode(csec);
+  body += "&code_verifier=" + urlEncode(verifier);
+  Result token = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
+                           body, "application/x-www-form-urlencoded", nullptr,
+                           nullptr, false);
+  accounts_client_.stop();
+  if (!token.transport || token.status != 200) {
+    out.error = token.transport ? String("token exchange HTTP ") + token.status
+                                : token.error;
+    log_->warn("SPOT", "authorization token exchange failed: %s",
+               out.error.c_str());
+    return false;
+  }
+
+  JsonDoc token_doc;
+  String parse_error;
+  if (!token_doc.parse(token.body, parse_error)) {
+    out.error = "token response is not valid JSON";
+    return false;
+  }
+  const JsonValue* access = token_doc.root()->get("access_token");
+  const JsonValue* refresh = token_doc.root()->get("refresh_token");
+  const JsonValue* scope = token_doc.root()->get("scope");
+  if (access == nullptr || !access->isString() || access->text.length() == 0 ||
+      refresh == nullptr || !refresh->isString() ||
+      refresh->text.length() == 0) {
+    out.error = "token response is missing access_token or refresh_token";
+    return false;
+  }
+  const long expires_in = jsonLong(token_doc.root()->get("expires_in"), 3600);
+
+  // Use the fresh access token only for /v1/me, then restore the active
+  // session. The caller stores the refresh token per user.
+  const String old_access = access_token_;
+  const uint32_t old_expires = expires_at_ms_;
+  const String old_scopes = scopes_;
+  access_token_ = access->text;
+  expires_at_ms_ = millis() + static_cast<uint32_t>(expires_in) * 1000UL;
+  if (scope != nullptr && scope->isString()) {
+    scopes_ = scope->text;
+  } else {
+    scopes_ = kAuthorizeScopes;
+  }
+  Result me = doRequest(kApiHost, api_client_, "GET", "/v1/me", "", nullptr,
+                        access_token_.c_str(), nullptr, false);
+  access_token_ = old_access;
+  expires_at_ms_ = old_expires;
+  scopes_ = old_scopes;
+  api_client_.stop();
+  if (!me.transport || me.status != 200) {
+    out.error = me.transport ? String("profile request HTTP ") + me.status
+                             : me.error;
+    log_->warn("SPOT", "authorization profile request failed: %s",
+               out.error.c_str());
+    return false;
+  }
+  JsonDoc me_doc;
+  if (!me_doc.parse(me.body, parse_error)) {
+    out.error = "profile response is not valid JSON";
+    return false;
+  }
+  const JsonValue* id = me_doc.root()->get("id");
+  const JsonValue* display = me_doc.root()->get("display_name");
+  if (id == nullptr || !id->isString() || id->text.length() == 0) {
+    out.error = "profile response is missing the Spotify user id";
+    return false;
+  }
+  out.op = SpotifyOp::Authorize;
+  out.ok = true;
+  out.account = id->text;
+  out.display_name =
+      (display != nullptr && display->isString() && display->text.length() > 0)
+          ? display->text
+          : id->text;
+  out.refresh_token = refresh->text;
+  out.scopes = (scope != nullptr && scope->isString()) ? scope->text
+                                                        : String(kAuthorizeScopes);
+  log_->info("SPOT", "authorization exchange ok for user %s (label '%s')",
+             out.account.c_str(), out.display_name.c_str());
+  return true;
+}
+
+void SpotifyClient::setActiveRefreshToken(const String& token,
+                                          const String& label) {
+  String next = token;
+  next.trim();
+  if (cred_mutex_ != nullptr) {
+    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
+  }
+  const bool changed = next != active_refresh_token_;
+  if (changed) {
+    active_refresh_token_ = next;
+    access_token_ = "";
+    expires_at_ms_ = 0;
+    token_retry_at_ms_ = 0;
+    auth_failed_ = false;
+    auth_rejected_ = false;
+  }
+  if (cred_mutex_ != nullptr) {
+    xSemaphoreGive(cred_mutex_);
+  }
+  if (changed && log_ != nullptr) {
+    log_->info("SPOT", "active token source: %s",
+               next.length() > 0 ? label.c_str() : "app credential fallback");
+  }
 }
 
 bool SpotifyClient::saveCredentials(const String& client_id,
@@ -876,7 +1245,8 @@ bool SpotifyClient::refreshToken(String& error) {
   }
   cid = client_id_;
   csec = client_secret_;
-  rtok = refresh_token_;
+  rtok = active_refresh_token_.length() > 0 ? active_refresh_token_
+                                            : refresh_token_;
   if (cred_mutex_ != nullptr) {
     xSemaphoreGive(cred_mutex_);
   }

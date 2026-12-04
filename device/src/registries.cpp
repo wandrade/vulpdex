@@ -255,6 +255,11 @@ void Registries::begin(LogService& log, NotificationService& notifications,
   }
   loadUsers();
   loadDevices();
+  token_nvs_ = token_prefs_.begin("utok", false);
+  if (!token_nvs_) {
+    log_->warn("REG", "cannot open NVS namespace 'utok'; per-user Spotify "
+                      "tokens are RAM only");
+  }
   // Startup self-heal: a selection that points at an empty entry moves to the
   // lowest populated user, or clears when there is none.
   healUserSelection("boot");
@@ -729,6 +734,96 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
                                                   : trimmed_account.c_str());
   log_->info("REG", "appended user %02d '%s'", free, trimmed_account.c_str());
   return true;
+}
+
+int Registries::userIndexForSpotifyAccount(const String& id) const {
+  StateGuard guard(__FILE__, __LINE__);
+  String target = id;
+  target.trim();
+  if (target.length() == 0) {
+    return 0;
+  }
+  for (int i = 0; i < kUserCount; ++i) {
+    if (!users_[i].used()) {
+      continue;
+    }
+    if (String(users_[i].account) == target) {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+int Registries::userIndexForLabel(const String& label) const {
+  StateGuard guard(__FILE__, __LINE__);
+  String target = normalizeDeviceName(label);
+  if (target.length() == 0) {
+    return 0;
+  }
+  for (int i = 0; i < kUserCount; ++i) {
+    if (!users_[i].used() || users_[i].label[0] == '\0') {
+      continue;
+    }
+    if (normalizeDeviceName(String(users_[i].label)) == target) {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+bool Registries::setSpotifyUserIdentity(int user, const String& account,
+                                        const String& label, String& error) {
+  StateGuard guard(__FILE__, __LINE__);
+  error = "";
+  if (user < 1 || user > kUserCount) {
+    error = "user number out of range";
+    return false;
+  }
+  String next_account = trimCopy(account);
+  String next_label = trimCopy(label);
+  if (next_account.length() == 0) {
+    error = "Spotify user id is empty";
+    return false;
+  }
+  if (next_account.length() > 64 || next_label.length() > 64) {
+    error = "Spotify user field longer than 64 characters";
+    return false;
+  }
+  copyTo(users_[user - 1].account, sizeof(users_[user - 1].account),
+         next_account);
+  copyTo(users_[user - 1].label, sizeof(users_[user - 1].label), next_label);
+  saveUser(user - 1);
+  return true;
+}
+
+bool Registries::setUserRefreshToken(int user, const String& token) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (!token_nvs_ || user < 1 || user > kUserCount) {
+    return false;
+  }
+  char key[4];
+  snprintf(key, sizeof(key), "t%02d", user);
+  String value = token;
+  value.trim();
+  if (value.length() == 0) {
+    token_prefs_.remove(key);
+    return true;
+  }
+  return token_prefs_.putString(key, value) == value.length();
+}
+
+String Registries::userRefreshToken(int user) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (!token_nvs_ || user < 1 || user > kUserCount) {
+    return String();
+  }
+  char key[4];
+  snprintf(key, sizeof(key), "t%02d", user);
+  return token_prefs_.getString(key, "");
+}
+
+void Registries::clearUserRefreshToken(int user) {
+  setUserRefreshToken(user, "");
 }
 
 int Registries::userIndexForAccount(const String& account) const {

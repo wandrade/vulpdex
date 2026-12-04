@@ -1243,6 +1243,37 @@ void PlaybackController::maybePoll() {
   have_polled_ = true;
 }
 
+void PlaybackController::syncActiveUserToken() {
+  if (spotify_ == nullptr || selections_ == nullptr || registries_ == nullptr) {
+    return;
+  }
+  int user = 0;
+  bool repaired = false;
+  const bool valid =
+      SelectionStore::parseNumber(selections_->user(),
+                                  Registries::kUserCount, user, repaired) &&
+      registries_->userUsed(user);
+  String token;
+  String label;
+  const int slot = valid ? user : 0;
+  if (valid) {
+    token = registries_->userRefreshToken(user);
+    const UserRecord record = registries_->userAt(user - 1);
+    label = record.label[0] != '\0' ? String(record.label)
+                                    : String(record.account);
+  }
+  if (slot == last_user_slot_ && token == last_user_token_) {
+    return;
+  }
+  last_user_slot_ = slot;
+  last_user_token_ = token;
+  spotify_->setActiveRefreshToken(token, label);
+  // The device union and player session belong to the account whose token is
+  // now active. Force both on the next pass.
+  devices_due_ = true;
+  have_polled_ = false;
+}
+
 void PlaybackController::loop() {
   StateGuard guard(__FILE__, __LINE__);
   if (!begun_) {
@@ -1251,6 +1282,7 @@ void PlaybackController::loop() {
   if (WiFi.status() != WL_CONNECTED) {
     return;
   }
+  syncActiveUserToken();
   detectTargetChange();
 
   SpotifyResult result;
@@ -1273,6 +1305,7 @@ bool PlaybackController::playContext(const String& playlist_uri,
                                      const String& source_name, uint8_t mode,
                                      String& message, long position_ms) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (playlist_uri.length() == 0) {
     message = "playlist is empty";
@@ -1334,6 +1367,7 @@ bool PlaybackController::playContext(const String& playlist_uri,
 
 bool PlaybackController::resumeSession(String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (!targetOnline()) {
     message = "no target player";
@@ -1371,6 +1405,7 @@ bool PlaybackController::resumeSession(String& message) {
 
 bool PlaybackController::pausePlayback(String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (!targetOnline()) {
     message = "no target player";
@@ -1494,6 +1529,7 @@ bool PlaybackController::deviceAvailable(const String& name) const {
 bool PlaybackController::pauseDeviceByName(const String& name,
                                            String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   String trimmed = name;
   trimmed.trim();
@@ -1533,6 +1569,7 @@ bool PlaybackController::pauseDeviceByName(const String& name,
 
 bool PlaybackController::playPause(bool playing) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   if (spotify_ == nullptr) {
     return false;
   }
@@ -1550,6 +1587,7 @@ bool PlaybackController::playPause(bool playing) {
 
 bool PlaybackController::next() {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   if (!targetOnline()) {
     notifications_->emit("play.no_target", "next track");
     return false;
@@ -1567,6 +1605,7 @@ bool PlaybackController::next() {
 
 bool PlaybackController::previous() {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   if (!targetOnline()) {
     notifications_->emit("play.no_target", "previous track");
     return false;
@@ -1584,6 +1623,7 @@ bool PlaybackController::previous() {
 
 bool PlaybackController::volumeStep(float delta) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   (void)delta;
   if (!targetOnline()) {
     notifications_->emit("play.no_target", "volume change");
@@ -1603,6 +1643,7 @@ bool PlaybackController::volumeStep(float delta) {
 
 bool PlaybackController::setVolumeAbsolute(float level, String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (level < 0.0f) {
     level = 0.0f;
@@ -1623,6 +1664,7 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
 
 bool PlaybackController::setShuffleNow(bool on, String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (!targetOnline()) {
     message = "no target player";
@@ -1648,6 +1690,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
 
 bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (value > 2) {
     value = 2;
@@ -1661,6 +1704,7 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
 
 bool PlaybackController::refreshDevicesNow(String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   devices_due_ = true;
   if (requestDevices()) {
     devices_due_ = false;
@@ -1674,6 +1718,7 @@ bool PlaybackController::refreshDevicesNow(String& message) {
 
 bool PlaybackController::pollNow(String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   if (requestPlayer()) {
     last_poll_ms_ = millis();
     have_polled_ = true;
@@ -1687,6 +1732,7 @@ bool PlaybackController::pollNow(String& message) {
 bool PlaybackController::transferTo(const String& source_name,
                                     bool ghost_allowed, String& message) {
   StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
   message = "";
   if (spotify_ == nullptr || !spotify_->configured()) {
     message = "spotify is not configured";

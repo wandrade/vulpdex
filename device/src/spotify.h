@@ -54,6 +54,7 @@ enum class SpotifyOp : uint8_t {
   SetVolume,
   SetShuffle,
   SetRepeat,
+  Authorize,
 };
 
 struct SpotifyResult {
@@ -64,7 +65,9 @@ struct SpotifyResult {
   String error;
   std::vector<SpotifyDeviceInfo> devices;
   SpotifyPlayerState player;
-  String account;
+  String account;       // Spotify user id for an authorization result
+  String display_name;  // Spotify display name for an authorization result
+  String refresh_token; // never logged, only handed to the per-user store
   String scopes;
 };
 
@@ -131,11 +134,32 @@ class SpotifyClient {
   bool startSetVolume(const String& device_id, int percent);
   bool startSetShuffle(const String& device_id, bool on);
   bool startSetRepeat(const String& device_id, const String& state);
+  // Authorization Code + PKCE exchange. Runs in the existing TLS worker so it
+  // does not add a second large stack during login. The caller waits on the
+  // returned result for up to timeout_ms.
+  bool startAuthorize(const String& code, const String& verifier,
+                      const String& redirect_uri);
+  bool takeAuthorizationResult(SpotifyResult& out, uint32_t timeout_ms);
   bool takeResult(SpotifyResult& out);
 
   // Synchronous test for the admin REST endpoint. Only valid while the worker
   // is idle; returns false with a "busy" error otherwise.
   bool testNow(String& error, String& account, String& scopes);
+
+  // Authorization Code + PKCE. The verifier/nonce/expiry are held in the
+  // "spotify" NVS namespace for the duration of one login and cleared on boot.
+  // The redirect URI is registered at GitHub Pages:
+  //   https://wandrade.github.io/vulpdex/spotify-callback.html
+  static constexpr const char* kRedirectUri =
+      "https://wandrade.github.io/vulpdex/spotify-callback.html";
+  bool beginAuthorization(const String& device_url, String& url, String& error);
+  bool validateAuthorizationState(const String& state, String& device_url,
+                                  String& error);
+  String authorizationVerifier();
+  void clearAuthorization();
+  // Switch the refresh token used by the worker. An empty token falls back to
+  // the app credential's refresh token. No token is logged.
+  void setActiveRefreshToken(const String& token, const String& label);
 
   // Marked test hooks. The token/IP hooks require an idle worker.
   void debugExpireToken();
@@ -161,6 +185,7 @@ class SpotifyClient {
     SpotifyOp op = SpotifyOp::None;
     String a;
     String b;
+    String c;
     int number = 0;
     bool flag = false;
   };
@@ -216,6 +241,8 @@ class SpotifyClient {
   void setError(const String& error);
 
   bool test(String& error, String& account, String& scopes);
+  bool authorize(const String& code, const String& verifier,
+                 const String& redirect_uri, SpotifyResult& out);
   bool fetchDevices(std::vector<SpotifyDeviceInfo>& out, String& error);
   bool fetchPlayer(SpotifyPlayerState& out, String& error);
   bool transfer(const String& device_id, bool play, String& error);
@@ -247,7 +274,8 @@ class SpotifyClient {
   // the journaled snapshot or while the worker is idle.
   String client_id_;
   String client_secret_;
-  String refresh_token_;
+  String refresh_token_;        // app credential fallback
+  String active_refresh_token_; // selected user's token, empty = fallback
   String access_token_;
   String scopes_;
   String account_;
@@ -275,8 +303,10 @@ class SpotifyClient {
   SemaphoreHandle_t result_mutex_ = nullptr;
   SemaphoreHandle_t snapshot_mutex_ = nullptr;
   SemaphoreHandle_t cred_mutex_ = nullptr;
+  SemaphoreHandle_t auth_sem_ = nullptr;
   TaskHandle_t worker_ = nullptr;
   volatile bool busy_ = false;
   SpotifyResult result_;
+  SpotifyResult auth_result_;
   Snapshot snapshot_;
 };

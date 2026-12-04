@@ -9,6 +9,7 @@
 #include <esp_ota_ops.h>
 #include <esp_system.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <string.h>
 #include <time.h>
@@ -1473,6 +1474,129 @@ void handleDevicesRefresh() {
 // ---------------------------------------------------------------------------
 // Phase 7: Spotify credentials and playback.
 // ---------------------------------------------------------------------------
+
+String spotifyDeviceBase() {
+  String host = server.hostHeader();
+  if (host.length() == 0) {
+    host = network.ip();
+  }
+  if (host.length() == 0) {
+    host = "192.168.4.1";
+  }
+  return String("http://") + host;
+}
+
+void sendSpotifyRedirect(const String& base, const String& query) {
+  String target = base;
+  while (target.endsWith("/")) {
+    target.remove(target.length() - 1);
+  }
+  target += "/#spotify?";
+  target += query;
+  server.sendHeader("Location", target);
+  server.send(302, "text/plain", "");
+}
+
+void handleSpotifyLogin() {
+  if (!requirePin()) {
+    return;
+  }
+  String url;
+  String error;
+  if (!spotify.beginAuthorization(spotifyDeviceBase(), url, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  String body;
+  body.reserve(url.length() + 160);
+  body += "{\"ok\":true,\"url\":\"";
+  body += jsonEscape(url.c_str());
+  body += "\",\"redirect_uri\":\"";
+  body += jsonEscape(SpotifyClient::kRedirectUri);
+  body += "\",\"expires_in\":600}";
+  sendJson(200, body);
+}
+
+void handleSpotifyCallback() {
+  const String base = spotifyDeviceBase();
+  const String code = server.arg("code");
+  const String state = server.arg("state");
+  if (code.length() == 0 || state.length() == 0) {
+    sendSpotifyRedirect(base, "login=error&code=missing_code");
+    return;
+  }
+  String device_url;
+  String error;
+  if (!spotify.validateAuthorizationState(state, device_url, error)) {
+    Log.warn("SPOT", "authorization callback rejected: %s", error.c_str());
+    sendSpotifyRedirect(base, "login=error&code=state_invalid");
+    return;
+  }
+  const String verifier = spotify.authorizationVerifier();
+  if (verifier.length() == 0) {
+    sendSpotifyRedirect(base, "login=error&code=verifier_missing");
+    return;
+  }
+  // A background player/device poll can be in flight. Give it a moment to
+  // finish instead of failing a login the user just completed in the browser.
+  const uint32_t wait_start = millis();
+  while (spotify.busy() && millis() - wait_start < 10000) {
+    delay(50);
+  }
+  if (spotify.busy()) {
+    sendSpotifyRedirect(base, "login=error&code=busy");
+    return;
+  }
+  if (!spotify.startAuthorize(code, verifier, SpotifyClient::kRedirectUri)) {
+    spotify.clearAuthorization();
+    sendSpotifyRedirect(base, "login=error&code=busy");
+    return;
+  }
+  SpotifyResult result;
+  if (!spotify.takeAuthorizationResult(result, 30000)) {
+    spotify.clearAuthorization();
+    sendSpotifyRedirect(base, "login=error&code=timeout");
+    return;
+  }
+  spotify.clearAuthorization();
+  if (!result.ok) {
+    Log.warn("SPOT", "authorization exchange failed");
+    sendSpotifyRedirect(base, "login=error&code=exchange_failed");
+    return;
+  }
+
+  int slot = registries.userIndexForSpotifyAccount(result.account);
+  if (slot == 0) {
+    slot = registries.userIndexForLabel(result.display_name);
+  }
+  String user_error;
+  if (slot > 0) {
+    if (!registries.setSpotifyUserIdentity(slot, result.account,
+                                           result.display_name,
+                                           user_error)) {
+      sendSpotifyRedirect(base, "login=error&code=user_store");
+      return;
+    }
+  } else {
+    String message;
+    if (!registries.appendUser(result.account, result.display_name, slot,
+                               message)) {
+      sendSpotifyRedirect(base,
+                          message.indexOf("full") >= 0
+                              ? "login=error&code=user_slots_full"
+                              : "login=error&code=user_store");
+      return;
+    }
+  }
+  if (!registries.setUserRefreshToken(slot, result.refresh_token)) {
+    sendSpotifyRedirect(base, "login=error&code=token_store");
+    return;
+  }
+  selections.setUser(SelectionStore::canonical(slot));
+  char query[64];
+  snprintf(query, sizeof(query), "login=ok&slot=%02d", slot);
+  sendSpotifyRedirect(base, query);
+}
 
 void handleSpotifyGet() {
   if (!requirePin()) {
@@ -4070,6 +4194,8 @@ void setup() {
   server.on("/api/spotify", HTTP_GET, handleSpotifyGet);
   server.on("/api/spotify", HTTP_PUT, handleSpotifyPut);
   server.on("/api/spotify/test", HTTP_POST, handleSpotifyTest);
+  server.on("/api/spotify/login", HTTP_GET, handleSpotifyLogin);
+  server.on("/api/spotify/callback", HTTP_GET, handleSpotifyCallback);
   server.on("/api/debug/playback", HTTP_GET, handleDebugPlaybackGet);
   server.on("/api/debug/playback", HTTP_POST, handleDebugPlaybackPost);
   server.on("/api/settings", HTTP_GET, handleSettingsGet);

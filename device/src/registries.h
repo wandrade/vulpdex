@@ -94,6 +94,18 @@ class Registries {
   // Phase 8 registration: find the first entry whose account matches, and
   // refresh its label in place without touching the account or the selection.
   int userIndexForAccount(const String& account) const;  // 1-based, 0 none
+  // Exact Spotify user id lookup and normalized label lookup. The OAuth
+  // callback uses both so a re-login updates a user in place.
+  int userIndexForSpotifyAccount(const String& id) const;
+  int userIndexForLabel(const String& label) const;
+  // OAuth callback: replace the account (Spotify user id) and label in place.
+  bool setSpotifyUserIdentity(int user, const String& account,
+                              const String& label, String& error);
+  // Per-user refresh tokens live in the separate NVS namespace "utok" keyed
+  // by user slot. They are never included in the users table or export.
+  bool setUserRefreshToken(int user, const String& token);
+  String userRefreshToken(int user);
+  void clearUserRefreshToken(int user);
   // Number of used entries with the same normalized account. Registration
   // refuses to derive a label from a shared account (count > 1).
   int accountUserCount(const String& account) const;
@@ -168,8 +180,10 @@ class Registries {
 
   Preferences user_prefs_;
   Preferences device_prefs_;
+  Preferences token_prefs_;
   bool user_nvs_ = false;
   bool device_nvs_ = false;
+  bool token_nvs_ = false;
 
   UserRecord users_[kUserCount];
   DeviceRecord devices_[kDeviceCount];
