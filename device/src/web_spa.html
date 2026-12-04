@@ -33,6 +33,13 @@ details.collapsible[open]>summary{margin-bottom:10px}
 .handoff{border:1px solid var(--accent);border-radius:9px;padding:12px;margin:10px 0;background:var(--soft)}
 .handoff h3{margin:0 0 6px;font-size:1rem;color:var(--accent)}
 .handoff p{margin:0 0 8px;overflow-wrap:anywhere}
+.spotify-app-grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:18px;align-items:start}
+.spotify-setup h3{margin:0 0 6px;font-size:.95rem}
+.spotify-setup ol{margin:0;padding-left:20px}
+.spotify-setup li{margin:6px 0}
+.spotify-fields{min-width:0}
+@media(max-width:820px){.spotify-app-grid{grid-template-columns:1fr}}
+.page-footer{max-width:1040px;margin:0 auto;padding:0 16px 24px;font-size:.78rem;text-align:center;color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 18px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:.92rem}
 .kv dt{color:var(--muted);white-space:nowrap}
@@ -161,17 +168,21 @@ a{color:var(--accent)}
 <p class="hint" id="spotify-users-hint">Click Add User, sign in with that person's Spotify account, and approve. The device stores their own refresh token in the user slot and shows the account in this table. Label and account are inline-editable, and the bin asks first.</p>
 <p id="user-msg" class="msg"></p>
 </details>
-<details class="card collapsible" id="spotify-app-section" open>
-<summary><span class="summary-title">App credentials</span> <span id="spotify-app-badge" class="pill">loading</span></summary>
-<div id="spotify-onboarding" class="onboarding">
+<div class="card" id="spotify-app-section">
+<h2>App credentials <span id="spotify-app-badge" class="pill">loading</span></h2>
+<div class="spotify-app-grid">
+<div class="spotify-setup" id="spotify-setup">
+<h3>Spotify app setup</h3>
 <ol>
-<li>Create or select the app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com/dashboard</a>.</li>
-<li>Add this exact redirect URI and enable GitHub Pages for the <code>docs/</code> folder:
-<div class="copyrow"><code id="spotify-redirect-uri">https://wandrade.github.io/vulpdex/spotify-callback.html</code><button id="spotify-copy-redirect" type="button">Copy</button></div></li>
-<li>Copy the app's Client ID and Client Secret into the fields below.</li>
-<li>Press <b>Save credentials</b>, then <b>Test connection</b>.</li>
+<li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com/dashboard</a> and select the app whose client ID is already on the box.</li>
+<li>Edit <b>Settings -&gt; Redirect URIs</b>, add exactly:
+<div class="copyrow"><code id="spotify-redirect-uri">https://wandrade.github.io/vulpdex/spotify-callback.html</code><button id="spotify-copy-redirect" type="button">Copy</button></div>
+Exact string match, no trailing slash.</li>
+<li>Save.</li>
 </ol>
+<p class="hint">The same redirect URI must also be live on GitHub Pages from the project <code>docs/</code> folder.</p>
 </div>
+<div class="spotify-fields">
 <div id="spotify-state" class="kv"><span class="muted">loading...</span></div>
 <div class="row"><label class="grow">Client ID<input id="spotify-client-id" maxlength="128" placeholder="leave blank to keep stored" autocomplete="off"></label></div>
 <div class="row"><label class="grow">Client secret<input id="spotify-client-secret" type="password" maxlength="256" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
@@ -179,7 +190,9 @@ a{color:var(--accent)}
 <div class="row"><button id="spotify-save" class="primary">Save credentials</button><button id="spotify-test">Test connection</button></div>
 <p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error.</p>
 <p id="spotify-msg" class="msg"></p>
-</details>
+</div>
+</div>
+</div>
 </section>
 
 <section id="panel-devices">
@@ -312,6 +325,8 @@ a{color:var(--accent)}
 </div>
 </section>
 </main>
+
+<footer id="page-footer" class="page-footer muted"><span id="footer-firmware">firmware unknown</span> &middot; <span id="footer-ui">UI build unknown</span></footer>
 
 <div id="gate" class="modal hidden">
 <div class="card">
@@ -760,7 +775,9 @@ let spotifyForceUsersOpen = false;
 function spotifySectionState(flags) {
   const configured = !!flags.credentials_configured;
   const users = Number(flags.users_count || 0);
-  return {appOpen: !configured, usersOpen: configured && users === 0};
+  // The app-credentials card and its setup instructions are always visible.
+  // Only the Users section auto-opens when credentials exist but no user does.
+  return {appOpen: true, usersOpen: configured && users === 0};
 }
 function applySpotifyOnboarding(flags) {
   const configured = !!flags.credentials_configured;
@@ -770,9 +787,7 @@ function applySpotifyOnboarding(flags) {
   const key = (configured ? '1' : '0') + ':' + users;
   if (key !== spotifyOnboardingKey) {
     spotifyOnboardingKey = key;
-    const app = $('spotify-app-section');
     const usersEl = $('spotify-users-section');
-    if (app) app.open = state.appOpen;
     if (usersEl) usersEl.open = state.usersOpen;
   }
   if (spotifyForceUsersOpen) {
@@ -784,8 +799,6 @@ function applySpotifyOnboarding(flags) {
   if (appBadge) appBadge.textContent = configured ? 'configured' : 'not configured';
   const usersBadge = $('spotify-users-badge');
   if (usersBadge) usersBadge.textContent = users + ' / 12 users';
-  const onboarding = $('spotify-onboarding');
-  if (onboarding) onboarding.classList.toggle('hidden', configured);
   const usersHint = $('spotify-users-hint');
   if (usersHint) usersHint.classList.toggle('hidden', users > 0);
   updateSpotifyAddUser();
@@ -1318,8 +1331,6 @@ async function saveSpotify() {
   try {
     const j = await api('/api/spotify', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     await loadSpotify();
-    const appSection = $('spotify-app-section');
-    if (appSection) appSection.open = true;
     setMsg('spotify-msg', 'Saved and tested: ' + (j.ok ? 'ok' : 'failed') + (j.account ? ' as ' + j.account : '') + (j.error ? ' (' + j.error + ')' : ''), !j.ok);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
@@ -1327,8 +1338,6 @@ async function testSpotify() {
   try {
     const j = await api('/api/spotify/test', {method: 'POST'});
     await loadSpotify();
-    const appSection = $('spotify-app-section');
-    if (appSection) appSection.open = true;
     setMsg('spotify-msg', 'Test ' + (j.ok ? 'passed' : 'failed') + (j.account ? ' as ' + j.account : '') + (j.error ? ' (' + j.error + ')' : ''), !j.ok);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
@@ -1400,7 +1409,9 @@ function handleSpotifyHash() {
   const q = hash.indexOf('?') >= 0 ? hash.substring(hash.indexOf('?') + 1) : '';
   const params = new URLSearchParams(q);
   const login = params.get('login');
-  spotifyForceUsersOpen = true;
+  // Only force the Users section open when returning from a login. A plain
+  // #spotify tab visit must keep the normal auto-collapse state.
+  spotifyForceUsersOpen = (login === 'ok' || login === 'error');
   showTab('spotify');
   if (login === 'ok') {
     setMsg('spotify-login-msg', 'Spotify user registered in slot ' + (params.get('slot') || '') + '.', false);
@@ -1414,8 +1425,13 @@ function startApp() {
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
+  const UI_BUILD = '2026-12-04.2';
+  const footerUi = $('footer-ui');
+  if (footerUi) footerUi.textContent = 'UI build ' + UI_BUILD;
   api('/api/version').then(v => {
     $('devid').textContent = v.id || '';
+    const footerFw = $('footer-firmware');
+    if (footerFw) footerFw.textContent = 'firmware ' + (v.version || 'unknown');
     if (v.network && (v.network.provisioning || (location.hostname === '192.168.4.1' && v.network.portal_open))) {
       try { history.replaceState(null, '', '#settings/network'); } catch (e) {}
       applyProvisioningMode(true);
