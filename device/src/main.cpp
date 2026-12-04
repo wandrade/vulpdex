@@ -396,7 +396,13 @@ String networkStateJson() {
   body += network.stationStatus();
   body += ",\"ap_ssid\":\"";
   body += jsonEscape(network.apSsid().c_str());
-  body += "\",\"ap_ip\":\"";
+  body += "\",\"hostname\":\"";
+  body += jsonEscape(identity.hostname());
+  body += "\",\"ap_grace_ms\":";
+  body += static_cast<unsigned long>(network.apGraceRemainingMs());
+  body += ",\"ap_handoff\":";
+  body += boolJson(network.portalOpen() && network.connected());
+  body += ",\"ap_ip\":\"";
   body += network.apIp();
   body += "\",\"ap_ip_raw\":\"";
   body += network.apIpRaw();
@@ -569,6 +575,16 @@ void handleStatus() {
   body += registries.usersSummaryJson();
   body += ",\"devices\":";
   body += registries.devicesSummaryJson();
+  body += "}";
+
+  body += ",\"onboarding\":{\"credentials_configured\":";
+  body += boolJson(spotify.appCredentialsSet());
+  body += ",\"users_count\":";
+  body += registries.userCount();
+  body += ",\"user_slots_free\":";
+  body += Registries::kUserCount - registries.userCount();
+  body += ",\"provisioning\":";
+  body += boolJson(network.provisioning());
   body += "}";
 
   body += ",\"reject\":{\"tag\":\"";
@@ -783,6 +799,11 @@ void handleNetworkPut() {
   net_apply_pending = true;
   net_reset_pending = false;
   net_action_at_ms = millis() + 300;
+}
+
+void handleNetworkPortalClose() {
+  network.closePortal();
+  sendJson(200, "{\"ok\":true,\"portal_open\":false}");
 }
 
 void handleNetworkPortal() {
@@ -1603,13 +1624,32 @@ void handleSpotifyGet() {
     return;
   }
   // configJson masks the client id and never includes the secret or refresh
-  // token.
-  sendJson(200, spotify.configJson());
+  // token. The onboarding flags let the SPA expand the right section.
+  String body = spotify.configJson();
+  if (body.endsWith("}")) {
+    body.remove(body.length() - 1);
+  }
+  body += ",\"credentials_configured\":";
+  body += boolJson(spotify.appCredentialsSet());
+  body += ",\"users_count\":";
+  body += registries.userCount();
+  body += ",\"user_slots_free\":";
+  body += Registries::kUserCount - registries.userCount();
+  body += ",\"provisioning\":";
+  body += boolJson(network.provisioning());
+  body += '}';
+  sendJson(200, body);
 }
 
 void handleSpotifyPut() {
   if (!requirePin()) {
     return;
+  }
+  // A background poll may be in flight. Let it finish instead of failing a
+  // save the user just submitted.
+  const uint32_t save_wait = millis();
+  while (spotify.busy() && millis() - save_wait < 10000) {
+    delay(50);
   }
   JsonDoc doc;
   String error;
@@ -1646,6 +1686,10 @@ void handleSpotifyPut() {
 void handleSpotifyTest() {
   if (!requirePin()) {
     return;
+  }
+  const uint32_t test_wait = millis();
+  while (spotify.busy() && millis() - test_wait < 10000) {
+    delay(50);
   }
   String error;
   String account;
@@ -4173,6 +4217,7 @@ void setup() {
   server.on("/api/network", HTTP_PUT, handleNetworkPut);
   server.on("/api/network/scan", HTTP_GET, handleNetworkScan);
   server.on("/api/network/portal", HTTP_POST, handleNetworkPortal);
+  server.on("/api/network/portal/close", HTTP_POST, handleNetworkPortalClose);
   server.on("/api/network/factory-reset", HTTP_POST,
             handleNetworkFactoryReset);
   // Phase 10 feature 93: full factory reset (all namespaces, PIN recovery).

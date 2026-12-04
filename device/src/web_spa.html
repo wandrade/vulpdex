@@ -19,6 +19,20 @@ section{display:none}
 section.active{display:block}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 14px}
 .card h2{font-size:1rem;margin:0 0 10px}
+details.collapsible>summary{cursor:pointer;list-style:none;font-weight:650;font-size:1rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+details.collapsible>summary::-webkit-details-marker{display:none}
+details.collapsible>summary::before{content:'▸';color:var(--muted);font-size:1.1rem;line-height:1}
+details.collapsible[open]>summary::before{content:'▾'}
+details.collapsible>summary .pill{font-weight:400;color:var(--muted)}
+details.collapsible[open]>summary{margin-bottom:10px}
+.copyrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
+.copyrow code{flex:1 1 260px;white-space:normal}
+.onboarding{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+.onboarding ol{margin:0;padding-left:20px}
+.onboarding li{margin:5px 0}
+.handoff{border:1px solid var(--accent);border-radius:9px;padding:12px;margin:10px 0;background:var(--soft)}
+.handoff h3{margin:0 0 6px;font-size:1rem;color:var(--accent)}
+.handoff p{margin:0 0 8px;overflow-wrap:anywhere}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 18px}
 .kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:.92rem}
 .kv dt{color:var(--muted);white-space:nowrap}
@@ -139,21 +153,33 @@ a{color:var(--accent)}
 </section>
 
 <section id="panel-spotify">
-<div class="card"><h2>Users</h2><div id="user-table"><span class="muted">loading...</span></div>
-<div class="row"><button id="spotify-add-user" class="primary">Add User with Spotify</button><span id="spotify-user-count" class="muted"></span></div>
-<p class="hint">Only registered users are listed. Label and account save on Enter or blur. Use the bin to remove one; the confirmation asks first. Add User opens the Spotify login and stores that user's own refresh token in the user slot.</p>
 <p id="spotify-login-msg" class="msg"></p>
+<details class="card collapsible" id="spotify-users-section" open>
+<summary><span class="summary-title">Users</span> <span id="spotify-users-badge" class="pill">loading</span></summary>
+<div id="user-table"><span class="muted">loading...</span></div>
+<div class="row"><button id="spotify-add-user" class="primary">Add User with Spotify</button><span id="spotify-user-count" class="muted"></span></div>
+<p class="hint" id="spotify-users-hint">Click Add User, sign in with that person's Spotify account, and approve. The device stores their own refresh token in the user slot and shows the account in this table. Label and account are inline-editable, and the bin asks first.</p>
 <p id="user-msg" class="msg"></p>
+</details>
+<details class="card collapsible" id="spotify-app-section" open>
+<summary><span class="summary-title">App credentials</span> <span id="spotify-app-badge" class="pill">loading</span></summary>
+<div id="spotify-onboarding" class="onboarding">
+<ol>
+<li>Create or select the app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com/dashboard</a>.</li>
+<li>Add this exact redirect URI and enable GitHub Pages for the <code>docs/</code> folder:
+<div class="copyrow"><code id="spotify-redirect-uri">https://wandrade.github.io/vulpdex/spotify-callback.html</code><button id="spotify-copy-redirect" type="button">Copy</button></div></li>
+<li>Copy the app's Client ID and Client Secret into the fields below.</li>
+<li>Press <b>Save credentials</b>, then <b>Test connection</b>.</li>
+</ol>
 </div>
-<div class="card"><h2>App credentials</h2>
 <div id="spotify-state" class="kv"><span class="muted">loading...</span></div>
 <div class="row"><label class="grow">Client ID<input id="spotify-client-id" maxlength="128" placeholder="leave blank to keep stored" autocomplete="off"></label></div>
 <div class="row"><label class="grow">Client secret<input id="spotify-client-secret" type="password" maxlength="256" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><label class="grow">Refresh token<input id="spotify-refresh-token" type="password" maxlength="512" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><button id="spotify-save" class="primary">Save credentials</button><button id="spotify-test">Test connection</button></div>
-<p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error. For per-user login, register this exact redirect URI in the Spotify app dashboard and enable GitHub Pages: <code>https://wandrade.github.io/vulpdex/spotify-callback.html</code>.</p>
+<p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error.</p>
 <p id="spotify-msg" class="msg"></p>
-</div>
+</details>
 </section>
 
 <section id="panel-devices">
@@ -197,6 +223,11 @@ a{color:var(--accent)}
 </div>
 </div>
 <p id="wifi-msg" class="msg"></p>
+<div id="wifi-handoff" class="handoff hidden">
+<h3>Connected</h3>
+<p id="wifi-handoff-text"></p>
+<button id="wifi-open-device" class="primary" type="button">Open device</button>
+</div>
 </div>
 <div class="card" id="network-maintenance-card"><h2>Provisioning</h2>
 <div class="row"><a href="/network">Open the provisioning page</a><button id="net-portal">Open setup AP</button><button id="net-refresh">Refresh</button></div>
@@ -483,7 +514,7 @@ async function loadStatus() {
       '<dt>Notifications</dt><dd>' + esc((s.notifications || {}).count) + ' total</dd>';
     $('devid').textContent = s.id || '';
     updateCartStatus(s);
-    applyProvisioningMode(!!(s.network && s.network.provisioning));
+    applyProvisioningMode(!!(s.network && s.network.provisioning) || (location.hostname === '192.168.4.1' && !!(s.network && s.network.portal_open)));
   } catch (e) {
     $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
   }
@@ -719,8 +750,45 @@ async function deleteUser(key) {
     const j = await api('/api/users/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: Number(key)})});
     setMsg('user-msg', j.message || (j.ok ? 'Removed user ' + key : 'Not removed'), !j.ok);
     await loadUsers();
+    await loadSpotify();
     pollNotifications(false);
   } catch (e) { setMsg('user-msg', e.message, true); }
+}
+let spotifyCredentialsConfigured = false;
+let spotifyOnboardingKey = '';
+let spotifyForceUsersOpen = false;
+function spotifySectionState(flags) {
+  const configured = !!flags.credentials_configured;
+  const users = Number(flags.users_count || 0);
+  return {appOpen: !configured, usersOpen: configured && users === 0};
+}
+function applySpotifyOnboarding(flags) {
+  const configured = !!flags.credentials_configured;
+  const users = Number(flags.users_count || 0);
+  spotifyCredentialsConfigured = configured;
+  const state = spotifySectionState(flags);
+  const key = (configured ? '1' : '0') + ':' + users;
+  if (key !== spotifyOnboardingKey) {
+    spotifyOnboardingKey = key;
+    const app = $('spotify-app-section');
+    const usersEl = $('spotify-users-section');
+    if (app) app.open = state.appOpen;
+    if (usersEl) usersEl.open = state.usersOpen;
+  }
+  if (spotifyForceUsersOpen) {
+    spotifyForceUsersOpen = false;
+    const usersEl = $('spotify-users-section');
+    if (usersEl) usersEl.open = true;
+  }
+  const appBadge = $('spotify-app-badge');
+  if (appBadge) appBadge.textContent = configured ? 'configured' : 'not configured';
+  const usersBadge = $('spotify-users-badge');
+  if (usersBadge) usersBadge.textContent = users + ' / 12 users';
+  const onboarding = $('spotify-onboarding');
+  if (onboarding) onboarding.classList.toggle('hidden', configured);
+  const usersHint = $('spotify-users-hint');
+  if (usersHint) usersHint.classList.toggle('hidden', users > 0);
+  updateSpotifyAddUser();
 }
 function updateSpotifyAddUser() {
   const btn = $('spotify-add-user');
@@ -732,7 +800,10 @@ function updateSpotifyAddUser() {
     if (u.account || u.label) ++count;
   }
   if (cap) cap.textContent = count + ' / 12 users';
-  if (count >= 12) {
+  if (!spotifyCredentialsConfigured) {
+    btn.disabled = true;
+    btn.textContent = 'Configure app credentials first';
+  } else if (count >= 12) {
     btn.disabled = true;
     btn.textContent = 'All user slots used';
   } else {
@@ -919,6 +990,54 @@ function stationStatusText(code) {
     default: return 'status ' + code;
   }
 }
+let wifiHandoffTimer = null;
+function hideWifiHandoff() {
+  const el = $('wifi-handoff');
+  if (el) el.classList.add('hidden');
+  if (wifiHandoffTimer) {
+    clearInterval(wifiHandoffTimer);
+    wifiHandoffTimer = null;
+  }
+}
+function showWifiHandoff(state) {
+  const el = $('wifi-handoff');
+  if (!el) return;
+  const ip = state.ip || '';
+  const ssid = state.ssid || '';
+  const mdns = state.hostname ? state.hostname + '.local' : '';
+  const remaining = Number(state.ap_grace_ms || 0);
+  let text = 'Connected to ' + ssid + ' at http://' + ip + '/. Switch your phone to ' + ssid + ', then open http://' + ip + '/';
+  if (mdns) text += ' or http://' + mdns + '/';
+  text += '. The setup AP will close' + (remaining > 0 ? ' in about ' + Math.ceil(remaining / 1000) + ' s' : ' shortly') + '.';
+  $('wifi-handoff-text').textContent = text;
+  const btn = $('wifi-open-device');
+  btn.onclick = () => {
+    const target = 'http://' + ip + '/';
+    // Best effort: the 90 s grace still closes the AP if this request is lost.
+    fetch('/api/network/portal/close', {method: 'POST'}).catch(() => {});
+    window.location.href = target;
+  };
+  el.classList.remove('hidden');
+}
+function updateWifiHandoff(state) {
+  const onSetupAp = location.hostname === '192.168.4.1';
+  if (onSetupAp && state && state.portal_open && state.connected) {
+    showWifiHandoff(state);
+    if (!wifiHandoffTimer) {
+      wifiHandoffTimer = setInterval(async () => {
+        try {
+          const j = await api('/api/network');
+          updateWifiHandoff(j.state || {});
+        } catch (e) {
+          clearInterval(wifiHandoffTimer);
+          wifiHandoffTimer = null;
+        }
+      }, 3000);
+    }
+  } else {
+    hideWifiHandoff();
+  }
+}
 async function loadNetwork() {
   try {
     const j = await api('/api/network');
@@ -949,7 +1068,8 @@ async function loadNetwork() {
       '<dt>Setup SSID</dt><dd>' + esc(s.ap_ssid || '(unknown)') + '</dd>' +
       '<dt>Static</dt><dd>' + (n.static ? esc(n.ip + ' / ' + n.mask + ' / ' + n.gw) : 'DHCP') + '</dd>';
     setMsg('net-msg', '', false);
-    applyProvisioningMode(!!s.provisioning);
+    updateWifiHandoff(s);
+    applyProvisioningMode(!!s.provisioning || (location.hostname === '192.168.4.1' && !!s.portal_open));
   } catch (e) { setMsg('net-msg', e.message, true); }
 }
 async function waitForNetworkOutcome(ssid) {
@@ -960,7 +1080,14 @@ async function waitForNetworkOutcome(ssid) {
       const j = await api('/api/network');
       const s = last = j.state || {};
       if (s.connected) {
-        setMsg('wifi-msg', 'Connected to ' + ssid + ' at http://' + (s.ip || '') + '/. The setup AP is closing. The SSID and Save stay here.', false);
+        const ip = s.ip || '';
+        const mdns = s.hostname ? s.hostname + '.local' : '';
+        if (location.hostname === '192.168.4.1') {
+          setMsg('wifi-msg', 'Connected to ' + ssid + ' at http://' + ip + '/. Switch your phone to ' + ssid + ', then open http://' + ip + '/' + (mdns ? ' or http://' + mdns + '/' : '') + '. The setup AP stays open for the handoff.', false);
+          showWifiHandoff(s);
+        } else {
+          setMsg('wifi-msg', 'Connected to ' + ssid + ' at http://' + ip + '/. The SSID and Save stay here.', false);
+        }
         await loadNetwork();
         return;
       }
@@ -1179,7 +1306,7 @@ async function loadSpotify() {
     $('spotify-client-id').value = '';
     $('spotify-client-secret').value = '';
     $('spotify-refresh-token').value = '';
-    updateSpotifyAddUser();
+    applySpotifyOnboarding(j);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
 async function saveSpotify() {
@@ -1191,6 +1318,8 @@ async function saveSpotify() {
   try {
     const j = await api('/api/spotify', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     await loadSpotify();
+    const appSection = $('spotify-app-section');
+    if (appSection) appSection.open = true;
     setMsg('spotify-msg', 'Saved and tested: ' + (j.ok ? 'ok' : 'failed') + (j.account ? ' as ' + j.account : '') + (j.error ? ' (' + j.error + ')' : ''), !j.ok);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
@@ -1198,6 +1327,8 @@ async function testSpotify() {
   try {
     const j = await api('/api/spotify/test', {method: 'POST'});
     await loadSpotify();
+    const appSection = $('spotify-app-section');
+    if (appSection) appSection.open = true;
     setMsg('spotify-msg', 'Test ' + (j.ok ? 'passed' : 'failed') + (j.account ? ' as ' + j.account : '') + (j.error ? ' (' + j.error + ')' : ''), !j.ok);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
@@ -1269,6 +1400,7 @@ function handleSpotifyHash() {
   const q = hash.indexOf('?') >= 0 ? hash.substring(hash.indexOf('?') + 1) : '';
   const params = new URLSearchParams(q);
   const login = params.get('login');
+  spotifyForceUsersOpen = true;
   showTab('spotify');
   if (login === 'ok') {
     setMsg('spotify-login-msg', 'Spotify user registered in slot ' + (params.get('slot') || '') + '.', false);
@@ -1284,7 +1416,7 @@ function startApp() {
   $('change').classList.add('hidden');
   api('/api/version').then(v => {
     $('devid').textContent = v.id || '';
-    if (v.network && v.network.provisioning) {
+    if (v.network && (v.network.provisioning || (location.hostname === '192.168.4.1' && v.network.portal_open))) {
       try { history.replaceState(null, '', '#settings/network'); } catch (e) {}
       applyProvisioningMode(true);
     } else if (!routeFromHash()) {
@@ -1421,6 +1553,15 @@ $('wifi-scan-list').addEventListener('click', e => {
 });
 $('mqtt-save').addEventListener('click', saveMqtt);
 $('mqtt-refresh').addEventListener('click', loadMqtt);
+$('spotify-copy-redirect').addEventListener('click', async () => {
+  const text = $('spotify-redirect-uri').textContent;
+  try {
+    await navigator.clipboard.writeText(text);
+    setMsg('spotify-msg', 'Redirect URI copied.', false);
+  } catch (e) {
+    setMsg('spotify-msg', 'Copy failed. Select the URI in the code block and copy it manually.', true);
+  }
+});
 $('spotify-add-user').addEventListener('click', async () => {
   try {
     const j = await api('/api/spotify/login');

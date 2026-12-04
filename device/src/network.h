@@ -38,6 +38,8 @@ class NetworkService {
   bool portalOpen() const { return portal_open_; }
   // Station down while the setup AP is serving the provisioning page.
   bool provisioning() const { return portal_open_ && !connected(); }
+  // Grace remaining while an automatic setup AP stays open after a join.
+  uint32_t apGraceRemainingMs() const;
   int stationStatus() const;
   String apSsid() const { return String(identity_.apSsid()); }
   Source source() const { return source_; }
@@ -110,6 +112,7 @@ class NetworkService {
   Source source_ = Source::None;
   bool portal_open_ = false;
   bool portal_manual_ = false;
+  uint32_t ap_grace_until_ms_ = 0;
   bool was_connected_ = false;
   bool ever_connected_ = false;
   bool ntp_started_ = false;

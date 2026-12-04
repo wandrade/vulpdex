@@ -136,6 +136,17 @@ void NetworkService::connectWith(Source source) {
             static_cast<int>(WiFi.status()));
 }
 
+uint32_t NetworkService::apGraceRemainingMs() const {
+  if (!portal_open_ || ap_grace_until_ms_ == 0) {
+    return 0;
+  }
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(ap_grace_until_ms_ - now) <= 0) {
+    return 0;
+  }
+  return ap_grace_until_ms_ - now;
+}
+
 int NetworkService::stationStatus() const {
   return static_cast<int>(WiFi.status());
 }
@@ -368,6 +379,7 @@ void NetworkService::closePortal() {
   WiFi.mode(WIFI_STA);
   portal_open_ = false;
   portal_manual_ = false;
+  ap_grace_until_ms_ = 0;
   log_.info("NET", "portal closed, wifi mode=%d ap_ip=%s",
             static_cast<int>(WiFi.getMode()),
             WiFi.softAPIP().toString().c_str());
@@ -412,7 +424,12 @@ void NetworkService::handleConnected() {
 
   if (transition) {
     if (portal_open_ && !portal_manual_) {
-      closePortal();
+      // Keep the setup AP reachable long enough for the phone page to learn
+      // the new station address. The loop closes it after the grace.
+      ap_grace_until_ms_ = millis() + 90000;
+      log_.info("NET",
+                "join succeeded; keeping setup AP open for a 90 s handoff "
+                "grace");
     }
 
     connected_ms_ = millis();
@@ -497,6 +514,12 @@ void NetworkService::loop() {
     handleConnected();
   } else {
     handleDisconnected();
+  }
+  if (connected_now && portal_open_ && !portal_manual_ &&
+      ap_grace_until_ms_ != 0 &&
+      static_cast<int32_t>(millis() - ap_grace_until_ms_) >= 0) {
+    log_.info("NET", "setup AP handoff grace expired; closing portal");
+    closePortal();
   }
   was_connected_ = connected_now;
 }

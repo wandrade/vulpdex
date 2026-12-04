@@ -89,6 +89,10 @@ class SpotifyClient {
   void loop() {}
 
   bool configured() const { return configured_; }
+  // True when both app pieces needed for per-user login are present.
+  bool appCredentialsSet() const {
+    return client_id_.length() > 0 && client_secret_.length() > 0;
+  }
   bool busy() const { return busy_; }
   bool hasToken() const;
   bool tokenValid() const;

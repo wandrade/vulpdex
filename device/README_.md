@@ -8,14 +8,17 @@ time dependency.
 
 Repository: <https://github.com/wandrade/vulpdex>
 
-Current firmware: **0.13.0**. It is built on the proven 0.11.2 reader base
+Current firmware: **0.13.14**. It is built on the proven 0.11.2 reader base
 (the 0.12.2/0.12.3 reader experiments are deliberately absent), keeps the
-Vulpdex identity and NVS migration, and moves the reader plus the whole tag
-path and the LED animation into dedicated FreeRTOS tasks. The protocol bytes
+Vulpdex identity and NVS migration, and moves the reader/tag path, the web
+server and the LED animation into dedicated FreeRTOS tasks. The protocol bytes
 and timings are unchanged from 0.11.2: `InListPassiveTarget` with `MaxTg=2`
 and no `MxRtyPassiveActivation` byte, the 150 ms response wait, the 64-byte
-read window and the existing retry/recovery path. See "Task model and locking
-(0.13.0)" and "Phase status" below.
+read window and the existing retry/recovery path. The 0.13.x line also adds
+the inline Dashboard/Cartridges/Spotify/Devices UI, per-device display
+aliases, the provisioning-only WiFi view and per-user Spotify Authorization
+Code + PKCE login. See "Task model and locking (0.13.14)" and "Phase status"
+below.
 
 The release candidate stays below 1.0.0 because the 10-second Random-hold
 factory reset and a true VBUS loss are physical tests that cannot be
@@ -45,24 +48,30 @@ original `jukeslot` names internally and are deliberately not renamed.
 - The container image `localhost/jukeslot-tools:latest` keeps its name. It is
   tooling, not product identity.
 
-## Task model and locking (0.13.0)
+## Task model and locking (0.13.14)
 
 The ESP32-C3 has one core, so the task split is about ownership and
 preemption, not parallelism. The reader/tag task is the only task that touches
 the PN532 or the tag-to-slot-to-selection path. It never serves HTTP,
-serialises JSON, draws the OLED or publishes MQTT. It may call
-`PlaybackController` methods that enqueue work.
+serialises JSON, draws the OLED or publishes MQTT. The web task is the only
+task that calls the WebServer, including the raw web-OTA upload path. The loop
+task keeps display, buttons, the slot timer, Spotify state machines and MQTT
+publishing.
 
-| Task | Priority | Stack | Owns |
+| Task | Priority | Stack (start / min free) | Owns |
 |---|---|---|---|
-| `reader` (reader + tag rules + unknown-tag add) | 3 (highest) | 12288 B | PN532 poll/debounce/publish, unknown-tag add and 400 ms readback, pair rule, commands, selections, follow, auto-pause, notifications |
-| Arduino `loopTask` (HTTP, display, buttons, OTA, slot timer, Spotify state machines, MQTT publish) | 2 | Arduino default | WebServer, U8g2/I2C drawing, buttons, OTA, MQTT, registry/slot maintenance |
-| Spotify worker (`spotify.cpp`) | 1 | 16384 B | TLS/HTTP only |
-| `led` (50 ms animation and RMT show) | 1 | 4096 B | WS2812 animation and `strip.show()` |
+| `reader` (reader + tag rules + unknown-tag add) | 3 (highest) | 10,240 / 7,616 B | PN532 poll/debounce/publish, unknown-tag add and 400 ms readback, pair rule, commands, selections, follow, auto-pause, notifications |
+| `web` (WebServer) | 2 | 10,240 / 4,876 B | `handleClient`, idle-client reaper, all REST handlers, web OTA/Update |
+| Arduino `loopTask` (display, buttons, slot timer, Spotify state machines, MQTT publish) | 2 | Arduino default | U8g2/I2C drawing, buttons, MQTT, registry/slot maintenance, ArduinoOTA |
+| Spotify worker (`spotify.cpp`) | 1 | 10,240 / 5,276 B | TLS/HTTP, token refresh, PKCE exchange |
+| `led` (50 ms animation and RMT show) | 0 (strictly lowest) | 3,072 / 2,432 B | WS2812 animation and `strip.show()` |
 
 Arduino creates `loopTask` at priority 1. `setup()` raises it to 2 before the
-workers start. Priority 0 is the idle priority on this core, so the LED task
-uses 1 (the lowest usable level) rather than 0.
+workers start. The LED task uses `tskIDLE_PRIORITY` (0). At that level it
+shares the scheduler with the idle task; measured under full reader/web load
+it still ticked and called `strip.show()`, at an effective **~75 ms** update
+interval rather than exactly 50 ms. That jitter is the cost of making it
+strictly lowest priority.
 
 One recursive FreeRTOS mutex with priority inheritance protects shared
 in-RAM state. The lock is only ever taken for a snapshot or a state update.
@@ -71,7 +80,7 @@ in-RAM state. The lock is only ever taken for a snapshot or a state update.
 |---|---|
 | Reader publish | tag1/tag2, kinds, count, revision, `isPresent`, inject/stop hooks |
 | Cartridge tables | slot RAM and NVS writes, `at()` snapshots |
-| Registries and selections | users, devices, selected user/device |
+| Registries and selections | users, devices, aliases, selected user/device, per-user token keys |
 | Settings | `DeviceConfig` snapshots and setters |
 | Playback | target/job/player state used by tags, buttons and HTTP |
 | Display inputs | warning request, random-pick label |
@@ -79,15 +88,137 @@ in-RAM state. The lock is only ever taken for a snapshot or a state update.
 | LED | animation state, acknowledgement/rejection, brightness |
 
 The state lock is never held across a PN532 SPI transaction, a U8g2/I2C draw,
-an HTTP send or a network request. Store methods that persist to NVS hold it
-for one key or one packed slot blob; the measured worst case under tag and web
-load was **5.97 ms**. Maximum observed lock wait was **7.42 ms**. The reader's
-polling transaction itself runs outside the lock, so these holds cannot make
-the 150 ms PN532 response window expire.
+an HTTP send or a network request. NVS writes are the remaining slow sections.
+The counter flush was moved outside the lock after it produced a 43 ms hold.
+The real worst case observed under web load is **38.7 ms**, at
+`Registries::putUsers` (one user NVS write plus the selection self-heal), with
+a maximum observed lock wait of **50.3 ms**. A log-ring JSON build held it for
+9.3 ms. These are short enough that the next 200 ms PN532 poll is not missed,
+because the poll transaction itself runs outside the lock, but they are the
+honest bound and are not claimed to be smaller.
 
 MQTT publishes only from the loop task. The bridge is driven by the services'
 monotonic revision counters (reader, slots, registries, selections, settings,
 playback), never by REST polling and never from the reader task.
+
+## UI information architecture (0.13.14)
+
+The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**
+and a gear icon at the right that opens **Settings**. Settings is not a text
+tab at the top level. Inside Settings a horizontal subtab row holds **Network**,
+**MQTT**, **Web PIN**, **Config**, **Firmware/OTA**, **Notifications** and
+**Factory reset**. The subtab row scrolls on a phone and marks the active
+section.
+
+- **Dashboard** shows the live tags/kinds/count, now playing, selected
+  user/device, LED brightness, play mode and volume. A bottom "Advanced status"
+  checkbox reveals uptime, heap, reader counters, task priorities and stack
+  headroom, lock statistics, OTA slots, IP/RSSI/SSID, LittleFS and MQTT state.
+  Its open/closed state is remembered in `localStorage`; the device never
+  depends on it.
+- **Cartridges** is one inline-editable table with music first, then the thick
+  divider and non-music entries. Only configured cartridges are shown. The
+  instruction above the table says to place the cartridge/tag on the reader to
+  register it, shows the live reader state, and switches to **All slots full**
+  when the real free-RFID count reaches zero. The bin asks first and calls the
+  existing remove endpoint.
+- **Spotify** holds the registered Users table and the App credentials card.
+  Only registered users are shown. The Add User button is visible while fewer
+  than 12 users exist and becomes **All user slots used** when full. Label and
+  account are inline-editable and the bin confirms before removal.
+- **Devices** is one table with Device, Name, Source, State and a bin. Name is
+  the display-only alias, saved inline, defaulting to the source. Source is
+  read-only. Offline rows show the last-seen age when it is tracked. Only
+  registered devices are shown.
+- **Settings -> Network** always shows editable SSID/password fields and Save,
+  plus a real scan chooser with signal and lock indicators. Saving keeps the
+  fields visible and reports joining, a wrong password, or the new IP/URL.
+  Static addressing, the provisioning portal button and the network-only reset
+  stay in the same subtab. The AP closes only after a successful join.
+- **Provisioning-only view**: when `network.provisioning` is true (setup AP open
+  and station down), the SPA hides every tab, the gear, all other settings
+  subtabs, static addressing, resets and the portal button. Only the WiFi card
+  (status, scan, SSID, password, Save, errors) remains. This is detected from
+  the device state, not the URL, and a background poll collapses a second tab
+  to the same view. The setup SSID is `vulpdex-<suffix>` and the address is
+  `http://192.168.4.1/`, matching the OLED provisioning screen.
+- **AP to WiFi handoff**: a successful join that started from the setup AP keeps
+  the AP open for a **90 s grace** (`network.ap_grace_ms`). During the grace
+  `/api/network` reports the new station IP, the AP page polls it, shows
+  "Connected to <ssid> at <ip>", tells the user to switch the phone to that
+  SSID and open `http://<ip>/` or `http://<hostname>.local/`, and offers an
+  **Open device** button. The button best-effort calls
+  `POST /api/network/portal/close` before navigating, and the 90 s grace closes
+  the AP if that request is lost. A failed join keeps the AP and the saved
+  fields.
+- **Guided Spotify onboarding**: the Spotify tab has two native collapsible
+  sections. **App credentials** auto-expands while the client id/secret are
+  missing and shows the dashboard link, the exact redirect URI in a copyable
+  code block, the Client ID/Secret/Save/Test steps and the current configured
+  state. **Users** auto-expands when credentials are configured and no users
+  exist, with the Add User instructions. Both collapse once configured, show
+  their state in the summary badge, and can be toggled by hand. Secrets are
+  never shown in clear. The API flags are `credentials_configured`,
+  `users_count`, `user_slots_free` and `provisioning`, available on
+  `/api/spotify` and under `onboarding` on `/api/status`.
+
+## Device aliases, users and cartridge rows (0.13.14)
+
+`DeviceRecord` now has a display-only `alias`. The effective name is the alias
+if set, otherwise the Spotify source. Spotify matching, refresh, transfer and
+pruning stay keyed by source and slot. `device:<name>` resolution tries the
+alias first and then the source, so existing cartridges keep working after an
+alias is added. The 30 s refresh, offline retention and prune do not touch a
+retained alias. Export/import includes `alias`; old documents without it
+default to the source. The device blob is version 2 and version-1 blobs are
+migrated in place on boot.
+
+Users are one inline-editable table. The label is the display name. The bin
+confirms before removal. Empty user and device slots are never rendered.
+Cartridge rows are never rendered when empty; a new cartridge is created by
+placing an unknown tag, which the reader writes to the lowest free RFID slot
+and verifies after 400 ms.
+
+## Per-user Spotify login (0.13.14)
+
+The owner chose Authorization Code + PKCE with a GitHub Pages bounce page.
+
+- Registered redirect URI:
+  `https://wandrade.github.io/vulpdex/spotify-callback.html`.
+  The owner must add that exact URI to the Spotify app dashboard and enable
+  GitHub Pages for the `docs/` folder.
+- `GET /api/spotify/login` (web task, PIN-gated when the gate is on) creates a
+  64-character verifier, a nonce and a 10-minute expiry in the `spotify` NVS
+  namespace, computes the S256 challenge, and returns the
+  `accounts.spotify.com/authorize` URL. The state is
+  base64url(`{"n":nonce,"d":"http://<device>"}`).
+- The static `docs/spotify-callback.html` reads `code`, `state` and `error`,
+  decodes the state, accepts only `http://` targets in 10/8, 172.16/12,
+  192.168/16 or `*.local`, and redirects to
+  `<device>/api/spotify/callback?code=...&state=...`. It never logs or displays
+  the code. `error=access_denied` gets a readable cancellation message.
+- `GET /api/spotify/callback` validates the nonce and expiry, exchanges the
+  code at `accounts.spotify.com/api/token` with the verifier and app client
+  id/secret, fetches `/v1/me`, then matches the Spotify user id first, the
+  display label second, and otherwise appends a user. It updates the account to
+  the unique Spotify id, stores the refresh token in the separate `utok` NVS
+  namespace keyed by user slot, sets the selection and redirects to
+  `/#spotify?login=ok&slot=NN` or an error code. Tokens and codes are never
+  logged or exported.
+- The selected user's refresh token becomes the worker's active token for
+  device refresh, transfer, play, transport and volume. An empty per-user
+  token falls back to the app credential's refresh token. Follow-user switches
+  the active token and forces a device/player refresh.
+- The bounce page is **shared project infrastructure**, not per-device data.
+  Each installer registers the same URI in their own Spotify app. To self-host,
+  copy the single `docs/spotify-callback.html` file to any HTTPS static host,
+  change `SpotifyClient::kRedirectUri` and the Spotify app dashboard to that
+  URL, and rebuild. It has no dependencies and no server-side state.
+
+The end-to-end browser login (real Spotify account) is still **PENDING USER
+TEST**: add the redirect URI, enable Pages, open the device Spotify tab, press
+Add User, approve in Spotify, and confirm the new label/token and the selected
+user's device list.
 
 ## Hardware
 
@@ -147,10 +278,10 @@ persistent PlatformIO cache, and the OTA password read from `secrets.h`.
 device/tools/pio.sh run
 ```
 
-The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.0 image is
-1,511,088 bytes with 79,420 bytes of static RAM. Free heap on the test unit
-ranged from about 44.9 KB during Spotify TLS allocations to about 94 KB
-idle. The build generates `src/web_spa_generated.h` from
+The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.14 image is
+1,586,192 bytes with 82,868 bytes of static RAM. Free heap on the test unit
+ranged from about 35 KB during Spotify TLS allocations to about 88 KB idle;
+the final idle sample was 87,964 B. The build generates `src/web_spa_generated.h` from
 `src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
 font when Pillow is available. The linker figure and `firmware.bin` size are
 recorded in `STEPLOG_.md`.
@@ -380,6 +511,7 @@ off (the default) and with the factory PIN when the gate is on.
 | 9 | MQTT | PASS |
 | 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) verdict PENDING. The 0.11.2 run was invalidated by the 0.12.0 rebrand; a fresh soak must start after the owner's testing and the reader hang are settled. |
 | 13 | Dedicated reader/tag task, LED task, priorities, locking, 0.13.0 | PASS on the device: tag `0A-E8-05-88` read as `user`, count 1, after every OTA. Unknown-tag add/400 ms verify, stop/start, and web OTA verified. The 24 h soak has not been restarted. |
+| 14 | Dashboard/Cartridges/Spotify/Devices UI, aliases, per-user PKCE, provisioning view, guided onboarding, 0.13.14 | PASS on the device for tag reads, registration, aliases, inline tables, scan, save/reconnect, web OTA and PKCE URL/state/callback rejection. Real Spotify browser login and the phone-on-AP wrong-password step are PENDING USER TEST. The 24 h soak has not been restarted. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two

@@ -4770,3 +4770,251 @@ Final-build checks:
   owner confirms normal use.
 - The physical 10-second Random-hold reset, a true VBUS loss and the
   visual/feel checks remain as recorded in Phase 10.
+
+
+## Phase 14 — 0.13.1 to 0.13.14: web task, UI, aliases, provisioning, guided onboarding, per-user Spotify
+
+**Date:** 2026-12-04
+**Device:** `vulpdex-887360` at `10.55.41.176`.
+**Final firmware:** 0.13.14, image 1,586,192 B, 82,868 B static RAM.
+
+### Reader base
+
+The 0.11.2 reader protocol is still the golden path. No frame, command byte,
+deadline or SPI setting changed across 0.13.1-0.13.14. The physical tag
+`CC-4C-23-49` read as `user`, count 1, with 0 failures after every final OTA.
+`0A-E8-05-88` was validated through the reader inject hook because it was not
+the tag resting on the antenna at the end of the run.
+
+### Task plan and the web task
+
+A dedicated `web` task (priority 2, 10,240 B) now owns the WebServer,
+`handleClient`, the idle-client reaper, all REST handlers and the raw web-OTA
+stream. The loop task keeps display, buttons, the slot timer, Spotify state
+machines, ArduinoOTA and MQTT. The reader/tag task stays at priority 3. The
+Spotify worker is 1 and the LED task is 0 (`tskIDLE_PRIORITY`).
+
+Measured stack high-water (free bytes): reader 7,616, web 4,876, LED 2,432,
+Spotify 5,276. At priority 0 the LED task still ticked and called
+`strip.show()`, but the effective interval was about 75 ms rather than exactly
+50 ms because it shares the scheduler with the idle task. This is the
+trade-off of making it strictly lowest.
+
+### Lock measurements, real bound
+
+The counter flush was moved outside the lock after it produced a **43 ms**
+hold (`counter_store.cpp`). The remaining worst observed hold under web load is
+**38.7 ms at `Registries::putUsers`** (one user NVS write plus the selection
+self-heal), with a **50.3 ms** maximum wait. `LogService::json` held the lock
+for 9.3 ms while building the ring JSON. These are the honest bounds. The
+reader's PN532 transaction stays outside the lock, so the next 200 ms poll is
+not missed, but the web and reader publish paths can wait for one NVS write.
+
+### Registration bug and fix
+
+The 0.13.0 registration hook resolved the caller from the **selected** user and
+then refreshed the first user with the shared Spotify account, which let a
+Werner tag overwrite user 01's label with "Marcela". The fix:
+
+- Registration is called only for `user:<name|number>` cartridges, after the
+  cartridge user is resolved.
+- The cartridge user is authoritative. The Spotify account is only used for a
+  placeholder-label refresh.
+- A shared account (more than one user entry) never refreshes any label.
+- An existing real label that differs is never overwritten.
+- A re-login updates the matching user in place instead of appending.
+
+Evidence with the physical `CC-4C-23-49` tag removed and re-placed through the
+reader stop/start hook:
+
+```
+TAGS: tag CC-4C-23-49 placed (other 'none' age 0 ms)
+REG: tag CC-4C-23-49: account 'media_player.dungeon_spotify_werner' is shared by 2 users; label refresh skipped
+users: 01 Werner, 02 Marcela (unchanged)
+selection: user 01, display line 3: Werner
+```
+
+`0A-E8-05-88` was injected while `CC-4C-23-49` was present, removed and
+re-injected. It resolved user 02, the display showed "Marcela", both labels
+stayed intact, and the same shared-account skip was logged. The physical
+0A tag was not on the antenna for a final physical placement.
+
+### UI information architecture
+
+Final top-level tabs: **Dashboard**, **Cartridges**, **Spotify**, **Devices**,
+and a gear icon at the right. Settings is a gear, not a text tab. Settings
+subtab row: **Network**, **MQTT**, **Web PIN**, **Config**, **Firmware/OTA**,
+**Notifications**, **Factory reset**.
+
+- Dashboard: tags/kinds/count, now playing, selected user/device, LED
+  brightness, play mode, volume. A bottom Advanced status checkbox (localStorage
+  only) reveals uptime, heap, reader counters, task priorities/stacks, lock
+  stats, OTA slot, IP/RSSI/SSID, LittleFS and MQTT.
+- Cartridges: one inline table, music first then the thick/Other divider.
+  Only configured rows. Instruction "To register a new cartridge or configure a
+  token, place it on the reader", live reader state, and "All slots full" from
+  the real `free_rfid` count. Bin confirms.
+- Users: one inline table with label/account, bin confirms, only registered
+  users. Add User with Spotify shown while count < 12, otherwise "All user
+  slots used".
+- Devices: Device | Name | Source | State | bin. Name is the inline alias,
+  defaulting to the source. Source read-only. Offline rows show last-seen age.
+  Only registered devices.
+- Empty rows are never rendered anywhere. Create/edit/remove was verified
+  through the APIs that the tables call: temp user 12, temp device 24 and temp
+  cartridge slot 10 were created, edited and removed, with the real tables
+  restored.
+
+### Device aliases
+
+`DeviceRecord.alias` is display-only. A version-2 device blob carries it and
+version-1 blobs migrate in place. Tests:
+
+- Set slot 01 alias "Living Room PC": `/api/devices` and `/api/status` show
+  `name = Living Room PC`; `/api/debug/display` line 3 shows "Living Room PC".
+- `device:Living Room PC` resolved to 01; `device:bazzite` still resolved to 01.
+- `/api/devices/refresh` kept the alias.
+- Reboot kept the alias; display line 3 showed it again.
+- Clearing the alias returned `name = bazzite` and display "bazzite".
+- A temporary device 24 add/remove emitted `device.removed` and left the real
+  table intact. The UI bin uses `confirm('Remove device NN - <name>?')`.
+
+### Network provisioning and WiFi chooser
+
+- Added `GET /api/network/scan` (web task, no PIN) using AP+STA, deduplicated
+  by SSID, sorted by RSSI. On the device it returned 4 real networks, led by
+  "Wild Wifi Appeared" at -69 dBm, with security and a lock flag.
+- The Network subtab now always shows SSID/password fields and Save, a scan
+  chooser that fills the SSID and focuses the password, static addressing, the
+  portal button and the network-only reset.
+- `applyStoredConfig` no longer closes the AP before the join. The automatic AP
+  closes only in `handleConnected` after a successful join; a failed join leaves
+  the page reachable at 192.168.4.1 with the saved fields.
+- Saving the current SSID with a blank password (keep stored) and the same
+  static address returned `ok`, reconnected and kept 10.55.41.176.
+- `network.provisioning` is true when the portal is open and the station is
+  down. The SPA then hides every tab, the gear, other Settings subtabs, static
+  addressing, resets and the portal button, leaving only the WiFi card. A 5 s
+  poll collapses a second tab to the same view. Normal station mode keeps the
+  full UI.
+- The AP SSID (`vulpdex-887360`), AP password and 192.168.4.1 are the same
+  values the OLED provisioning screen renders.
+
+**PENDING USER TEST:** the phone-on-AP flow and a wrong password. The host must
+not join the device AP, and forcing the station down would strand the only LAN
+route. The endpoints, rendered routing, CSS collapse and reconnect path were
+verified instead.
+
+### Per-user Spotify login (Authorization Code + PKCE)
+
+- `docs/spotify-callback.html` is the static GitHub Pages bounce page. It
+  accepts only `http://` targets in 10/8, 172.16/12, 192.168/16 or `*.local`,
+  handles `access_denied`, and never logs the code. A Node harness with DOM
+  shims proved: private IP redirects, `*.local` redirects, public IP is
+  rejected with no redirect, `access_denied` shows the cancellation message,
+  and missing code/state shows a readable error.
+- Registered redirect URI (must be added to the Spotify app dashboard and
+  GitHub Pages enabled for `docs/`):
+  `https://wandrade.github.io/vulpdex/spotify-callback.html`.
+- `GET /api/spotify/login` returned an authorize URL with
+  `response_type=code`, the exact redirect URI, the existing scopes plus
+  `user-read-email`, `code_challenge_method=S256`, a 43-character base64url
+  challenge and a state that decodes to
+  `{"n":"<nonce>","d":"http://10.55.41.176"}`.
+- A callback with a bad state redirected to
+  `#spotify?login=error&code=state_invalid`.
+- A callback with a valid state and a fake code ran the worker TLS exchange,
+  got HTTP 400 from Spotify, and redirected to
+  `#spotify?login=error&code=exchange_failed` in ~6.7 s. No code or token was
+  logged. The state was rejected after use.
+- The worker exchange was moved into the existing Spotify worker after a
+  temporary 16 KB task hit TLS connect failures under heap pressure. The
+  worker path reached accounts.spotify.com and returned the expected 400.
+- Per-user refresh tokens live in the `utok` NVS namespace keyed by user slot
+  and are never included in the users table, export or logs. The selected
+  user's token becomes the active worker token; an empty token falls back to
+  the app credential. The `PlaybackController` syncs on selection change and
+  forces a device/player refresh. The app fallback still passed
+  `POST /api/spotify/test` (`ok`, account Werner, token valid).
+
+**PENDING USER TEST:** the real browser/phone login (Werner and Marcela) and
+the resulting per-user device list. Steps: add the redirect URI, enable Pages,
+open Spotify -> Add User, approve, confirm the user slot/label, then switch
+between the two users and verify the device list and playback follow the
+selected account.
+
+### Final state at 0.13.12
+
+- Version 0.13.12, id `vulpdex-887360`, IP 10.55.41.176.
+- Tag `CC-4C-23-49`, kind user, count 1, 0 reader failures.
+- Users 01 Werner / 02 Marcela, 2 users, 5 devices, 16/32 RFID slots used.
+- No playback (`playing=false`), stored volume 0.00.
+- Tasks: reader 3, web 2, main 2, Spotify 1, LED 0.
+- Heap 87,964 B idle in the final sample; minimum observed during TLS work
+  was about 35 KB.
+- The 24 h soak was not restarted.
+
+
+### Guided setup and AP handoff (0.13.13-0.13.14)
+
+- The setup AP now stays open for a **90 s grace** after a successful station
+  join that started from the AP. `handleConnected` arms the grace, and `loop`
+  closes the automatic portal only when the station is still connected and the
+  grace has expired. `POST /api/network/portal/close` lets the page acknowledge
+  earlier. A failed join never arms the grace.
+- `/api/network` and `/api/status` expose `ap_grace_ms`, `ap_handoff`,
+  `hostname`, `credentials_configured`, `users_count`, `user_slots_free` and
+  `provisioning`. The AP page at 192.168.4.1 polls `/api/network`, shows
+  "Connected to <ssid> at <ip>", the `vulpdex-887360.local` name, the switch
+  instruction and an Open device button. It keeps the WiFi-only view while the
+  AP is open, including after a reload during the grace.
+- A DOM harness produced the handoff text
+  "Connected to HomeNet at http://10.0.0.5/. Switch your phone to HomeNet,
+  then open http://10.0.0.5/ or http://vulpdex-123.local/. The setup AP will
+  close in about 90 s." with an Open device handler.
+- A 5 s forced-link-drop test restored the station but the debug hook returns
+  early from `NetworkService::loop`, so it bypasses the normal
+  disconnect/portal path and did not arm the grace. The grace and handoff page
+  are therefore code, markup and DOM-harness verified, with the phone-on-AP
+  step marked **PENDING USER TEST**.
+- The `-e ota` web task save/test path was hardened: credential Save and Test
+  now wait up to 10 s for an in-flight Spotify poll instead of returning
+  "a request is in progress". A blank Save/Test round-trip with the real
+  credentials returned `ok`, account Werner and a valid token.
+
+### Guided Spotify onboarding UI (0.13.13)
+
+- The Spotify tab now has two native `<details>` sections, **Users** and **App
+  credentials**, with summary badges showing `N / 12 users` and
+  `configured`/`not configured`.
+- Auto-expand/collapse was tested in Node with both the pure state function and
+  the actual `applySpotifyOnboarding` against mock elements:
+  - unconfigured, 0 users -> App open, Users closed, badge "not configured".
+  - credentials saved, 0 users -> App closed, Users open, badge "configured".
+  - user added, 1 user -> both closed.
+  - 12 users -> both closed.
+- The App section shows the developer dashboard link, the exact redirect URI
+  in a copyable code block, Client ID/Secret/Save/Test steps, and the current
+  state. The Users section shows the Add User instructions and disables the
+  button until app credentials exist. The login success/error marker is outside
+  the sections so it stays visible, and a login return forces the Users section
+  open.
+- API flags verified on the device:
+  `credentials_configured=true`, `users_count=2`, `user_slots_free=10`,
+  `provisioning=false`, both on `/api/spotify` and in
+  `/api/status.onboarding`. No secret, token or code appears in logs or
+  responses.
+
+### Final state (0.13.14)
+
+- Version 0.13.14, id `vulpdex-887360`, IP 10.55.41.176.
+- Tag `CC-4C-23-49`, kind user, count 1, 0 reader failures.
+- Users 01 Werner / 02 Marcela, 2 users, 5 devices, 16/32 RFID slots used.
+- No playback (`playing=false`), stored volume 0.00.
+- Tasks: reader 3, web 2, main 2, Spotify 1, LED 0.
+- Heap 91,412 B idle in the final sample.
+- Final web OTA: 1,586,192 bytes, 26.8 s, rebooted to 0.13.14, tag
+  `CC-4C-23-49` read as user, count 1, 0 failures, `playing=false`, volume
+  0.00. The first final attempt aborted on a weak link and was retried at a
+  limited upload rate.
+- The 24 h soak was not restarted.
