@@ -1,0 +1,1211 @@
+#include "registries.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+#include <algorithm>
+#include <utility>
+
+#include "counter_store.h"
+#include "log.h"
+#include "notification.h"
+
+namespace {
+
+constexpr uint32_t kUnixEpochFloor = 1700000000UL;
+
+// Phase 10 power-loss safety. Users and devices are stored as one atomic NVS
+// blob each ("u01".."u12", "e01".."e24"). Before this, a user was two string
+// keys (account, label) and a device two keys (source, last_seen_day), so a
+// power loss between the two writes could mix an old and a new record. NVS
+// commits one key atomically, so the blob keeps the previous or the new
+// record whole. Legacy keys are read once and migrated.
+constexpr uint32_t kUserBlobMagic = 0x4A535552UL;   // "JSUR"
+constexpr uint32_t kDeviceBlobMagic = 0x4A534456UL;  // "JSDV"
+constexpr uint8_t kRegistryBlobVersion = 1;
+
+struct __attribute__((packed)) UserBlob {
+  uint32_t magic;
+  uint8_t version;
+  char account[65];
+  char label[65];
+};
+
+struct __attribute__((packed)) DeviceBlob {
+  uint32_t magic;
+  uint8_t version;
+  char source[129];
+  uint32_t last_seen_day;
+};
+
+void userBlobKey(int index, char* out, size_t cap) {
+  snprintf(out, cap, "u%02d", index + 1);
+}
+
+void deviceBlobKey(int index, char* out, size_t cap) {
+  snprintf(out, cap, "e%02d", index + 1);
+}
+
+String trimCopy(const String& input) {
+  String value = input;
+  value.trim();
+  return value;
+}
+
+void copyTo(char* dst, size_t cap, const String& value) {
+  if (cap == 0) {
+    return;
+  }
+  strncpy(dst, value.c_str(), cap - 1);
+  dst[cap - 1] = '\0';
+}
+
+bool isBlank(const String& value) {
+  return value.length() == 0 || value == "unknown" || value == "unavailable" ||
+         value == "none";
+}
+
+bool parseIntKey(const String& key, int max, int& out) {
+  String trimmed = trimCopy(key);
+  if (trimmed.length() == 0 || trimmed.length() > 2) {
+    return false;
+  }
+  for (size_t i = 0; i < trimmed.length(); ++i) {
+    if (trimmed[i] < '0' || trimmed[i] > '9') {
+      return false;
+    }
+  }
+  int value = trimmed.toInt();
+  if (value < 1 || value > max) {
+    return false;
+  }
+  out = value;
+  return true;
+}
+
+void appendEscaped(String& out, const char* text) {
+  if (text == nullptr) {
+    return;
+  }
+  for (const char* p = text; *p != '\0'; ++p) {
+    unsigned char c = static_cast<unsigned char>(*p);
+    switch (c) {
+      case '"':
+        out += "\\\"";
+        break;
+      case '\\':
+        out += "\\\\";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (c < 0x20) {
+          char esc[7];
+          snprintf(esc, sizeof(esc), "\\u%04x", c);
+          out += esc;
+        } else {
+          out += static_cast<char>(c);
+        }
+        break;
+    }
+  }
+}
+
+String twoDigit(int number) {
+  char value[4];
+  snprintf(value, sizeof(value), "%02d", number);
+  return String(value);
+}
+
+}  // namespace
+
+String Registries::normalizeDeviceName(const String& input) {
+  String out;
+  out.reserve(input.length());
+  bool pending_space = false;
+
+  for (size_t i = 0; i < input.length();) {
+    unsigned char c = static_cast<unsigned char>(input[i]);
+    // Curly and modifier apostrophes become a straight apostrophe.
+    if (c == 0xE2 && i + 2 < input.length() &&
+        static_cast<unsigned char>(input[i + 1]) == 0x80 &&
+        (static_cast<unsigned char>(input[i + 2]) == 0x99 ||
+         static_cast<unsigned char>(input[i + 2]) == 0x98 ||
+         static_cast<unsigned char>(input[i + 2]) == 0x9B)) {
+      if (pending_space && out.length() > 0) {
+        out += ' ';
+      }
+      pending_space = false;
+      out += '\'';
+      i += 3;
+      continue;
+    }
+    if (c == 0xCA && i + 1 < input.length() &&
+        static_cast<unsigned char>(input[i + 1]) == 0xBC) {
+      if (pending_space && out.length() > 0) {
+        out += ' ';
+      }
+      pending_space = false;
+      out += '\'';
+      i += 2;
+      continue;
+    }
+    if (c == 0xC2 && i + 1 < input.length() &&
+        static_cast<unsigned char>(input[i + 1]) == 0xB4) {
+      if (pending_space && out.length() > 0) {
+        out += ' ';
+      }
+      pending_space = false;
+      out += '\'';
+      i += 2;
+      continue;
+    }
+    if (c == '`') {
+      if (pending_space && out.length() > 0) {
+        out += ' ';
+      }
+      pending_space = false;
+      out += '\'';
+      ++i;
+      continue;
+    }
+    if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+      pending_space = out.length() > 0;
+      ++i;
+      continue;
+    }
+    if (pending_space) {
+      out += ' ';
+      pending_space = false;
+    }
+    // ASCII lowercasing. Non-ASCII bytes are copied through; source names in
+    // the reference are compared the same way after replacing apostrophes.
+    if (c >= 'A' && c <= 'Z') {
+      out += static_cast<char>(c - 'A' + 'a');
+    } else {
+      out += static_cast<char>(c);
+    }
+    ++i;
+  }
+  return out;
+}
+
+bool Registries::timeValid() {
+  return time(nullptr) > static_cast<time_t>(kUnixEpochFloor);
+}
+
+uint32_t Registries::todayUtcDay() {
+  if (!timeValid()) {
+    return 0;
+  }
+  return static_cast<uint32_t>(time(nullptr) / 86400);
+}
+
+void Registries::begin(LogService& log, NotificationService& notifications,
+                       SelectionStore& selections) {
+  log_ = &log;
+  notifications_ = &notifications;
+  selections_ = &selections;
+  for (int i = 0; i < kUserCount; ++i) {
+    users_[i] = UserRecord();
+  }
+  for (int i = 0; i < kDeviceCount; ++i) {
+    devices_[i] = DeviceRecord();
+  }
+  loadUsers();
+  loadDevices();
+  // Startup self-heal: a selection that points at an empty entry moves to the
+  // lowest populated user, or clears when there is none.
+  healUserSelection("boot");
+  log_->info("REG", "registries ready, users=%d devices=%d", userCount(),
+             deviceCount());
+}
+
+void Registries::loadUsers() {
+  user_nvs_ = user_prefs_.begin("users", false);
+  if (!user_nvs_) {
+    log_->warn("REG", "cannot open NVS namespace 'users'; RAM only");
+    return;
+  }
+  for (int i = 0; i < kUserCount; ++i) {
+    char key[4];
+    userBlobKey(i, key, sizeof(key));
+    UserBlob blob;
+    size_t len = user_prefs_.getBytes(key, &blob, sizeof(blob));
+    if (len == sizeof(blob) && blob.magic == kUserBlobMagic &&
+        blob.version == kRegistryBlobVersion) {
+      copyTo(users_[i].account, sizeof(users_[i].account), String(blob.account));
+      copyTo(users_[i].label, sizeof(users_[i].label), String(blob.label));
+      continue;
+    }
+    if (len > 0) {
+      log_->warn("REG", "user %02d record is not a valid blob (%u bytes); "
+                        "falling back to legacy keys",
+                 i + 1, static_cast<unsigned>(len));
+    }
+    char account_key[4];
+    char label_key[4];
+    snprintf(account_key, sizeof(account_key), "a%02d", i + 1);
+    snprintf(label_key, sizeof(label_key), "l%02d", i + 1);
+    copyTo(users_[i].account, sizeof(users_[i].account),
+           user_prefs_.getString(account_key, ""));
+    copyTo(users_[i].label, sizeof(users_[i].label),
+           user_prefs_.getString(label_key, ""));
+
+    if (users_[i].used()) {
+      UserBlob migrated;
+      memset(&migrated, 0, sizeof(migrated));
+      migrated.magic = kUserBlobMagic;
+      migrated.version = kRegistryBlobVersion;
+      snprintf(migrated.account, sizeof(migrated.account), "%s",
+               users_[i].account);
+      snprintf(migrated.label, sizeof(migrated.label), "%s", users_[i].label);
+      if (user_prefs_.putBytes(key, &migrated, sizeof(migrated)) ==
+          sizeof(migrated)) {
+        user_prefs_.remove(account_key);
+        user_prefs_.remove(label_key);
+        log_->info("REG", "user %02d migrated to atomic record", i + 1);
+      } else {
+        log_->error("REG", "user %02d migration write failed", i + 1);
+      }
+    } else if (len > 0) {
+      user_prefs_.remove(key);
+    }
+  }
+}
+
+void Registries::loadDevices() {
+  device_nvs_ = device_prefs_.begin("devices", false);
+  if (!device_nvs_) {
+    log_->warn("REG", "cannot open NVS namespace 'devices'; RAM only");
+    return;
+  }
+  for (int i = 0; i < kDeviceCount; ++i) {
+    char key[4];
+    deviceBlobKey(i, key, sizeof(key));
+    DeviceBlob blob;
+    size_t len = device_prefs_.getBytes(key, &blob, sizeof(blob));
+    if (len == sizeof(blob) && blob.magic == kDeviceBlobMagic &&
+        blob.version == kRegistryBlobVersion) {
+      copyTo(devices_[i].source, sizeof(devices_[i].source),
+             String(blob.source));
+      devices_[i].last_seen_day = blob.last_seen_day;
+      continue;
+    }
+    if (len > 0) {
+      log_->warn("REG", "device %02d record is not a valid blob (%u bytes); "
+                        "falling back to legacy keys",
+                 i + 1, static_cast<unsigned>(len));
+    }
+    char source_key[4];
+    char day_key[4];
+    snprintf(source_key, sizeof(source_key), "s%02d", i + 1);
+    snprintf(day_key, sizeof(day_key), "d%02d", i + 1);
+    copyTo(devices_[i].source, sizeof(devices_[i].source),
+           device_prefs_.getString(source_key, ""));
+    devices_[i].last_seen_day = device_prefs_.getUInt(day_key, 0);
+
+    if (devices_[i].used()) {
+      DeviceBlob migrated;
+      memset(&migrated, 0, sizeof(migrated));
+      migrated.magic = kDeviceBlobMagic;
+      migrated.version = kRegistryBlobVersion;
+      snprintf(migrated.source, sizeof(migrated.source), "%s",
+               devices_[i].source);
+      migrated.last_seen_day = devices_[i].last_seen_day;
+      if (device_prefs_.putBytes(key, &migrated, sizeof(migrated)) ==
+          sizeof(migrated)) {
+        device_prefs_.remove(source_key);
+        device_prefs_.remove(day_key);
+        log_->info("REG", "device %02d migrated to atomic record", i + 1);
+      } else {
+        log_->error("REG", "device %02d migration write failed", i + 1);
+      }
+    } else if (len > 0) {
+      device_prefs_.remove(key);
+    }
+  }
+}
+
+void Registries::saveUser(int index) {
+  ++revision_;
+  if (!user_nvs_) {
+    return;
+  }
+  char key[4];
+  userBlobKey(index, key, sizeof(key));
+  if (!users_[index].used()) {
+    user_prefs_.remove(key);
+    return;
+  }
+  UserBlob blob;
+  memset(&blob, 0, sizeof(blob));
+  blob.magic = kUserBlobMagic;
+  blob.version = kRegistryBlobVersion;
+  snprintf(blob.account, sizeof(blob.account), "%s", users_[index].account);
+  snprintf(blob.label, sizeof(blob.label), "%s", users_[index].label);
+  if (user_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+    log_->error("REG", "failed writing atomic record for user %02d", index + 1);
+  }
+}
+
+bool Registries::replaceUsers(const std::vector<UserRecord>& records) {
+  if (records.size() != static_cast<size_t>(kUserCount)) {
+    return false;
+  }
+  for (int i = 0; i < kUserCount; ++i) {
+    users_[i] = records[i];
+    saveUser(i);
+  }
+  log_->info("REG", "replaced user table from import, %d entries now",
+             userCount());
+  return true;
+}
+
+bool Registries::replaceDevices(const std::vector<DeviceRecord>& records) {
+  if (records.size() != static_cast<size_t>(kDeviceCount)) {
+    return false;
+  }
+  for (int i = 0; i < kDeviceCount; ++i) {
+    devices_[i] = records[i];
+    saveDevice(i);
+  }
+  log_->info("REG", "replaced device table from import, %d entries now",
+             deviceCount());
+  return true;
+}
+
+void Registries::saveDevice(int index) {
+  ++revision_;
+  if (!device_nvs_) {
+    return;
+  }
+  char key[4];
+  deviceBlobKey(index, key, sizeof(key));
+  if (!devices_[index].used()) {
+    device_prefs_.remove(key);
+    return;
+  }
+  DeviceBlob blob;
+  memset(&blob, 0, sizeof(blob));
+  blob.magic = kDeviceBlobMagic;
+  blob.version = kRegistryBlobVersion;
+  snprintf(blob.source, sizeof(blob.source), "%s", devices_[index].source);
+  blob.last_seen_day = devices_[index].last_seen_day;
+  if (device_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+    log_->error("REG", "failed writing atomic record for device %02d",
+                index + 1);
+  }
+}
+
+bool Registries::userUsed(int user) const {
+  return user >= 1 && user <= kUserCount && users_[user - 1].used();
+}
+
+bool Registries::deviceUsed(int device) const {
+  return device >= 1 && device <= kDeviceCount && devices_[device - 1].used();
+}
+
+int Registries::userCount() const {
+  int count = 0;
+  for (int i = 0; i < kUserCount; ++i) {
+    if (users_[i].used()) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+int Registries::deviceCount() const {
+  int count = 0;
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (devices_[i].used()) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+int Registries::lowestFreeUser() const {
+  for (int i = 0; i < kUserCount; ++i) {
+    if (!users_[i].used()) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+int Registries::lowestFreeDevice() const {
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (!devices_[i].used()) {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+void Registries::healUserSelection(const char* reason) {
+  if (selections_ == nullptr) {
+    return;
+  }
+  int selected = 0;
+  bool needs = false;
+  bool has_selection =
+      SelectionStore::parseNumber(selections_->user(), kUserCount, selected, needs);
+  if (has_selection && users_[selected - 1].used()) {
+    return;
+  }
+  int lowest = -1;
+  for (int i = 0; i < kUserCount; ++i) {
+    if (users_[i].used()) {
+      lowest = i + 1;
+      break;
+    }
+  }
+  if (lowest > 0) {
+    String value = twoDigit(lowest);
+    if (selections_->user() != value) {
+      selections_->setUser(value);
+      log_->info("REG", "self-heal (%s): selected user -> %s", reason,
+                 value.c_str());
+    }
+    return;
+  }
+  if (selections_->user().length() > 0) {
+    selections_->clearUser();
+    log_->info("REG", "self-heal (%s): no users, selection cleared", reason);
+  }
+}
+
+bool Registries::putUsers(const JsonValue* usersObject,
+                          std::vector<RegistryFieldResult>& applied,
+                          std::vector<RegistryFieldResult>& rejected,
+                          String& error) {
+  applied.clear();
+  rejected.clear();
+  error = "";
+  if (usersObject == nullptr || !usersObject->isObject()) {
+    error = "users must be an object";
+    return false;
+  }
+
+  struct Change {
+    int index = 0;  // 1-based
+    String account;
+    String label;
+    bool clear = false;
+  };
+  std::vector<Change> changes;
+
+  for (const auto& member : usersObject->members) {
+    int index = 0;
+    if (!parseIntKey(member.first, kUserCount, index)) {
+      error = String("invalid user key '") + member.first + "'";
+      return false;
+    }
+    const JsonValue* entry = member.second;
+    if (entry == nullptr || !entry->isObject()) {
+      error = String("user '") + member.first + "' must be an object";
+      return false;
+    }
+    Change change;
+    change.index = index;
+    change.account = users_[index - 1].account;
+    change.label = users_[index - 1].label;
+    bool has_account = false;
+    bool has_label = false;
+    const JsonValue* account = entry->get("account");
+    const JsonValue* label = entry->get("label");
+    if (account != nullptr) {
+      if (!account->isString()) {
+        error = String("user '") + member.first + "' account must be a string";
+        return false;
+      }
+      change.account = trimCopy(account->text);
+      has_account = true;
+    }
+    if (label != nullptr) {
+      if (!label->isString()) {
+        error = String("user '") + member.first + "' label must be a string";
+        return false;
+      }
+      change.label = trimCopy(label->text);
+      has_label = true;
+    }
+    change.clear = change.account.length() == 0 && change.label.length() == 0;
+
+    RegistryFieldResult result;
+    result.index = index;
+    result.field = has_account ? "account" : "label";
+    result.value = has_account ? change.account : change.label;
+    if (change.account.length() > 64) {
+      result.reason = "account longer than 64 characters";
+      rejected.push_back(result);
+      continue;
+    }
+    if (change.label.length() > 64) {
+      result.reason = "label longer than 64 characters";
+      rejected.push_back(result);
+      continue;
+    }
+    if (change.account.length() == 0 && change.label.length() > 0) {
+      result.reason = "account required when a label is set";
+      rejected.push_back(result);
+      continue;
+    }
+    changes.push_back(change);
+  }
+
+  if (!rejected.empty()) {
+    applied.clear();
+    return true;
+  }
+
+  for (const Change& change : changes) {
+    int index = change.index - 1;
+    if (change.clear) {
+      users_[index] = UserRecord();
+      saveUser(index);
+      RegistryFieldResult result;
+      result.index = change.index;
+      result.field = "entry";
+      result.value = "";
+      applied.push_back(result);
+      continue;
+    }
+    copyTo(users_[index].account, sizeof(users_[index].account), change.account);
+    copyTo(users_[index].label, sizeof(users_[index].label), change.label);
+    saveUser(index);
+    RegistryFieldResult account_result;
+    account_result.index = change.index;
+    account_result.field = "account";
+    account_result.value = change.account;
+    applied.push_back(account_result);
+    RegistryFieldResult label_result;
+    label_result.index = change.index;
+    label_result.field = "label";
+    label_result.value = change.label;
+    applied.push_back(label_result);
+  }
+
+  healUserSelection("put users");
+  log_->info("REG", "users written, %d entries now", userCount());
+  return true;
+}
+
+bool Registries::removeUser(int user, bool& ok, String& message) {
+  ok = false;
+  if (user < 1 || user > kUserCount) {
+    message = "invalid user";
+    notifications_->emit("user.invalid", user);
+    return false;
+  }
+  if (!users_[user - 1].used()) {
+    message = "user already empty";
+    notifications_->emit("user.already_empty", user);
+    return false;
+  }
+  users_[user - 1] = UserRecord();
+  saveUser(user - 1);
+  healUserSelection("remove user");
+  ok = true;
+  message = "user removed";
+  notifications_->emit("user.removed", user);
+  log_->info("REG", "removed user %02d, %d remain", user, userCount());
+  return true;
+}
+
+bool Registries::appendUser(const String& account, const String& label, int& slot,
+                            String& message) {
+  slot = 0;
+  String trimmed_account = trimCopy(account);
+  String trimmed_label = trimCopy(label);
+  if (trimmed_account.length() == 0) {
+    message = "account required";
+    return false;
+  }
+  if (trimmed_account.length() > 64 || trimmed_label.length() > 64) {
+    message = "user field longer than 64 characters";
+    return false;
+  }
+  int free = lowestFreeUser();
+  if (free < 0) {
+    message = "user list full";
+    notifications_->emit("reg.user_list_full",
+                         trimmed_label.length() > 0 ? trimmed_label.c_str()
+                                                    : trimmed_account.c_str());
+    return false;
+  }
+  int index = free - 1;
+  copyTo(users_[index].account, sizeof(users_[index].account), trimmed_account);
+  copyTo(users_[index].label, sizeof(users_[index].label), trimmed_label);
+  saveUser(index);
+  slot = free;
+  message = "user appended";
+  healUserSelection("append user");
+  notifications_->emit("reg.user_registered_new", free,
+                       trimmed_label.length() > 0 ? trimmed_label.c_str()
+                                                  : trimmed_account.c_str());
+  log_->info("REG", "appended user %02d '%s'", free, trimmed_account.c_str());
+  return true;
+}
+
+int Registries::userIndexForAccount(const String& account) const {
+  String target = normalizeDeviceName(account);
+  if (target.length() == 0) {
+    return 0;
+  }
+  for (int i = 0; i < kUserCount; ++i) {
+    if (!users_[i].used()) {
+      continue;
+    }
+    if (normalizeDeviceName(String(users_[i].account)) == target) {
+      return i + 1;
+    }
+  }
+  return 0;
+}
+
+bool Registries::refreshUserLabel(int user, const String& label,
+                                  bool& changed) {
+  changed = false;
+  if (user < 1 || user > kUserCount || !users_[user - 1].used()) {
+    return false;
+  }
+  String trimmed = trimCopy(label);
+  if (trimmed.length() > 64) {
+    return false;
+  }
+  if (trimmed == users_[user - 1].label) {
+    return true;
+  }
+  copyTo(users_[user - 1].label, sizeof(users_[user - 1].label), trimmed);
+  saveUser(user - 1);
+  changed = true;
+  log_->info("REG", "refreshed user %02d label to '%s'", user, trimmed.c_str());
+  return true;
+}
+
+bool Registries::putDevices(const JsonValue* devicesObject,
+                            std::vector<RegistryFieldResult>& applied,
+                            std::vector<RegistryFieldResult>& rejected,
+                            String& error) {
+  applied.clear();
+  rejected.clear();
+  error = "";
+  if (devicesObject == nullptr || !devicesObject->isObject()) {
+    error = "devices must be an object";
+    return false;
+  }
+
+  struct Change {
+    int index = 0;
+    String source;
+    bool clear = false;
+  };
+  std::vector<Change> changes;
+
+  for (const auto& member : devicesObject->members) {
+    int index = 0;
+    if (!parseIntKey(member.first, kDeviceCount, index)) {
+      error = String("invalid device key '") + member.first + "'";
+      return false;
+    }
+    const JsonValue* entry = member.second;
+    if (entry == nullptr || !entry->isObject()) {
+      error = String("device '") + member.first + "' must be an object";
+      return false;
+    }
+    const JsonValue* source = entry->get("source");
+    if (source == nullptr || !source->isString()) {
+      error = String("device '") + member.first + "' source must be a string";
+      return false;
+    }
+    Change change;
+    change.index = index;
+    change.source = trimCopy(source->text);
+    change.clear = change.source.length() == 0;
+
+    RegistryFieldResult result;
+    result.index = index;
+    result.field = "source";
+    result.value = change.source;
+    if (change.source.length() > 128) {
+      result.reason = "source longer than 128 characters";
+      rejected.push_back(result);
+      continue;
+    }
+    changes.push_back(change);
+  }
+
+  if (!rejected.empty()) {
+    applied.clear();
+    return true;
+  }
+
+  std::vector<String> raw;
+  std::vector<String> norms;
+  bool have_union = buildUnion(raw, norms);
+
+  for (const Change& change : changes) {
+    int index = change.index - 1;
+    if (change.clear) {
+      bool was_selected = selections_ != nullptr &&
+                          selections_->device() == twoDigit(change.index);
+      devices_[index] = DeviceRecord();
+      saveDevice(index);
+      if (was_selected) {
+        selections_->clearDevice();
+        notifications_->emit("registry.device_selection_cleared");
+      }
+      RegistryFieldResult result;
+      result.index = change.index;
+      result.field = "source";
+      result.value = "";
+      applied.push_back(result);
+      continue;
+    }
+
+    bool same = devices_[index].used() &&
+                String(devices_[index].source) == change.source;
+    copyTo(devices_[index].source, sizeof(devices_[index].source),
+           change.source);
+    if (!same) {
+      String norm = normalizeDeviceName(change.source);
+      bool online = have_union &&
+                    std::find(norms.begin(), norms.end(), norm) != norms.end();
+      if (online) {
+        devices_[index].last_seen_day = 0;
+      } else {
+        uint32_t today = todayUtcDay();
+        devices_[index].last_seen_day = today > 0 ? today : 0;
+      }
+    }
+    saveDevice(index);
+    RegistryFieldResult result;
+    result.index = change.index;
+    result.field = "source";
+    result.value = change.source;
+    applied.push_back(result);
+  }
+
+  log_->info("REG", "devices written, %d entries now", deviceCount());
+  return true;
+}
+
+bool Registries::removeDevice(int device, bool& ok, String& message) {
+  ok = false;
+  if (device < 1 || device > kDeviceCount) {
+    message = "invalid device";
+    notifications_->emit("device.invalid", device);
+    return false;
+  }
+  if (!devices_[device - 1].used()) {
+    message = "device already empty";
+    notifications_->emit("device.already_empty", device);
+    return false;
+  }
+  String name = devices_[device - 1].source;
+  bool selected = selections_ != nullptr &&
+                  selections_->device() == twoDigit(device);
+  devices_[device - 1] = DeviceRecord();
+  saveDevice(device - 1);
+  if (selected) {
+    selections_->clearDevice();
+    notifications_->emit("registry.device_selection_cleared");
+  }
+  ok = true;
+  message = "device removed";
+  notifications_->emit("device.removed", device, name.c_str());
+  log_->info("REG", "removed device %02d, %d remain", device, deviceCount());
+  return true;
+}
+
+bool Registries::buildUnion(std::vector<String>& raw,
+                            std::vector<String>& norms) const {
+  raw.clear();
+  norms.clear();
+  if (provider_ == nullptr || !provider_->available()) {
+    return false;
+  }
+  std::vector<String> sources;
+  provider_->sources(sources);
+  std::vector<std::pair<String, String>> unique;
+  for (const String& source : sources) {
+    String trimmed = trimCopy(source);
+    if (isBlank(trimmed)) {
+      continue;
+    }
+    String norm = normalizeDeviceName(trimmed);
+    if (norm.length() == 0) {
+      continue;
+    }
+    bool seen = false;
+    for (const auto& entry : unique) {
+      if (entry.second == norm) {
+        seen = true;
+        break;
+      }
+    }
+    if (!seen) {
+      unique.emplace_back(trimmed, norm);
+    }
+  }
+  std::sort(unique.begin(), unique.end(),
+            [](const std::pair<String, String>& a,
+               const std::pair<String, String>& b) {
+              return a.first < b.first;
+            });
+  for (const auto& entry : unique) {
+    raw.push_back(entry.first);
+    norms.push_back(entry.second);
+  }
+  return true;
+}
+
+bool Registries::normalizedRegistered(const String& norm) const {
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (devices_[i].used() && normalizeDeviceName(devices_[i].source) == norm) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool Registries::refreshDevices(bool force, int& added,
+                                std::vector<String>& unmapped, String& status) {
+  added = 0;
+  unmapped.clear();
+  status = "";
+  last_refresh_ms_ = millis();
+  refresh_attempted_ = true;
+
+  if (provider_ == nullptr || !provider_->available()) {
+    status = "suspended: no player available";
+    log_->debug("REG", "device refresh skipped: no player available");
+    return false;
+  }
+
+  std::vector<String> raw;
+  std::vector<String> norms;
+  buildUnion(raw, norms);
+
+  std::vector<String> new_names;
+  std::vector<String> new_norms;
+  for (size_t i = 0; i < raw.size(); ++i) {
+    const String& norm = norms[i];
+    if (normalizedRegistered(norm)) {
+      continue;
+    }
+    if (std::find(new_norms.begin(), new_norms.end(), norm) != new_norms.end()) {
+      continue;
+    }
+    new_names.push_back(raw[i]);
+    new_norms.push_back(norm);
+  }
+
+  for (const String& name : new_names) {
+    int free = lowestFreeDevice();
+    if (free < 0) {
+      unmapped.push_back(name);
+      continue;
+    }
+    copyTo(devices_[free - 1].source, sizeof(devices_[free - 1].source), name);
+    devices_[free - 1].last_seen_day = 0;
+    saveDevice(free - 1);
+    ++added;
+    log_->info("REG", "device %02d registered as '%s'", free, name.c_str());
+  }
+
+  uint32_t today = todayUtcDay();
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (!devices_[i].used()) {
+      continue;
+    }
+    String norm = normalizeDeviceName(devices_[i].source);
+    bool online = std::find(norms.begin(), norms.end(), norm) != norms.end();
+    if (online) {
+      if (devices_[i].last_seen_day != 0) {
+        devices_[i].last_seen_day = 0;
+        saveDevice(i);
+      }
+    } else if (devices_[i].last_seen_day == 0 && today > 0) {
+      devices_[i].last_seen_day = today;
+      saveDevice(i);
+    }
+  }
+
+  if (!unmapped.empty()) {
+    String list;
+    for (const String& name : unmapped) {
+      if (list.length() > 0) {
+        list += ", ";
+      }
+      list += name;
+    }
+    notifications_->emit("registry.device_full", list.c_str());
+  }
+
+  status = "refreshed";
+  Counters.inc("refreshes");
+  log_->info("REG", "device refresh: %d added, %d unmapped, %d registered",
+             added, static_cast<int>(unmapped.size()), deviceCount());
+  return true;
+}
+
+bool Registries::pruneDevices(bool force, int& pruned, String& status) {
+  pruned = 0;
+  status = "";
+  if (provider_ == nullptr || !provider_->available()) {
+    status = "suspended: no player available";
+    log_->info("REG", "device prune suspended: no player available");
+    return false;
+  }
+  if (!timeValid()) {
+    status = "suspended: time not synced";
+    log_->info("REG", "device prune suspended: clock not synced");
+    return false;
+  }
+
+  std::vector<String> raw;
+  std::vector<String> norms;
+  buildUnion(raw, norms);
+  uint32_t today = todayUtcDay();
+
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (!devices_[i].used()) {
+      continue;
+    }
+    String norm = normalizeDeviceName(devices_[i].source);
+    bool online = std::find(norms.begin(), norms.end(), norm) != norms.end();
+    if (online) {
+      if (devices_[i].last_seen_day != 0) {
+        devices_[i].last_seen_day = 0;
+        saveDevice(i);
+      }
+      continue;
+    }
+    if (devices_[i].last_seen_day == 0) {
+      devices_[i].last_seen_day = today;
+      saveDevice(i);
+      continue;
+    }
+    if (today >= devices_[i].last_seen_day &&
+        today - devices_[i].last_seen_day >= kRetentionDays) {
+      String name = devices_[i].source;
+      devices_[i] = DeviceRecord();
+      saveDevice(i);
+      ++pruned;
+      notifications_->emit("registry.device_pruned", i + 1, name.c_str(),
+                           static_cast<unsigned long>(kRetentionDays));
+      if (selections_ != nullptr &&
+          selections_->device() == twoDigit(i + 1)) {
+        selections_->clearDevice();
+        notifications_->emit("registry.device_selection_cleared");
+      }
+    }
+  }
+
+  last_prune_day_ = today;
+  status = "pruned";
+  Counters.inc("prunes");
+  log_->info("REG", "device prune: %d removed, %d registered", pruned,
+             deviceCount());
+  return true;
+}
+
+void Registries::loop() {
+  uint32_t now = millis();
+
+  // Plan feature 30: prune at boot, once the clock is usable. With no player
+  // available it is suspended by pruneDevices().
+  if (!boot_prune_done_ && timeValid()) {
+    boot_prune_done_ = true;
+    int pruned = 0;
+    String status;
+    pruneDevices(false, pruned, status);
+  }
+
+  bool available = anyPlayerAvailable();
+  if (!refresh_attempted_ || now - last_refresh_ms_ >= kRefreshMs) {
+    if (available && timeValid()) {
+      int added = 0;
+      std::vector<String> unmapped;
+      String status;
+      refreshDevices(false, added, unmapped, status);
+    } else {
+      last_refresh_ms_ = now;
+      refresh_attempted_ = true;
+      if (!available) {
+        log_->debug("REG", "device refresh skipped: no player available");
+      }
+    }
+  }
+
+  // Daily 03:00 prune (UTC), at most once per calendar day. The attempt day
+  // is recorded before the call, because pruneDevices() is suspended when no
+  // player is available or the clock is not synced. Without this guard the
+  // suspended path retried on every loop pass and filled the 8 KB log ring.
+  if (timeValid()) {
+    time_t now_t = time(nullptr);
+    struct tm tmv;
+    gmtime_r(&now_t, &tmv);
+    uint32_t today = todayUtcDay();
+    const bool at_prune_hour = force_prune_hour_ || tmv.tm_hour == 3;
+    if (at_prune_hour && last_prune_attempt_day_ != today) {
+      last_prune_attempt_day_ = today;
+      ++prune_attempts_;
+      int pruned = 0;
+      String status;
+      pruneDevices(false, pruned, status);
+    }
+  }
+}
+
+bool Registries::ageDevice(int device, uint32_t days, String& message) {
+  if (device < 1 || device > kDeviceCount) {
+    message = "invalid device";
+    return false;
+  }
+  if (!devices_[device - 1].used()) {
+    message = "device already empty";
+    return false;
+  }
+  uint32_t today = todayUtcDay();
+  if (today == 0) {
+    message = "clock not synced";
+    return false;
+  }
+  devices_[device - 1].last_seen_day = today > days ? today - days : 1;
+  saveDevice(device - 1);
+  message = "aged";
+  log_->info("REG", "device %02d aged to last-seen day %lu (%lu days)",
+             device, static_cast<unsigned long>(devices_[device - 1].last_seen_day),
+             static_cast<unsigned long>(days));
+  return true;
+}
+
+void Registries::setLastSeen(int device, uint32_t day) {
+  if (device < 1 || device > kDeviceCount) {
+    return;
+  }
+  devices_[device - 1].last_seen_day = day;
+  saveDevice(device - 1);
+}
+
+String Registries::usersTableJson() const {
+  String out;
+  out.reserve(kUserCount * 160 + 24);
+  out += "{\"users\":{";
+  for (int i = 0; i < kUserCount; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    out += "\"";
+    out += twoDigit(i + 1);
+    out += "\":{\"account\":\"";
+    appendEscaped(out, users_[i].account);
+    out += "\",\"label\":\"";
+    appendEscaped(out, users_[i].label);
+    out += "\"}";
+  }
+  out += "}}";
+  return out;
+}
+
+String Registries::usersSummaryJson() const {
+  String out;
+  out.reserve(64 + userCount() * 120);
+  out += "{\"count\":";
+  out += String(userCount());
+  out += ",\"entries\":[";
+  bool first = true;
+  for (int i = 0; i < kUserCount; ++i) {
+    if (!users_[i].used()) {
+      continue;
+    }
+    if (!first) {
+      out += ',';
+    }
+    first = false;
+    out += "{\"slot\":\"";
+    out += twoDigit(i + 1);
+    out += "\",\"account\":\"";
+    appendEscaped(out, users_[i].account);
+    out += "\",\"label\":\"";
+    appendEscaped(out, users_[i].label);
+    out += "\"}";
+  }
+  out += "]}";
+  return out;
+}
+
+String Registries::devicesTableJson() const {
+  String out;
+  out.reserve(kDeviceCount * 200 + 24);
+  out += "{\"devices\":{";
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    out += "\"";
+    out += twoDigit(i + 1);
+    out += "\":{\"source\":\"";
+    appendEscaped(out, devices_[i].source);
+    out += "\",\"last_seen_day\":";
+    out += static_cast<unsigned long>(devices_[i].last_seen_day);
+    out += ",\"online\":";
+    out += (devices_[i].used() && devices_[i].last_seen_day == 0) ? "true"
+                                                                  : "false";
+    out += "}";
+  }
+  out += "}}";
+  return out;
+}
+
+String Registries::devicesSummaryJson() const {
+  int online = 0;
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (devices_[i].used() && devices_[i].last_seen_day == 0) {
+      ++online;
+    }
+  }
+  String out;
+  out.reserve(128 + deviceCount() * 180);
+  out += "{\"count\":";
+  out += String(deviceCount());
+  out += ",\"online\":";
+  out += String(online);
+  out += ",\"offline\":";
+  out += String(deviceCount() - online);
+  out += ",\"entries\":[";
+  bool first = true;
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (!devices_[i].used()) {
+      continue;
+    }
+    if (!first) {
+      out += ',';
+    }
+    first = false;
+    out += "{\"slot\":\"";
+    out += twoDigit(i + 1);
+    out += "\",\"source\":\"";
+    appendEscaped(out, devices_[i].source);
+    out += "\",\"last_seen_day\":";
+    out += static_cast<unsigned long>(devices_[i].last_seen_day);
+    out += ",\"online\":";
+    out += devices_[i].last_seen_day == 0 ? "true" : "false";
+    out += "}";
+  }
+  out += "]}";
+  return out;
+}

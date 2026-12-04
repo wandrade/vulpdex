@@ -1,0 +1,47 @@
+soak: host=10.55.41.176 interval=300s out=/var/home/wmthomassen/repos/Jukeslot/device/soak-20261204.csv
+2026-12-04T04:13:22Z code=200 heap=111636 boot=1 polls=1287 recov=0 playing=False tags=2 web=200/47036
+2026-12-04T04:18:24Z code=200 heap=112876 boot=1 polls=2684 recov=0 playing=False tags=2 web=200/47036
+2026-12-04T04:23:26Z code=200 heap=113300 boot=1 polls=4090 recov=0 playing=False tags=2 web=200000/1436
+2026-12-04T04:28:47Z code=200 heap=? boot=? polls=? recov=? playing=? tags=? web=000000/0
+2026-12-04T04:34:17Z code=200 heap=112156 boot=1 polls=6057 recov=0 playing=False tags=2 web=200000/3484
+2026-12-04T04:39:48Z code=000 heap=? boot=? polls=? recov=? playing=? tags=? web=200000/0 HTTP_FAIL
+2026-12-04T04:45:18Z code=200 heap=109984 boot=1 polls=8904 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T04:50:46Z code=200 heap=62740 boot=1 polls=9550 recov=0 playing=False tags=2 web=200000/0
+2026-12-04T04:56:11Z code=200 heap=106420 boot=1 polls=10977 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T05:01:39Z code=200 heap=? boot=? polls=? recov=? playing=? tags=? web=200000/0
+2026-12-04T05:07:09Z code=200 heap=59140 boot=1 polls=12959 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T05:12:31Z code=200 heap=68384 boot=1 polls=14023 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T05:17:57Z code=200 heap=59936 boot=1 polls=14794 recov=0 playing=False tags=2 web=200000/0
+2026-12-04T05:23:19Z code=200 heap=106396 boot=1 polls=16192 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T05:28:42Z code=200 heap=106692 boot=1 polls=16713 recov=0 playing=False tags=2 web=200000/0
+2026-12-04T05:34:04Z code=200 heap=106268 boot=1 polls=18032 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T05:39:29Z code=200 heap=108928 boot=1 polls=18660 recov=0 playing=False tags=2 web=200000/32156
+2026-12-04T05:44:50Z code=200 heap=? boot=? polls=? recov=? playing=? tags=? web=000000/0
+2026-12-04T05:50:20Z code=200 heap=? boot=? polls=? recov=? playing=? tags=? web=200000/0
+2026-12-04T05:55:51Z code=200 heap=108224 boot=1 polls=21662 recov=0 playing=False tags=2 web=200000/23964
+2026-12-04T06:01:12Z code=200 heap=65376 boot=1 polls=23060 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T06:06:33Z code=200 heap=109584 boot=1 polls=23588 recov=0 playing=False tags=2 web=200000/8192
+2026-12-04T06:11:55Z code=000 heap=? boot=? polls=? recov=? playing=? tags=? web=000000/0 HTTP_FAIL
+2026-12-04T06:17:25Z code=200 heap=111024 boot=1 polls=25630 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T06:22:55Z code=200 heap=111332 boot=1 polls=26946 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T06:28:24Z code=200 heap=57532 boot=1 polls=27500 recov=0 playing=False tags=2 web=200000/24576
+2026-12-04T06:33:46Z code=200 heap=110688 boot=1 polls=28903 recov=0 playing=False tags=2 web=200000/0
+2026-12-04T06:39:08Z code=200 heap=109380 boot=1 polls=30298 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T06:44:31Z code=200 heap=64404 boot=1 polls=31065 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T06:49:56Z code=200 heap=107936 boot=1 polls=31838 recov=0 playing=False tags=2 web=200000/30108
+2026-12-04T06:55:17Z code=200 heap=108064 boot=1 polls=33243 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:00:39Z code=200 heap=55800 boot=1 polls=34005 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:06:01Z code=000 heap=? boot=? polls=? recov=? playing=? tags=? web=000000/0 HTTP_FAIL
+2026-12-04T07:11:31Z code=200 heap=105404 boot=1 polls=36128 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:16:55Z code=200 heap=105476 boot=1 polls=37465 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:22:17Z code=200 heap=106844 boot=1 polls=38230 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:27:41Z code=200 heap=61920 boot=1 polls=39297 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:33:03Z code=200 heap=105168 boot=1 polls=40064 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:38:25Z code=200 heap=105484 boot=1 polls=40679 recov=0 playing=False tags=2 web=200000/8192
+2026-12-04T07:43:46Z code=200 heap=62520 boot=1 polls=42085 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:49:09Z code=200 heap=105820 boot=1 polls=42606 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:54:27Z code=200 heap=106528 boot=1 polls=43879 recov=0 playing=False tags=2 web=000000/0
+2026-12-04T07:59:52Z code=200 heap=? boot=? polls=? recov=? playing=? tags=? web=000000/0
+2026-12-04T08:05:22Z code=200 heap=96980 boot=1 polls=45687 recov=0 playing=False tags=2 web=000000/6144
+2026-12-04T08:10:44Z code=200 heap=96368 boot=1 polls=47111 recov=0 playing=False tags=2 web=200000/18432
+2026-12-04T08:16:05Z code=200 heap=71444 boot=2 polls=23 recov=0 playing=False tags=2 web=000000/0 REBOOT

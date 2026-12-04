@@ -1,0 +1,657 @@
+#include "led.h"
+
+#include <esp_system.h>
+#include <math.h>
+#include <stdio.h>
+
+#include "config_store.h"
+#include "log.h"
+
+namespace {
+
+constexpr float kPi = 3.14159265f;
+
+uint8_t toByte(float value) {
+  if (value <= 0.0f) {
+    return 0;
+  }
+  if (value >= 255.0f) {
+    return 255;
+  }
+  return static_cast<uint8_t>(value + 0.5f);
+}
+
+void appendFixed(String& out, float value, uint8_t decimals) {
+  char buffer[20];
+  snprintf(buffer, sizeof(buffer), "%.*f", static_cast<int>(decimals),
+           static_cast<double>(value));
+  out += buffer;
+}
+
+}  // namespace
+
+const char* LedService::familyName(uint8_t family) {
+  switch (family) {
+    case kFamilyCyan:
+      return "cyan";
+    case kFamilyPurple:
+      return "purple";
+    case kFamilyBlue:
+      return "blue";
+    case kFamilyWhite:
+      return "white";
+    case kFamilyOff:
+    default:
+      return "off";
+  }
+}
+
+float LedService::randomUnit() {
+  // esp_random is seeded from the hardware RNG and changes every boot.
+  return static_cast<float>(esp_random() & 0x00FFFFFFu) / 16777215.0f;
+}
+
+void LedService::begin(LogService& log, ConfigStore& config) {
+  log_ = &log;
+  config_ = &config;
+
+  strip_.begin();
+  strip_.setBrightness(255);
+  strip_.clear();
+
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    rate_[i] = 0.92f + randomUnit() * 0.16f;
+    phase_[i] = randomUnit();
+    drift_[i] = randomUnit();
+  }
+
+  brightness_ = config_->config().led_brightness;
+  play_mode_cache_ = config_->config().play_mode;
+  derived_family_ = familyFor(playing_, play_mode_cache_);
+
+  const uint32_t now = millis();
+  last_tick_ms_ = now;
+  last_derive_ms_ = now;
+  begun_ = true;
+  tick(now);
+
+  log_->info("LED",
+             "WS2812B %u px GPIO%u GRB via RMT, tick %lu ms, derive %lu ms, "
+             "brightness %u",
+             static_cast<unsigned>(kPixelCount),
+             static_cast<unsigned>(kDataPin),
+             static_cast<unsigned long>(kTickMs),
+             static_cast<unsigned long>(kDeriveMs),
+             static_cast<unsigned>(brightness_));
+  log_->info("LED",
+             "per-pixel rate %.2f-%.2f, random phase and drift offset per boot",
+             0.92, 1.08);
+}
+
+void LedService::loop() {
+  if (!begun_) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (now - last_tick_ms_ < kTickMs) {
+    return;
+  }
+  // Drop missed ticks instead of bursting after a stall (display sendBuffer,
+  // OTA or a busy WebServer can hold the loop for tens of milliseconds).
+  last_tick_ms_ = now;
+  tick(now);
+}
+
+void LedService::tick(uint32_t now) {
+  ++ticks_;
+
+  if (now - last_derive_ms_ >= kDeriveMs) {
+    last_derive_ms_ = now;
+    updateDerived(now);
+  }
+
+  if (optimistic_active_ &&
+      static_cast<int32_t>(now - optimistic_until_ms_) >= 0) {
+    optimistic_active_ = false;
+    if (log_ != nullptr) {
+      log_->debug("LED", "optimistic family expired after %lu ms",
+                  static_cast<unsigned long>(kOptimisticMs));
+    }
+  }
+
+  // Acknowledgement and rejection outrank the animation and ignore the
+  // brightness setting, including brightness 0. Reject is checked first.
+  if (reject_active_ || ack_active_) {
+    const uint8_t kind = reject_active_ ? 2 : 1;
+    const uint32_t start = reject_active_ ? reject_start_ms_ : ack_start_ms_;
+    const uint32_t elapsed = now - start;
+    const bool on = pulseOn(elapsed);
+    bool& last_on = reject_active_ ? reject_last_on_ : ack_last_on_;
+    if (on != last_on) {
+      last_on = on;
+      recordTransition(kind, on, elapsed);
+      logTransition(kind, on, elapsed);
+    }
+    off_painted_ = false;
+    if (on) {
+      if (reject_active_) {
+        writeUniform(now, 255, 0, 0);
+      } else {
+        writeUniform(now, 0, 255, 0);
+      }
+    } else {
+      paintBlack(now);
+    }
+    return;
+  }
+
+  const uint8_t brightness = config_->config().led_brightness;
+  brightness_ = brightness;
+  if (brightness == 0) {
+    // Zero is an explicit off, not a dim. Paint black once and hold it until
+    // the setting rises, matching feature 74 and the reference.
+    if (!off_painted_) {
+      paintBlack(now);
+      off_painted_ = true;
+      if (log_ != nullptr) {
+        log_->info("LED", "brightness 0: black painted once and held");
+      }
+    }
+    return;
+  }
+  off_painted_ = false;
+
+  const uint8_t family =
+      optimistic_active_ ? optimistic_family_ : derived_family_;
+  if (family == kFamilyOff) {
+    paintBlack(now);
+    return;
+  }
+  writeAnimation(now, family, brightness);
+}
+
+void LedService::updateDerived(uint32_t now) {
+  (void)now;
+  if (config_ == nullptr) {
+    return;
+  }
+  const uint8_t mode = config_->config().play_mode;
+  const bool mode_changed = mode != play_mode_cache_;
+  play_mode_cache_ = mode;
+  derived_family_ = familyFor(playing_, mode);
+  // A mode change during an optimistic play tap updates the optimistic family
+  // too, so a Random tap does not leave the old mode's colour until expiry.
+  if (mode_changed && optimistic_active_ && optimistic_playing_) {
+    optimistic_family_ = familyFor(true, mode);
+  }
+}
+
+uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
+  if (!playing) {
+    return kFamilyWhite;
+  }
+  switch (play_mode) {
+    case 1:
+      return kFamilyPurple;
+    case 2:
+      return kFamilyBlue;
+    case 0:
+    default:
+      return kFamilyCyan;
+  }
+}
+
+void LedService::setPlaybackPlaying(bool playing) {
+  if (playing == playing_) {
+    return;
+  }
+  playing_ = playing;
+  updateDerived(millis());
+  if (optimistic_active_) {
+    optimistic_active_ = false;
+    if (log_ != nullptr) {
+      log_->debug("LED", "real playback state changed, optimistic family cleared");
+    }
+  }
+}
+
+void LedService::onOptimisticPlay(bool playing, uint8_t play_mode) {
+  optimistic_active_ = true;
+  optimistic_playing_ = playing;
+  optimistic_family_ = playing ? familyFor(true, play_mode) : kFamilyWhite;
+  optimistic_until_ms_ = millis() + kOptimisticMs;
+  if (log_ != nullptr) {
+    log_->debug("LED", "optimistic family %s for %lu ms",
+                familyName(optimistic_family_),
+                static_cast<unsigned long>(kOptimisticMs));
+  }
+}
+
+void LedService::setOptimisticFamily(uint8_t family) {
+  if (family < kFamilyCyan || family > kFamilyWhite) {
+    return;
+  }
+  optimistic_active_ = true;
+  optimistic_playing_ = family != kFamilyWhite;
+  optimistic_family_ = family;
+  optimistic_until_ms_ = millis() + kOptimisticMs;
+}
+
+void LedService::clearOptimistic() {
+  optimistic_active_ = false;
+}
+
+void LedService::acknowledge() {
+  const uint32_t now = millis();
+  ack_active_ = true;
+  ack_start_ms_ = now;
+  ack_last_on_ = false;
+  reject_active_ = false;
+  reject_last_on_ = false;
+  off_painted_ = false;
+  resetTransitions();
+  if (log_ != nullptr) {
+    log_->info("LED",
+               "acknowledgement: green %u x %lu ms on/off then solid "
+               "(full level)",
+               static_cast<unsigned>(kPulseCount),
+               static_cast<unsigned long>(kPulseHalfMs));
+  }
+}
+
+void LedService::reject() {
+  const uint32_t now = millis();
+  reject_active_ = true;
+  reject_start_ms_ = now;
+  reject_last_on_ = false;
+  ack_active_ = false;
+  ack_last_on_ = false;
+  off_painted_ = false;
+  resetTransitions();
+  if (log_ != nullptr) {
+    log_->warn("LED",
+               "rejection: red %u x %lu ms on/off then solid (full level)",
+               static_cast<unsigned>(kPulseCount),
+               static_cast<unsigned long>(kPulseHalfMs));
+  }
+}
+
+void LedService::clearTagFeedback() {
+  const bool was_active = ack_active_ || reject_active_;
+  ack_active_ = false;
+  reject_active_ = false;
+  ack_last_on_ = false;
+  reject_last_on_ = false;
+  if (was_active && log_ != nullptr) {
+    log_->debug("LED", "tag feedback cleared");
+  }
+}
+
+uint8_t LedService::effectiveFamily() const {
+  if (optimisticValid()) {
+    return optimistic_family_;
+  }
+  if (config_ == nullptr) {
+    return derived_family_;
+  }
+  return familyFor(playing_, config_->config().play_mode);
+}
+
+bool LedService::optimisticValid() const {
+  return optimistic_active_ && optimistic_until_ms_ != 0 &&
+         static_cast<int32_t>(millis() - optimistic_until_ms_) < 0;
+}
+
+bool LedService::pulseOn(uint32_t elapsed) const {
+  const uint32_t solid_at =
+      kPulseHalfMs * 2U * static_cast<uint32_t>(kPulseCount);
+  if (elapsed >= solid_at) {
+    return true;
+  }
+  return ((elapsed / kPulseHalfMs) % 2U) == 0;
+}
+
+void LedService::writeAnimation(uint32_t now, uint8_t family,
+                                uint8_t brightness) {
+  // Tone triads, 0..1 per channel. Plan 5.2: cyan, purple, blue.
+  static const float tones[3][3][3] = {
+      {{0.0f, 1.0f, 1.0f},
+       {0.0f, 190.0f / 255.0f, 1.0f},
+       {0.0f, 1.0f, 190.0f / 255.0f}},
+      {{128.0f / 255.0f, 0.0f, 1.0f},
+       {170.0f / 255.0f, 0.0f, 220.0f / 255.0f},
+       {95.0f / 255.0f, 0.0f, 205.0f / 255.0f}},
+      {{0.0f, 0.0f, 1.0f},
+       {0.0f, 90.0f / 255.0f, 1.0f},
+       {60.0f / 255.0f, 0.0f, 1.0f}},
+  };
+
+  const float base = static_cast<float>(brightness) / 100.0f;
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    const float period_mult = rate_[i];
+
+    // 2 s breathing between 0.70 and 1.00, per pixel.
+    const float breath_period = 2000.0f * period_mult;
+    float breath =
+        static_cast<float>(now % static_cast<uint32_t>(breath_period)) /
+            breath_period +
+        phase_[i];
+    while (breath >= 1.0f) {
+      breath -= 1.0f;
+    }
+    const float wave = 0.85f + 0.15f * sinf(2.0f * kPi * breath);
+
+    float r = 1.0f;
+    float g = 1.0f;
+    float b = 1.0f;
+    float drift_value = 0.0f;
+    if (family != kFamilyWhite) {
+      // 6 s for a full pass through the three tones, per pixel.
+      const float drift_period = 6000.0f * period_mult;
+      float drift_phase =
+          static_cast<float>(now % static_cast<uint32_t>(drift_period)) /
+              drift_period +
+          drift_[i];
+      while (drift_phase >= 1.0f) {
+        drift_phase -= 1.0f;
+      }
+      drift_value = drift_phase * 3.0f;
+      int segment = static_cast<int>(drift_value);
+      if (segment > 2) {
+        segment = 2;
+      }
+      float t = drift_value - static_cast<float>(segment);
+      t = t * t * (3.0f - 2.0f * t);
+      const int next = (segment + 1) % 3;
+      const float* from = tones[family - 1][segment];
+      const float* to = tones[family - 1][next];
+      r = from[0] + (to[0] - from[0]) * t;
+      g = from[1] + (to[1] - from[1]) * t;
+      b = from[2] + (to[2] - from[2]) * t;
+    }
+
+    const float level = base * wave;
+    const uint8_t r8 = toByte(r * level * 255.0f);
+    const uint8_t g8 = toByte(g * level * 255.0f);
+    const uint8_t b8 = toByte(b * level * 255.0f);
+
+    last_rgb_[i][0] = r8;
+    last_rgb_[i][1] = g8;
+    last_rgb_[i][2] = b8;
+    strip_.setPixelColor(i, r8, g8, b8);
+
+    if (i == 0) {
+      last_wave0_ = wave;
+      last_breath0_ = breath;
+      last_drift0_ = drift_value;
+    }
+  }
+
+  strip_.show();
+  last_write_ms_ = now;
+  last_on_ = true;
+  last_family_ = family;
+  last_base_ = base;
+}
+
+void LedService::writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b) {
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    last_rgb_[i][0] = r;
+    last_rgb_[i][1] = g;
+    last_rgb_[i][2] = b;
+    strip_.setPixelColor(i, r, g, b);
+  }
+  strip_.show();
+  last_write_ms_ = now;
+  last_on_ = true;
+}
+
+void LedService::paintBlack(uint32_t now) {
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    last_rgb_[i][0] = 0;
+    last_rgb_[i][1] = 0;
+    last_rgb_[i][2] = 0;
+    strip_.setPixelColor(i, 0, 0, 0);
+  }
+  strip_.show();
+  last_write_ms_ = now;
+  last_on_ = false;
+  last_family_ = kFamilyOff;
+  last_base_ = 0.0f;
+  last_wave0_ = 0.0f;
+  last_breath0_ = 0.0f;
+  last_drift0_ = 0.0f;
+}
+
+void LedService::resetTransitions() {
+  transition_count_ = 0;
+  transition_next_ = 0;
+}
+
+void LedService::recordTransition(uint8_t kind, bool on, uint32_t elapsed) {
+  Transition entry;
+  entry.elapsed_ms = elapsed;
+  entry.kind = kind;
+  entry.on = on;
+  if (transition_count_ < kMaxTransitions) {
+    transitions_[transition_count_] = entry;
+    ++transition_count_;
+  } else {
+    transitions_[transition_next_] = entry;
+    transition_next_ = (transition_next_ + 1) % kMaxTransitions;
+  }
+}
+
+void LedService::logTransition(uint8_t kind, bool on,
+                               uint32_t elapsed) const {
+  if (log_ == nullptr) {
+    return;
+  }
+  const char* name = kind == 2 ? "reject" : "ack";
+  const uint32_t solid_at =
+      kPulseHalfMs * 2U * static_cast<uint32_t>(kPulseCount);
+  if (on && elapsed >= solid_at) {
+    log_->info("LED", "%s solid %s at %lu ms", name,
+               kind == 2 ? "red" : "green",
+               static_cast<unsigned long>(elapsed));
+  } else {
+    log_->info("LED", "%s %s at %lu ms", name, on ? "on" : "off",
+               static_cast<unsigned long>(elapsed));
+  }
+}
+
+String LedService::statusJson() const {
+  const uint8_t family = effectiveFamily();
+  String out;
+  out.reserve(260);
+  out += "{\"family\":";
+  out += static_cast<unsigned>(family);
+  out += ",\"family_name\":\"";
+  out += familyName(family);
+  out += "\",\"derived_family\":";
+  out += static_cast<unsigned>(derived_family_);
+  out += ",\"brightness\":";
+  out += static_cast<unsigned>(config_ != nullptr
+                                   ? config_->config().led_brightness
+                                   : brightness_);
+  out += ",\"level\":";
+  appendFixed(out, config_ != nullptr
+                       ? static_cast<float>(config_->config().led_brightness) /
+                             100.0f
+                       : static_cast<float>(brightness_) / 100.0f,
+              2);
+  out += ",\"playing\":";
+  out += playing_ ? "true" : "false";
+  out += ",\"optimistic\":";
+  out += optimisticValid() ? "true" : "false";
+  out += ",\"ack\":";
+  out += ack_active_ ? "true" : "false";
+  out += ",\"reject\":";
+  out += reject_active_ ? "true" : "false";
+  out += ",\"off\":";
+  out += off_painted_ ? "true" : "false";
+  out += ",\"pixels\":";
+  out += static_cast<unsigned>(kPixelCount);
+  out += '}';
+  return out;
+}
+
+String LedService::debugJson() const {
+  const uint32_t now = millis();
+  const uint8_t family = effectiveFamily();
+  const uint8_t brightness =
+      config_ != nullptr ? config_->config().led_brightness : brightness_;
+  const uint32_t ack_elapsed =
+      ack_active_ ? now - ack_start_ms_ : 0;
+  const uint32_t reject_elapsed =
+      reject_active_ ? now - reject_start_ms_ : 0;
+
+  String out;
+  out.reserve(4096);
+  out += "{\"pixels\":";
+  out += static_cast<unsigned>(kPixelCount);
+  out += ",\"pin\":";
+  out += static_cast<unsigned>(kDataPin);
+  out += ",\"order\":\"GRB\",\"chipset\":\"WS2812\",\"backend\":\"RMT\"";
+  out += ",\"tick_ms\":";
+  out += static_cast<unsigned long>(kTickMs);
+  out += ",\"derive_ms\":";
+  out += static_cast<unsigned long>(kDeriveMs);
+  out += ",\"now_ms\":";
+  out += static_cast<unsigned long>(now);
+  out += ",\"ticks\":";
+  out += static_cast<unsigned long>(ticks_);
+
+  out += ",\"brightness\":";
+  out += static_cast<unsigned>(brightness);
+  out += ",\"level\":";
+  appendFixed(out, static_cast<float>(brightness) / 100.0f, 2);
+  out += ",\"off_painted\":";
+  out += off_painted_ ? "true" : "false";
+
+  out += ",\"playing\":";
+  out += playing_ ? "true" : "false";
+  out += ",\"play_mode\":";
+  out += static_cast<unsigned>(
+      config_ != nullptr ? config_->config().play_mode : play_mode_cache_);
+  out += ",\"derived_family\":";
+  out += static_cast<unsigned>(derived_family_);
+  out += ",\"derived_family_name\":\"";
+  out += familyName(derived_family_);
+  out += "\",\"effective_family\":";
+  out += static_cast<unsigned>(family);
+  out += ",\"effective_family_name\":\"";
+  out += familyName(family);
+  out += '"';
+
+  out += ",\"optimistic\":{\"active\":";
+  out += optimisticValid() ? "true" : "false";
+  out += ",\"playing\":";
+  out += optimistic_playing_ ? "true" : "false";
+  out += ",\"family\":";
+  out += static_cast<unsigned>(optimistic_family_);
+  out += ",\"family_name\":\"";
+  out += familyName(optimistic_family_);
+  out += "\",\"until_ms\":";
+  out += static_cast<unsigned long>(optimistic_until_ms_);
+  out += ",\"remaining_ms\":";
+  out += static_cast<unsigned long>(
+      optimisticValid() ? optimistic_until_ms_ - now : 0UL);
+  out += '}';
+
+  out += ",\"ack\":{\"active\":";
+  out += ack_active_ ? "true" : "false";
+  out += ",\"elapsed_ms\":";
+  out += static_cast<unsigned long>(ack_elapsed);
+  out += ",\"on\":";
+  out += ack_active_ && pulseOn(ack_elapsed) ? "true" : "false";
+  out += ",\"solid_at_ms\":";
+  out += static_cast<unsigned long>(kPulseHalfMs * 2U * kPulseCount);
+  out += '}';
+
+  out += ",\"reject\":{\"active\":";
+  out += reject_active_ ? "true" : "false";
+  out += ",\"elapsed_ms\":";
+  out += static_cast<unsigned long>(reject_elapsed);
+  out += ",\"on\":";
+  out += reject_active_ && pulseOn(reject_elapsed) ? "true" : "false";
+  out += ",\"solid_at_ms\":";
+  out += static_cast<unsigned long>(kPulseHalfMs * 2U * kPulseCount);
+  out += '}';
+
+  out += ",\"animation\":{\"family\":";
+  out += static_cast<unsigned>(last_family_);
+  out += ",\"family_name\":\"";
+  out += familyName(last_family_);
+  out += "\",\"base\":";
+  appendFixed(out, last_base_, 3);
+  out += ",\"wave_p0\":";
+  appendFixed(out, last_wave0_, 4);
+  out += ",\"breath_p0\":";
+  appendFixed(out, last_breath0_, 4);
+  out += ",\"drift_p0\":";
+  appendFixed(out, last_drift0_, 4);
+  out += ",\"rate\":[";
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    appendFixed(out, rate_[i], 4);
+  }
+  out += "],\"phase\":[";
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    appendFixed(out, phase_[i], 4);
+  }
+  out += "],\"drift\":[";
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    appendFixed(out, drift_[i], 4);
+  }
+  out += "]}";
+
+  out += ",\"last_write_ms\":";
+  out += static_cast<unsigned long>(last_write_ms_);
+  out += ",\"last_on\":";
+  out += last_on_ ? "true" : "false";
+
+  out += ",\"transitions\":[";
+  const uint8_t count = transition_count_;
+  const uint8_t start =
+      count == kMaxTransitions ? transition_next_ : static_cast<uint8_t>(0);
+  for (uint8_t i = 0; i < count; ++i) {
+    const Transition& tr = transitions_[(start + i) % kMaxTransitions];
+    if (i != 0) {
+      out += ',';
+    }
+    out += "{\"kind\":\"";
+    out += tr.kind == 2 ? "reject" : "ack";
+    out += "\",\"on\":";
+    out += tr.on ? "true" : "false";
+    out += ",\"elapsed_ms\":";
+    out += static_cast<unsigned long>(tr.elapsed_ms);
+    out += '}';
+  }
+  out += ']';
+
+  // The last written frame, logical RGB (the driver emits GRB on the wire).
+  out += ",\"buffer\":[";
+  for (uint8_t i = 0; i < kPixelCount; ++i) {
+    if (i != 0) {
+      out += ',';
+    }
+    out += '[';
+    out += static_cast<unsigned>(last_rgb_[i][0]);
+    out += ',';
+    out += static_cast<unsigned>(last_rgb_[i][1]);
+    out += ',';
+    out += static_cast<unsigned>(last_rgb_[i][2]);
+    out += ']';
+  }
+  out += "]}";
+  return out;
+}

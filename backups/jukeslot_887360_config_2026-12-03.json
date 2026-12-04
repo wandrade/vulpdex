@@ -1,0 +1,46 @@
+{
+  "format": "jukeslot-config",
+  "version": 1,
+  "captured_at": "2026-12-03T17:51:02Z",
+  "note": "Recovered from Home Assistant recorder history (slot_map attributes and registry text entities) after the original export was found missing. Slot identities and playlists are the last coherent pre-erasure state. Device slots 03 and 06 were duplicates/extra entries at erase time and are intentionally omitted.",
+  "slots": {
+    "01": { "rfid": "04-96-4C-72-B4-6D-80", "name": "Brasileiras", "playlist": "playlist:3igu8ZfY0TgUIK9TTznJwR" },
+    "02": { "rfid": "04-0C-50-72-B4-6D-81", "name": "Release Radar", "playlist": "playlist:37i9dQZEVXbvuAAcnbKUqS" },
+    "03": { "rfid": "04-0B-50-72-B4-6D-81", "name": "hov1", "playlist": "playlist:37i9dQZF1DX4TuTeqJzhfs" },
+    "04": { "rfid": "4E-C4-72-72", "name": "Discover Weekly", "playlist": "playlist:37i9dQZEVXcWhWZ5KqbCXJ" },
+    "05": { "rfid": "DB-C3-87-FE", "name": "Latinos", "playlist": "playlist:3KmyPBHpcxDGsfjuwHwlHJ" },
+    "06": { "rfid": "DE-DF-5E-72", "name": "AJR", "playlist": "artist:6s22t5Y3prQHyaHWUN1R1C" },
+    "07": { "rfid": "FB-C4-80-FE", "name": "Up and Up", "playlist": "playlist:26Fo8ef0aLFp4U6uivdFZt" },
+    "08": { "rfid": "57-85-5C-00", "name": "Pine adn Resin", "playlist": "playlist:0LdzF0Np0btRddebAWrfWc" },
+    "09": { "rfid": "C5-89-82-05", "name": "Vibey", "playlist": "playlist:2l0zTHrmMa9HdPnlcpW2mc" },
+    "23": { "rfid": "", "name": "", "playlist": "user:marcela" },
+    "24": { "rfid": "0A-E8-05-88", "name": "Marcela", "playlist": "user:marcela" },
+    "25": { "rfid": "CC-4C-23-49", "name": "Werner", "playlist": "user:werner" },
+    "26": { "rfid": "6C-46-56-23", "name": "bazzite", "playlist": "device:01" },
+    "27": { "rfid": "", "name": "", "playlist": "device:02" },
+    "28": { "rfid": "FA-E4-0A-88", "name": "Soundbar", "playlist": "device:04" },
+    "29": { "rfid": "8A-F9-F7-87", "name": "Echo Dot", "playlist": "device:05" },
+    "30": { "rfid": "04-95-4C-72-B4-6D-80", "name": "random", "playlist": "random" },
+    "31": { "rfid": "", "name": "", "playlist": "random" },
+    "32": { "rfid": "04-8C-4C-72-B4-6D-80", "name": "resume", "playlist": "resume" }
+  },
+  "users": {
+    "01": { "account": "media_player.dungeon_spotify_werner", "label": "Werner" },
+    "02": { "account": "media_player.dungeon_spotify_werner", "label": "Marcela" }
+  },
+  "devices": {
+    "01": { "source": "bazzite", "last_seen_day": 0 },
+    "02": { "source": "GLMC02GD1GEMD6T", "last_seen_day": 0 },
+    "04": { "source": "Soundbar Q990B", "last_seen_day": 0 },
+    "05": { "source": "Werner's Echo Dot", "last_seen_day": 0 }
+  },
+  "settings": {
+    "user": "01",
+    "device": "",
+    "play_mode": 0,
+    "led_brightness": 100,
+    "stored_volume": 0.5,
+    "shuffle": false,
+    "repeat": 0
+  }
+}

@@ -1,0 +1,169 @@
+#include "selections.h"
+
+#include <stdio.h>
+
+#include "log.h"
+
+namespace {
+
+String trimCopy(const String& input) {
+  String value = input;
+  value.trim();
+  return value;
+}
+
+}  // namespace
+
+bool SelectionStore::parseNumber(const String& input, int max, int& out,
+                                 bool& needs_canonical) {
+  needs_canonical = false;
+  String value = trimCopy(input);
+  if (value.length() == 0) {
+    out = 0;
+    return false;
+  }
+  if (value.length() == 1) {
+    if (value[0] < '1' || value[0] > '9') {
+      return false;
+    }
+    out = value[0] - '0';
+    needs_canonical = true;
+  } else if (value.length() == 2) {
+    if (value[0] < '0' || value[0] > '9' || value[1] < '0' || value[1] > '9') {
+      return false;
+    }
+    out = (value[0] - '0') * 10 + (value[1] - '0');
+  } else {
+    return false;
+  }
+  if (out < 1 || out > max) {
+    return false;
+  }
+  char canonical[4];
+  snprintf(canonical, sizeof(canonical), "%02d", out);
+  needs_canonical = value != canonical;
+  return true;
+}
+
+String SelectionStore::canonical(int number) {
+  char value[4];
+  snprintf(value, sizeof(value), "%02d", number);
+  return String(value);
+}
+
+void SelectionStore::begin(LogService& log) {
+  log_ = &log;
+  nvs_open_ = prefs_.begin("sel", false);
+  if (!nvs_open_) {
+    log_->warn("SEL", "cannot open NVS namespace 'sel'; selections are RAM only");
+    return;
+  }
+
+  String user = prefs_.getString("user", "");
+  String device = prefs_.getString("device", "");
+  int number = 0;
+  bool repaired = false;
+  if (user.length() > 0 && parseNumber(user, 12, number, repaired)) {
+    user_ = canonical(number);
+    if (user_ != user) {
+      save("user", user_);
+      log_->warn("SEL", "repaired stored user '%s' to '%s'", user.c_str(),
+                 user_.c_str());
+    }
+  } else if (user.length() > 0) {
+    log_->warn("SEL", "stored user '%s' is invalid; clearing", user.c_str());
+    prefs_.remove("user");
+  }
+  if (device.length() > 0 && parseNumber(device, 24, number, repaired)) {
+    device_ = canonical(number);
+    if (device_ != device) {
+      save("device", device_);
+      log_->warn("SEL", "repaired stored device '%s' to '%s'", device.c_str(),
+                 device_.c_str());
+    }
+  } else if (device.length() > 0) {
+    log_->warn("SEL", "stored device '%s' is invalid; clearing", device.c_str());
+    prefs_.remove("device");
+  }
+  log_->info("SEL", "selections user='%s' device='%s'", user_.c_str(),
+             device_.c_str());
+}
+
+bool SelectionStore::save(const char* key, const String& value) {
+  if (!nvs_open_) {
+    return false;
+  }
+  if (value.length() == 0) {
+    prefs_.remove(key);
+    return true;
+  }
+  return prefs_.putString(key, value) > 0;
+}
+
+bool SelectionStore::setUser(const String& value, bool* repaired) {
+  ++revision_;
+  if (repaired != nullptr) {
+    *repaired = false;
+  }
+  String trimmed = trimCopy(value);
+  if (trimmed.length() == 0) {
+    clearUser();
+    return true;
+  }
+  int number = 0;
+  bool needs = false;
+  if (!parseNumber(trimmed, 12, number, needs)) {
+    log_->warn("SEL", "Ignoring invalid user number '%s'", trimmed.c_str());
+    return false;
+  }
+  user_ = canonical(number);
+  save("user", user_);
+  if (repaired != nullptr) {
+    *repaired = needs;
+  }
+  if (needs) {
+    log_->warn("SEL", "repaired user '%s' to '%s'", trimmed.c_str(),
+               user_.c_str());
+  }
+  return true;
+}
+
+bool SelectionStore::setDevice(const String& value, bool* repaired) {
+  ++revision_;
+  if (repaired != nullptr) {
+    *repaired = false;
+  }
+  String trimmed = trimCopy(value);
+  if (trimmed.length() == 0) {
+    clearDevice();
+    return true;
+  }
+  int number = 0;
+  bool needs = false;
+  if (!parseNumber(trimmed, 24, number, needs)) {
+    log_->warn("SEL", "Ignoring invalid device number '%s'", trimmed.c_str());
+    return false;
+  }
+  device_ = canonical(number);
+  save("device", device_);
+  if (repaired != nullptr) {
+    *repaired = needs;
+  }
+  if (needs) {
+    log_->warn("SEL", "repaired device '%s' to '%s'", trimmed.c_str(),
+               device_.c_str());
+  }
+  return true;
+}
+
+void SelectionStore::clearUser() {
+  ++revision_;
+  user_ = "";
+  save("user", user_);
+}
+
+void SelectionStore::clearDevice() {
+  ++revision_;
+  device_ = "";
+  save("device", device_);
+}

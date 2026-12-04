@@ -1,0 +1,299 @@
+# Jukeslot device firmware
+
+Self-contained firmware for the Jukeslot jukebox on an ESP32-C3 SuperMini
+(4 MB flash). The device owns configuration, the web UI, RFID cartridge
+reads, playback decisions, the OLED, the LED strip and the buttons. Home
+Assistant is optional through MQTT. The ESPHome tree is not a build or run
+time dependency.
+
+Current firmware: **0.11.2** (Phase 10.1). It adds gzip SPA delivery, the
+single-fetch soak, the reference MDI status icons and the opt-in web PIN.
+The release candidate stays below 1.0.0 because the 10-second Random-hold
+factory reset and a true VBUS loss are physical tests that cannot be
+exercised remotely. See "Phase status" below.
+
+## Hardware
+
+| Signal | GPIO |
+|---|---|
+| OLED SDA / SCL, 400 kHz, SSD1306 0x3C | 4 / 5 |
+| PN532 SCK / MOSI / MISO / CS, 1 MHz, mode 0 | 6 / 7 / 20 / 10 |
+| Play/Stop / Backward / Forward / Random / Repeat | 0 / 1 / 2 / 3 / 8 |
+| LED DIN, 15 WS2812 pixels, GRB | 21 |
+| USB serial/JTAG | 18 / 19 |
+
+GPIO8 is a strapping pin and may drive the onboard RGB LED. The firmware
+never reconfigures it. GPIO9 BOOT is unused.
+
+Partitions follow the plan: 1664 KiB app slots at 0x20000 and 0x1C0000,
+64 KiB NVS at 0x9000, and a 384 KiB `littlefs` data partition at 0x360000.
+The partition table is `partitions.csv`.
+
+## Repository layout
+
+```
+device/
+  platformio.ini          build and OTA environments
+  partitions.csv          plan 1.6 exactly
+  secrets.h               local, gitignored (WiFi, OTA, AP passwords)
+  secrets.example.h       template
+  data/                   LittleFS assets (the SPA is embedded in flash)
+  src/                    firmware sources
+  test/                   reserved
+  tools/                  pio.sh, ota.sh, soak.sh, keepalive, flash fixups,
+                        web_spa/mdi icon generators
+  STEPLOG_.md             per-phase evidence
+  README_.md              this file
+```
+
+Generated Markdown review files in this repository end with `_.md` so the
+auto-export watcher ignores them. `README_.md` and `STEPLOG_.md` follow that
+convention.
+
+## Prerequisites
+
+- Podman and the committed tool image `localhost/jukeslot-tools:latest`
+  (PlatformIO 6.2.0, ESP32 Arduino 2.x).
+- The device on `/dev/ttyACM0` for serial work. OTA needs no USB, but
+  `tools/ota.sh` uses the port for its keepalive.
+- `device/secrets.h`, copied from `secrets.example.h` and filled in:
+  `WIFI_SSID`, `WIFI_PASSWORD`, `OTA_PASSWORD`, `AP_PASSWORD`.
+- Host and device on the same LAN for OTA and the web UI.
+
+Every PlatformIO command goes through `device/tools/pio.sh`. It runs the
+build in the tool container with the USB device, host networking, the
+persistent PlatformIO cache, and the OTA password read from `secrets.h`.
+
+## Build
+
+```sh
+device/tools/pio.sh run
+```
+
+The app must stay under 1664 KiB (1,703,936 bytes). The 0.11.2 image is
+1,494,576 bytes with 79,380 bytes of static RAM and about 112 KB free heap
+after boot. The build generates `src/web_spa_generated.h` from
+`src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
+font when Pillow is available. The linker figure and `firmware.bin` size are
+recorded in `STEPLOG_.md`.
+
+## First install over serial
+
+Serial is only needed for the first install, a partition change, or a
+recovery. After that, use OTA.
+
+```sh
+device/tools/pio.sh run -t erase
+device/tools/pio.sh run -t buildfs      # first install only
+device/tools/pio.sh run -t upload
+```
+
+Notes from the original bring-up:
+
+- The Arduino framework writes `boot_app0.bin` at 0xe000 by default. The
+  plan puts otadata at 0x19000, so `tools/fix_flash_images.py` relocates the
+  image. Do not remove the `extra_scripts` entry.
+- The data partition is labelled `littlefs`, not Arduino's default `spiffs`.
+  Mount without format-on-fail first, then format explicitly if needed.
+- If the esptool stub fails after the first install, use the ROM loader:
+  `esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 115200 --no-stub ...`.
+
+## OTA
+
+Preferred:
+
+```sh
+JUKESLOT_OTA_HOST=10.55.41.176 device/tools/ota.sh
+```
+
+If the keepalive container resets the board mid-transfer (observed at about
+87 percent), use the direct PlatformIO OTA environment:
+
+```sh
+JUKESLOT_OTA_HOST=10.55.41.176 device/tools/pio.sh run -e ota -t upload
+```
+
+Web OTA: open the SPA, go to Firmware update, choose the `.bin`, upload. The
+device streams the raw body into the Update library in bounded chunks with
+`yield()`, replies, and reboots after about 1.2 seconds. Multipart uploads
+are rejected. When the web PIN gate is enabled the endpoint needs the PIN
+header, not `?pin=`. With the gate off (the default) it needs no header.
+
+An interrupted OTA is safe: the image is written to the inactive slot and
+otadata is only switched by `Update.end()`. Killing the sender leaves the
+running firmware and boot slot intact. A partially written inactive slot is
+overwritten by the next OTA.
+
+## First login
+
+1. The device joins the compiled WiFi credentials on first boot. If they
+   fail, it opens the AP `jukeslot-<suffix>` after 5 seconds. The AP password
+   is `AP_PASSWORD` from `secrets.h`.
+2. Open `http://<device-ip>/` or `http://jukeslot-<suffix>.local/`.
+3. The page opens straight to **Status**. The web PIN is **off by default**:
+   every API route is open and there is no login overlay or forced change.
+   The PIN value is still stored as **000000** but is inert.
+4. Enable the PIN in **Settings** ("Require a web PIN"). When it is on, the
+   unlock gate and the forced-change flow apply: the factory PIN 000000 must
+   be changed on first login. The SPA keeps the verified PIN in
+   `sessionStorage` only. No PIN value is ever written to the log or returned
+   by the API.
+5. This is an owner-requested override of plan feature 89 and open decision 3.
+   The PIN is opt-in rather than mandatory. The provisioning page remains open
+   as before.
+
+The `/network` provisioning page and `/api/network*` are reachable without a
+PIN by design. Treat the AP password as the provisioning barrier.
+
+## Configuration
+
+The SPA tabs:
+
+- **Cartridges**: 32 slots with RFID, name and playlist. Music rows are
+  grouped above a heavy separator, command rows below. Remove and move are
+  supported. Playlists accept `open.spotify.com` links (including
+  `/intl-xx/`), `spotify:type:id`, `type:id`, and bare ids.
+- **Users** (12) and **Devices** (24), with sticky numbering and gaps.
+- **Settings**: LED brightness, play mode (Normal, Random, Random Enhanced),
+  stored volume, the opt-in web PIN toggle, and the two reset actions.
+- **Network**: state plus a link to `/network` for SSID, password, static
+  addressing and the provisioning portal.
+- **MQTT**: broker host, port, credentials, client id, enable and optional
+  Home Assistant discovery. Off by default.
+- **Config**: full JSON export and import. Import validates the whole
+  document before writing anything.
+- **Firmware update**: web OTA.
+
+The REST contract is in `docs/device-plan_.md` section 3. When the web PIN is
+enabled, all `/api` routes except `/api/version`, `/api/pin/status`,
+`/api/pin/verify`, `/api/pin` and the provisioning routes require
+`X-Jukeslot-Pin: <six digits>` or `?pin=<six digits>`. When it is disabled
+(the default) every route is open. The raw OTA path needs the header only
+when the gate is enabled.
+
+The SPA is served gzip-compressed when the request's `Accept-Encoding`
+includes gzip (browsers do), with `Content-Encoding: gzip` and an exact
+`Content-Length`. A client without gzip receives the byte-identical plain
+page. The page is generated at build time from `src/web_spa.html`.
+
+### MQTT
+
+Topics are `jukeslot/<suffix>/state`, `slots`, `users`, `devices` and
+`availability`, retained. Commands are `cmd/play`, `pause`, `next`,
+`previous`, `volume`, `user`, `device` and `slot`. The bridge never polls the
+REST API. The retained tables use a 20,480-byte PubSubClient buffer, enough
+for the worst-case 32-slot table with 64/64/255-byte fields (about 15.6 KB
+with escaping). A publish larger than the buffer is refused with an explicit
+log line instead of failing silently.
+
+## Recovery and factory reset
+
+There are two different resets. They are labelled explicitly in the SPA and
+on `/network`.
+
+### Clear network settings only
+
+- SPA: Settings, "Clear network settings only".
+- API: `POST /api/network/factory-reset`.
+- `/network`: "Clear network settings only".
+
+This clears the `net` namespace and reconnects with the compiled credentials.
+Cartridges, users, devices, selections, counters, Spotify, MQTT and the PIN
+are kept. Use it when the WiFi changed but the jukebox configuration is good.
+
+### Full factory reset
+
+- SPA: Settings, "Fully factory reset EVERYTHING" (two confirmations).
+- API: `POST /api/factory-reset` (needs the PIN only when the gate is on).
+- `/network`: "FULL factory reset (everything)", which prompts for the PIN
+  only when the gate is on.
+- Physical: hold **Random** for 10 seconds at boot, then release. The device
+  clears everything and reboots.
+
+This clears every namespace the firmware owns: `jukeslot` (settings and PIN),
+`net`, `slots`, `users`, `devices`, `sel`, `counters`, `spotify`, `mqtt` and
+`last` (the last-played resume record). It reboots into compiled defaults
+with the PIN **000000**. The opt-in web PIN gate stays **off** until it is
+enabled again. Network settings are gone, so the device rejoins with the
+compiled credentials (or opens the provisioning AP). This is also the PIN
+recovery path: a lost PIN can always be cleared with the physical hold.
+
+### Reader stall recovery
+
+Five consecutive failed PN532 polls trigger an in-place wake/SAM sequence
+without a reboot. The log records the failure run, the recovery attempt and
+the recovery counter. Normal polling resumes immediately on success. This
+handles a controller that stops answering without unplugging the device.
+
+## Troubleshooting
+
+| Symptom | Cause and action |
+|---|---|
+| OTA dies near 90 percent with a USB reset | Host autosuspend of the CDC interface. Use `tools/ota.sh` (keepalive) or the direct `pio run -e ota` path. Retry once. |
+| OTA authentication timeout | Known first-attempt behaviour after the keepalive opens the port. Retry. |
+| Web page loads but `/api/log` returns an empty body | The 8 KB ring response is larger than the hotspot reliably carries. Request a smaller window with `?since=<recent seq>`. |
+| A request hangs for up to about 5 seconds | The ESP32 WebServer is single-client. The firmware reaps an idle client after 4 seconds. A partial header line or body is bounded by the library's own 5-second read timeout. Retry. |
+| Spotify requests fail with a TLS error | The pinned roots are DigiCert Global Root G2 and Starfield Root CA G2 (`src/spotify_ca.h`). If Spotify changes its chain, update the bundle. Do not disable verification. |
+| Spotify DNS failures | The device uses static addressing with DNS 1.1.1.1 because the router resolver returned bogus Spotify addresses. Check the Network page. |
+| Reader reports failures | The firmware recovers in place after five failures. Persistent failures point at wiring or power. Check the serial log. |
+| Device offline after a full factory reset | The `net` namespace is empty. The device uses compiled credentials and DHCP. Resolve `jukeslot-<suffix>.local`, or join the provisioning AP. |
+| NVS data after a power loss | Slots, users and devices are stored as one atomic NVS blob per record. A power loss leaves the previous complete record or the new complete record. |
+
+## Power-loss behaviour
+
+NVS commits a key atomically: an interrupted write leaves the old entry
+intact. Multi-field records (a slot's RFID/name/playlist, a user's
+account/label, a device's source/last-seen day) are therefore written as one
+packed blob under one key, with a magic and version header. A multi-field
+REST request applies all fields in RAM and then commits each affected slot
+once. Legacy per-field keys from earlier firmware are migrated on first boot
+and removed. A true VBUS removal has not been tested (see `STEPLOG_.md`).
+
+## Soak
+
+`tools/soak.sh` samples a running device every 5 minutes: HTTP reachability,
+version, boot count, free heap, reader polls/failures/recoveries, playing
+state, tag count, MQTT state and stored volume. It fetches `/api/version`
+once, then `/` once with `--compressed` (as a browser does) and records the
+response code, decoded body size, `Content-Encoding` and wire Content-Length.
+The single fetch avoids racing the one-client WebServer. It writes CSV and
+flags a reboot, a heap below 30 KB, an HTTP or web-code failure, a decoded SPA
+shorter than 40 KB, or new reader recoveries.
+
+```sh
+# start (default output device/soak-YYYYMMDD.csv)
+SOAK_OUT=/path/to/soak.csv device/tools/soak.sh
+
+# read the result when 24 hours have passed
+device/tools/soak.sh report /path/to/soak.csv
+```
+
+The current schema appends `web_encoding` and `web_wire_size` to the older
+columns. The report reads old files without those columns. The Phase 10 soak
+verdict is PENDING until 24 hours have elapsed. Do not claim it passed early.
+
+The soak uses only `/api/version` and `/`, both reachable with the PIN gate
+off (the default) and with the factory PIN when the gate is on.
+
+## Phase status
+
+| Phase | Scope | Status |
+|---|---|---|
+| 0 | Skeleton, NVS, LittleFS, OTA, logs | PASS |
+| 1 | Network, portal, static IP, NTP | PASS (physical Random hold was PENDING then, now full reset) |
+| 2 | Reader, slots, registries | PASS (second unit PENDING) |
+| 3 | Web configuration, PIN, import/export, notifications | PASS |
+| 4 | Display and screens | PASS (visual legibility PENDING) |
+| 5 | Buttons and menus | PASS (physical feel PENDING) |
+| 6 | LED | PASS (physical colour PENDING) |
+| 7 | Spotify | PASS |
+| 8 | Device behaviour, pair, follow, auto-pause | PASS (random no-candidate and real rejection closed in 10.1, audio-safety exception recorded) |
+| 9 | MQTT | PASS |
+| 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) RUNNING on 0.11.2, verdict PENDING |
+
+Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
+pending tests". It covers gzip SPA delivery, the single-fetch soak, the two
+closed Phase 8 tests, the reference MDI status icons and the opt-in web PIN.
+The remaining physical tests are the 10-second Random hold, true VBUS power
+loss, physical OTA interruption by cable pull, and the visual/feel checks
+carried over from earlier phases.

@@ -1,0 +1,8 @@
+# Local secrets: copy secrets.example.h to secrets.h and fill in.
+secrets.h
+
+# PlatformIO build output
+.pio/
+
+# Generated from src/web_spa.html by tools/gen_web_spa.py
+src/web_spa_generated.h

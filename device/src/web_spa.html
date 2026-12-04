@@ -1,0 +1,1016 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Jukeslot</title>
+<style>
+:root{color-scheme:light dark;--bg:#f5f5f2;--fg:#1d1d1b;--muted:#666;--line:#c9c9c2;--card:#fff;--accent:#0b6e4f;--accentfg:#fff;--danger:#b3261e;--warn:#8a5a00;--soft:#ebeae4}
+@media (prefers-color-scheme:dark){:root{--bg:#171714;--fg:#ecece5;--muted:#a2a29a;--line:#3b3b36;--card:#22221e;--accent:#5fd1a4;--accentfg:#09251b;--danger:#ff8b82;--warn:#ffc46b;--soft:#2c2c27}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px 0}
+h1{font-size:1.15rem;margin:0 0 8px;font-weight:650}
+h1 small{font-weight:400;color:var(--muted);font-size:.8rem;margin-left:6px}
+nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:6px}
+nav button{border:1px solid transparent;background:none;color:var(--muted);padding:7px 10px;border-radius:8px 8px 0 0;font:inherit;white-space:nowrap;cursor:pointer}
+nav button.active{color:var(--fg);border-color:var(--line);border-bottom-color:var(--bg);background:var(--card);margin-bottom:-1px}
+main{max-width:1040px;margin:0 auto;padding:16px}
+section{display:none}
+section.active{display:block}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 14px}
+.card h2{font-size:1rem;margin:0 0 10px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 18px}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:.92rem}
+.kv dt{color:var(--muted);white-space:nowrap}
+.kv dd{margin:0;overflow-wrap:anywhere}
+table{border-collapse:collapse;width:100%;font-size:.92rem}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+td.slot{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
+code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+.scroll{overflow-x:auto;margin:0 -4px}
+tr.sep td{border-top:4px solid var(--fg);border-bottom:4px solid var(--fg);text-align:center;color:var(--muted);letter-spacing:-1px;padding:2px 8px;font-size:.8rem}
+.pill{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:0 8px;font-size:.75rem}
+.online{color:var(--accent)}.offline{color:var(--muted)}
+label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
+input,select,button{font:inherit}
+input,select{padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);min-width:0}
+input[type=range]{padding:0}
+button{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:7px;padding:8px 12px;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accentfg);font-weight:600}
+button.danger{color:var(--danger);border-color:var(--danger)}
+button:disabled{opacity:.5;cursor:default}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
+.grow{flex:1 1 180px}
+.msg{white-space:pre-wrap;font-size:.85rem;min-height:1.2em;margin:8px 0 0;overflow-wrap:anywhere}
+.err{color:var(--danger)}.ok{color:var(--accent)}.muted{color:var(--muted)}
+.rejects{margin:8px 0 0;padding-left:18px;font-size:.85rem;color:var(--danger)}
+.rejects li{margin:2px 0;overflow-wrap:anywhere}
+#toasts{position:fixed;right:12px;bottom:12px;z-index:50;display:flex;flex-direction:column;gap:8px;max-width:min(360px,calc(100vw - 24px))}
+.toast{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:8px;padding:9px 11px;box-shadow:0 6px 18px #0003;font-size:.86rem}
+.toast.warn{border-left-color:var(--warn)}.toast.error{border-left-color:var(--danger)}
+.toast b{display:block;font-size:.85rem}
+.toast .code{color:var(--muted);font-size:.72rem}
+.toast button{float:right;padding:0 6px;border:0;background:none;color:var(--muted);font-size:1rem}
+.modal{position:fixed;inset:0;z-index:100;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal.hidden{display:none}
+.modal .card{width:min(380px,100%);margin:0}
+.modal h2{margin:0 0 6px}
+#gate-msg,#change-msg{min-height:1.3em}
+.progress{height:12px;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin-top:10px;background:var(--soft)}
+.progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
+a{color:var(--accent)}
+.hint{font-size:.8rem;color:var(--muted);margin:6px 0 0}
+</style></head>
+<body>
+<header>
+<h1>Jukeslot <small id="devid"></small></h1>
+<nav id="tabs">
+<button data-tab="status" class="active">Status</button>
+<button data-tab="cartridges">Cartridges</button>
+<button data-tab="users">Users</button>
+<button data-tab="devices">Devices</button>
+<button data-tab="settings">Settings</button>
+<button data-tab="network">Network</button>
+<button data-tab="mqtt">MQTT</button>
+<button data-tab="config">Config</button>
+<button data-tab="ota">OTA</button>
+<button data-tab="notifications">Notifications</button>
+</nav>
+</header>
+<div id="toasts"></div>
+<main>
+<section id="panel-status" class="active">
+<div class="card"><h2>Reader</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div></div>
+<div class="card"><h2>Selections and network</h2><div id="status-net" class="kv"></div></div>
+<div class="card"><h2>Device</h2><div id="status-dev" class="kv"></div></div>
+</section>
+
+<section id="panel-cartridges">
+<div class="card"><h2>Cartridges</h2><div id="cart-table"><span class="muted">loading...</span></div>
+<p class="hint">Music rows are shown first, then command and other rows after the thick separator. The RFID is shown beneath the playlist, exactly like the reference dashboard.</p></div>
+<div class="card"><h2>Cartridge config</h2>
+<label>Slot<select id="slot-pick"></select></label>
+<div class="row">
+<label class="grow">Name<input id="slot-name" maxlength="64" autocomplete="off"></label>
+<label class="grow">Playlist<input id="slot-playlist" maxlength="255" placeholder="playlist:... / spotify:... / user:... / random" autocomplete="off"></label>
+</div>
+<div class="row">
+<label class="grow">RFID<input id="slot-rfid" maxlength="64" autocomplete="off"></label>
+<label class="grow">Move or swap to<select id="slot-move-to"></select></label>
+</div>
+<div class="row">
+<button id="slot-save" class="primary">Save</button>
+<button id="slot-remove" class="danger">Remove</button>
+<button id="slot-move">Move / swap</button>
+</div>
+<p class="hint">The RFID of an existing cartridge cannot be changed. Empty the slot with Remove, then add it again. Names and playlists of configured slots cannot be cleared in place.</p>
+<p id="slot-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-users">
+<div class="card"><h2>Users</h2><div id="user-table"><span class="muted">loading...</span></div></div>
+<div class="card"><h2>User config</h2>
+<label>User<select id="user-pick"></select></label>
+<div class="row">
+<label class="grow">Label<input id="user-label" maxlength="64" autocomplete="off"></label>
+<label class="grow">Account<input id="user-account" maxlength="64" placeholder="media_player...." autocomplete="off"></label>
+</div>
+<div class="row"><button id="user-save" class="primary">Save</button><button id="user-remove" class="danger">Remove</button></div>
+<p class="hint">Pick an empty number to add a user. "NN - label" is the picker form.</p>
+<p id="user-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-devices">
+<div class="card"><h2>Devices</h2><div id="device-table"><span class="muted">loading...</span></div>
+<div class="row"><button id="device-refresh">Refresh from player source</button></div>
+<p id="device-refresh-msg" class="msg"></p></div>
+<div class="card"><h2>Device config</h2>
+<label>Device<select id="device-pick"></select></label>
+<div class="row"><label class="grow">Source name<input id="device-source" maxlength="128" autocomplete="off"></label></div>
+<div class="row"><button id="device-save" class="primary">Save</button><button id="device-remove" class="danger">Remove</button></div>
+<p class="hint">Pick an empty number to add a device. Online/offline comes from the last source refresh.</p>
+<p id="device-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-settings">
+<div class="card"><h2>Settings</h2>
+<div class="grid">
+<label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
+<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option><option value="2">Random Enhanced</option></select></label>
+<label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
+</div>
+<div class="row"><button id="settings-save" class="primary">Save settings</button></div>
+<div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="set-pin-enabled" type="checkbox"> Require a web PIN (off by default)</label></div>
+<div class="row"><button id="set-pin-change" disabled>Change PIN</button></div>
+<p class="hint">With the web PIN off, the page opens straight to Status and every API route is open, with no login or forced change. When it is on, the page asks for the six-digit PIN and the factory PIN <code>000000</code> must be changed on first login.</p>
+<p id="settings-msg" class="msg"></p>
+<div class="row" style="margin-top:18px">
+<button id="net-only-reset" class="danger">Clear network settings only</button>
+<button id="factory-reset" class="danger">Fully factory reset EVERYTHING</button>
+</div>
+<p class="hint"><b>Clear network settings only</b> forgets the Wi-Fi credentials and reconnects with the compiled ones. Cartridges, users, devices, Spotify, MQTT and the PIN are kept.</p>
+<p class="hint"><b>Fully factory reset EVERYTHING</b> erases every table and setting, including Spotify and MQTT credentials, and resets the PIN to <code>000000</code>; the web PIN gate stays off until it is enabled again. The device reboots and does not rejoin the saved Wi-Fi; it uses the compiled credentials. Holding Random for 10 s at boot does the same reset.</p>
+<p id="reset-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-network">
+<div class="card"><h2>Network</h2><div id="net-state" class="kv"><span class="muted">loading...</span></div>
+<div class="row"><a href="/network">Open the provisioning page</a><button id="net-refresh">Refresh</button></div>
+<p class="hint">The provisioning page, /api/network and /api/network/* are reachable without the PIN, as the plan requires.</p>
+<p id="net-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-mqtt">
+<div class="card"><h2>MQTT bridge</h2>
+<div id="mqtt-state" class="kv"><span class="muted">loading...</span></div>
+<div class="row">
+<label class="grow">Broker host<input id="mqtt-host" maxlength="63" placeholder="10.55.41.148" autocomplete="off"></label>
+<label>Port<input id="mqtt-port" type="number" min="1" max="65535" value="1883"></label>
+</div>
+<div class="row">
+<label class="grow">Username<input id="mqtt-user" maxlength="63" autocomplete="off"></label>
+<label class="grow">Password (blank keeps stored)<input id="mqtt-pass" type="password" maxlength="63" autocomplete="new-password"></label>
+</div>
+<div class="row"><label class="grow">Client id (blank uses the device id)<input id="mqtt-client" maxlength="63" autocomplete="off"></label></div>
+<div class="row">
+<label class="grow"><input id="mqtt-enabled" type="checkbox"> Enable MQTT</label>
+<label class="grow"><input id="mqtt-discovery" type="checkbox"> Home Assistant discovery</label>
+</div>
+<div class="row"><button id="mqtt-save" class="primary">Save MQTT settings</button><button id="mqtt-refresh">Refresh</button></div>
+<p class="hint">Off by default. When enabled the device publishes jukeslot/&lt;id&gt;/state and the slots, users and devices tables, retained, plus availability with a last will. Commands are cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device and cmd/slot.</p>
+<p id="mqtt-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-config"><div class="card"><h2>Export</h2>
+<p class="muted">Downloads the full configuration document: format jukeslot-config, version 1, captured_at, slots, users, devices and settings.</p>
+<div class="row"><button id="export-btn" class="primary">Download configuration</button></div>
+<p id="export-msg" class="msg"></p></div>
+<div class="card"><h2>Import</h2>
+<p class="muted">The whole document is validated first. A rejected document changes nothing. Unknown top-level keys such as "note" are tolerated. Import replaces the tables.</p>
+<div class="row"><input id="import-file" type="file" accept="application/json,.json"><button id="import-btn" class="primary">Validate and import</button></div>
+<div id="import-report"></div>
+<p id="import-msg" class="msg"></p></div>
+</section>
+
+<section id="panel-ota">
+<div class="card"><h2>Firmware update</h2>
+<p class="muted">Upload a firmware .bin. The device writes it with the Update library, replies, then reboots. The page waits for the new version.</p>
+<div class="row"><input id="ota-file" type="file" accept=".bin,application/octet-stream"></div>
+<div class="row"><button id="ota-btn" class="primary">Upload and install</button></div>
+<div class="progress"><i id="ota-bar"></i></div>
+<p id="ota-msg" class="msg"></p>
+</div>
+</section>
+
+<section id="panel-notifications">
+<div class="card"><h2>Notifications</h2>
+<div class="row"><button id="notify-refresh">Refresh</button><button id="notify-logout" class="danger">Lock the web UI</button></div>
+<p class="hint">Toasts appear bottom-right. Warn and error toasts are persistent until dismissed. The newest entries are first here.</p>
+<div id="notify-list"><span class="muted">loading...</span></div>
+<p id="notify-msg" class="msg"></p>
+</div>
+</section>
+</main>
+
+<div id="gate" class="modal hidden">
+<div class="card">
+<h2>Unlock Jukeslot</h2>
+<p class="muted">Enter the six-digit PIN. The factory PIN is 000000 and must be changed on first login.</p>
+<input id="gate-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" placeholder="000000">
+<p id="gate-msg" class="msg"></p>
+<button id="gate-btn" class="primary">Unlock</button>
+</div>
+</div>
+
+<div id="change" class="modal hidden">
+<div class="card">
+<h2>Set a new PIN</h2>
+<p class="muted">The default PIN cannot be used for other actions. Choose six digits other than 000000.</p>
+<input id="change-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="new PIN">
+<input id="change-confirm" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="confirm PIN" style="margin-top:8px">
+<p id="change-msg" class="msg"></p>
+<button id="change-btn" class="primary">Set PIN</button>
+</div>
+</div>
+
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const PIN_KEY = 'jukeslot_pin';
+let pin = sessionStorage.getItem(PIN_KEY) || '';
+let webPinEnabled = false;
+let started = false;
+let activeTab = 'status';
+let lastNotifySeq = 0;
+let notifyPrimed = false;
+let timersStarted = false;
+let otaBaselineVersion = '';
+let otaBaselineBoot = 0;
+let slotsCache = {}, usersCache = {}, devicesCache = {};
+
+function esc(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function pad2(n) { return String(n).padStart(2, '0'); }
+function pinHeader() { return (webPinEnabled && pin) ? {'X-Jukeslot-Pin': pin} : {}; }
+function fmtUptime(sec) {
+  sec = Number(sec) || 0;
+  const d = Math.floor(sec / 86400), h = Math.floor((sec % 86400) / 3600), m = Math.floor((sec % 3600) / 60);
+  return (d ? d + 'd ' : '') + (h ? h + 'h ' : '') + m + 'm ' + (sec % 60) + 's';
+}
+function setMsg(id, text, bad) {
+  const el = $(id);
+  if (!el) return;
+  el.textContent = text || '';
+  el.className = 'msg' + (bad ? ' err' : (text ? ' ok' : ''));
+}
+function showGate(text) {
+  started = false;
+  $('change').classList.add('hidden');
+  $('gate').classList.remove('hidden');
+  $('gate-msg').textContent = text || '';
+  setTimeout(() => $('gate-pin').focus(), 50);
+}
+function lockGate(text) {
+  sessionStorage.removeItem(PIN_KEY);
+  pin = '';
+  showGate(text || 'PIN required.');
+}
+function showChange() {
+  $('gate').classList.add('hidden');
+  $('change').classList.remove('hidden');
+  setTimeout(() => $('change-new').focus(), 50);
+}
+
+async function api(path, options) {
+  const opts = Object.assign({cache: 'no-store'}, options || {});
+  opts.headers = Object.assign({}, (options && options.headers) || {}, pinHeader());
+  let r;
+  try {
+    r = await fetch(path, opts);
+  } catch (e) {
+    throw new Error('device unreachable');
+  }
+  let j = null;
+  try { j = await r.json(); } catch (e) {}
+  if (r.status === 401) {
+    if (webPinEnabled) lockGate((j && j.error) || 'PIN required.');
+    throw new Error((j && j.error) || 'PIN required');
+  }
+  if (r.status === 403 && j && j.must_change && webPinEnabled) {
+    showChange();
+    throw new Error('PIN change required');
+  }
+  if (!r.ok) throw new Error((j && j.error) || ('HTTP ' + r.status));
+  return j || {};
+}
+
+function toast(item) {
+  const box = $('toasts');
+  const el = document.createElement('div');
+  el.className = 'toast ' + (item.level || 'info');
+  const close = document.createElement('button');
+  close.type = 'button';
+  close.textContent = '×';
+  close.setAttribute('aria-label', 'Dismiss');
+  close.onclick = () => el.remove();
+  el.appendChild(close);
+  const title = document.createElement('b');
+  title.textContent = item.title || 'notification';
+  el.appendChild(title);
+  const msg = document.createElement('span');
+  msg.textContent = item.message || '';
+  el.appendChild(msg);
+  const code = document.createElement('div');
+  code.className = 'code';
+  code.textContent = item.code || '';
+  el.appendChild(code);
+  box.appendChild(el);
+  if (!item.persistent) setTimeout(() => el.remove(), 5000);
+}
+
+async function pollNotifications(prime) {
+  if (!pin) return;
+  try {
+    const j = await api('/api/notifications');
+    const items = j.items || [];
+    if (prime || !notifyPrimed) {
+      lastNotifySeq = items.length ? items[items.length - 1].seq : 0;
+      notifyPrimed = true;
+    } else {
+      for (const item of items) {
+        if (item.seq > lastNotifySeq) toast(item);
+      }
+      if (items.length) lastNotifySeq = Math.max(lastNotifySeq, items[items.length - 1].seq);
+    }
+    if (activeTab === 'notifications') renderNotifications(items);
+  } catch (e) {}
+}
+
+function renderNotifications(items) {
+  if (!items.length) {
+    $('notify-list').innerHTML = '<p class="muted">No notifications yet.</p>';
+    return;
+  }
+  let html = '<div class="scroll"><table><thead><tr><th>#</th><th>Level</th><th>Code</th><th>Title</th><th>Message</th></tr></thead><tbody>';
+  for (let i = items.length - 1; i >= 0; i--) {
+    const n = items[i];
+    html += '<tr><td class="slot">' + n.seq + '</td><td>' + esc(n.level) + (n.persistent ? ' · persistent' : '') + '</td><td><code>' + esc(n.code) + '</code></td><td>' + esc(n.title) + '</td><td>' + esc(n.message) + '</td></tr>';
+  }
+  $('notify-list').innerHTML = html + '</tbody></table></div>';
+}
+
+function lookupUser(value) {
+  if (!value) return 'none';
+  const u = usersCache[value];
+  return value + (u && (u.label || u.account) ? ' - ' + esc(u.label || u.account) : '');
+}
+function lookupDevice(value) {
+  if (!value) return 'none';
+  const d = devicesCache[value];
+  return value + (d && d.source ? ' - ' + esc(d.source) : '');
+}
+
+async function loadStatus() {
+  try {
+    const [s, u, d] = await Promise.all([api('/api/status'), api('/api/users'), api('/api/devices')]);
+    usersCache = u.users || {};
+    devicesCache = d.devices || {};
+    const r = s.reader || {};
+    $('status-reader').innerHTML =
+      '<dt>Tag 1</dt><dd>' + esc(s.tag1 || 'none') + ' <span class="muted">(' + esc(s.kind1 || 'none') + ')</span></dd>' +
+      '<dt>Tag 2</dt><dd>' + esc(s.tag2 || 'none') + ' <span class="muted">(' + esc(s.kind2 || 'none') + ')</span></dd>' +
+      '<dt>Count</dt><dd>' + esc(s.count) + '</dd>' +
+      '<dt>Poll</dt><dd>' + esc(s.poll_ms) + ' ms, ' + esc(r.polls) + ' polls, ' + esc(r.failures) + ' failures</dd>' +
+      '<dt>Reader</dt><dd>' + (r.enabled ? 'enabled' : 'stopped') + (r.initialized ? ', initialised' : ', not initialised') + '</dd>';
+    const n = s.network || {};
+    $('status-net').innerHTML =
+      '<dt>User</dt><dd>' + lookupUser((s.selections || {}).user) + '</dd>' +
+      '<dt>Device</dt><dd>' + lookupDevice((s.selections || {}).device) + '</dd>' +
+      '<dt>Network</dt><dd>' + (n.connected ? 'connected to ' + esc(n.ssid) + ' at ' + esc(n.ip) + ' (' + esc(n.rssi) + ' dBm)' : 'disconnected') + '</dd>' +
+      '<dt>NTP</dt><dd>' + (n.ntp_synced ? 'synced' : 'not synced') + '</dd>' +
+      '<dt>Portal</dt><dd>' + (n.portal_open ? 'open at ' + esc(n.ap_ip) : 'closed') + '</dd>';
+    const c = s.config || {};
+    const notif = s.notifications || {};
+    const st = s.settings || {};
+    $('status-dev').innerHTML =
+      '<dt>Version</dt><dd>' + esc(s.version) + ' <span class="muted">' + esc(s.id) + '</span></dd>' +
+      '<dt>Uptime</dt><dd>' + fmtUptime(s.uptime) + '</dd>' +
+      '<dt>Tables</dt><dd>' + esc(c.slots_configured) + ' cartridges, ' + esc(c.users) + ' users, ' + esc(c.devices) + ' devices</dd>' +
+      '<dt>Settings</dt><dd>LED ' + esc(st.led_brightness) + '%, play mode ' + esc(st.play_mode) + ', volume ' + esc(st.stored_volume) + '</dd>' +
+      '<dt>Notifications</dt><dd>' + esc(notif.count) + ' total, ring ' + esc(notif.ring) + '</dd>' +
+      '<dt>PIN</dt><dd>' + (!c.web_pin_enabled ? 'disabled' : (c.pin_default ? '<span class="err">default, change required</span>' : 'set')) + '</dd>';
+    $('devid').textContent = s.id || '';
+  } catch (e) {
+    $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+  }
+}
+
+function isMusic(playlist) {
+  const types = ['playlist', 'album', 'artist', 'track', 'show', 'episode'];
+  const pl = String(playlist || '').toLowerCase();
+  if (!pl) return false;
+  if (pl.startsWith('spotify:')) {
+    const p = pl.split(':');
+    return p.length > 2 && types.indexOf(p[p.length - 2]) >= 0 && p[p.length - 1].trim() !== '';
+  }
+  const p = pl.split(':');
+  return p.length > 1 && types.indexOf(p[0]) >= 0 && p[1].trim() !== '';
+}
+function slotNameText(r) {
+  if (!r.name && !r.playlist) return 'Needs a name and playlist';
+  return r.name || 'Needs a name';
+}
+function slotPlaylistText(r) {
+  if (!r.name && !r.playlist) return '—';
+  return r.playlist || 'Needs a playlist';
+}
+function slotLabel(key) {
+  const r = slotsCache[key] || {};
+  return key + ' - ' + (r.name || (r.playlist ? '(unnamed)' : '(empty)'));
+}
+
+function renderCartridges() {
+  const music = [], other = [];
+  for (let n = 1; n <= 32; n++) {
+    const key = pad2(n);
+    const r = slotsCache[key] || {rfid: '', name: '', playlist: ''};
+    if (!r.rfid && !r.name && !r.playlist) continue;
+    const rfid = r.rfid ? '<br><code>' + esc(r.rfid) + '</code>' : '';
+    const row = '<tr><td class="slot">' + key + '</td><td>' + esc(slotNameText(r)) + '</td><td>' + esc(slotPlaylistText(r)) + rfid + '</td></tr>';
+    (isMusic(r.playlist) ? music : other).push(row);
+  }
+  if (!music.length && !other.length) {
+    $('cart-table').innerHTML = '<p class="muted">No cartridges configured.</p>';
+    return;
+  }
+  let html = '<div class="scroll"><table><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th></tr></thead><tbody>';
+  html += music.join('');
+  if (music.length && other.length) {
+    html += '<tr class="sep"><td colspan="3">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</td></tr>';
+  }
+  html += other.join('');
+  $('cart-table').innerHTML = html + '</tbody></table></div>';
+}
+
+function fillSlotPickers() {
+  const pick = $('slot-pick'), move = $('slot-move-to');
+  const keepPick = pick.value || '01';
+  let opts = '';
+  for (let n = 1; n <= 32; n++) opts += '<option value="' + pad2(n) + '">' + esc(slotLabel(pad2(n))) + '</option>';
+  pick.innerHTML = opts;
+  move.innerHTML = opts;
+  pick.value = keepPick;
+  loadSlotForm();
+}
+function loadSlotForm() {
+  const key = $('slot-pick').value || '01';
+  const r = slotsCache[key] || {rfid: '', name: '', playlist: ''};
+  $('slot-name').value = r.name || '';
+  $('slot-playlist').value = r.playlist || '';
+  $('slot-rfid').value = r.rfid || '';
+  $('slot-rfid').disabled = !!r.rfid;
+  setMsg('slot-msg', r.rfid ? 'RFID is fixed for an existing cartridge.' : 'Empty slot: an RFID may be entered.', false);
+}
+function slotReport(j) {
+  if (j.rejected && j.rejected.length) {
+    setMsg('slot-msg', 'Rejected, nothing written:\n' + j.rejected.map(x => x.slot + ' ' + x.field + ': ' + x.reason).join('\n'), true);
+    return;
+  }
+  if (j.applied && j.applied.length) {
+    setMsg('slot-msg', 'Applied: ' + j.applied.map(x => x.slot + ' ' + x.field + ' = ' + x.value).join(', '), false);
+  } else {
+    setMsg('slot-msg', 'No change.', false);
+  }
+}
+async function loadCartridges() {
+  try {
+    const [s, u, d] = await Promise.all([api('/api/slots'), api('/api/users'), api('/api/devices')]);
+    slotsCache = s.slots || {};
+    usersCache = u.users || {};
+    devicesCache = d.devices || {};
+    renderCartridges();
+    fillSlotPickers();
+  } catch (e) {
+    $('cart-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+  }
+}
+async function saveSlot() {
+  const key = $('slot-pick').value;
+  const cur = slotsCache[key] || {rfid: '', name: '', playlist: ''};
+  const name = $('slot-name').value.trim();
+  const playlist = $('slot-playlist').value.trim();
+  const rfid = $('slot-rfid').value.trim();
+  const fields = {};
+  if (name && name !== (cur.name || '')) fields.name = name;
+  if (playlist && playlist !== (cur.playlist || '')) fields.playlist = playlist;
+  if (!cur.rfid && rfid) fields.rfid = rfid;
+  if (!Object.keys(fields).length) {
+    setMsg('slot-msg', 'Nothing to save. Use Remove to clear an existing cartridge.', true);
+    return;
+  }
+  try {
+    const body = {slots: {}};
+    body.slots[key] = fields;
+    slotReport(await api('/api/slots', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
+    await loadCartridges();
+    pollNotifications(false);
+  } catch (e) { setMsg('slot-msg', e.message, true); }
+}
+async function removeSlot() {
+  const key = $('slot-pick').value;
+  if (!confirm('Remove cartridge ' + key + '?')) return;
+  try {
+    const j = await api('/api/slots/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({slot: Number(key)})});
+    setMsg('slot-msg', j.message || (j.ok ? 'removed' : 'not removed'), !j.ok);
+    await loadCartridges();
+    pollNotifications(false);
+  } catch (e) { setMsg('slot-msg', e.message, true); }
+}
+async function moveSlot() {
+  const from = Number($('slot-pick').value);
+  const to = Number($('slot-move-to').value);
+  try {
+    const j = await api('/api/slots/move', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({from: from, to: to})});
+    setMsg('slot-msg', (from + ' -> ' + to + ': ' + (j.message || '')), !j.ok);
+    await loadCartridges();
+    pollNotifications(false);
+  } catch (e) { setMsg('slot-msg', e.message, true); }
+}
+
+function userLabel(key) {
+  const u = usersCache[key] || {};
+  return key + ' - ' + (u.label || u.account || '(empty)');
+}
+function renderUsers() {
+  let rows = '', any = false;
+  for (let n = 1; n <= 12; n++) {
+    const key = pad2(n), u = usersCache[key] || {};
+    if (!u.account && !u.label) continue;
+    any = true;
+    rows += '<tr><td class="slot">' + key + '</td><td>' + esc(u.label || '—') + '</td><td><code>' + esc(u.account) + '</code></td></tr>';
+  }
+  $('user-table').innerHTML = any
+    ? '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    : '<p class="muted">No users registered.</p>';
+}
+function fillUserPicker() {
+  const pick = $('user-pick');
+  const keep = pick.value || '01';
+  let opts = '';
+  for (let n = 1; n <= 12; n++) {
+    const key = pad2(n), u = usersCache[key] || {};
+    opts += '<option value="' + key + '">' + esc(userLabel(key)) + '</option>';
+  }
+  pick.innerHTML = opts;
+  pick.value = keep;
+  loadUserForm();
+}
+function loadUserForm() {
+  const u = usersCache[$('user-pick').value] || {};
+  $('user-label').value = u.label || '';
+  $('user-account').value = u.account || '';
+}
+async function loadUsers() {
+  try {
+    const u = await api('/api/users');
+    usersCache = u.users || {};
+    renderUsers();
+    fillUserPicker();
+  } catch (e) { $('user-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+}
+function userReport(j) {
+  if (j.rejected && j.rejected.length) {
+    setMsg('user-msg', 'Rejected: ' + j.rejected.map(x => x.entry + ' ' + x.field + ': ' + x.reason).join('; '), true);
+  } else if (j.applied) {
+    setMsg('user-msg', 'Saved.', false);
+  }
+}
+async function saveUser() {
+  const key = $('user-pick').value;
+  const body = {users: {}};
+  body.users[key] = {label: $('user-label').value.trim(), account: $('user-account').value.trim()};
+  try {
+    userReport(await api('/api/users', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
+    await loadUsers();
+  } catch (e) { setMsg('user-msg', e.message, true); }
+}
+async function removeUser() {
+  const key = $('user-pick').value;
+  if (!confirm('Remove user ' + key + '?')) return;
+  try {
+    const j = await api('/api/users/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: Number(key)})});
+    setMsg('user-msg', j.message || '', !j.ok);
+    await loadUsers();
+    pollNotifications(false);
+  } catch (e) { setMsg('user-msg', e.message, true); }
+}
+
+function deviceLabel(key) {
+  const d = devicesCache[key] || {};
+  return key + ' - ' + (d.source || '(empty)');
+}
+function renderDevices() {
+  let rows = '', any = false;
+  for (let n = 1; n <= 24; n++) {
+    const key = pad2(n), d = devicesCache[key] || {};
+    if (!d.source) continue;
+    any = true;
+    rows += '<tr><td class="slot">' + key + '</td><td>' + esc(d.source) + '</td><td>' + (d.online ? '<span class="pill online">online</span>' : '<span class="pill offline">offline' + (d.last_seen_day ? ' since day ' + d.last_seen_day : '') + '</span>') + '</td></tr>';
+  }
+  $('device-table').innerHTML = any
+    ? '<div class="scroll"><table><thead><tr><th>Device</th><th>Source</th><th>State</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    : '<p class="muted">No devices registered.</p>';
+}
+function fillDevicePicker() {
+  const pick = $('device-pick');
+  const keep = pick.value || '01';
+  let opts = '';
+  for (let n = 1; n <= 24; n++) {
+    const key = pad2(n);
+    opts += '<option value="' + key + '">' + esc(deviceLabel(key)) + '</option>';
+  }
+  pick.innerHTML = opts;
+  pick.value = keep;
+  loadDeviceForm();
+}
+function loadDeviceForm() {
+  const d = devicesCache[$('device-pick').value] || {};
+  $('device-source').value = d.source || '';
+}
+async function loadDevices() {
+  try {
+    const d = await api('/api/devices');
+    devicesCache = d.devices || {};
+    renderDevices();
+    fillDevicePicker();
+  } catch (e) { $('device-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
+}
+async function saveDevice() {
+  const key = $('device-pick').value;
+  const body = {devices: {}};
+  body.devices[key] = {source: $('device-source').value.trim()};
+  try {
+    const j = await api('/api/devices', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (j.rejected && j.rejected.length) setMsg('device-msg', 'Rejected: ' + j.rejected.map(x => x.entry + ': ' + x.reason).join('; '), true);
+    else setMsg('device-msg', 'Saved.', false);
+    await loadDevices();
+  } catch (e) { setMsg('device-msg', e.message, true); }
+}
+async function removeDevice() {
+  const key = $('device-pick').value;
+  if (!confirm('Remove device ' + key + '?')) return;
+  try {
+    const j = await api('/api/devices/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({device: Number(key)})});
+    setMsg('device-msg', j.message || '', !j.ok);
+    await loadDevices();
+    pollNotifications(false);
+  } catch (e) { setMsg('device-msg', e.message, true); }
+}
+async function refreshDevices() {
+  try {
+    const j = await api('/api/devices/refresh', {method: 'POST'});
+    setMsg('device-refresh-msg', (j.status || '') + ', added ' + (j.added == null ? 0 : j.added), !j.ok);
+    await loadDevices();
+    pollNotifications(false);
+  } catch (e) { setMsg('device-refresh-msg', e.message, true); }
+}
+
+async function loadSettings() {
+  try {
+    const j = await api('/api/settings');
+    const s = j.settings || {};
+    $('set-led').value = s.led_brightness == null ? 100 : s.led_brightness;
+    $('set-mode').value = String(s.play_mode == null ? 0 : s.play_mode);
+    $('set-volume').value = s.stored_volume == null ? 0.5 : s.stored_volume;
+    webPinEnabled = !!s.web_pin_enabled;
+    $('set-pin-enabled').checked = webPinEnabled;
+    $('set-pin-change').disabled = !webPinEnabled;
+    updateSettingLabels();
+  } catch (e) { setMsg('settings-msg', e.message, true); }
+}
+function updateSettingLabels() {
+  $('led-out').textContent = $('set-led').value + '%';
+  $('vol-out').textContent = Math.round(Number($('set-volume').value) * 100) + '%';
+}
+async function saveSettings() {
+  const body = {settings: {
+    led_brightness: Number($('set-led').value),
+    play_mode: Number($('set-mode').value),
+    stored_volume: Number($('set-volume').value),
+    web_pin_enabled: $('set-pin-enabled').checked
+  }};
+  try {
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    const enabledBefore = webPinEnabled;
+    webPinEnabled = !!(j.settings && j.settings.web_pin_enabled);
+    $('set-pin-change').disabled = !webPinEnabled;
+    setMsg('settings-msg', 'Saved: LED ' + j.settings.led_brightness + '%, mode ' + j.settings.play_mode + ', volume ' + j.settings.stored_volume + ', web PIN ' + (webPinEnabled ? 'on' : 'off'), false);
+    if (webPinEnabled !== enabledBefore) {
+      if (!webPinEnabled) {
+        sessionStorage.removeItem(PIN_KEY);
+        pin = '';
+      } else if (!pin) {
+        showGate('Web PIN enabled. Enter the six-digit PIN.');
+      }
+    }
+  } catch (e) { setMsg('settings-msg', e.message, true); }
+}
+async function clearNetworkOnly() {
+  if (!confirm('Clear ONLY the stored network settings?\n\nCartridges, users, devices, Spotify, MQTT and the PIN are kept. The device reconnects with the compiled credentials.')) return;
+  try {
+    const j = await api('/api/network/factory-reset', {method: 'POST'});
+    setMsg('reset-msg', j.message || 'network settings cleared', false);
+  } catch (e) { setMsg('reset-msg', e.message, true); }
+}
+async function factoryResetEverything() {
+  if (!confirm('FULL FACTORY RESET: erase EVERYTHING?\n\nThis clears cartridges, users, devices, selections, counters, Spotify and MQTT credentials, all settings and the PIN (back to 000000, web PIN off). The device reboots and uses the compiled Wi-Fi credentials. This cannot be undone.')) return;
+  if (!confirm('Last chance. Really erase all configuration and restart?')) return;
+  try {
+    const j = await api('/api/factory-reset', {method: 'POST'});
+    setMsg('reset-msg', j.message || 'factory reset started, rebooting', false);
+  } catch (e) { setMsg('reset-msg', 'reset requested; the device is rebooting (' + e.message + ')', false); }
+}
+
+async function loadNetwork() {
+  try {
+    const j = await api('/api/network');
+    const n = j.network || {}, s = j.state || {};
+    $('net-state').innerHTML =
+      '<dt>Connected</dt><dd>' + (s.connected ? 'yes' : 'no') + '</dd>' +
+      '<dt>SSID</dt><dd>' + esc(s.ssid || '(none)') + '</dd>' +
+      '<dt>Address</dt><dd>' + esc(s.ip || '(none)') + '</dd>' +
+      '<dt>Signal</dt><dd>' + esc(s.rssi) + ' dBm</dd>' +
+      '<dt>Credentials</dt><dd>' + esc(s.credential_source || 'none') + '</dd>' +
+      '<dt>NTP</dt><dd>' + (s.ntp_synced ? 'synced' : 'not synced') + '</dd>' +
+      '<dt>Portal</dt><dd>' + (s.portal_open ? 'open at ' + esc(s.ap_ip) : 'closed') + '</dd>' +
+      '<dt>Static</dt><dd>' + (n.static ? esc(n.ip + ' / ' + n.mask + ' / ' + n.gw) : 'DHCP') + '</dd>';
+    setMsg('net-msg', '', false);
+  } catch (e) { setMsg('net-msg', e.message, true); }
+}
+
+async function loadMqtt() {
+  try {
+    const j = await api('/api/mqtt');
+    const m = j.mqtt || {}, s = j.state || {};
+    $('mqtt-enabled').checked = !!m.enabled;
+    $('mqtt-discovery').checked = !!m.discovery;
+    $('mqtt-host').value = m.host || '';
+    $('mqtt-port').value = m.port || 1883;
+    $('mqtt-user').value = m.username || '';
+    $('mqtt-client').value = m.client_id || '';
+    $('mqtt-pass').value = '';
+    $('mqtt-state').innerHTML =
+      '<dt>State</dt><dd>' + esc(s.state || 'disabled') + (s.connected ? ' (connected)' : '') + '</dd>' +
+      '<dt>Broker</dt><dd>' + esc((m.host || '(none)') + ':' + (m.port || 1883)) + '</dd>' +
+      '<dt>Client id</dt><dd>' + esc(s.client_id || '(none)') + '</dd>' +
+      '<dt>Password</dt><dd>' + (m.password_set ? 'stored' : 'none') + '</dd>' +
+      '<dt>Discovery</dt><dd>' + (m.discovery ? 'on' : 'off') + '</dd>' +
+      '<dt>Publishes</dt><dd>' + esc(s.publishes == null ? 0 : s.publishes) + '</dd>' +
+      '<dt>Commands</dt><dd>' + esc(s.commands == null ? 0 : s.commands) + '</dd>' +
+      '<dt>Reconnects</dt><dd>' + esc(s.reconnects == null ? 0 : s.reconnects) + '</dd>' +
+      '<dt>Last error</dt><dd>' + esc(s.last_error || '(none)') + '</dd>';
+  } catch (e) { setMsg('mqtt-msg', e.message, true); }
+}
+async function saveMqtt() {
+  const body = {mqtt: {
+    enabled: $('mqtt-enabled').checked,
+    discovery: $('mqtt-discovery').checked,
+    host: $('mqtt-host').value.trim(),
+    port: Number($('mqtt-port').value || 1883),
+    username: $('mqtt-user').value,
+    password: $('mqtt-pass').value,
+    client_id: $('mqtt-client').value.trim()
+  }};
+  try {
+    const j = await api('/api/mqtt', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    $('mqtt-pass').value = '';
+    await loadMqtt();
+    setMsg('mqtt-msg', 'Saved. State: ' + ((j.state && j.state.state) || 'unknown') + '.', false);
+  } catch (e) { setMsg('mqtt-msg', e.message, true); }
+}
+
+async function exportConfig() {  try {
+    const r = await fetch('/api/config/export', {headers: pinHeader(), cache: 'no-store'});
+    if (r.status === 401) { lockGate('PIN required.'); return; }
+    if (r.status === 403) { showChange(); return; }
+    if (!r.ok) throw new Error('export failed: HTTP ' + r.status);
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'jukeslot-config-' + new Date().toISOString().slice(0, 10) + '.json';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+    setMsg('export-msg', 'Configuration downloaded.', false);
+  } catch (e) { setMsg('export-msg', e.message, true); }
+}
+async function importConfig() {
+  const file = $('import-file').files[0];
+  if (!file) { setMsg('import-msg', 'Choose a JSON file first.', true); return; }
+  $('import-report').innerHTML = '';
+  try {
+    const text = await file.text();
+    const j = await api('/api/config/import', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: text});
+    if (!j.ok) {
+      const items = (j.rejected || []).map(x => '<li>' + esc([x.table, x.entry, x.field].filter(Boolean).join(' / ')) + ': ' + esc(x.reason) + '</li>').join('');
+      $('import-report').innerHTML = '<ul class="rejects">' + items + '</ul>';
+      setMsg('import-msg', j.message || 'Document rejected; nothing was applied.', true);
+      return;
+    }
+    const a = j.applied || {};
+    setMsg('import-msg', 'Imported: ' + (a.slots || 0) + ' slots, ' + (a.users || 0) + ' users, ' + (a.devices || 0) + ' devices' + (a.settings ? ', settings applied' : '') + '.', false);
+    await Promise.all([loadCartridges(), loadUsers(), loadDevices(), loadSettings()]);
+    pollNotifications(false);
+  } catch (e) { setMsg('import-msg', e.message, true); }
+}
+
+function otaProgress(pct) { $('ota-bar').style.width = Math.max(0, Math.min(100, pct)) + '%'; }
+async function waitForVersion() {
+  const before = $('devid').textContent;
+  setMsg('ota-msg', 'Upload accepted. Waiting for the device to reboot...', false);
+  for (let i = 0; i < 60; i++) {
+    await new Promise(r => setTimeout(r, 1500));
+    try {
+      const r = await fetch('/api/version', {cache: 'no-store'});
+      if (!r.ok) continue;
+      const j = await r.json();
+      const changed = j.version !== otaBaselineVersion || j.boot_count !== otaBaselineBoot;
+      if (!changed) continue;
+      $('devid').textContent = j.id || before;
+      setMsg('ota-msg', 'Device is back: version ' + j.version + ', boot ' + j.boot_count + '.', false);
+      otaProgress(100);
+      return;
+    } catch (e) {}
+  }
+  setMsg('ota-msg', 'The device did not answer after the upload. Check the serial log; the previous firmware may still be running.', true);
+}
+async function uploadOta() {
+  const file = $('ota-file').files[0];
+  if (!file) { setMsg('ota-msg', 'Choose a firmware .bin first.', true); return; }
+  if (file.size < 100000 || file.size > 1664 * 1024) {
+    setMsg('ota-msg', 'That file is not a plausible firmware image (' + file.size + ' bytes).', true);
+    return;
+  }
+  try {
+    const v = await (await fetch('/api/version', {cache: 'no-store'})).json();
+    otaBaselineVersion = v.version || '';
+    otaBaselineBoot = v.boot_count || 0;
+  } catch (e) {}
+  const xhr = new XMLHttpRequest();
+  xhr.open('POST', '/api/ota');
+  if (webPinEnabled && pin) xhr.setRequestHeader('X-Jukeslot-Pin', pin);
+  xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+  xhr.upload.onprogress = (e) => { if (e.lengthComputable) otaProgress(e.loaded / e.total * 100); };
+  xhr.onload = () => {
+    let j = null;
+    try { j = JSON.parse(xhr.responseText); } catch (e) {}
+    if (xhr.status === 401) { lockGate('PIN required.'); return; }
+    if (xhr.status === 403 && j && j.must_change) { showChange(); return; }
+    if (xhr.status >= 200 && xhr.status < 300 && j && j.ok) {
+      otaProgress(100);
+      waitForVersion();
+    } else {
+      setMsg('ota-msg', 'Update failed: ' + ((j && (j.error || j.message)) || ('HTTP ' + xhr.status)), true);
+    }
+  };
+  xhr.onerror = () => {
+    if (xhr.upload && xhr.upload.progress === undefined) {}
+    setMsg('ota-msg', 'Connection lost during upload. If the bar reached 100%, the device may be rebooting; waiting...', false);
+    waitForVersion();
+  };
+  setMsg('ota-msg', 'Uploading ' + file.name + ' (' + file.size + ' bytes)...', false);
+  otaProgress(0);
+  xhr.send(file);
+}
+
+const loaders = {
+  status: loadStatus,
+  cartridges: loadCartridges,
+  users: loadUsers,
+  devices: loadDevices,
+  settings: loadSettings,
+  network: loadNetwork,
+  mqtt: loadMqtt,
+  config: () => {},
+  ota: () => {},
+  notifications: () => pollNotifications(false)
+};
+function showTab(name) {
+  activeTab = name;
+  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'panel-' + name));
+  const fn = loaders[name];
+  if (fn) try { fn(); } catch (e) {}
+}
+function startApp() {
+  if (started) { showTab(activeTab); return; }
+  started = true;
+  $('gate').classList.add('hidden');
+  $('change').classList.add('hidden');
+  api('/api/version').then(v => { $('devid').textContent = v.id || ''; }).catch(() => {});
+  showTab('status');
+  pollNotifications(true);
+  if (!timersStarted) {
+    timersStarted = true;
+    setInterval(() => { if (activeTab === 'status' && (pin || !webPinEnabled)) loadStatus(); }, 3500);
+    setInterval(() => pollNotifications(false), 2500);
+  }
+}
+
+async function unlock() {
+  const candidate = $('gate-pin').value.trim();
+  if (!/^\d{6}$/.test(candidate)) { $('gate-msg').textContent = 'Enter exactly six digits.'; return; }
+  try {
+    const r = await fetch('/api/pin/verify', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({pin: candidate})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) { $('gate-msg').textContent = (j && j.error) || 'wrong PIN'; return; }
+    pin = candidate;
+    sessionStorage.setItem(PIN_KEY, pin);
+    $('gate-pin').value = '';
+    if (j.must_change) { showChange(); return; }
+    started = false;
+    startApp();
+  } catch (e) { $('gate-msg').textContent = 'device unreachable'; }
+}
+async function changePin() {
+  const next = $('change-new').value.trim();
+  const confirmValue = $('change-confirm').value.trim();
+  if (!/^\d{6}$/.test(next)) { $('change-msg').textContent = 'Enter exactly six digits.'; return; }
+  if (next === '000000') { $('change-msg').textContent = 'Choose a PIN other than 000000.'; return; }
+  if (next !== confirmValue) { $('change-msg').textContent = 'The two entries do not match.'; return; }
+  try {
+    const r = await fetch('/api/pin', {method: 'PUT', headers: {'Content-Type': 'application/json', 'X-Jukeslot-Pin': pin}, body: JSON.stringify({new: next})});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) { $('change-msg').textContent = (j && j.error) || 'PIN change failed'; return; }
+    pin = next;
+    sessionStorage.setItem(PIN_KEY, pin);
+    $('change-new').value = '';
+    $('change-confirm').value = '';
+    $('change').classList.add('hidden');
+    started = false;
+    startApp();
+  } catch (e) { $('change-msg').textContent = 'device unreachable'; }
+}
+
+document.querySelectorAll('nav button').forEach(b => b.addEventListener('click', () => showTab(b.dataset.tab)));
+$('gate-btn').addEventListener('click', unlock);
+$('gate-pin').addEventListener('keydown', e => { if (e.key === 'Enter') unlock(); });
+$('change-btn').addEventListener('click', changePin);
+$('change-confirm').addEventListener('keydown', e => { if (e.key === 'Enter') changePin(); });
+$('slot-pick').addEventListener('change', loadSlotForm);
+$('slot-save').addEventListener('click', saveSlot);
+$('slot-remove').addEventListener('click', removeSlot);
+$('slot-move').addEventListener('click', moveSlot);
+$('user-pick').addEventListener('change', loadUserForm);
+$('user-save').addEventListener('click', saveUser);
+$('user-remove').addEventListener('click', removeUser);
+$('device-pick').addEventListener('change', loadDeviceForm);
+$('device-save').addEventListener('click', saveDevice);
+$('device-remove').addEventListener('click', removeDevice);
+$('device-refresh').addEventListener('click', refreshDevices);
+$('set-led').addEventListener('input', updateSettingLabels);
+$('set-volume').addEventListener('input', updateSettingLabels);
+$('settings-save').addEventListener('click', saveSettings);
+$('net-only-reset').addEventListener('click', clearNetworkOnly);
+$('factory-reset').addEventListener('click', factoryResetEverything);
+$('net-refresh').addEventListener('click', loadNetwork);
+$('mqtt-save').addEventListener('click', saveMqtt);
+$('mqtt-refresh').addEventListener('click', loadMqtt);
+$('export-btn').addEventListener('click', exportConfig);
+$('import-btn').addEventListener('click', importConfig);
+$('ota-btn').addEventListener('click', uploadOta);
+$('notify-refresh').addEventListener('click', () => pollNotifications(false));
+$('notify-logout').addEventListener('click', () => { if (webPinEnabled) lockGate('Web UI locked.'); });
+$('set-pin-change').addEventListener('click', () => {
+  if (!webPinEnabled) return;
+  showChange();
+});
+
+async function boot() {
+  try {
+    const r = await fetch('/api/pin/status', {cache: 'no-store'});
+    if (r.ok) {
+      const j = await r.json();
+      webPinEnabled = !!j.web_pin_enabled;
+    }
+  } catch (e) {}
+  if (!webPinEnabled) {
+    sessionStorage.removeItem(PIN_KEY);
+    pin = '';
+    startApp();
+    return;
+  }
+  if (pin) startApp(); else showGate();
+}
+
+boot();
+</script>
+</body></html>
