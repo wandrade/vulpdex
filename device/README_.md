@@ -148,8 +148,9 @@ device/tools/pio.sh run
 ```
 
 The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.0 image is
-1,510,976 bytes with 79,420 bytes of static RAM. Free heap on the test unit
-ranged from about 45 KB during Spotify TLS allocations to about 94 KB idle. The build generates `src/web_spa_generated.h` from
+1,511,088 bytes with 79,420 bytes of static RAM. Free heap on the test unit
+ranged from about 44.9 KB during Spotify TLS allocations to about 94 KB
+idle. The build generates `src/web_spa_generated.h` from
 `src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
 font when Pillow is available. The linker figure and `firmware.bin` size are
 recorded in `STEPLOG_.md`.

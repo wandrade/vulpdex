@@ -4737,6 +4737,7 @@ any run.
 | 0.13.0 tasks + lock | ArduinoOTA | tag1 `0A-E8-05-88`, kind `user`, count 1, failures 0. Priorities 3/2/1 reported by `/api/version`. Reader stack free 9,664 B, LED 3,424 B. Status 142 ms. SPA 194-317 ms. Heap oscillated 45-94 KB as TLS buffers came and went, minimum above 40 KB. Lock hold 3,117 us, wait 2,758 us. |
 | 0.13.0 tasks + lock | Web OTA (`POST /api/ota`, raw body) | `{"ok":true,"size":1510992,"reboot":true}`, 38.7 s. After reboot version `0.13.0`, tag1 `0A-E8-05-88`, kind `user`, count 1. |
 | 0.13.0 final (reader stop race closed) | Web OTA | `{"ok":true,"size":1510976,"reboot":true}`, 29.46 s. Uptime 3 s: version `0.13.0`, tag1 `0A-E8-05-88`, kind `user`, count 1, polls 10, failures 0. |
+| 0.13.0 final + lock-init log | ArduinoOTA | image 1,511,088 B. Uptime 4 s: version `0.13.0`, id `vulpdex-887360`, tag1 `0A-E8-05-88`, kind `user`, count 1, polls 16, failures 0, status 116 ms. Config `vulpdex-config`, 19 slots configured, 2 users, 5 devices, PIN gate off. Heap 44,876 B, lock hold 3,112 us, wait 1,800 us. |
 
 Final-build checks:
 
