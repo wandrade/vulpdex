@@ -76,6 +76,8 @@ constexpr UBaseType_t kReaderTaskPriority = 3;
 constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
 constexpr UBaseType_t kLedTaskPriority = 0;
+// The Spotify worker is created in spotify.cpp at the same priority.
+constexpr UBaseType_t kSpotifyTaskPriority = 1;
 constexpr uint32_t kReaderTaskStack = 10240;
 constexpr uint32_t kWebTaskStack = 10240;
 constexpr uint32_t kLedTaskStack = 3072;
@@ -385,7 +387,15 @@ String networkStateJson() {
   body += network.rssi();
   body += ",\"portal_open\":";
   body += boolJson(network.portalOpen());
-  body += ",\"ap_ip\":\"";
+  body += ",\"provisioning\":";
+  body += boolJson(network.provisioning());
+  body += ",\"joining\":";
+  body += boolJson(!network.connected() && network.ssid()[0] != '\0');
+  body += ",\"station_status\":";
+  body += network.stationStatus();
+  body += ",\"ap_ssid\":\"";
+  body += jsonEscape(network.apSsid().c_str());
+  body += "\",\"ap_ip\":\"";
   body += network.apIp();
   body += "\",\"ap_ip_raw\":\"";
   body += network.apIpRaw();
@@ -415,7 +425,8 @@ void handleVersion() {
            "\"schema\":%u,\"defaults_written\":%s,"
            "\"ip\":\"%s\",\"ssid\":\"%s\",\"mac\":\"%s\",\"time\":%ld,"
            "\"network\":{\"connected\":%s,\"ssid\":\"%s\",\"ip\":\"%s\","
-           "\"rssi\":%d,\"portal_open\":%s,\"credential_source\":\"%s\","
+           "\"rssi\":%d,\"portal_open\":%s,\"provisioning\":%s,"
+           "\"credential_source\":\"%s\","
            "\"ntp_synced\":%s},"
            "\"ota\":{\"running\":\"%s\",\"next\":\"%s\"},"
            "\"web_pin_enabled\":%s,"
@@ -429,8 +440,9 @@ void handleVersion() {
            "\"http_idle_kills\":%lu,"
            "\"task_reader_prio\":%u,\"task_web_prio\":%u,"
            "\"task_main_prio\":%u,\"task_led_prio\":%u,"
+           "\"task_spotify_prio\":%u,"
            "\"reader_stack_free\":%u,\"web_stack_free\":%u,"
-           "\"led_stack_free\":%u,"
+           "\"led_stack_free\":%u,\"spotify_stack_free\":%u,"
            "\"reader_loops\":%lu,\"web_loops\":%lu,"
            "\"lock_wait_max_us\":%lu,\"lock_hold_max_us\":%lu,"
            "\"lock_contention\":%lu,"
@@ -445,6 +457,7 @@ void handleVersion() {
            static_cast<long>(time(nullptr)),
            boolJson(network.connected()), network.ssid(), network.ip().c_str(),
            network.rssi(), boolJson(network.portalOpen()),
+           boolJson(network.provisioning()),
            network.credentialSource(), boolJson(network.timeSynced()),
            running_label, next_label,
            boolJson(config.webPinEnabled()),
@@ -466,6 +479,7 @@ void handleVersion() {
            static_cast<unsigned>(kWebTaskPriority),
            static_cast<unsigned>(kMainTaskPriority),
            static_cast<unsigned>(kLedTaskPriority),
+           static_cast<unsigned>(kSpotifyTaskPriority),
            static_cast<unsigned>(reader_task != nullptr
                                       ? uxTaskGetStackHighWaterMark(reader_task)
                                       : 0),
@@ -475,6 +489,7 @@ void handleVersion() {
            static_cast<unsigned>(led_task != nullptr
                                       ? uxTaskGetStackHighWaterMark(led_task)
                                       : 0),
+           static_cast<unsigned>(spotify.workerStackFree()),
            static_cast<unsigned long>(reader_task_loops),
            static_cast<unsigned long>(web_task_loops),
            static_cast<unsigned long>(stateLockWaitMaxUs()),
@@ -2119,6 +2134,8 @@ String buildConfigDocument() {
     out += twoDigitKey(i + 1);
     out += "\":{\"source\":\"";
     out += jsonEscape(record.source);
+    out += "\",\"alias\":\"";
+    out += jsonEscape(record.alias);
     out += "\",\"last_seen_day\":";
     out += static_cast<unsigned long>(record.last_seen_day);
     out += '}';
@@ -2420,6 +2437,23 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
     }
     DeviceRecord record;
     copyField(record.source, sizeof(record.source), value);
+
+    const JsonValue* alias = entry->get("alias");
+    if (alias != nullptr) {
+      if (!alias->isString()) {
+        addImportReject(rejects, "devices", member.first, "alias", "",
+                        "alias must be a string");
+        continue;
+      }
+      String alias_value = alias->text;
+      alias_value.trim();
+      if (alias_value.length() > 128) {
+        addImportReject(rejects, "devices", member.first, "alias", alias_value,
+                        "alias longer than 128 characters");
+        continue;
+      }
+      copyField(record.alias, sizeof(record.alias), alias_value);
+    }
 
     const JsonValue* day = entry->get("last_seen_day");
     if (day != nullptr) {
@@ -3751,6 +3785,37 @@ const char kNetworkPage[] =
     "refresh();setInterval(refresh,3000);"
     "</script></body></html>";
 
+void handleNetworkScan() {
+  // No PIN gate: the setup AP must be usable before any station link exists.
+  std::vector<NetworkService::ScanEntry> entries;
+  String error;
+  if (!network.scanNetworks(entries, error)) {
+    sendError(503, error.c_str());
+    return;
+  }
+  String body;
+  body.reserve(64 + entries.size() * 96);
+  body += "{\"ok\":true,\"networks\":[";
+  for (size_t i = 0; i < entries.size(); ++i) {
+    if (i != 0) {
+      body += ',';
+    }
+    body += "{\"ssid\":\"";
+    body += jsonEscape(entries[i].ssid.c_str());
+    body += "\",\"rssi\":";
+    body += static_cast<long>(entries[i].rssi);
+    body += ",\"channel\":";
+    body += static_cast<long>(entries[i].channel);
+    body += ",\"security\":\"";
+    body += jsonEscape(entries[i].security.c_str());
+    body += "\",\"secure\":";
+    body += boolJson(entries[i].secure);
+    body += '}';
+  }
+  body += "]}";
+  sendJson(200, body);
+}
+
 void handleNetworkPage() {
   server.send(200, "text/html", kNetworkPage);
 }
@@ -3982,6 +4047,7 @@ void setup() {
   server.on("/api/ota", HTTP_POST, handleOta, handleOtaRaw);
   server.on("/api/network", HTTP_GET, handleNetworkGet);
   server.on("/api/network", HTTP_PUT, handleNetworkPut);
+  server.on("/api/network/scan", HTTP_GET, handleNetworkScan);
   server.on("/api/network/portal", HTTP_POST, handleNetworkPortal);
   server.on("/api/network/factory-reset", HTTP_POST,
             handleNetworkFactoryReset);

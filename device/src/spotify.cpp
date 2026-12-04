@@ -86,7 +86,7 @@ void SpotifyClient::begin(LogService& log) {
   queue_ = xQueueCreate(2, sizeof(Job*));
   if (snapshot_mutex_ != nullptr && cred_mutex_ != nullptr &&
       result_mutex_ != nullptr && queue_ != nullptr) {
-    BaseType_t created = xTaskCreate(workerThunk, "spotify", 16384, this, 1,
+    BaseType_t created = xTaskCreate(workerThunk, "spotify", 10240, this, 1,
                                      &worker_);
     if (created != pdPASS) {
       worker_ = nullptr;
@@ -106,6 +106,10 @@ void SpotifyClient::begin(LogService& log) {
   }
   log_->info("SPOT", "client ready, configured=%s, worker=%s",
              configured_ ? "yes" : "no", worker_ != nullptr ? "up" : "down");
+}
+
+uint32_t SpotifyClient::workerStackFree() const {
+  return worker_ != nullptr ? uxTaskGetStackHighWaterMark(worker_) : 0;
 }
 
 void SpotifyClient::workerThunk(void* arg) {

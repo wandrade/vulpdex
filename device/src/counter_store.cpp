@@ -72,23 +72,58 @@ uint32_t CounterStore::get(const char* key) const {
 }
 
 void CounterStore::loop() {
-  StateGuard guard(__FILE__, __LINE__);
-  if (!dirty_ || !nvs_open_) {
-    return;
-  }
-  uint32_t now = millis();
-  if (last_flush_ms_ != 0 && now - last_flush_ms_ < 5000) {
-    return;
-  }
-  last_flush_ms_ = now;
-  dirty_ = false;
-  for (int i = 0; i < count_; ++i) {
-    Entry& entry = entries_[i];
-    if (!entry.used || entry.value == entry.persisted) {
-      continue;
+  // Snapshot the dirty entries under the lock, then write NVS without it.
+  // A counter flush used to hold the shared lock for every key (the observed
+  // worst case was 43 ms). NVS writes are slow and must never block the
+  // reader/tag path or a web request for that long.
+  struct Pending {
+    char key[12];
+    uint32_t value;
+  };
+  Pending pending[kMax];
+  int pending_count = 0;
+  {
+    StateGuard guard(__FILE__, __LINE__);
+    if (!dirty_ || !nvs_open_) {
+      return;
     }
-    prefs_.putUInt(entry.key, entry.value);
-    entry.persisted = entry.value;
+    uint32_t now = millis();
+    if (last_flush_ms_ != 0 && now - last_flush_ms_ < 5000) {
+      return;
+    }
+    last_flush_ms_ = now;
+    dirty_ = false;
+    for (int i = 0; i < count_ && pending_count < kMax; ++i) {
+      Entry& entry = entries_[i];
+      if (!entry.used || entry.value == entry.persisted) {
+        continue;
+      }
+      snprintf(pending[pending_count].key, sizeof(pending[pending_count].key),
+               "%s", entry.key);
+      pending[pending_count].value = entry.value;
+      ++pending_count;
+    }
+  }
+
+  for (int i = 0; i < pending_count; ++i) {
+    prefs_.putUInt(pending[i].key, pending[i].value);
+  }
+
+  if (pending_count > 0) {
+    StateGuard guard(__FILE__, __LINE__);
+    for (int i = 0; i < pending_count; ++i) {
+      for (int e = 0; e < count_; ++e) {
+        if (strcmp(entries_[e].key, pending[i].key) != 0) {
+          continue;
+        }
+        if (entries_[e].value == pending[i].value) {
+          entries_[e].persisted = pending[i].value;
+        } else {
+          dirty_ = true;
+        }
+        break;
+      }
+    }
   }
 }
 

@@ -24,7 +24,8 @@ constexpr uint32_t kUnixEpochFloor = 1700000000UL;
 // record whole. Legacy keys are read once and migrated.
 constexpr uint32_t kUserBlobMagic = 0x4A535552UL;   // "JSUR"
 constexpr uint32_t kDeviceBlobMagic = 0x4A534456UL;  // "JSDV"
-constexpr uint8_t kRegistryBlobVersion = 1;
+constexpr uint8_t kRegistryBlobVersion = 1;          // user blob
+constexpr uint8_t kDeviceBlobVersion = 2;            // source + alias + day
 
 struct __attribute__((packed)) UserBlob {
   uint32_t magic;
@@ -33,10 +34,20 @@ struct __attribute__((packed)) UserBlob {
   char label[65];
 };
 
+// Version 1 had no alias. It is read once and rewritten as version 2 so an
+// existing table keeps every device across this firmware update.
+struct __attribute__((packed)) DeviceBlobV1 {
+  uint32_t magic;
+  uint8_t version;
+  char source[129];
+  uint32_t last_seen_day;
+};
+
 struct __attribute__((packed)) DeviceBlob {
   uint32_t magic;
   uint8_t version;
   char source[129];
+  char alias[129];
   uint32_t last_seen_day;
 };
 
@@ -316,13 +327,40 @@ void Registries::loadDevices() {
     DeviceBlob blob;
     size_t len = device_prefs_.getBytes(key, &blob, sizeof(blob));
     if (len == sizeof(blob) && blob.magic == kDeviceBlobMagic &&
-        blob.version == kRegistryBlobVersion) {
+        blob.version == kDeviceBlobVersion) {
       copyTo(devices_[i].source, sizeof(devices_[i].source),
              String(blob.source));
+      copyTo(devices_[i].alias, sizeof(devices_[i].alias), String(blob.alias));
       devices_[i].last_seen_day = blob.last_seen_day;
       continue;
     }
-    if (len > 0) {
+
+    DeviceBlobV1 old;
+    const size_t old_len =
+        device_prefs_.getBytes(key, &old, sizeof(old));
+    if (old_len == sizeof(old) && old.magic == kDeviceBlobMagic &&
+        old.version == 1) {
+      copyTo(devices_[i].source, sizeof(devices_[i].source),
+             String(old.source));
+      devices_[i].alias[0] = '\0';
+      devices_[i].last_seen_day = old.last_seen_day;
+      DeviceBlob migrated;
+      memset(&migrated, 0, sizeof(migrated));
+      migrated.magic = kDeviceBlobMagic;
+      migrated.version = kDeviceBlobVersion;
+      snprintf(migrated.source, sizeof(migrated.source), "%s",
+               devices_[i].source);
+      migrated.last_seen_day = devices_[i].last_seen_day;
+      if (device_prefs_.putBytes(key, &migrated, sizeof(migrated)) ==
+          sizeof(migrated)) {
+        log_->info("REG", "device %02d migrated to alias-aware record", i + 1);
+      } else {
+        log_->error("REG", "device %02d alias-aware migration failed", i + 1);
+      }
+      continue;
+    }
+
+    if (len > 0 || old_len > 0) {
       log_->warn("REG", "device %02d record is not a valid blob (%u bytes); "
                         "falling back to legacy keys",
                  i + 1, static_cast<unsigned>(len));
@@ -333,13 +371,14 @@ void Registries::loadDevices() {
     snprintf(day_key, sizeof(day_key), "d%02d", i + 1);
     copyTo(devices_[i].source, sizeof(devices_[i].source),
            device_prefs_.getString(source_key, ""));
+    devices_[i].alias[0] = '\0';
     devices_[i].last_seen_day = device_prefs_.getUInt(day_key, 0);
 
     if (devices_[i].used()) {
       DeviceBlob migrated;
       memset(&migrated, 0, sizeof(migrated));
       migrated.magic = kDeviceBlobMagic;
-      migrated.version = kRegistryBlobVersion;
+      migrated.version = kDeviceBlobVersion;
       snprintf(migrated.source, sizeof(migrated.source), "%s",
                devices_[i].source);
       migrated.last_seen_day = devices_[i].last_seen_day;
@@ -358,6 +397,7 @@ void Registries::loadDevices() {
 }
 
 void Registries::saveUser(int index) {
+  StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   if (!user_nvs_) {
     return;
@@ -421,8 +461,9 @@ void Registries::saveDevice(int index) {
   DeviceBlob blob;
   memset(&blob, 0, sizeof(blob));
   blob.magic = kDeviceBlobMagic;
-  blob.version = kRegistryBlobVersion;
+  blob.version = kDeviceBlobVersion;
   snprintf(blob.source, sizeof(blob.source), "%s", devices_[index].source);
+  snprintf(blob.alias, sizeof(blob.alias), "%s", devices_[index].alias);
   blob.last_seen_day = devices_[index].last_seen_day;
   if (device_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
     log_->error("REG", "failed writing atomic record for device %02d",
@@ -761,7 +802,10 @@ bool Registries::putDevices(const JsonValue* devicesObject,
 
   struct Change {
     int index = 0;
+    bool has_source = false;
+    bool has_alias = false;
     String source;
+    String alias;
     bool clear = false;
   };
   std::vector<Change> changes;
@@ -777,22 +821,56 @@ bool Registries::putDevices(const JsonValue* devicesObject,
       error = String("device '") + member.first + "' must be an object";
       return false;
     }
-    const JsonValue* source = entry->get("source");
-    if (source == nullptr || !source->isString()) {
-      error = String("device '") + member.first + "' source must be a string";
-      return false;
-    }
     Change change;
     change.index = index;
-    change.source = trimCopy(source->text);
-    change.clear = change.source.length() == 0;
-
-    RegistryFieldResult result;
-    result.index = index;
-    result.field = "source";
-    result.value = change.source;
-    if (change.source.length() > 128) {
-      result.reason = "source longer than 128 characters";
+    const JsonValue* source = entry->get("source");
+    const JsonValue* alias = entry->get("alias");
+    if (source != nullptr) {
+      if (!source->isString()) {
+        error = String("device '") + member.first + "' source must be a string";
+        return false;
+      }
+      change.has_source = true;
+      change.source = trimCopy(source->text);
+      if (change.source.length() > 128) {
+        RegistryFieldResult result;
+        result.index = index;
+        result.field = "source";
+        result.value = change.source;
+        result.reason = "source longer than 128 characters";
+        rejected.push_back(result);
+        continue;
+      }
+      change.clear = change.source.length() == 0;
+    }
+    if (alias != nullptr) {
+      if (!alias->isString()) {
+        error = String("device '") + member.first + "' alias must be a string";
+        return false;
+      }
+      change.has_alias = true;
+      change.alias = trimCopy(alias->text);
+      if (change.alias.length() > 128) {
+        RegistryFieldResult result;
+        result.index = index;
+        result.field = "alias";
+        result.value = change.alias;
+        result.reason = "alias longer than 128 characters";
+        rejected.push_back(result);
+        continue;
+      }
+    }
+    if (!change.has_source && !change.has_alias) {
+      error = String("device '") + member.first +
+              "' needs a source or alias field";
+      return false;
+    }
+    if (!change.has_source && !devices_[index - 1].used()) {
+      RegistryFieldResult result;
+      result.index = index;
+      result.field = "alias";
+      result.value = change.alias;
+      result.reason = "source required before an alias";
       rejected.push_back(result);
       continue;
     }
@@ -827,27 +905,44 @@ bool Registries::putDevices(const JsonValue* devicesObject,
       continue;
     }
 
-    bool same = devices_[index].used() &&
-                String(devices_[index].source) == change.source;
-    copyTo(devices_[index].source, sizeof(devices_[index].source),
-           change.source);
-    if (!same) {
-      String norm = normalizeDeviceName(change.source);
-      bool online = have_union &&
-                    std::find(norms.begin(), norms.end(), norm) != norms.end();
-      if (online) {
-        devices_[index].last_seen_day = 0;
-      } else {
-        uint32_t today = todayUtcDay();
-        devices_[index].last_seen_day = today > 0 ? today : 0;
+    if (change.has_source) {
+      bool same = devices_[index].used() &&
+                  String(devices_[index].source) == change.source;
+      copyTo(devices_[index].source, sizeof(devices_[index].source),
+             change.source);
+      if (!same) {
+        String norm = normalizeDeviceName(change.source);
+        bool online =
+            have_union &&
+            std::find(norms.begin(), norms.end(), norm) != norms.end();
+        if (online) {
+          devices_[index].last_seen_day = 0;
+        } else {
+          uint32_t today = todayUtcDay();
+          devices_[index].last_seen_day = today > 0 ? today : 0;
+        }
       }
     }
+    if (change.has_alias) {
+      copyTo(devices_[index].alias, sizeof(devices_[index].alias),
+             change.alias);
+    }
     saveDevice(index);
-    RegistryFieldResult result;
-    result.index = change.index;
-    result.field = "source";
-    result.value = change.source;
-    applied.push_back(result);
+
+    if (change.has_source) {
+      RegistryFieldResult result;
+      result.index = change.index;
+      result.field = "source";
+      result.value = change.source;
+      applied.push_back(result);
+    }
+    if (change.has_alias) {
+      RegistryFieldResult result;
+      result.index = change.index;
+      result.field = "alias";
+      result.value = change.alias;
+      applied.push_back(result);
+    }
   }
 
   log_->info("REG", "devices written, %d entries now", deviceCount());
@@ -1222,6 +1317,10 @@ String Registries::devicesTableJson() const {
     out += twoDigit(i + 1);
     out += "\":{\"source\":\"";
     appendEscaped(out, devices_[i].source);
+    out += "\",\"alias\":\"";
+    appendEscaped(out, devices_[i].alias);
+    out += "\",\"name\":\"";
+    appendEscaped(out, devices_[i].displayName());
     out += "\",\"last_seen_day\":";
     out += static_cast<unsigned long>(devices_[i].last_seen_day);
     out += ",\"online\":";
@@ -1263,6 +1362,10 @@ String Registries::devicesSummaryJson() const {
     out += twoDigit(i + 1);
     out += "\",\"source\":\"";
     appendEscaped(out, devices_[i].source);
+    out += "\",\"alias\":\"";
+    appendEscaped(out, devices_[i].alias);
+    out += "\",\"name\":\"";
+    appendEscaped(out, devices_[i].displayName());
     out += "\",\"last_seen_day\":";
     out += static_cast<unsigned long>(devices_[i].last_seen_day);
     out += ",\"online\":";

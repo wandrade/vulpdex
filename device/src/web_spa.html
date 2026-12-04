@@ -29,6 +29,21 @@ th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;l
 td.slot{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
 code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
 .scroll{overflow-x:auto;margin:0 -4px}
+#cart-table table{min-width:720px}
+#cart-table th,#cart-table td{vertical-align:top}
+#cart-table td.slot{width:52px;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
+#cart-table td.cart-act,#cart-table th.cart-act{position:sticky;right:0;background:var(--card);width:46px;text-align:right;white-space:nowrap}
+#cart-table input{width:100%;min-width:120px}
+#cart-table input.cart-rfid{min-width:150px;font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}
+#cart-table input[readonly]{color:var(--muted);background:var(--soft)}
+#cart-table input.bad{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+.cart-err,.inline-err{color:var(--danger);font-size:.75rem;line-height:1.2;min-height:1em;margin-top:2px;overflow-wrap:anywhere}
+#user-table table,#device-table table{min-width:680px}
+#user-table input,#device-table input{width:100%;min-width:130px}
+#user-table td.act,#device-table td.act{position:sticky;right:0;background:var(--card);width:46px;text-align:right;white-space:nowrap}
+.icon-btn{padding:6px;border-radius:7px;line-height:0;background:transparent;border-color:var(--line)}
+.icon-btn.danger{color:var(--danger)}
+.icon-btn:hover{border-color:var(--danger)}
 tr.sep td{border-top:4px solid var(--fg);border-bottom:4px solid var(--fg);text-align:center;color:var(--muted);letter-spacing:-1px;padding:2px 8px;font-size:.8rem}
 .pill{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:0 8px;font-size:.75rem}
 .online{color:var(--accent)}.offline{color:var(--muted)}
@@ -61,112 +76,126 @@ button:disabled{opacity:.5;cursor:default}
 .progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
 a{color:var(--accent)}
 .hint{font-size:.8rem;color:var(--muted);margin:6px 0 0}
+#settings-tab{margin-left:auto;padding:7px 10px;line-height:0;position:sticky;right:0;background:var(--bg)}
+#settings-tab.active{color:var(--fg);border-color:var(--line);background:var(--card)}
+.subnav{display:flex;gap:4px;overflow-x:auto;padding:0 0 6px;margin:0 0 14px;border-bottom:1px solid var(--line);-webkit-overflow-scrolling:touch}
+.subnav button{white-space:nowrap;border:1px solid transparent;background:none;color:var(--muted);padding:6px 10px;border-radius:7px;cursor:pointer}
+.subnav button.active{color:var(--fg);border-color:var(--line);background:var(--card);font-weight:600}
+.settings-pane{display:none}
+.settings-pane.active{display:block}
+.hidden{display:none}
+.scan-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;margin-top:8px}
+.scan-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+.scan-item:hover,.scan-item:focus{border-color:var(--accent)}
+.scan-item .ssid{flex:1;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scan-item .meta{color:var(--muted);font-size:.78rem;white-space:nowrap}
+.scan-lock{flex:none;width:16px;height:16px;color:var(--muted)}
 </style></head>
 <body>
 <header>
 <h1>Vulpdex <small id="devid"></small></h1>
 <nav id="tabs">
-<button data-tab="status" class="active">Status</button>
+<button data-tab="dashboard" class="active">Dashboard</button>
 <button data-tab="cartridges">Cartridges</button>
-<button data-tab="users">Users</button>
+<button data-tab="spotify">Spotify</button>
 <button data-tab="devices">Devices</button>
-<button data-tab="settings">Settings</button>
-<button data-tab="network">Network</button>
-<button data-tab="mqtt">MQTT</button>
-<button data-tab="config">Config</button>
-<button data-tab="ota">OTA</button>
-<button data-tab="notifications">Notifications</button>
+<button data-tab="settings" id="settings-tab" class="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
 </nav>
 </header>
 <div id="toasts"></div>
 <main>
-<section id="panel-status" class="active">
-<div class="card"><h2>Reader</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div></div>
-<div class="card"><h2>Selections and network</h2><div id="status-net" class="kv"></div></div>
-<div class="card"><h2>Device</h2><div id="status-dev" class="kv"></div></div>
+<section id="panel-dashboard" class="active">
+<div class="card"><h2>Now playing and tags</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div></div>
+<div class="card"><h2>Everyday</h2>
+<div class="grid">
+<label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
+<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option><option value="2">Random Enhanced</option></select></label>
+<label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
+</div>
+<div class="row"><button id="settings-save" class="primary">Save playback settings</button></div>
+<p class="hint">LED brightness, play mode and volume are used during normal operation. Network, MQTT, Spotify, the web PIN and maintenance live under the gear.</p>
+<p id="settings-msg" class="msg"></p>
+</div>
+<div class="card"><h2>Advanced</h2>
+<label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="adv-toggle" type="checkbox"> Advanced status</label>
+<div id="advanced-status" class="hidden" style="margin-top:10px"><div class="kv" id="advanced-kv"><span class="muted">loading...</span></div></div>
+</div>
 </section>
 
 <section id="panel-cartridges">
 <div class="card"><h2>Cartridges</h2><div id="cart-table"><span class="muted">loading...</span></div>
-<p class="hint">Music rows are shown first, then command and other rows after the thick separator. The RFID is shown beneath the playlist, exactly like the reference dashboard.</p></div>
-<div class="card"><h2>Cartridge config</h2>
-<label>Slot<select id="slot-pick"></select></label>
-<div class="row">
-<label class="grow">Name<input id="slot-name" maxlength="64" autocomplete="off"></label>
-<label class="grow">Playlist<input id="slot-playlist" maxlength="255" placeholder="playlist:... / spotify:... / user:... / random" autocomplete="off"></label>
-</div>
-<div class="row">
-<label class="grow">RFID<input id="slot-rfid" maxlength="64" autocomplete="off"></label>
-<label class="grow">Move or swap to<select id="slot-move-to"></select></label>
-</div>
-<div class="row">
-<button id="slot-save" class="primary">Save</button>
-<button id="slot-remove" class="danger">Remove</button>
-<button id="slot-move">Move / swap</button>
-</div>
-<p class="hint">The RFID of an existing cartridge cannot be changed. Empty the slot with Remove, then add it again. Names and playlists of configured slots cannot be cleared in place.</p>
-<p id="slot-msg" class="msg"></p>
+<p class="hint">Every field is edited on its row. Name, playlist and (for an empty row) RFID save when you press Enter or leave the field. The RFID of an existing cartridge is fixed: use the bin to remove it first. All 32 slots are listed, with music first, other cartridges after the thick divider and unused rows at the bottom.</p>
+<p id="cart-msg" class="msg"></p>
 </div>
 </section>
 
-<section id="panel-users">
-<div class="card"><h2>Users</h2><div id="user-table"><span class="muted">loading...</span></div></div>
-<div class="card"><h2>User config</h2>
-<label>User<select id="user-pick"></select></label>
-<div class="row">
-<label class="grow">Label<input id="user-label" maxlength="64" autocomplete="off"></label>
-<label class="grow">Account<input id="user-account" maxlength="64" placeholder="media_player...." autocomplete="off"></label>
-</div>
-<div class="row"><button id="user-save" class="primary">Save</button><button id="user-remove" class="danger">Remove</button></div>
-<p class="hint">Pick an empty number to add a user. "NN - label" is the picker form.</p>
+<section id="panel-spotify">
+<div class="card"><h2>Users</h2><div id="user-table"><span class="muted">loading...</span></div>
+<p class="hint">Label and account save on Enter or blur. Empty rows can be filled to add a user. Use the bin to remove one; the confirmation asks first.</p>
 <p id="user-msg" class="msg"></p>
+</div>
+<div class="card"><h2>App credentials</h2>
+<div id="spotify-state" class="kv"><span class="muted">loading...</span></div>
+<div class="row"><label class="grow">Client ID<input id="spotify-client-id" maxlength="128" placeholder="leave blank to keep stored" autocomplete="off"></label></div>
+<div class="row"><label class="grow">Client secret<input id="spotify-client-secret" type="password" maxlength="256" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
+<div class="row"><label class="grow">Refresh token<input id="spotify-refresh-token" type="password" maxlength="512" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
+<div class="row"><button id="spotify-save" class="primary">Save credentials</button><button id="spotify-test">Test connection</button></div>
+<p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error.</p>
+<p id="spotify-msg" class="msg"></p>
 </div>
 </section>
 
 <section id="panel-devices">
 <div class="card"><h2>Devices</h2><div id="device-table"><span class="muted">loading...</span></div>
 <div class="row"><button id="device-refresh">Refresh from player source</button></div>
-<p id="device-refresh-msg" class="msg"></p></div>
-<div class="card"><h2>Device config</h2>
-<label>Device<select id="device-pick"></select></label>
-<div class="row"><label class="grow">Source name<input id="device-source" maxlength="128" autocomplete="off"></label></div>
-<div class="row"><button id="device-save" class="primary">Save</button><button id="device-remove" class="danger">Remove</button></div>
-<p class="hint">Pick an empty number to add a device. Online/offline comes from the last source refresh.</p>
+<p id="device-refresh-msg" class="msg"></p>
+<p class="hint">Name is the display alias. Leave it empty to use the Spotify source. Source is read-only so matching, refresh and pruning stay by the real Spotify name. Use the bin to remove a device; the confirmation asks first.</p>
 <p id="device-msg" class="msg"></p>
 </div>
 </section>
 
 <section id="panel-settings">
-<div class="card"><h2>Settings</h2>
+<div class="subnav" id="settings-tabs" role="tablist">
+<button data-stab="network" class="active" role="tab">Network</button>
+<button data-stab="mqtt" role="tab">MQTT</button>
+<button data-stab="pin" role="tab">Web PIN</button>
+<button data-stab="config" role="tab">Config</button>
+<button data-stab="firmware" role="tab">Firmware/OTA</button>
+<button data-stab="notifications" role="tab">Notifications</button>
+<button data-stab="factory" role="tab">Factory reset</button>
+</div>
+
+<div class="settings-pane active" id="settings-pane-network">
+<div class="card"><h2>WiFi</h2>
+<div id="net-state" class="kv"><span class="muted">loading...</span></div>
 <div class="grid">
-<label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
-<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option><option value="2">Random Enhanced</option></select></label>
-<label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
+<label class="grow">SSID<input id="wifi-ssid" maxlength="32" placeholder="Network name" autocomplete="off"></label>
+<label class="grow">Password<input id="wifi-password" type="password" maxlength="63" placeholder="blank keeps the stored one" autocomplete="new-password"></label>
 </div>
-<div class="row"><button id="settings-save" class="primary">Save settings</button></div>
-<div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="set-pin-enabled" type="checkbox"> Require a web PIN (off by default)</label></div>
-<div class="row"><button id="set-pin-change" disabled>Change PIN</button></div>
-<p class="hint">With the web PIN off, the page opens straight to Status and every API route is open, with no login or forced change. When it is on, the page asks for the six-digit PIN and the factory PIN <code>000000</code> must be changed on first login.</p>
-<p id="settings-msg" class="msg"></p>
-<div class="row" style="margin-top:18px">
-<button id="net-only-reset" class="danger">Clear network settings only</button>
-<button id="factory-reset" class="danger">Fully factory reset EVERYTHING</button>
+<div class="row"><button id="wifi-save" class="primary">Save and connect</button><button id="wifi-scan">Scan networks</button></div>
+<p class="hint" id="wifi-pw-hint">Leave the password blank to keep the stored one. The fields and Save stay here after a successful or failed join.</p>
+<div id="scan-msg" class="msg"></div>
+<div id="wifi-scan-list" class="scan-list"></div>
+<div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="wifi-static" type="checkbox"> Use static addressing</label></div>
+<div class="grid">
+<label>IP<input id="wifi-ip" maxlength="15" placeholder="10.55.41.176" autocomplete="off"></label>
+<label>Mask<input id="wifi-mask" maxlength="15" placeholder="255.255.255.0" autocomplete="off"></label>
+<label>Gateway<input id="wifi-gw" maxlength="15" placeholder="10.55.41.1" autocomplete="off"></label>
+<label>DNS<input id="wifi-dns" maxlength="15" placeholder="10.55.41.1" autocomplete="off"></label>
 </div>
+<p id="wifi-msg" class="msg"></p>
+</div>
+<div class="card"><h2>Provisioning</h2>
+<div class="row"><a href="/network">Open the provisioning page</a><button id="net-portal">Open setup AP</button><button id="net-refresh">Refresh</button></div>
+<p class="hint">The setup AP is <code id="ap-ssid-label">vulpdex</code> at <code>http://192.168.4.1/</code>. Its password is shown on the OLED provisioning screen. The AP, /api/network and /api/network/* are reachable without the PIN.</p>
+<div class="row"><button id="net-only-reset" class="danger">Clear network settings only</button></div>
 <p class="hint"><b>Clear network settings only</b> forgets the Wi-Fi credentials and reconnects with the compiled ones. Cartridges, users, devices, Spotify, MQTT and the PIN are kept.</p>
-<p class="hint"><b>Fully factory reset EVERYTHING</b> erases every table and setting, including Spotify and MQTT credentials, and resets the PIN to <code>000000</code>; the web PIN gate stays off until it is enabled again. The device reboots and does not rejoin the saved Wi-Fi; it uses the compiled credentials. Holding Random for 10 s at boot does the same reset.</p>
-<p id="reset-msg" class="msg"></p>
-</div>
-</section>
-
-<section id="panel-network">
-<div class="card"><h2>Network</h2><div id="net-state" class="kv"><span class="muted">loading...</span></div>
-<div class="row"><a href="/network">Open the provisioning page</a><button id="net-refresh">Refresh</button></div>
-<p class="hint">The provisioning page, /api/network and /api/network/* are reachable without the PIN, as the plan requires.</p>
 <p id="net-msg" class="msg"></p>
+<p id="net-reset-msg" class="msg"></p>
 </div>
-</section>
+</div>
 
-<section id="panel-mqtt">
+<div class="settings-pane" id="settings-pane-mqtt">
 <div class="card"><h2>MQTT bridge</h2>
 <div id="mqtt-state" class="kv"><span class="muted">loading...</span></div>
 <div class="row">
@@ -186,9 +215,19 @@ a{color:var(--accent)}
 <p class="hint">Off by default. When enabled the device publishes vulpdex/&lt;id&gt;/state and the slots, users and devices tables, retained, plus availability with a last will. Commands are cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device and cmd/slot.</p>
 <p id="mqtt-msg" class="msg"></p>
 </div>
-</section>
+</div>
 
-<section id="panel-config"><div class="card"><h2>Export</h2>
+<div class="settings-pane" id="settings-pane-pin">
+<div class="card"><h2>Web PIN</h2>
+<div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="set-pin-enabled" type="checkbox"> Require a web PIN (off by default)</label></div>
+<div class="row"><button id="pin-save" class="primary">Save PIN gate</button><button id="set-pin-change" disabled>Change PIN</button></div>
+<p class="hint">With the web PIN off, the page opens straight to Main and every API route is open, with no login or forced change. When it is on, the page asks for the six-digit PIN and the factory PIN <code>000000</code> must be changed on first login.</p>
+<p id="pin-msg" class="msg"></p>
+</div>
+</div>
+
+<div class="settings-pane" id="settings-pane-config">
+<div class="card"><h2>Export</h2>
 <p class="muted">Downloads the full configuration document: format vulpdex-config, version 1, captured_at, slots, users, devices and settings.</p>
 <div class="row"><button id="export-btn" class="primary">Download configuration</button></div>
 <p id="export-msg" class="msg"></p></div>
@@ -197,24 +236,35 @@ a{color:var(--accent)}
 <div class="row"><input id="import-file" type="file" accept="application/json,.json"><button id="import-btn" class="primary">Validate and import</button></div>
 <div id="import-report"></div>
 <p id="import-msg" class="msg"></p></div>
-</section>
+</div>
 
-<section id="panel-ota">
-<div class="card"><h2>Firmware update</h2>
+<div class="settings-pane" id="settings-pane-firmware">
+<div class="card"><h2>Firmware</h2>
+<div id="firmware-state" class="kv"><span class="muted">loading...</span></div>
 <p class="muted">Upload a firmware .bin. The device writes it with the Update library, replies, then reboots. The page waits for the new version.</p>
 <div class="row"><input id="ota-file" type="file" accept=".bin,application/octet-stream"></div>
 <div class="row"><button id="ota-btn" class="primary">Upload and install</button></div>
 <div class="progress"><i id="ota-bar"></i></div>
 <p id="ota-msg" class="msg"></p>
 </div>
-</section>
+</div>
 
-<section id="panel-notifications">
+<div class="settings-pane" id="settings-pane-notifications">
 <div class="card"><h2>Notifications</h2>
 <div class="row"><button id="notify-refresh">Refresh</button><button id="notify-logout" class="danger">Lock the web UI</button></div>
 <p class="hint">Toasts appear bottom-right. Warn and error toasts are persistent until dismissed. The newest entries are first here.</p>
 <div id="notify-list"><span class="muted">loading...</span></div>
 <p id="notify-msg" class="msg"></p>
+</div>
+</div>
+
+<div class="settings-pane" id="settings-pane-factory">
+<div class="card"><h2>Factory reset</h2>
+<p class="hint">This is separate from the network-only reset because it erases every table, credential and setting.</p>
+<div class="row"><button id="factory-reset" class="danger">Fully factory reset EVERYTHING</button></div>
+<p class="hint"><b>Fully factory reset EVERYTHING</b> erases every table and setting, including Spotify and MQTT credentials, and resets the PIN to <code>000000</code>; the web PIN gate stays off until it is enabled again. The device reboots and does not rejoin the saved Wi-Fi; it uses the compiled credentials. Holding Random for 10 s at boot does the same reset. The button asks twice before it calls the endpoint.</p>
+<p id="factory-msg" class="msg"></p>
+</div>
 </div>
 </section>
 </main>
@@ -337,7 +387,7 @@ function toast(item) {
 }
 
 async function pollNotifications(prime) {
-  if (!pin) return;
+  if (webPinEnabled && !pin) return;
   try {
     const j = await api('/api/notifications');
     const items = j.items || [];
@@ -350,7 +400,7 @@ async function pollNotifications(prime) {
       }
       if (items.length) lastNotifySeq = Math.max(lastNotifySeq, items[items.length - 1].seq);
     }
-    if (activeTab === 'notifications') renderNotifications(items);
+    renderNotifications(items);
   } catch (e) {}
 }
 
@@ -375,42 +425,60 @@ function lookupUser(value) {
 function lookupDevice(value) {
   if (!value) return 'none';
   const d = devicesCache[value];
-  return value + (d && d.source ? ' - ' + esc(d.source) : '');
+  const name = d ? (d.alias || d.name || d.source || '') : '';
+  return value + (name ? ' - ' + esc(name) : '');
 }
 
 async function loadStatus() {
   try {
-    const [s, u, d] = await Promise.all([api('/api/status'), api('/api/users'), api('/api/devices')]);
+    const [s, u, d, v] = await Promise.all([api('/api/status'), api('/api/users'), api('/api/devices'), api('/api/version')]);
     usersCache = u.users || {};
     devicesCache = d.devices || {};
     const r = s.reader || {};
+    const p = s.playback || {};
+    const player = p.player || {};
+    const n = s.network || {};
+    const mqtt = s.mqtt || {};
+    const h = v.health || {};
+    const playingText = player.valid && player.track
+      ? esc(player.track) + (player.artist ? ' — ' + esc(player.artist) : '') + ' on ' + esc(player.device || 'unknown')
+      : (p.playing ? 'playing' : 'nothing playing');
     $('status-reader').innerHTML =
       '<dt>Tag 1</dt><dd>' + esc(s.tag1 || 'none') + ' <span class="muted">(' + esc(s.kind1 || 'none') + ')</span></dd>' +
       '<dt>Tag 2</dt><dd>' + esc(s.tag2 || 'none') + ' <span class="muted">(' + esc(s.kind2 || 'none') + ')</span></dd>' +
       '<dt>Count</dt><dd>' + esc(s.count) + '</dd>' +
-      '<dt>Poll</dt><dd>' + esc(s.poll_ms) + ' ms, ' + esc(r.polls) + ' polls, ' + esc(r.failures) + ' failures</dd>' +
-      '<dt>Reader</dt><dd>' + (r.enabled ? 'enabled' : 'stopped') + (r.initialized ? ', initialised' : ', not initialised') + '</dd>';
-    const n = s.network || {};
-    $('status-net').innerHTML =
-      '<dt>User</dt><dd>' + lookupUser((s.selections || {}).user) + '</dd>' +
-      '<dt>Device</dt><dd>' + lookupDevice((s.selections || {}).device) + '</dd>' +
-      '<dt>Network</dt><dd>' + (n.connected ? 'connected to ' + esc(n.ssid) + ' at ' + esc(n.ip) + ' (' + esc(n.rssi) + ' dBm)' : 'disconnected') + '</dd>' +
-      '<dt>NTP</dt><dd>' + (n.ntp_synced ? 'synced' : 'not synced') + '</dd>' +
-      '<dt>Portal</dt><dd>' + (n.portal_open ? 'open at ' + esc(n.ap_ip) : 'closed') + '</dd>';
-    const c = s.config || {};
-    const notif = s.notifications || {};
-    const st = s.settings || {};
-    $('status-dev').innerHTML =
+      '<dt>Now playing</dt><dd>' + playingText + (p.playing ? '' : ' <span class="muted">(paused)</span>') + '</dd>' +
+      '<dt>Selected user</dt><dd>' + lookupUser((s.selections || {}).user) + '</dd>' +
+      '<dt>Selected device</dt><dd>' + lookupDevice((s.selections || {}).device) + '</dd>';
+    const lfs = v.littlefs || {};
+    $('advanced-kv').innerHTML =
       '<dt>Version</dt><dd>' + esc(s.version) + ' <span class="muted">' + esc(s.id) + '</span></dd>' +
       '<dt>Uptime</dt><dd>' + fmtUptime(s.uptime) + '</dd>' +
-      '<dt>Tables</dt><dd>' + esc(c.slots_configured) + ' cartridges, ' + esc(c.users) + ' users, ' + esc(c.devices) + ' devices</dd>' +
-      '<dt>Settings</dt><dd>LED ' + esc(st.led_brightness) + '%, play mode ' + esc(st.play_mode) + ', volume ' + esc(st.stored_volume) + '</dd>' +
-      '<dt>Notifications</dt><dd>' + esc(notif.count) + ' total, ring ' + esc(notif.ring) + '</dd>' +
-      '<dt>PIN</dt><dd>' + (!c.web_pin_enabled ? 'disabled' : (c.pin_default ? '<span class="err">default, change required</span>' : 'set')) + '</dd>';
+      '<dt>Heap</dt><dd>' + esc(v.free_heap) + ' bytes free</dd>' +
+      '<dt>Boot count</dt><dd>' + esc(v.boot_count) + '</dd>' +
+      '<dt>OTA slot</dt><dd>' + esc((v.ota || {}).running || '?') + ', next ' + esc((v.ota || {}).next || '?') + '</dd>' +
+      '<dt>Reader</dt><dd>' + esc(r.polls) + ' polls, ' + esc(r.failures) + ' failures, ' + esc(h.reader_recoveries) + ' recoveries, ' + esc(h.reader_consecutive) + ' consecutive</dd>' +
+      '<dt>Poll time</dt><dd>' + esc(s.poll_ms) + ' ms</dd>' +
+      '<dt>Task priorities</dt><dd>reader ' + esc(h.task_reader_prio) + ', web ' + esc(h.task_web_prio) + ', main ' + esc(h.task_main_prio) + ', spotify ' + esc(h.task_spotify_prio) + ', LED ' + esc(h.task_led_prio) + '</dd>' +
+      '<dt>Stack free</dt><dd>reader ' + esc(h.reader_stack_free) + ', web ' + esc(h.web_stack_free) + ', LED ' + esc(h.led_stack_free) + ', spotify ' + esc(h.spotify_stack_free) + ' bytes</dd>' +
+      '<dt>Lock hold/wait</dt><dd>' + esc(h.lock_hold_max_us) + ' / ' + esc(h.lock_wait_max_us) + ' us' + (h.lock_hold_file ? ' at ' + esc(h.lock_hold_file) + ':' + esc(h.lock_hold_line) : '') + '</dd>' +
+      '<dt>Lock contention</dt><dd>' + esc(h.lock_contention) + '</dd>' +
+      '<dt>Network</dt><dd>' + (n.connected ? esc(n.ssid) + ' at ' + esc(n.ip) + ' (' + esc(n.rssi) + ' dBm)' : 'disconnected') + '</dd>' +
+      '<dt>Portal</dt><dd>' + (n.portal_open ? 'open at ' + esc(n.ap_ip) : 'closed') + '</dd>' +
+      '<dt>LittleFS</dt><dd>' + (lfs.mounted ? esc(lfs.used) + ' / ' + esc(lfs.total) + ' bytes used' : 'not mounted') + '</dd>' +
+      '<dt>MQTT</dt><dd>' + (mqtt.enabled ? esc(mqtt.state || 'enabled') + (mqtt.connected ? ' (connected)' : '') : 'off') + '</dd>' +
+      '<dt>Notifications</dt><dd>' + esc((s.notifications || {}).count) + ' total</dd>';
     $('devid').textContent = s.id || '';
   } catch (e) {
     $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
   }
+}
+
+function initAdvancedStatus() {
+  let on = false;
+  try { on = localStorage.getItem('vulpdex_advanced_status') === '1'; } catch (e) {}
+  $('adv-toggle').checked = on;
+  $('advanced-status').classList.toggle('hidden', !on);
 }
 
 function isMusic(playlist) {
@@ -424,71 +492,114 @@ function isMusic(playlist) {
   const p = pl.split(':');
   return p.length > 1 && types.indexOf(p[0]) >= 0 && p[1].trim() !== '';
 }
-function slotNameText(r) {
-  if (!r.name && !r.playlist) return 'Needs a name and playlist';
-  return r.name || 'Needs a name';
+function slotEmpty(r) { return !r || (!r.rfid && !r.name && !r.playlist); }
+const CART_TRASH_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm3 2v9h2v-9H9zm4 0v9h2v-9h-2z"/></svg>';
+function cartFieldInput(key, field, value, opts) {
+  const max = field === 'playlist' ? 255 : 64;
+  const cls = field === 'rfid' ? 'cart-rfid' : (field === 'name' ? 'cart-name' : 'cart-playlist');
+  const attrs = 'data-slot="' + key + '" data-field="' + field + '"';
+  if (opts.readonly) {
+    return '<input class="' + cls + '" ' + attrs + ' value="' + esc(value) + '" maxlength="' + max + '" readonly title="RFID is fixed for an existing cartridge">';
+  }
+  return '<input class="' + cls + '" ' + attrs + ' value="' + esc(value) + '" maxlength="' + max + '" placeholder="' + esc(opts.placeholder) + '" autocomplete="off" spellcheck="false">';
 }
-function slotPlaylistText(r) {
-  if (!r.name && !r.playlist) return '—';
-  return r.playlist || 'Needs a playlist';
+function cartRow(key, r) {
+  const err = field => '<div class="cart-err" data-err="' + key + ':' + field + '"></div>';
+  return '<tr data-slot="' + key + '">'
+    + '<td class="slot">' + key + '</td>'
+    + '<td>' + cartFieldInput(key, 'name', r.name || '', {placeholder: 'Name'}) + err('name') + '</td>'
+    + '<td>' + cartFieldInput(key, 'playlist', r.playlist || '', {placeholder: 'playlist:... / user:... / random'}) + err('playlist') + '</td>'
+    + '<td>' + cartFieldInput(key, 'rfid', r.rfid || '', {placeholder: 'UID', readonly: !!r.rfid}) + err('rfid') + '</td>'
+    + '<td class="cart-act"><button type="button" class="icon-btn danger cart-del" data-slot="' + key + '" title="Remove slot ' + key + '" aria-label="Remove slot ' + key + '">' + CART_TRASH_SVG + '</button></td>'
+    + '</tr>';
 }
-function slotLabel(key) {
-  const r = slotsCache[key] || {};
-  return key + ' - ' + (r.name || (r.playlist ? '(unnamed)' : '(empty)'));
+function cartSep(label) { return '<tr class="sep"><td colspan="5">' + esc(label) + '</td></tr>'; }
+function captureCartFocus() {
+  const a = document.activeElement;
+  if (!a || !a.dataset || a.dataset.slot === undefined || a.dataset.field === undefined) return null;
+  return {slot: a.dataset.slot, field: a.dataset.field, start: a.selectionStart, end: a.selectionEnd, dir: a.selectionDirection};
 }
-
-function renderCartridges() {
-  const music = [], other = [];
+function restoreCartFocus(f) {
+  if (!f) return;
+  const el = document.querySelector('input[data-slot="' + f.slot + '"][data-field="' + f.field + '"]');
+  if (!el) return;
+  el.focus();
+  try { el.setSelectionRange(f.start, f.end, f.dir); } catch (e) {}
+}
+function renderCartridges(preserveFocus) {
+  const focus = preserveFocus ? captureCartFocus() : null;
+  const oldScroll = document.querySelector('#cart-table .scroll');
+  const left = oldScroll ? oldScroll.scrollLeft : 0;
+  const music = [], other = [], empty = [];
   for (let n = 1; n <= 32; n++) {
     const key = pad2(n);
-    const r = slotsCache[key] || {rfid: '', name: '', playlist: ''};
-    if (!r.rfid && !r.name && !r.playlist) continue;
-    const rfid = r.rfid ? '<br><code>' + esc(r.rfid) + '</code>' : '';
-    const row = '<tr><td class="slot">' + key + '</td><td>' + esc(slotNameText(r)) + '</td><td>' + esc(slotPlaylistText(r)) + rfid + '</td></tr>';
-    (isMusic(r.playlist) ? music : other).push(row);
+    const r = slotsCache[key] || {};
+    if (slotEmpty(r)) empty.push(key);
+    else (isMusic(r.playlist) ? music : other).push(key);
   }
-  if (!music.length && !other.length) {
-    $('cart-table').innerHTML = '<p class="muted">No cartridges configured.</p>';
-    return;
-  }
-  let html = '<div class="scroll"><table><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th></tr></thead><tbody>';
-  html += music.join('');
-  if (music.length && other.length) {
-    html += '<tr class="sep"><td colspan="3">━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━</td></tr>';
-  }
-  html += other.join('');
-  $('cart-table').innerHTML = html + '</tbody></table></div>';
+  const add = key => { body += cartRow(key, slotsCache[key] || {rfid: '', name: '', playlist: ''}); };
+  let body = '';
+  music.forEach(add);
+  if (music.length && (other.length || empty.length)) body += cartSep('Other cartridges');
+  other.forEach(add);
+  if ((music.length || other.length) && empty.length) body += cartSep('Unused slots');
+  empty.forEach(add);
+  $('cart-table').innerHTML = '<div class="scroll"><table class="cart-table"><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th><th>RFID</th><th class="cart-act"></th></tr></thead><tbody>' + body + '</tbody></table></div>';
+  const newScroll = document.querySelector('#cart-table .scroll');
+  if (newScroll) newScroll.scrollLeft = left;
+  restoreCartFocus(focus);
 }
-
-function fillSlotPickers() {
-  const pick = $('slot-pick'), move = $('slot-move-to');
-  const keepPick = pick.value || '01';
-  let opts = '';
-  for (let n = 1; n <= 32; n++) opts += '<option value="' + pad2(n) + '">' + esc(slotLabel(pad2(n))) + '</option>';
-  pick.innerHTML = opts;
-  move.innerHTML = opts;
-  pick.value = keepPick;
-  loadSlotForm();
+function cartSetError(key, field, message) {
+  const box = document.querySelector('[data-err="' + key + ':' + field + '"]');
+  if (box) box.textContent = message || '';
+  const input = document.querySelector('input[data-slot="' + key + '"][data-field="' + field + '"]');
+  if (input) input.classList.toggle('bad', !!message);
 }
-function loadSlotForm() {
-  const key = $('slot-pick').value || '01';
-  const r = slotsCache[key] || {rfid: '', name: '', playlist: ''};
-  $('slot-name').value = r.name || '';
-  $('slot-playlist').value = r.playlist || '';
-  $('slot-rfid').value = r.rfid || '';
-  $('slot-rfid').disabled = !!r.rfid;
-  setMsg('slot-msg', r.rfid ? 'RFID is fixed for an existing cartridge.' : 'Empty slot: an RFID may be entered.', false);
+async function saveSlotField(input) {
+  const key = input.dataset.slot, field = input.dataset.field;
+  if (!key || !field || input.readOnly || input.dataset.saving === '1') return;
+  const cur = slotsCache[key] || {rfid: '', name: '', playlist: ''};
+  const value = input.value.trim();
+  if (value === (cur[field] || '')) { cartSetError(key, field, ''); return; }
+  input.dataset.saving = '1';
+  try {
+    const body = {slots: {}};
+    body.slots[key] = {};
+    body.slots[key][field] = value;
+    const j = await api('/api/slots', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (j.rejected && j.rejected.length) {
+      cartSetError(key, field, j.rejected.map(x => x.field + ': ' + x.reason).join('; '));
+      input.focus();
+      return;
+    }
+    const applied = (j.applied || []).find(x => x.field === field);
+    if (!applied) { cartSetError(key, field, 'No change was applied.'); return; }
+    const wasEmpty = slotEmpty(cur), wasMusic = isMusic(cur.playlist);
+    if (!slotsCache[key]) slotsCache[key] = {rfid: '', name: '', playlist: ''};
+    slotsCache[key][field] = applied.value;
+    input.value = applied.value;
+    cartSetError(key, field, '');
+    const nowEmpty = slotEmpty(slotsCache[key]);
+    const nowMusic = isMusic(slotsCache[key].playlist);
+    if (wasEmpty !== nowEmpty || wasMusic !== nowMusic || field === 'rfid') renderCartridges(true);
+    pollNotifications(false);
+  } catch (e) {
+    cartSetError(key, field, e.message);
+    input.focus();
+  } finally {
+    input.dataset.saving = '0';
+  }
 }
-function slotReport(j) {
-  if (j.rejected && j.rejected.length) {
-    setMsg('slot-msg', 'Rejected, nothing written:\n' + j.rejected.map(x => x.slot + ' ' + x.field + ': ' + x.reason).join('\n'), true);
-    return;
-  }
-  if (j.applied && j.applied.length) {
-    setMsg('slot-msg', 'Applied: ' + j.applied.map(x => x.slot + ' ' + x.field + ' = ' + x.value).join(', '), false);
-  } else {
-    setMsg('slot-msg', 'No change.', false);
-  }
+async function deleteCartridge(key) {
+  const r = slotsCache[key] || {};
+  const name = r.name || r.rfid || 'empty slot';
+  if (!confirm('Remove cartridge ' + key + ' - ' + name + '?')) return;
+  try {
+    const j = await api('/api/slots/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({slot: Number(key)})});
+    setMsg('cart-msg', j.message || (j.ok ? 'Removed slot ' + key : 'Not removed'), !j.ok);
+    await loadCartridges();
+    pollNotifications(false);
+  } catch (e) { setMsg('cart-msg', e.message, true); }
 }
 async function loadCartridges() {
   try {
@@ -496,126 +607,107 @@ async function loadCartridges() {
     slotsCache = s.slots || {};
     usersCache = u.users || {};
     devicesCache = d.devices || {};
-    renderCartridges();
-    fillSlotPickers();
+    renderCartridges(false);
   } catch (e) {
     $('cart-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
   }
 }
-async function saveSlot() {
-  const key = $('slot-pick').value;
-  const cur = slotsCache[key] || {rfid: '', name: '', playlist: ''};
-  const name = $('slot-name').value.trim();
-  const playlist = $('slot-playlist').value.trim();
-  const rfid = $('slot-rfid').value.trim();
-  const fields = {};
-  if (name && name !== (cur.name || '')) fields.name = name;
-  if (playlist && playlist !== (cur.playlist || '')) fields.playlist = playlist;
-  if (!cur.rfid && rfid) fields.rfid = rfid;
-  if (!Object.keys(fields).length) {
-    setMsg('slot-msg', 'Nothing to save. Use Remove to clear an existing cartridge.', true);
-    return;
-  }
-  try {
-    const body = {slots: {}};
-    body.slots[key] = fields;
-    slotReport(await api('/api/slots', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
-    await loadCartridges();
-    pollNotifications(false);
-  } catch (e) { setMsg('slot-msg', e.message, true); }
-}
-async function removeSlot() {
-  const key = $('slot-pick').value;
-  if (!confirm('Remove cartridge ' + key + '?')) return;
-  try {
-    const j = await api('/api/slots/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({slot: Number(key)})});
-    setMsg('slot-msg', j.message || (j.ok ? 'removed' : 'not removed'), !j.ok);
-    await loadCartridges();
-    pollNotifications(false);
-  } catch (e) { setMsg('slot-msg', e.message, true); }
-}
-async function moveSlot() {
-  const from = Number($('slot-pick').value);
-  const to = Number($('slot-move-to').value);
-  try {
-    const j = await api('/api/slots/move', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({from: from, to: to})});
-    setMsg('slot-msg', (from + ' -> ' + to + ': ' + (j.message || '')), !j.ok);
-    await loadCartridges();
-    pollNotifications(false);
-  } catch (e) { setMsg('slot-msg', e.message, true); }
-}
 
-function userLabel(key) {
-  const u = usersCache[key] || {};
-  return key + ' - ' + (u.label || u.account || '(empty)');
+function userSetError(key, field, message) {
+  const box = document.querySelector('[data-err="u' + key + ':' + field + '"]');
+  if (box) box.textContent = message || '';
+  const input = document.querySelector('input[data-slot="' + key + '"][data-field="' + field + '"]');
+  if (input) input.classList.toggle('bad', !!message);
 }
 function renderUsers() {
-  let rows = '', any = false;
+  let rows = '';
   for (let n = 1; n <= 12; n++) {
     const key = pad2(n), u = usersCache[key] || {};
-    if (!u.account && !u.label) continue;
-    any = true;
-    rows += '<tr><td class="slot">' + key + '</td><td>' + esc(u.label || '—') + '</td><td><code>' + esc(u.account) + '</code></td></tr>';
+    const err = field => '<div class="inline-err" data-err="u' + key + ':' + field + '"></div>';
+    rows += '<tr data-slot="' + key + '">'
+      + '<td class="slot">' + key + '</td>'
+      + '<td><input data-slot="' + key + '" data-field="label" value="' + esc(u.label || '') + '" maxlength="64" placeholder="Label" autocomplete="off"><div class="inline-err" data-err="u' + key + ':label"></div></td>'
+      + '<td><input data-slot="' + key + '" data-field="account" value="' + esc(u.account || '') + '" maxlength="64" placeholder="media_player...." autocomplete="off"><div class="inline-err" data-err="u' + key + ':account"></div></td>'
+      + '<td class="act"><button type="button" class="icon-btn danger user-del" data-slot="' + key + '" title="Remove user ' + key + '" aria-label="Remove user ' + key + '">' + CART_TRASH_SVG + '</button></td>'
+      + '</tr>';
   }
-  $('user-table').innerHTML = any
-    ? '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-    : '<p class="muted">No users registered.</p>';
+  $('user-table').innerHTML = '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>';
 }
-function fillUserPicker() {
-  const pick = $('user-pick');
-  const keep = pick.value || '01';
-  let opts = '';
-  for (let n = 1; n <= 12; n++) {
-    const key = pad2(n), u = usersCache[key] || {};
-    opts += '<option value="' + key + '">' + esc(userLabel(key)) + '</option>';
+async function saveUserField(input) {
+  const key = input.dataset.slot, field = input.dataset.field;
+  if (!key || !field || input.dataset.saving === '1') return;
+  const cur = usersCache[key] || {};
+  const value = input.value.trim();
+  if (value === (cur[field] || '')) { userSetError(key, field, ''); return; }
+  if (field === 'account' && value === '' && (cur.account || cur.label)) {
+    userSetError(key, field, 'Use the bin to remove this user.');
+    input.focus();
+    return;
   }
-  pick.innerHTML = opts;
-  pick.value = keep;
-  loadUserForm();
+  input.dataset.saving = '1';
+  try {
+    const body = {users: {}};
+    body.users[key] = {};
+    body.users[key][field] = value;
+    const j = await api('/api/users', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (j.rejected && j.rejected.length) {
+      userSetError(key, field, j.rejected.map(x => x.field + ': ' + x.reason).join('; '));
+      input.focus();
+      return;
+    }
+    if (!usersCache[key]) usersCache[key] = {account: '', label: ''};
+    for (const x of (j.applied || [])) {
+      if (x.field === 'account' || x.field === 'label') usersCache[key][x.field] = x.value;
+    }
+    usersCache[key][field] = value;
+    input.value = value;
+    userSetError(key, field, '');
+    pollNotifications(false);
+  } catch (e) {
+    userSetError(key, field, e.message);
+    input.focus();
+  } finally {
+    input.dataset.saving = '0';
+  }
 }
-function loadUserForm() {
-  const u = usersCache[$('user-pick').value] || {};
-  $('user-label').value = u.label || '';
-  $('user-account').value = u.account || '';
+async function deleteUser(key) {
+  const u = usersCache[key] || {};
+  const name = u.label || u.account || 'empty slot';
+  if (!confirm('Remove user ' + key + ' - ' + name + '?')) return;
+  try {
+    const j = await api('/api/users/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: Number(key)})});
+    setMsg('user-msg', j.message || (j.ok ? 'Removed user ' + key : 'Not removed'), !j.ok);
+    await loadUsers();
+    pollNotifications(false);
+  } catch (e) { setMsg('user-msg', e.message, true); }
 }
 async function loadUsers() {
   try {
     const u = await api('/api/users');
     usersCache = u.users || {};
     renderUsers();
-    fillUserPicker();
   } catch (e) { $('user-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
-function userReport(j) {
-  if (j.rejected && j.rejected.length) {
-    setMsg('user-msg', 'Rejected: ' + j.rejected.map(x => x.entry + ' ' + x.field + ': ' + x.reason).join('; '), true);
-  } else if (j.applied) {
-    setMsg('user-msg', 'Saved.', false);
-  }
-}
-async function saveUser() {
-  const key = $('user-pick').value;
-  const body = {users: {}};
-  body.users[key] = {label: $('user-label').value.trim(), account: $('user-account').value.trim()};
-  try {
-    userReport(await api('/api/users', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)}));
-    await loadUsers();
-  } catch (e) { setMsg('user-msg', e.message, true); }
-}
-async function removeUser() {
-  const key = $('user-pick').value;
-  if (!confirm('Remove user ' + key + '?')) return;
-  try {
-    const j = await api('/api/users/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: Number(key)})});
-    setMsg('user-msg', j.message || '', !j.ok);
-    await loadUsers();
-    pollNotifications(false);
-  } catch (e) { setMsg('user-msg', e.message, true); }
-}
 
-function deviceLabel(key) {
-  const d = devicesCache[key] || {};
-  return key + ' - ' + (d.source || '(empty)');
+function deviceSetError(key, message) {
+  const box = document.querySelector('[data-err="d' + key + ':alias"]');
+  if (box) box.textContent = message || '';
+  const input = document.querySelector('input[data-slot="' + key + '"][data-field="alias"]');
+  if (input) input.classList.toggle('bad', !!message);
+}
+function deviceState(d) {
+  if (d.online) return '<span class="pill online">online</span>';
+  let text = 'offline';
+  if (d.last_seen_day) {
+    const today = Math.floor(Date.now() / 86400000);
+    const age = today - Number(d.last_seen_day);
+    if (age >= 0 && age < 100000) {
+      text += ' (last seen ' + (age === 0 ? 'today' : age + ' day' + (age === 1 ? '' : 's') + ' ago') + ')';
+    } else {
+      text += ' (last seen day ' + esc(d.last_seen_day) + ')';
+    }
+  }
+  return '<span class="pill offline">' + esc(text) + '</span>';
 }
 function renderDevices() {
   let rows = '', any = false;
@@ -623,57 +715,67 @@ function renderDevices() {
     const key = pad2(n), d = devicesCache[key] || {};
     if (!d.source) continue;
     any = true;
-    rows += '<tr><td class="slot">' + key + '</td><td>' + esc(d.source) + '</td><td>' + (d.online ? '<span class="pill online">online</span>' : '<span class="pill offline">offline' + (d.last_seen_day ? ' since day ' + d.last_seen_day : '') + '</span>') + '</td></tr>';
+    rows += '<tr data-slot="' + key + '">'
+      + '<td class="slot">' + key + '</td>'
+      + '<td><input data-slot="' + key + '" data-field="alias" value="' + esc(d.alias || '') + '" maxlength="128" placeholder="' + esc(d.source || 'Display name') + '" autocomplete="off"><div class="inline-err" data-err="d' + key + ':alias"></div></td>'
+      + '<td><code>' + esc(d.source) + '</code></td>'
+      + '<td>' + deviceState(d) + '</td>'
+      + '<td class="act"><button type="button" class="icon-btn danger device-del" data-slot="' + key + '" title="Remove device ' + key + '" aria-label="Remove device ' + key + '">' + CART_TRASH_SVG + '</button></td>'
+      + '</tr>';
   }
   $('device-table').innerHTML = any
-    ? '<div class="scroll"><table><thead><tr><th>Device</th><th>Source</th><th>State</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+    ? '<div class="scroll"><table><thead><tr><th>Device</th><th>Name</th><th>Source</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
     : '<p class="muted">No devices registered.</p>';
 }
-function fillDevicePicker() {
-  const pick = $('device-pick');
-  const keep = pick.value || '01';
-  let opts = '';
-  for (let n = 1; n <= 24; n++) {
-    const key = pad2(n);
-    opts += '<option value="' + key + '">' + esc(deviceLabel(key)) + '</option>';
+async function saveDeviceAlias(input) {
+  const key = input.dataset.slot;
+  if (!key || input.dataset.saving === '1') return;
+  const cur = devicesCache[key] || {};
+  const value = input.value.trim();
+  if (value === (cur.alias || '')) { deviceSetError(key, ''); return; }
+  input.dataset.saving = '1';
+  try {
+    const body = {devices: {}};
+    body.devices[key] = {alias: value};
+    const j = await api('/api/devices', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (j.rejected && j.rejected.length) {
+      deviceSetError(key, j.rejected.map(x => x.field + ': ' + x.reason).join('; '));
+      input.focus();
+      return;
+    }
+    const applied = (j.applied || []).find(x => x.field === 'alias');
+    const canonical = applied ? applied.value : value;
+    if (!devicesCache[key]) devicesCache[key] = {source: '', alias: '', name: ''};
+    devicesCache[key].alias = canonical;
+    devicesCache[key].name = canonical || cur.source || '';
+    input.value = canonical;
+    deviceSetError(key, '');
+  } catch (e) {
+    deviceSetError(key, e.message);
+    input.focus();
+  } finally {
+    input.dataset.saving = '0';
   }
-  pick.innerHTML = opts;
-  pick.value = keep;
-  loadDeviceForm();
 }
-function loadDeviceForm() {
-  const d = devicesCache[$('device-pick').value] || {};
-  $('device-source').value = d.source || '';
+async function deleteDevice(key) {
+  const d = devicesCache[key] || {};
+  const name = d.alias || d.source || d.name || 'empty slot';
+  if (!confirm('Remove device ' + key + ' - ' + name + '?')) return;
+  try {
+    const j = await api('/api/devices/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({device: Number(key)})});
+    setMsg('device-msg', j.message || (j.ok ? 'Removed device ' + key : 'Not removed'), !j.ok);
+    await loadDevices();
+    pollNotifications(false);
+  } catch (e) { setMsg('device-msg', e.message, true); }
 }
 async function loadDevices() {
   try {
     const d = await api('/api/devices');
     devicesCache = d.devices || {};
     renderDevices();
-    fillDevicePicker();
   } catch (e) { $('device-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
-async function saveDevice() {
-  const key = $('device-pick').value;
-  const body = {devices: {}};
-  body.devices[key] = {source: $('device-source').value.trim()};
-  try {
-    const j = await api('/api/devices', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    if (j.rejected && j.rejected.length) setMsg('device-msg', 'Rejected: ' + j.rejected.map(x => x.entry + ': ' + x.reason).join('; '), true);
-    else setMsg('device-msg', 'Saved.', false);
-    await loadDevices();
-  } catch (e) { setMsg('device-msg', e.message, true); }
-}
-async function removeDevice() {
-  const key = $('device-pick').value;
-  if (!confirm('Remove device ' + key + '?')) return;
-  try {
-    const j = await api('/api/devices/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({device: Number(key)})});
-    setMsg('device-msg', j.message || '', !j.ok);
-    await loadDevices();
-    pollNotifications(false);
-  } catch (e) { setMsg('device-msg', e.message, true); }
-}
+
 async function refreshDevices() {
   try {
     const j = await api('/api/devices/refresh', {method: 'POST'});
@@ -700,19 +802,25 @@ function updateSettingLabels() {
   $('led-out').textContent = $('set-led').value + '%';
   $('vol-out').textContent = Math.round(Number($('set-volume').value) * 100) + '%';
 }
-async function saveSettings() {
+async function saveEverydaySettings() {
   const body = {settings: {
     led_brightness: Number($('set-led').value),
     play_mode: Number($('set-mode').value),
-    stored_volume: Number($('set-volume').value),
-    web_pin_enabled: $('set-pin-enabled').checked
+    stored_volume: Number($('set-volume').value)
   }};
   try {
     const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    setMsg('settings-msg', 'Saved: LED ' + j.settings.led_brightness + '%, mode ' + j.settings.play_mode + ', volume ' + j.settings.stored_volume + '.', false);
+  } catch (e) { setMsg('settings-msg', e.message, true); }
+}
+async function savePinGate() {
+  const enabled = $('set-pin-enabled').checked;
+  try {
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {web_pin_enabled: enabled}})});
     const enabledBefore = webPinEnabled;
     webPinEnabled = !!(j.settings && j.settings.web_pin_enabled);
     $('set-pin-change').disabled = !webPinEnabled;
-    setMsg('settings-msg', 'Saved: LED ' + j.settings.led_brightness + '%, mode ' + j.settings.play_mode + ', volume ' + j.settings.stored_volume + ', web PIN ' + (webPinEnabled ? 'on' : 'off'), false);
+    setMsg('pin-msg', 'Web PIN gate ' + (webPinEnabled ? 'enabled' : 'disabled') + '.', false);
     if (webPinEnabled !== enabledBefore) {
       if (!webPinEnabled) {
         sessionStorage.removeItem(PIN_KEY);
@@ -721,38 +829,141 @@ async function saveSettings() {
         showGate('Web PIN enabled. Enter the six-digit PIN.');
       }
     }
-  } catch (e) { setMsg('settings-msg', e.message, true); }
+  } catch (e) { setMsg('pin-msg', e.message, true); }
 }
 async function clearNetworkOnly() {
   if (!confirm('Clear ONLY the stored network settings?\n\nCartridges, users, devices, Spotify, MQTT and the PIN are kept. The device reconnects with the compiled credentials.')) return;
   try {
     const j = await api('/api/network/factory-reset', {method: 'POST'});
-    setMsg('reset-msg', j.message || 'network settings cleared', false);
-  } catch (e) { setMsg('reset-msg', e.message, true); }
+    setMsg('net-reset-msg', j.message || 'network settings cleared', false);
+  } catch (e) { setMsg('net-reset-msg', e.message, true); }
 }
 async function factoryResetEverything() {
   if (!confirm('FULL FACTORY RESET: erase EVERYTHING?\n\nThis clears cartridges, users, devices, selections, counters, Spotify and MQTT credentials, all settings and the PIN (back to 000000, web PIN off). The device reboots and uses the compiled Wi-Fi credentials. This cannot be undone.')) return;
   if (!confirm('Last chance. Really erase all configuration and restart?')) return;
   try {
     const j = await api('/api/factory-reset', {method: 'POST'});
-    setMsg('reset-msg', j.message || 'factory reset started, rebooting', false);
-  } catch (e) { setMsg('reset-msg', 'reset requested; the device is rebooting (' + e.message + ')', false); }
+    setMsg('factory-msg', j.message || 'factory reset started, rebooting', false);
+  } catch (e) { setMsg('factory-msg', 'reset requested; the device is rebooting (' + e.message + ')', false); }
 }
 
+function stationStatusText(code) {
+  switch (Number(code)) {
+    case 0: return 'idle';
+    case 1: return 'network not found';
+    case 2: return 'scan in progress';
+    case 3: return 'connected';
+    case 4: return 'join failed (check the password)';
+    case 5: return 'connection lost';
+    case 6: return 'disconnected';
+    default: return 'status ' + code;
+  }
+}
 async function loadNetwork() {
   try {
     const j = await api('/api/network');
     const n = j.network || {}, s = j.state || {};
+    if (!$('wifi-ssid').value) $('wifi-ssid').value = n.ssid || '';
+    $('wifi-password').placeholder = n.password_set ? 'stored password set (blank keeps it)' : 'network password';
+    $('wifi-pw-hint').textContent = n.password_set
+      ? 'A stored password is set for this SSID. Leave the field blank to keep it, or type a new one.'
+      : 'No password is stored yet. Type the network password.';
+    $('wifi-static').checked = !!n.static;
+    $('wifi-ip').value = n.ip || '';
+    $('wifi-mask').value = n.mask || '';
+    $('wifi-gw').value = n.gw || '';
+    $('wifi-dns').value = n.dns || '';
+    $('ap-ssid-label').textContent = s.ap_ssid || 'vulpdex';
+    const mode = s.connected
+      ? 'connected'
+      : (s.provisioning ? 'provisioning (setup AP open, station down)' : (s.joining ? 'joining' : 'disconnected'));
     $('net-state').innerHTML =
-      '<dt>Connected</dt><dd>' + (s.connected ? 'yes' : 'no') + '</dd>' +
-      '<dt>SSID</dt><dd>' + esc(s.ssid || '(none)') + '</dd>' +
+      '<dt>Status</dt><dd>' + esc(mode) + '</dd>' +
+      '<dt>SSID</dt><dd>' + esc(s.ssid || n.ssid || '(none)') + '</dd>' +
       '<dt>Address</dt><dd>' + esc(s.ip || '(none)') + '</dd>' +
       '<dt>Signal</dt><dd>' + esc(s.rssi) + ' dBm</dd>' +
+      '<dt>Station</dt><dd>' + esc(stationStatusText(s.station_status)) + '</dd>' +
       '<dt>Credentials</dt><dd>' + esc(s.credential_source || 'none') + '</dd>' +
       '<dt>NTP</dt><dd>' + (s.ntp_synced ? 'synced' : 'not synced') + '</dd>' +
-      '<dt>Portal</dt><dd>' + (s.portal_open ? 'open at ' + esc(s.ap_ip) : 'closed') + '</dd>' +
+      '<dt>Setup AP</dt><dd>' + (s.portal_open ? 'open at ' + esc(s.ap_ip) : 'closed') + '</dd>' +
+      '<dt>Setup SSID</dt><dd>' + esc(s.ap_ssid || '(unknown)') + '</dd>' +
       '<dt>Static</dt><dd>' + (n.static ? esc(n.ip + ' / ' + n.mask + ' / ' + n.gw) : 'DHCP') + '</dd>';
     setMsg('net-msg', '', false);
+  } catch (e) { setMsg('net-msg', e.message, true); }
+}
+async function waitForNetworkOutcome(ssid) {
+  let last = null;
+  for (let i = 0; i < 24; i++) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    try {
+      const j = await api('/api/network');
+      const s = last = j.state || {};
+      if (s.connected) {
+        setMsg('wifi-msg', 'Connected to ' + ssid + ' at http://' + (s.ip || '') + '/. The setup AP is closing. The SSID and Save stay here.', false);
+        await loadNetwork();
+        return;
+      }
+      if (i >= 5 && s.provisioning) {
+        setMsg('wifi-msg', 'Could not join ' + ssid + ' (' + stationStatusText(s.station_status) + '). The setup AP is still open at http://192.168.4.1/. Check the password and press Save again.', true);
+        await loadNetwork();
+        return;
+      }
+    } catch (e) {
+      setMsg('wifi-msg', 'Connection lost while joining ' + ssid + '. If it did not join, reconnect to the setup AP at http://192.168.4.1/ and try again. The SSID and Save are still on the device.', true);
+      return;
+    }
+  }
+  setMsg('wifi-msg', 'Still joining ' + ssid + ' (' + stationStatusText(last && last.station_status) + '). Reload this page in a moment.', false);
+}
+async function saveWifi() {
+  const ssid = $('wifi-ssid').value.trim();
+  if (!ssid) { setMsg('wifi-msg', 'SSID is required.', true); return; }
+  const body = {ssid: ssid, static: $('wifi-static').checked};
+  if (body.static) {
+    body.ip = $('wifi-ip').value.trim();
+    body.mask = $('wifi-mask').value.trim();
+    body.gw = $('wifi-gw').value.trim();
+    body.dns = $('wifi-dns').value.trim();
+  }
+  const password = $('wifi-password').value;
+  if (password.length > 0) body.password = password;
+  setMsg('wifi-msg', 'Saving ' + ssid + ' and joining...', false);
+  try {
+    await api('/api/network', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    setMsg('wifi-msg', 'Saved. Joining ' + ssid + '...', false);
+    await waitForNetworkOutcome(ssid);
+  } catch (e) {
+    setMsg('wifi-msg', 'Save request failed: ' + e.message + '. If the station link dropped, reconnect to the setup AP at http://192.168.4.1/ and press Save again. The SSID and Save are still here.', true);
+  }
+}
+const WIFI_LOCK_SVG = '<svg class="scan-lock" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 0-5 5v3H5v12h14V10h-2V7a5 5 0 0 0-5-5zm-3 8V7a3 3 0 0 1 6 0v3H9zm3 4a2 2 0 0 1 1 3.7V20h-2v-2.3A2 2 0 0 1 12 14z"/></svg>';
+const WIFI_OPEN_SVG = '<svg class="scan-lock" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2a5 5 0 0 1 5 5h-2a3 3 0 0 0-6 0v3h11v12H5V10h2V7a5 5 0 0 1 5-5zm5 10H7v8h10v-8zm-5 2a2 2 0 0 1 1 3.7V20h-2v-2.3A2 2 0 0 1 12 14z"/></svg>';
+function renderWifiScan(networks) {
+  let html = '';
+  for (const n of networks) {
+    html += '<button type="button" class="scan-item" data-ssid="' + esc(n.ssid) + '">'
+      + (n.secure ? WIFI_LOCK_SVG : WIFI_OPEN_SVG)
+      + '<span class="ssid">' + esc(n.ssid) + '</span>'
+      + '<span class="meta">' + esc(n.rssi) + ' dBm · ' + esc(n.security || '') + '</span>'
+      + '</button>';
+  }
+  $('wifi-scan-list').innerHTML = html;
+}
+async function scanWifi() {
+  setMsg('scan-msg', 'Scanning...', false);
+  $('wifi-scan-list').innerHTML = '';
+  try {
+    const j = await api('/api/network/scan');
+    const networks = j.networks || [];
+    renderWifiScan(networks);
+    setMsg('scan-msg', networks.length ? 'Tap a network to fill the SSID. The password is still yours to type.' : 'No networks found. You can still type the SSID manually.', false);
+  } catch (e) { setMsg('scan-msg', 'Scan failed: ' + e.message, true); }
+}
+async function openSetupAp() {
+  try {
+    const j = await api('/api/network/portal', {method: 'POST'});
+    setMsg('net-msg', 'Setup AP open: SSID ' + (j.ssid || '') + ' at http://' + (j.ap_ip || '192.168.4.1') + '/.', false);
+    await loadNetwork();
   } catch (e) { setMsg('net-msg', e.message, true); }
 }
 
@@ -891,17 +1102,76 @@ async function uploadOta() {
   xhr.send(file);
 }
 
+async function loadSpotify() {
+  try {
+    const j = await api('/api/spotify');
+    const token = j.token_state || 'none';
+    $('spotify-state').innerHTML =
+      '<dt>Configured</dt><dd>' + (j.configured ? 'yes' : 'no') + '</dd>' +
+      '<dt>Account</dt><dd>' + esc(j.account || '(none)') + '</dd>' +
+      '<dt>Client id</dt><dd>' + esc(j.client_id || '(not set)') + '</dd>' +
+      '<dt>Secret</dt><dd>' + (j.client_secret_set ? 'stored' : 'not set') + '</dd>' +
+      '<dt>Refresh token</dt><dd>' + (j.refresh_token_set ? 'stored' : 'not set') + '</dd>' +
+      '<dt>Token</dt><dd>' + esc(token) + (j.expires_in_s ? ' (' + esc(j.expires_in_s) + ' s)' : '') + '</dd>' +
+      '<dt>Requests</dt><dd>' + esc(j.requests == null ? 0 : j.requests) + ', failures ' + esc(j.failures == null ? 0 : j.failures) + '</dd>' +
+      '<dt>Last error</dt><dd>' + esc(j.last_error || '(none)') + '</dd>';
+    $('spotify-client-id').value = '';
+    $('spotify-client-secret').value = '';
+    $('spotify-refresh-token').value = '';
+  } catch (e) { setMsg('spotify-msg', e.message, true); }
+}
+async function saveSpotify() {
+  const body = {
+    client_id: $('spotify-client-id').value.trim(),
+    client_secret: $('spotify-client-secret').value.trim(),
+    refresh_token: $('spotify-refresh-token').value.trim()
+  };
+  try {
+    const j = await api('/api/spotify', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    await loadSpotify();
+    setMsg('spotify-msg', 'Saved and tested: ' + (j.ok ? 'ok' : 'failed') + (j.account ? ' as ' + j.account : '') + (j.error ? ' (' + j.error + ')' : ''), !j.ok);
+  } catch (e) { setMsg('spotify-msg', e.message, true); }
+}
+async function testSpotify() {
+  try {
+    const j = await api('/api/spotify/test', {method: 'POST'});
+    await loadSpotify();
+    setMsg('spotify-msg', 'Test ' + (j.ok ? 'passed' : 'failed') + (j.account ? ' as ' + j.account : '') + (j.error ? ' (' + j.error + ')' : ''), !j.ok);
+  } catch (e) { setMsg('spotify-msg', e.message, true); }
+}
+async function loadFirmware() {
+  try {
+    const v = await api('/api/version');
+    $('firmware-state').innerHTML =
+      '<dt>Version</dt><dd>' + esc(v.version || '?') + '</dd>' +
+      '<dt>App size</dt><dd>' + esc(v.app_size || 0) + ' bytes</dd>' +
+      '<dt>Free heap</dt><dd>' + esc(v.free_heap || 0) + ' bytes</dd>' +
+      '<dt>Boot count</dt><dd>' + esc(v.boot_count || 0) + '</dd>' +
+      '<dt>Running slot</dt><dd>' + esc((v.ota && v.ota.running) || '?') + '</dd>' +
+      '<dt>Next slot</dt><dd>' + esc((v.ota && v.ota.next) || '?') + '</dd>';
+  } catch (e) { setMsg('ota-msg', e.message, true); }
+}
+
+let settingsSub = 'network';
+function showSettingsSub(name) {
+  settingsSub = name;
+  document.querySelectorAll('#settings-tabs button').forEach(b => b.classList.toggle('active', b.dataset.stab === name));
+  document.querySelectorAll('.settings-pane').forEach(p => p.classList.toggle('active', p.id === 'settings-pane-' + name));
+  if (activeTab === 'settings') {
+    try { history.replaceState(null, '', '#settings/' + name); } catch (e) {}
+  }
+  if (name === 'network') loadNetwork();
+  else if (name === 'mqtt') loadMqtt();
+  else if (name === 'pin') loadSettings();
+  else if (name === 'firmware') loadFirmware();
+  else if (name === 'notifications') pollNotifications(false);
+}
 const loaders = {
-  status: loadStatus,
+  dashboard: () => { loadStatus(); loadSettings(); },
   cartridges: loadCartridges,
-  users: loadUsers,
+  spotify: () => { loadUsers(); loadSpotify(); },
   devices: loadDevices,
-  settings: loadSettings,
-  network: loadNetwork,
-  mqtt: loadMqtt,
-  config: () => {},
-  ota: () => {},
-  notifications: () => pollNotifications(false)
+  settings: () => showSettingsSub(settingsSub)
 };
 function showTab(name) {
   activeTab = name;
@@ -909,18 +1179,38 @@ function showTab(name) {
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'panel-' + name));
   const fn = loaders[name];
   if (fn) try { fn(); } catch (e) {}
+  try { history.replaceState(null, '', name === 'settings' ? '#settings/' + settingsSub : '#' + name); } catch (e) {}
+}
+function routeFromHash() {
+  if (location.hash === '#settings/network') {
+    showTab('settings');
+    showSettingsSub('network');
+    return true;
+  }
+  return false;
 }
 function startApp() {
   if (started) { showTab(activeTab); return; }
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
-  api('/api/version').then(v => { $('devid').textContent = v.id || ''; }).catch(() => {});
-  showTab('status');
+  api('/api/version').then(v => {
+    $('devid').textContent = v.id || '';
+    if (v.network && v.network.provisioning) {
+      try { history.replaceState(null, '', '#settings/network'); } catch (e) {}
+      showTab('settings');
+      showSettingsSub('network');
+    } else if (!routeFromHash()) {
+      showTab('dashboard');
+    }
+  }).catch(() => {
+    if (!routeFromHash()) showTab('dashboard');
+  });
+  initAdvancedStatus();
   pollNotifications(true);
   if (!timersStarted) {
     timersStarted = true;
-    setInterval(() => { if (activeTab === 'status' && (pin || !webPinEnabled)) loadStatus(); }, 3500);
+    setInterval(() => { if (activeTab === 'dashboard' && (pin || !webPinEnabled)) loadStatus(); }, 3500);
     setInterval(() => pollNotifications(false), 2500);
   }
 }
@@ -965,28 +1255,82 @@ $('gate-btn').addEventListener('click', unlock);
 $('gate-pin').addEventListener('keydown', e => { if (e.key === 'Enter') unlock(); });
 $('change-btn').addEventListener('click', changePin);
 $('change-confirm').addEventListener('keydown', e => { if (e.key === 'Enter') changePin(); });
-$('slot-pick').addEventListener('change', loadSlotForm);
-$('slot-save').addEventListener('click', saveSlot);
-$('slot-remove').addEventListener('click', removeSlot);
-$('slot-move').addEventListener('click', moveSlot);
-$('user-pick').addEventListener('change', loadUserForm);
-$('user-save').addEventListener('click', saveUser);
-$('user-remove').addEventListener('click', removeUser);
-$('device-pick').addEventListener('change', loadDeviceForm);
-$('device-save').addEventListener('click', saveDevice);
-$('device-remove').addEventListener('click', removeDevice);
+$('cart-table').addEventListener('change', e => {
+  const input = e.target.closest('input[data-field]');
+  if (input) saveSlotField(input);
+});
+$('cart-table').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const input = e.target.closest('input[data-field]');
+  if (!input) return;
+  e.preventDefault();
+  saveSlotField(input);
+});
+$('cart-table').addEventListener('click', e => {
+  const bin = e.target.closest('.cart-del');
+  if (bin) deleteCartridge(bin.dataset.slot);
+});
+$('user-table').addEventListener('change', e => {
+  const input = e.target.closest('input[data-field]');
+  if (input) saveUserField(input);
+});
+$('user-table').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const input = e.target.closest('input[data-field]');
+  if (!input) return;
+  e.preventDefault();
+  saveUserField(input);
+});
+$('user-table').addEventListener('click', e => {
+  const bin = e.target.closest('.user-del');
+  if (bin) deleteUser(bin.dataset.slot);
+});
+$('device-table').addEventListener('change', e => {
+  const input = e.target.closest('input[data-field="alias"]');
+  if (input) saveDeviceAlias(input);
+});
+$('device-table').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  const input = e.target.closest('input[data-field="alias"]');
+  if (!input) return;
+  e.preventDefault();
+  saveDeviceAlias(input);
+});
+$('device-table').addEventListener('click', e => {
+  const bin = e.target.closest('.device-del');
+  if (bin) deleteDevice(bin.dataset.slot);
+});
 $('device-refresh').addEventListener('click', refreshDevices);
 $('set-led').addEventListener('input', updateSettingLabels);
 $('set-volume').addEventListener('input', updateSettingLabels);
-$('settings-save').addEventListener('click', saveSettings);
+$('adv-toggle').addEventListener('change', () => {
+  const on = $('adv-toggle').checked;
+  try { localStorage.setItem('vulpdex_advanced_status', on ? '1' : '0'); } catch (e) {}
+  $('advanced-status').classList.toggle('hidden', !on);
+});
+$('settings-save').addEventListener('click', saveEverydaySettings);
+$('pin-save').addEventListener('click', savePinGate);
 $('net-only-reset').addEventListener('click', clearNetworkOnly);
 $('factory-reset').addEventListener('click', factoryResetEverything);
 $('net-refresh').addEventListener('click', loadNetwork);
+$('net-portal').addEventListener('click', openSetupAp);
+$('wifi-save').addEventListener('click', saveWifi);
+$('wifi-scan').addEventListener('click', scanWifi);
+$('wifi-scan-list').addEventListener('click', e => {
+  const item = e.target.closest('.scan-item');
+  if (!item) return;
+  $('wifi-ssid').value = item.dataset.ssid || '';
+  $('wifi-password').focus();
+  setMsg('scan-msg', 'SSID filled. Type the password and press Save and connect.', false);
+});
 $('mqtt-save').addEventListener('click', saveMqtt);
 $('mqtt-refresh').addEventListener('click', loadMqtt);
+$('spotify-save').addEventListener('click', saveSpotify);
+$('spotify-test').addEventListener('click', testSpotify);
 $('export-btn').addEventListener('click', exportConfig);
 $('import-btn').addEventListener('click', importConfig);
 $('ota-btn').addEventListener('click', uploadOta);
+document.querySelectorAll('#settings-tabs button').forEach(b => b.addEventListener('click', () => showSettingsSub(b.dataset.stab)));
 $('notify-refresh').addEventListener('click', () => pollNotifications(false));
 $('notify-logout').addEventListener('click', () => { if (webPinEnabled) lockGate('Web UI locked.'); });
 $('set-pin-change').addEventListener('click', () => {

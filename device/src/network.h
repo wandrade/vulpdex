@@ -3,6 +3,8 @@
 #include <Arduino.h>
 #include <WiFi.h>
 
+#include <vector>
+
 #include "config_store.h"
 #include "identity.h"
 
@@ -34,6 +36,10 @@ class NetworkService {
   bool everConnected() const { return ever_connected_; }
   bool timeSynced() const { return time_synced_; }
   bool portalOpen() const { return portal_open_; }
+  // Station down while the setup AP is serving the provisioning page.
+  bool provisioning() const { return portal_open_ && !connected(); }
+  int stationStatus() const;
+  String apSsid() const { return String(identity_.apSsid()); }
   Source source() const { return source_; }
   const char* credentialSource() const;
   String ip() const;
@@ -68,6 +74,16 @@ class NetworkService {
   void setForcedDownFor(uint32_t hold_ms);
   void setForcedDown(bool down);
   bool forcedDown() const { return forced_down_; }
+  // AP+STA scan. Runs in the calling task (the web task), never in the reader
+  // task. Results are deduplicated by SSID, strongest first.
+  struct ScanEntry {
+    String ssid;
+    int32_t rssi = 0;
+    int32_t channel = 0;
+    String security;
+    bool secure = true;
+  };
+  bool scanNetworks(std::vector<ScanEntry>& out, String& error);
   uint32_t forcedDownRemainingMs() const;
 
  private:

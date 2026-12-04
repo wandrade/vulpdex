@@ -49,8 +49,12 @@ struct UserRecord {
 
 struct DeviceRecord {
   char source[129] = "";
+  // Display-only alias. Empty means the effective name is the source. Spotify
+  // matching, refresh, prune and device:<name> storage stay keyed by source.
+  char alias[129] = "";
   uint32_t last_seen_day = 0;  // 0 means seen in the latest refresh (online)
   bool used() const { return source[0] != '\0'; }
+  const char* displayName() const { return alias[0] != '\0' ? alias : source; }
 };
 
 struct RegistryFieldResult {

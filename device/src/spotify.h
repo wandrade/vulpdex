@@ -97,6 +97,8 @@ class SpotifyClient {
   int lastStatus() const;
   int lastRetryAfter() const { return last_retry_after_; }
   uint32_t requests() const;
+  // High-water mark of the TLS worker stack, for the health block.
+  uint32_t workerStackFree() const;
   uint32_t failures() const;
   uint32_t tokenRefreshes() const;
   uint32_t rateLimits() const;

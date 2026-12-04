@@ -707,7 +707,7 @@ void DisplayService::buildMenuModel() {
         menu_device_ && registries_->deviceAt(index).last_seen_day != 0;
     out.offline = offline;
     if (menu_device_) {
-      out.name = registries_->deviceAt(index).source;
+      out.name = registries_->deviceAt(index).displayName();
     } else {
       const UserRecord& user = registries_->userAt(index);
       out.name = user.label[0] != '\0' ? user.label : user.account;
@@ -1190,7 +1190,7 @@ String DisplayService::selectedDeviceLabel(bool& valid, bool& offline) const {
   }
   valid = true;
   offline = device.last_seen_day != 0;
-  return String(device.source);
+  return String(device.displayName());
 }
 
 bool DisplayService::selectedDeviceOffline() const {

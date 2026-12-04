@@ -1,5 +1,6 @@
 #include "network.h"
 
+#include <algorithm>
 #include <string.h>
 #include <time.h>
 
@@ -135,6 +136,99 @@ void NetworkService::connectWith(Source source) {
             static_cast<int>(WiFi.status()));
 }
 
+int NetworkService::stationStatus() const {
+  return static_cast<int>(WiFi.status());
+}
+
+bool NetworkService::scanNetworks(std::vector<ScanEntry>& out, String& error) {
+  out.clear();
+  error = "";
+  // The web task calls this. It is synchronous for the caller but the reader
+  // task (priority 3) still preempts it, and the PN532 is on SPI, not WiFi.
+  const int count = WiFi.scanNetworks(false, true);
+  if (count < 0) {
+    error = "scan failed";
+    log_.warn("NET", "WiFi scan failed (%d)", count);
+    return false;
+  }
+  struct Row {
+    String ssid;
+    int32_t rssi = 0;
+    int32_t channel = 0;
+    wifi_auth_mode_t auth = WIFI_AUTH_OPEN;
+  };
+  std::vector<Row> rows;
+  rows.reserve(static_cast<size_t>(count));
+  for (int i = 0; i < count; ++i) {
+    String ssid = WiFi.SSID(i);
+    if (ssid.length() == 0) {
+      continue;
+    }
+    Row row;
+    row.ssid = ssid;
+    row.rssi = WiFi.RSSI(i);
+    row.channel = WiFi.channel(i);
+    row.auth = WiFi.encryptionType(i);
+    bool merged = false;
+    for (Row& existing : rows) {
+      if (existing.ssid == row.ssid) {
+        if (row.rssi > existing.rssi) {
+          existing = row;
+        }
+        merged = true;
+        break;
+      }
+    }
+    if (!merged) {
+      rows.push_back(row);
+    }
+  }
+  WiFi.scanDelete();
+  std::sort(rows.begin(), rows.end(),
+            [](const Row& a, const Row& b) { return a.rssi > b.rssi; });
+  const size_t limit = rows.size() < 24 ? rows.size() : 24;
+  for (size_t i = 0; i < limit; ++i) {
+    ScanEntry entry;
+    entry.ssid = rows[i].ssid;
+    entry.rssi = rows[i].rssi;
+    entry.channel = rows[i].channel;
+    entry.secure = rows[i].auth != WIFI_AUTH_OPEN;
+    switch (rows[i].auth) {
+      case WIFI_AUTH_OPEN:
+        entry.security = "open";
+        break;
+      case WIFI_AUTH_WEP:
+        entry.security = "WEP";
+        break;
+      case WIFI_AUTH_WPA_PSK:
+        entry.security = "WPA";
+        break;
+      case WIFI_AUTH_WPA2_PSK:
+        entry.security = "WPA2";
+        break;
+      case WIFI_AUTH_WPA_WPA2_PSK:
+        entry.security = "WPA/WPA2";
+        break;
+      case WIFI_AUTH_WPA2_ENTERPRISE:
+        entry.security = "WPA2 Enterprise";
+        break;
+      case WIFI_AUTH_WPA3_PSK:
+        entry.security = "WPA3";
+        break;
+      case WIFI_AUTH_WPA2_WPA3_PSK:
+        entry.security = "WPA2/WPA3";
+        break;
+      default:
+        entry.security = "secured";
+        break;
+    }
+    out.push_back(entry);
+  }
+  log_.info("NET", "scan found %d networks (%u usable)",
+             count, static_cast<unsigned>(out.size()));
+  return true;
+}
+
 void NetworkService::applyAddressing() {
   const NetworkConfig& nc = config_.network();
 
@@ -168,10 +262,13 @@ void NetworkService::applyAddressing() {
 }
 
 void NetworkService::applyStoredConfig() {
-  // The credentials just came in through the portal or the API, so the portal
-  // has done its job. It reopens automatically if the new join fails.
-  log_.info("NET", "apply stored config: closing portal");
-  closePortal();
+  // Keep the provisioning AP up until the new credentials actually join.
+  // Closing it before the join is attempted strands a phone on a dead AP when
+  // the password is wrong. handleConnected() closes the automatic portal on a
+  // successful join; a failed join leaves this page reachable at 192.168.4.1.
+  log_.info("NET",
+            "apply stored config: keeping portal %s until the join succeeds",
+            portal_open_ ? "open" : "closed");
   log_.info("NET", "apply stored config: choosing source");
   chooseInitialSource();
   log_.info("NET", "apply stored config: connecting (source=%s)",

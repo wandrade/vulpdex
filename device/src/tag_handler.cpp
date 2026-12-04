@@ -609,6 +609,19 @@ int TagHandler::resolveDevice(const String& input, Registries& registries) {
     return registries.deviceUsed(number) ? number : 0;
   }
   String target = Registries::normalizeDeviceName(arg);
+  // Alias first: it is the name the owner sees and types on a cartridge.
+  for (int i = 1; i <= Registries::kDeviceCount; ++i) {
+    if (!registries.deviceUsed(i)) {
+      continue;
+    }
+    const DeviceRecord device = registries.deviceAt(i - 1);
+    if (device.alias[0] != '\0' &&
+        Registries::normalizeDeviceName(String(device.alias)) == target) {
+      return i;
+    }
+  }
+  // Then the Spotify source, so existing cartridges keep working after an
+  // alias is added.
   for (int i = 1; i <= Registries::kDeviceCount; ++i) {
     if (!registries.deviceUsed(i)) {
       continue;
