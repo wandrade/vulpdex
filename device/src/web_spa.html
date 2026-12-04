@@ -3,41 +3,51 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Vulpdex</title>
+<link rel="icon" type="image/png" href="@@ICON@@">
+<link rel="apple-touch-icon" href="@@ICON@@">
 <style>
-:root{color-scheme:light dark;--bg:#f5f5f2;--fg:#1d1d1b;--muted:#666;--line:#c9c9c2;--card:#fff;--accent:#0b6e4f;--accentfg:#fff;--danger:#b3261e;--warn:#8a5a00;--soft:#ebeae4}
-@media (prefers-color-scheme:dark){:root{--bg:#171714;--fg:#ecece5;--muted:#a2a29a;--line:#3b3b36;--card:#22221e;--accent:#5fd1a4;--accentfg:#09251b;--danger:#ff8b82;--warn:#ffc46b;--soft:#2c2c27}}
+:root{color-scheme:dark;--bg:#0C4945;--panel:#0F5B54;--card:#0F5B54;--fg:#F7F6F1;--muted:#C9D6CF;--line:#0A0A0A;--black:#0A0A0A;--accent:#F0C64A;--accentfg:#0A0A0A;--danger:#FFB0A8;--warn:#F0C64A;--soft:#0A3A36;--field:#0A3A36;--header:#0A0A0A}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:10px 16px 0}
+header{position:sticky;top:0;z-index:5;background:var(--header);border-bottom:2px solid var(--accent);padding:10px 16px 0}
 h1{font-size:1.15rem;margin:0 0 8px;font-weight:650}
 h1 small{font-weight:400;color:var(--muted);font-size:.8rem;margin-left:6px}
+.brand-row{display:flex;align-items:center;gap:12px;min-width:0;padding-bottom:6px}
+.brand-row h1{margin:0;min-width:0;overflow-wrap:anywhere}
+#brand-logo{height:36px;width:auto;max-width:120px;object-fit:contain;flex:none;display:block;padding:3px 5px;background:var(--panel);border:1px solid rgba(240,198,74,.65);border-radius:8px}
+@media(max-width:520px){#brand-logo{height:28px;max-width:96px;padding:2px 4px}.brand-row{gap:8px}}
 nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:6px}
 nav button{border:1px solid transparent;background:none;color:var(--muted);padding:7px 10px;border-radius:8px 8px 0 0;font:inherit;white-space:nowrap;cursor:pointer}
-nav button.active{color:var(--fg);border-color:var(--line);border-bottom-color:var(--bg);background:var(--card);margin-bottom:-1px}
+nav button.active{color:var(--accent);border-color:var(--black);border-bottom-color:var(--accent);background:var(--panel);margin-bottom:-1px;font-weight:650}
 main{max-width:1040px;margin:0 auto;padding:16px}
 section{display:none}
 section.active{display:block}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin:0 0 14px}
-.card h2{font-size:1rem;margin:0 0 10px}
-details.collapsible>summary{cursor:pointer;list-style:none;font-weight:650;font-size:1rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.card{background:var(--card);border:1px solid var(--black);border-radius:10px;padding:14px;margin:0 0 14px}
+.card h2{font-size:1rem;margin:0 0 10px;color:var(--accent)}
+details.collapsible>summary{cursor:pointer;list-style:none;font-weight:650;font-size:1rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--accent)}
 details.collapsible>summary::-webkit-details-marker{display:none}
 details.collapsible>summary::before{content:'▸';color:var(--muted);font-size:1.1rem;line-height:1}
 details.collapsible[open]>summary::before{content:'▾'}
 details.collapsible>summary .pill{font-weight:400;color:var(--muted)}
 details.collapsible[open]>summary{margin-bottom:10px}
 .copyrow{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0}
-.copyrow code{flex:1 1 260px;white-space:normal}
-.onboarding{background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:8px 0}
+.copyrow code{flex:1 1 260px;white-space:normal;background:var(--black);color:var(--accent);border:1px solid var(--accent);padding:5px 7px}
+.onboarding{background:var(--soft);border:1px solid var(--black);border-radius:8px;padding:10px 12px;margin:8px 0}
 .onboarding ol{margin:0;padding-left:20px}
 .onboarding li{margin:5px 0}
 .handoff{border:1px solid var(--accent);border-radius:9px;padding:12px;margin:10px 0;background:var(--soft)}
 .handoff h3{margin:0 0 6px;font-size:1rem;color:var(--accent)}
 .handoff p{margin:0 0 8px;overflow-wrap:anywhere}
 .spotify-app-grid{display:grid;grid-template-columns:minmax(300px,1fr) minmax(300px,1fr);gap:18px;align-items:start}
-.spotify-setup h3{margin:0 0 6px;font-size:.95rem}
+.spotify-setup h3{margin:0 0 6px;font-size:.95rem;color:var(--accent)}
 .spotify-setup ol{margin:0;padding-left:20px}
 .spotify-setup li{margin:6px 0}
 .spotify-fields{min-width:0}
+.users-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:0 0 6px}
+.users-head h2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.users-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+details.collapsible.inner{margin-top:8px}
+details.collapsible.inner>summary{font-size:.9rem;font-weight:500;color:var(--muted)}
 @media(max-width:820px){.spotify-app-grid{grid-template-columns:1fr}}
 .page-footer{max-width:1040px;margin:0 auto;padding:0 16px 24px;font-size:.78rem;text-align:center;color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px 18px}
@@ -45,10 +55,10 @@ details.collapsible[open]>summary{margin-bottom:10px}
 .kv dt{color:var(--muted);white-space:nowrap}
 .kv dd{margin:0;overflow-wrap:anywhere}
 table{border-collapse:collapse;width:100%;font-size:.92rem}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-th{color:var(--muted);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--black);vertical-align:top}
+th{color:var(--accent);font-weight:600;font-size:.8rem;text-transform:uppercase;letter-spacing:.04em}
 td.slot{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}
-code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--soft);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
+code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(10,10,10,.45);color:var(--fg);padding:1px 4px;border-radius:4px;overflow-wrap:anywhere}
 .scroll{overflow-x:auto;margin:0 -4px}
 #cart-table table{min-width:720px}
 #cart-table th,#cart-table td{vertical-align:top}
@@ -62,19 +72,23 @@ code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;background:var(--
 #user-table table,#device-table table{min-width:680px}
 #user-table input,#device-table input{width:100%;min-width:130px}
 #user-table td.act,#device-table td.act{position:sticky;right:0;background:var(--card);width:46px;text-align:right;white-space:nowrap}
-.icon-btn{padding:6px;border-radius:7px;line-height:0;background:transparent;border-color:var(--line)}
-.icon-btn.danger{color:var(--danger)}
-.icon-btn:hover{border-color:var(--danger)}
-tr.sep td{border-top:4px solid var(--fg);border-bottom:4px solid var(--fg);text-align:center;color:var(--muted);letter-spacing:-1px;padding:2px 8px;font-size:.8rem}
-.pill{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:0 8px;font-size:.75rem}
+.icon-btn{padding:6px;border-radius:7px;line-height:0;background:var(--black);color:var(--fg);border-color:var(--black)}
+.icon-btn.danger{color:var(--black);background:var(--accent);border-color:var(--black)}
+.icon-btn:hover{border-color:var(--accent)}
+tr.sep td{border-top:4px solid var(--black);border-bottom:4px solid var(--black);text-align:center;color:var(--accent);letter-spacing:-1px;padding:2px 8px;font-size:.8rem}
+.pill{display:inline-block;border:1px solid var(--accent);color:var(--accent);border-radius:999px;padding:0 8px;font-size:.75rem}
 .online{color:var(--accent)}.offline{color:var(--muted)}
 label{display:flex;flex-direction:column;gap:4px;font-size:.85rem;color:var(--muted)}
 input,select,button{font:inherit}
-input,select{padding:7px 8px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--fg);min-width:0}
-input[type=range]{padding:0}
-button{border:1px solid var(--line);background:var(--card);color:var(--fg);border-radius:7px;padding:8px 12px;cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:var(--accentfg);font-weight:600}
-button.danger{color:var(--danger);border-color:var(--danger)}
+input,select{padding:7px 8px;border:1px solid var(--black);border-radius:7px;background:var(--field);color:var(--fg);min-width:0}
+input[type=range]{padding:0;accent-color:var(--accent)}
+input[type=checkbox]{accent-color:var(--accent)}
+input:focus,select:focus,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button{border:1px solid var(--black);background:var(--black);color:var(--fg);border-radius:7px;padding:8px 12px;cursor:pointer}
+button:hover{border-color:var(--accent);color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--black);color:var(--accentfg);font-weight:700}
+button.primary:hover{background:#F6D06B;color:var(--black)}
+button.danger{background:var(--black);color:var(--danger);border-color:var(--danger)}
 button:disabled{opacity:.5;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
 .grow{flex:1 1 180px}
@@ -83,12 +97,12 @@ button:disabled{opacity:.5;cursor:default}
 .rejects{margin:8px 0 0;padding-left:18px;font-size:.85rem;color:var(--danger)}
 .rejects li{margin:2px 0;overflow-wrap:anywhere}
 #toasts{position:fixed;right:12px;bottom:12px;z-index:50;display:flex;flex-direction:column;gap:8px;max-width:min(360px,calc(100vw - 24px))}
-.toast{background:var(--card);border:1px solid var(--line);border-left:5px solid var(--accent);border-radius:8px;padding:9px 11px;box-shadow:0 6px 18px #0003;font-size:.86rem}
+.toast{background:var(--card);border:1px solid var(--black);border-left:5px solid var(--accent);border-radius:8px;padding:9px 11px;box-shadow:0 6px 18px #0003;font-size:.86rem}
 .toast.warn{border-left-color:var(--warn)}.toast.error{border-left-color:var(--danger)}
 .toast b{display:block;font-size:.85rem}
 .toast .code{color:var(--muted);font-size:.72rem}
 .toast button{float:right;padding:0 6px;border:0;background:none;color:var(--muted);font-size:1rem}
-.modal{position:fixed;inset:0;z-index:100;background:#0009;display:flex;align-items:center;justify-content:center;padding:16px}
+.modal{position:fixed;inset:0;z-index:100;background:#000c;display:flex;align-items:center;justify-content:center;padding:16px}
 .modal.hidden{display:none}
 body.provisioning #tabs,
 body.provisioning #settings-tabs,
@@ -100,20 +114,20 @@ body.provisioning #panel-settings{display:block!important}
 .modal .card{width:min(380px,100%);margin:0}
 .modal h2{margin:0 0 6px}
 #gate-msg,#change-msg{min-height:1.3em}
-.progress{height:12px;border:1px solid var(--line);border-radius:999px;overflow:hidden;margin-top:10px;background:var(--soft)}
+.progress{height:12px;border:1px solid var(--black);border-radius:999px;overflow:hidden;margin-top:10px;background:var(--soft)}
 .progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .15s}
 a{color:var(--accent)}
 .hint{font-size:.8rem;color:var(--muted);margin:6px 0 0}
-#settings-tab{margin-left:auto;padding:7px 10px;line-height:0;position:sticky;right:0;background:var(--bg)}
-#settings-tab.active{color:var(--fg);border-color:var(--line);background:var(--card)}
-.subnav{display:flex;gap:4px;overflow-x:auto;padding:0 0 6px;margin:0 0 14px;border-bottom:1px solid var(--line);-webkit-overflow-scrolling:touch}
+#settings-tab{margin-left:auto;padding:7px 10px;line-height:0;position:sticky;right:0;background:var(--header)}
+#settings-tab.active{color:var(--accent);border-color:var(--accent);background:var(--panel)}
+.subnav{display:flex;gap:4px;overflow-x:auto;padding:0 0 6px;margin:0 0 14px;border-bottom:1px solid var(--black);-webkit-overflow-scrolling:touch}
 .subnav button{white-space:nowrap;border:1px solid transparent;background:none;color:var(--muted);padding:6px 10px;border-radius:7px;cursor:pointer}
-.subnav button.active{color:var(--fg);border-color:var(--line);background:var(--card);font-weight:600}
+.subnav button.active{color:var(--accent);border-color:var(--black);background:var(--panel);font-weight:700}
 .settings-pane{display:none}
 .settings-pane.active{display:block}
 .hidden{display:none}
 .scan-list{display:flex;flex-direction:column;gap:6px;max-height:260px;overflow-y:auto;margin-top:8px}
-.scan-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer}
+.scan-item{display:flex;align-items:center;gap:8px;width:100%;text-align:left;padding:8px 10px;border:1px solid var(--black);border-radius:8px;background:var(--panel);cursor:pointer;color:var(--fg)}
 .scan-item:hover,.scan-item:focus{border-color:var(--accent)}
 .scan-item .ssid{flex:1;font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .scan-item .meta{color:var(--muted);font-size:.78rem;white-space:nowrap}
@@ -121,7 +135,10 @@ a{color:var(--accent)}
 </style></head>
 <body>
 <header>
+<div class="brand-row">
+<img id="brand-logo" src="@@LOGO@@" alt="Vulpdex">
 <h1>Vulpdex <small id="devid"></small></h1>
+</div>
 <nav id="tabs">
 <button data-tab="dashboard" class="active">Dashboard</button>
 <button data-tab="cartridges">Cartridges</button>
@@ -161,15 +178,17 @@ a{color:var(--accent)}
 
 <section id="panel-spotify">
 <p id="spotify-login-msg" class="msg"></p>
-<details class="card collapsible" id="spotify-users-section" open>
-<summary><span class="summary-title">Users</span> <span id="spotify-users-badge" class="pill">loading</span></summary>
-<div id="user-table"><span class="muted">loading...</span></div>
-<div class="row"><button id="spotify-add-user" class="primary">Add User with Spotify</button><span id="spotify-user-count" class="muted"></span></div>
+<div class="card" id="spotify-users-card">
+<div class="users-head">
+<h2 style="margin:0">Users <span id="spotify-users-badge" class="pill">loading</span></h2>
+<div class="users-actions"><button id="spotify-add-user" class="primary">Add User with Spotify</button><span id="spotify-user-count" class="muted"></span></div>
+</div>
 <p class="hint" id="spotify-users-hint">Click Add User, sign in with that person's Spotify account, and approve. The device stores their own refresh token in the user slot and shows the account in this table. Label and account are inline-editable, and the bin asks first.</p>
+<div id="user-table"><span class="muted">loading...</span></div>
 <p id="user-msg" class="msg"></p>
-</details>
-<div class="card" id="spotify-app-section">
-<h2>App credentials <span id="spotify-app-badge" class="pill">loading</span></h2>
+</div>
+<details class="card collapsible" id="spotify-app-section" open>
+<summary><span class="summary-title">App credentials</span> <span id="spotify-app-badge" class="pill">loading</span></summary>
 <div class="spotify-app-grid">
 <div class="spotify-setup" id="spotify-setup">
 <h3>Spotify app setup</h3>
@@ -181,6 +200,7 @@ Exact string match, no trailing slash.</li>
 <li>Save.</li>
 </ol>
 <p class="hint">The same redirect URI must also be live on GitHub Pages from the project <code>docs/</code> folder.</p>
+@@SPOTIFY_SETUP@@
 </div>
 <div class="spotify-fields">
 <div id="spotify-state" class="kv"><span class="muted">loading...</span></div>
@@ -192,7 +212,7 @@ Exact string match, no trailing slash.</li>
 <p id="spotify-msg" class="msg"></p>
 </div>
 </div>
-</div>
+</details>
 </section>
 
 <section id="panel-devices">
@@ -771,29 +791,22 @@ async function deleteUser(key) {
 }
 let spotifyCredentialsConfigured = false;
 let spotifyOnboardingKey = '';
-let spotifyForceUsersOpen = false;
 function spotifySectionState(flags) {
   const configured = !!flags.credentials_configured;
-  const users = Number(flags.users_count || 0);
-  // The app-credentials card and its setup instructions are always visible.
-  // Only the Users section auto-opens when credentials exist but no user does.
-  return {appOpen: true, usersOpen: configured && users === 0};
+  // App credentials is the collapsible card: open while unconfigured,
+  // collapsed by default once configured. Users is always visible.
+  return {appOpen: !configured};
 }
 function applySpotifyOnboarding(flags) {
   const configured = !!flags.credentials_configured;
   const users = Number(flags.users_count || 0);
   spotifyCredentialsConfigured = configured;
   const state = spotifySectionState(flags);
-  const key = (configured ? '1' : '0') + ':' + users;
+  const key = configured ? '1' : '0';
   if (key !== spotifyOnboardingKey) {
     spotifyOnboardingKey = key;
-    const usersEl = $('spotify-users-section');
-    if (usersEl) usersEl.open = state.usersOpen;
-  }
-  if (spotifyForceUsersOpen) {
-    spotifyForceUsersOpen = false;
-    const usersEl = $('spotify-users-section');
-    if (usersEl) usersEl.open = true;
+    const app = $('spotify-app-section');
+    if (app) app.open = state.appOpen;
   }
   const appBadge = $('spotify-app-badge');
   if (appBadge) appBadge.textContent = configured ? 'configured' : 'not configured';
@@ -1409,9 +1422,6 @@ function handleSpotifyHash() {
   const q = hash.indexOf('?') >= 0 ? hash.substring(hash.indexOf('?') + 1) : '';
   const params = new URLSearchParams(q);
   const login = params.get('login');
-  // Only force the Users section open when returning from a login. A plain
-  // #spotify tab visit must keep the normal auto-collapse state.
-  spotifyForceUsersOpen = (login === 'ok' || login === 'error');
   showTab('spotify');
   if (login === 'ok') {
     setMsg('spotify-login-msg', 'Spotify user registered in slot ' + (params.get('slot') || '') + '.', false);

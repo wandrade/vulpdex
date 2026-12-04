@@ -13,6 +13,7 @@ The generated header is a build artifact (see .gitignore). The script writes
 only when the content changes so SCons does not rebuild on every invocation.
 """
 
+import base64
 import gzip
 import os
 import sys
@@ -37,6 +38,45 @@ def generate():
 
     with open(source, "rb") as handle:
         html = handle.read()
+
+    # Embed the logo as a data URI so the page needs no extra request and no
+    # LittleFS asset. The source keeps a @@LOGO@@ sentinel.
+    logo_path = os.path.join(project_dir, "src", "vulpdex-logo.png")
+    with open(logo_path, "rb") as handle:
+        logo_png = handle.read()
+    logo_uri = ("data:image/png;base64," +
+                base64.b64encode(logo_png).decode("ascii"))
+    if b"@@LOGO@@" not in html:
+        raise RuntimeError("web_spa.html is missing the @@LOGO@@ sentinel")
+    html = html.replace(b"@@LOGO@@", logo_uri.encode("ascii"))
+
+    icon_path = os.path.join(project_dir, "src", "vulpdex-icon.png")
+    with open(icon_path, "rb") as handle:
+        icon_png = handle.read()
+    icon_uri = ("data:image/png;base64," +
+                base64.b64encode(icon_png).decode("ascii"))
+    if b"@@ICON@@" not in html:
+        raise RuntimeError("web_spa.html is missing the @@ICON@@ sentinel")
+    html = html.replace(b"@@ICON@@", icon_uri.encode("ascii"))
+
+    # Optional beginner guide written by the docs worker. When present it is
+    # inlined below the short owner steps, still inside the App credentials
+    # card and with no scripts or external assets.
+    guide_path = os.path.join(project_dir, "src", "spotify-setup.html")
+    guide_embedded = False
+    if os.path.exists(guide_path):
+        with open(guide_path, "rb") as handle:
+            guide = handle.read()
+        lower_guide = guide.lower()
+        if (b"<script" in lower_guide or b"<style" in lower_guide or
+                b"<link" in lower_guide or b" src=\"http" in lower_guide or
+                b" src='http" in lower_guide):
+            raise RuntimeError("spotify-setup.html must not contain scripts or external assets")
+        html = html.replace(b"@@SPOTIFY_SETUP@@", guide)
+        guide_embedded = True
+    else:
+        html = html.replace(b"@@SPOTIFY_SETUP@@", b"")
+
     if b")SPAHTML\"" in html:
         raise RuntimeError("web_spa.html contains the raw string delimiter")
     if b"@@HTML@@" in html:
@@ -76,8 +116,9 @@ def generate():
         pass
     with open(target, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(content)
-    print("web_spa: %d bytes plain, %d bytes gzip -> %s" %
-          (len(html), len(packed), os.path.relpath(target, project_dir)))
+    print("web_spa: %d bytes plain, %d bytes gzip -> %s (full guide %s)" %
+          (len(html), len(packed), os.path.relpath(target, project_dir),
+           "embedded" if guide_embedded else "not present"))
 
 
 try:

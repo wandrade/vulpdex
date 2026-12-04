@@ -8,7 +8,7 @@ time dependency.
 
 Repository: <https://github.com/wandrade/vulpdex>
 
-Current firmware: **0.13.14**. It is built on the proven 0.11.2 reader base
+Current firmware: **0.13.16**. It is built on the proven 0.11.2 reader base
 (the 0.12.2/0.12.3 reader experiments are deliberately absent), keeps the
 Vulpdex identity and NVS migration, and moves the reader/tag path, the web
 server and the LED animation into dedicated FreeRTOS tasks. The protocol bytes
@@ -17,7 +17,7 @@ and no `MxRtyPassiveActivation` byte, the 150 ms response wait, the 64-byte
 read window and the existing retry/recovery path. The 0.13.x line also adds
 the inline Dashboard/Cartridges/Spotify/Devices UI, per-device display
 aliases, the provisioning-only WiFi view and per-user Spotify Authorization
-Code + PKCE login. See "Task model and locking (0.13.14)" and "Phase status"
+Code + PKCE login. See "Task model and locking (0.13.16)" and "Phase status"
 below.
 
 The release candidate stays below 1.0.0 because the 10-second Random-hold
@@ -48,7 +48,7 @@ original `jukeslot` names internally and are deliberately not renamed.
 - The container image `localhost/jukeslot-tools:latest` keeps its name. It is
   tooling, not product identity.
 
-## Task model and locking (0.13.14)
+## Task model and locking (0.13.16)
 
 The ESP32-C3 has one core, so the task split is about ownership and
 preemption, not parallelism. The reader/tag task is the only task that touches
@@ -101,7 +101,7 @@ MQTT publishes only from the loop task. The bridge is driven by the services'
 monotonic revision counters (reader, slots, registries, selections, settings,
 playback), never by REST polling and never from the reader task.
 
-## UI information architecture (0.13.14)
+## UI information architecture (0.13.16)
 
 The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**
 and a gear icon at the right that opens **Settings**. Settings is not a text
@@ -151,18 +151,23 @@ section.
   `POST /api/network/portal/close` before navigating, and the 90 s grace closes
   the AP if that request is lost. A failed join keeps the AP and the saved
   fields.
-- **Guided Spotify onboarding**: the Spotify tab has two native collapsible
-  sections. **App credentials** auto-expands while the client id/secret are
-  missing and shows the dashboard link, the exact redirect URI in a copyable
-  code block, the Client ID/Secret/Save/Test steps and the current configured
-  state. **Users** auto-expands when credentials are configured and no users
-  exist, with the Add User instructions. Both collapse once configured, show
-  their state in the summary badge, and can be toggled by hand. Secrets are
-  never shown in clear. The API flags are `credentials_configured`,
-  `users_count`, `user_slots_free` and `provisioning`, available on
-  `/api/spotify` and under `onboarding` on `/api/status`.
+- **Guided Spotify onboarding**: the **App credentials** card is always
+  visible and never collapsible. Its "Spotify app setup" instructions sit in
+  the same card as the Client ID/Secret/Refresh token fields: two columns on a
+  wide screen (instructions left, fields right) and stacked instructions above
+  the fields on a phone. The three owner steps, the developer dashboard link
+  and the exact redirect URI in a copyable code block are visible at the same
+  time as the inputs, without a click. **Users** is the only collapsible
+  section: it auto-opens when credentials are configured and no users exist,
+  collapses when users exist, and can be toggled by hand. The summary badges
+  show the configured state and user count. A footer shows the firmware
+  version from `/api/version` and the UI build, so a stale page is visible
+  after an OTA. Secrets are never shown in clear. The API flags are
+  `credentials_configured`, `users_count`, `user_slots_free` and
+  `provisioning`, available on `/api/spotify` and under `onboarding` on
+  `/api/status`.
 
-## Device aliases, users and cartridge rows (0.13.14)
+## Device aliases, users and cartridge rows (0.13.16)
 
 `DeviceRecord` now has a display-only `alias`. The effective name is the alias
 if set, otherwise the Spotify source. Spotify matching, refresh, transfer and
@@ -179,7 +184,7 @@ Cartridge rows are never rendered when empty; a new cartridge is created by
 placing an unknown tag, which the reader writes to the lowest free RFID slot
 and verifies after 400 ms.
 
-## Per-user Spotify login (0.13.14)
+## Per-user Spotify login (0.13.16)
 
 The owner chose Authorization Code + PKCE with a GitHub Pages bounce page.
 
@@ -278,8 +283,8 @@ persistent PlatformIO cache, and the OTA password read from `secrets.h`.
 device/tools/pio.sh run
 ```
 
-The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.14 image is
-1,586,192 bytes with 82,868 bytes of static RAM. Free heap on the test unit
+The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.16 image is
+1,587,488 bytes with 82,868 bytes of static RAM. Free heap on the test unit
 ranged from about 35 KB during Spotify TLS allocations to about 88 KB idle;
 the final idle sample was 87,964 B. The build generates `src/web_spa_generated.h` from
 `src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
@@ -511,7 +516,7 @@ off (the default) and with the factory PIN when the gate is on.
 | 9 | MQTT | PASS |
 | 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) verdict PENDING. The 0.11.2 run was invalidated by the 0.12.0 rebrand; a fresh soak must start after the owner's testing and the reader hang are settled. |
 | 13 | Dedicated reader/tag task, LED task, priorities, locking, 0.13.0 | PASS on the device: tag `0A-E8-05-88` read as `user`, count 1, after every OTA. Unknown-tag add/400 ms verify, stop/start, and web OTA verified. The 24 h soak has not been restarted. |
-| 14 | Dashboard/Cartridges/Spotify/Devices UI, aliases, per-user PKCE, provisioning view, guided onboarding, 0.13.14 | PASS on the device for tag reads, registration, aliases, inline tables, scan, save/reconnect, web OTA and PKCE URL/state/callback rejection. Real Spotify browser login and the phone-on-AP wrong-password step are PENDING USER TEST. The 24 h soak has not been restarted. |
+| 14 | Dashboard/Cartridges/Spotify/Devices UI, aliases, per-user PKCE, provisioning view, guided onboarding, 0.13.16 | PASS on the device for tag reads, registration, aliases, inline tables, scan, save/reconnect, web OTA and PKCE URL/state/callback rejection. Real Spotify browser login and the phone-on-AP wrong-password step are PENDING USER TEST. The 24 h soak has not been restarted. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two

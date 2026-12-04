@@ -4776,7 +4776,7 @@ Final-build checks:
 
 **Date:** 2026-12-04
 **Device:** `vulpdex-887360` at `10.55.41.176`.
-**Final firmware:** 0.13.14, image 1,586,192 B, 82,868 B static RAM.
+**Final firmware:** 0.13.16, image 1,587,488 B, 82,868 B static RAM.
 
 ### Reader base
 
@@ -5012,9 +5012,51 @@ selected account.
 - Users 01 Werner / 02 Marcela, 2 users, 5 devices, 16/32 RFID slots used.
 - No playback (`playing=false`), stored volume 0.00.
 - Tasks: reader 3, web 2, main 2, Spotify 1, LED 0.
-- Heap 91,412 B idle in the final sample.
-- Final web OTA: 1,586,192 bytes, 26.8 s, rebooted to 0.13.14, tag
+- Heap 87,356 B idle in the final sample.
+- Final web OTA (0.13.14): 1,586,192 bytes, 26.8 s, rebooted to 0.13.14, tag
   `CC-4C-23-49` read as user, count 1, 0 failures, `playing=false`, volume
   0.00. The first final attempt aborted on a weak link and was retried at a
   limited upload rate.
 - The 24 h soak was not restarted.
+
+
+### Urgent Spotify setup placement and footer (0.13.15-0.13.16)
+
+- The owner could not find the app setup instructions behind the collapsible
+  section. The **App credentials** card is now a normal always-visible card,
+  not a `<details>`. The "Spotify app setup" instructions are in the same card
+  as the Client ID/Secret/Refresh token fields.
+- Layout: `.spotify-app-grid` is two columns on wide screens (instructions
+  left, fields right) and one column at 820 px and below (instructions directly
+  above the fields, same card).
+- The exact owner steps are always visible: open
+  developer.spotify.com/dashboard and select the app, edit
+  Settings -&gt; Redirect URIs, add
+  `https://wandrade.github.io/vulpdex/spotify-callback.html` (copyable code
+  block, exact match, no trailing slash), Save. The Client ID/Secret inputs are
+  visible at the same time.
+- **Users** remains the only collapsible section. It auto-opens when
+  credentials are configured and there are no users, collapses when users
+  exist, and toggles by hand.
+- A footer shows `firmware <version>` from `/api/version` and the UI build. The
+  browser showed `firmware 0.13.16` and `UI build 2026-12-04.2`.
+- Plain-browser verification with WebKitGTK/GTK3 (`WebKit2 4.1`), loading
+  `http://10.55.41.176/#spotify`:
+  - `spotify-app-section` tag was `DIV`, not `DETAILS`.
+  - `spotify-setup` and `spotify-client-id` were both visible at the same
+    time.
+  - Setup text included the dashboard link and the exact redirect URI.
+  - `spotify-users-section` was `DETAILS` with a `SUMMARY`.
+  - Initial `open=false` (configured, 2 users), after clicking the summary
+    `open=true`, after clicking again `open=false`. The native toggle works.
+  - Footer: `firmware 0.13.16`, `UI build 2026-12-04.2`.
+- The initial browser test also caught that a plain `#spotify` route forced the
+  Users section open. 0.13.16 limits that force to actual login-return markers.
+- `curl --compressed /` confirmed the served page contains the setup block, the
+  redirect URI and the footer. One early fetch truncated at 12 KB during boot
+  and two immediate retries returned the full 83,433-byte page, 21,305-byte
+  gzip. The page is served complete after boot.
+- Final state: 0.13.16, tag `CC-4C-23-49` user count 1, 0 failures,
+  `playing=false`, volume 0.00, heap 87,356 B, onboarding flags
+  `credentials_configured=true`, `users_count=2`, `user_slots_free=10`,
+  `provisioning=false`.
