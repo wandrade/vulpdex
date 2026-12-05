@@ -1,7 +1,8 @@
-# ESPHome secrets and build output
-firmware/secrets.yaml
-.esphome/
-**/.esphome/
+# Local secrets
+device/secrets.h
+
+# Build output
+**/.pio/
 *.bin
 *.elf
 

@@ -9,12 +9,11 @@ Ground rules:
 
 - One step at a time. Every step has acceptance tests run on the physical box.
   The next step starts only when the previous step's tests pass.
-- Every behaviour of the reference implementation appears here or is listed in
+- Every behaviour of the original implementation appears here or is listed in
   section 12 as a deliberate deviation.
-- The reference is the current tree: `firmware/`, `firmware/components/pn532_multi`
-  and `homeassistant/templates/jukeslot_package.yaml.tmpl`. Those legacy paths
-  keep their original `jukeslot` name on purpose. Where this plan and the
-  reference disagree, section 12 records it.
+- The legacy ESPHome and Home Assistant implementation has been removed from
+  the repository. This plan is the specification, and section 12 records every
+  deliberate deviation from the original behaviour.
 - Constants in section 5 are the reference values. Do not invent different ones.
 
 ---
