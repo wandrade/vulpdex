@@ -337,7 +337,7 @@ String LogService::json(uint32_t since) const {
     const CachedLine* entries[2 * kCacheCount];
     size_t count = 0;
     const bool include_warnings =
-        static_cast<uint8_t>(verbosity_) >= static_cast<uint8_t>(LogLevel::Warn);
+        static_cast<uint8_t>(verbosity_) <= static_cast<uint8_t>(LogLevel::Warn);
     if (include_warnings) {
       for (uint8_t i = 0; i < warn_count_; ++i) {
         entries[count++] = &warn_cache_[i];
