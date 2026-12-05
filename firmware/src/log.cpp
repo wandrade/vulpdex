@@ -89,58 +89,36 @@ void LogService::setLowMemoryOverride(bool on) {
   low_state_ = free_now < kLowFreeBytes || largest_now < kLowLargestBytes;
 }
 
-// format one line and send it to the live buffer and serial
+// format one line and decide whether to cache, stream and mirror it
 void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
                        va_list ap) {
   StateGuard guard(__FILE__, __LINE__);
   char msg[160];
   vsnprintf(msg, sizeof(msg), fmt, ap);
 
-  // build and emit one complete line; WARN/ERROR also reach the retention
-  // caches, INFO/DEBUG only the live buffer
-  auto emit = [&](LogLevel line_level, const char* line_tag,
-                  const char* line_msg) {
-    const uint32_t seq = nextSeq_++;
-    char line[224];
-    int n = snprintf(line, sizeof(line), "#%lu %c %s: ",
-                     static_cast<unsigned long>(seq), levelChar(line_level),
-                     line_tag);
-    if (n < 0) {
-      return;
-    }
-    size_t used = static_cast<size_t>(n);
-    if (used >= sizeof(line) - 2) {
-      used = sizeof(line) - 2;
-    }
-    size_t room = sizeof(line) - used - 2;
-    size_t m = strlen(line_msg);
-    if (m > room) {
-      m = room;
-    }
-    memcpy(line + used, line_msg, m);
-    used += m;
-    line[used++] = '\n';
-    line[used] = '\0';
-
-    appendLine(seq, line_level, line, used);
-    if (begun_) {
-      // mirror to usb only when the host is reading
-      size_t serial_room = static_cast<size_t>(Serial.availableForWrite());
-      if (serial_room >= used) {
-        Serial.write(reinterpret_cast<const uint8_t*>(line), used);
-      }
-    }
-  };
-
-  // low-memory policy is silent; only the heap monitor reports pressure
+  // low-memory policy is silent; DEBUG/INFO are dropped at the source
   const bool low_now = lowMemoryMode();
-
-  // suppress at the source under pressure
   if (low_now && (level == LogLevel::Debug || level == LogLevel::Info)) {
     return;
   }
-  // remove repeated identical lines at every level; a distinct line is always
-  // kept, and the first line of any repeat is always shown
+  // shrink the live window first under pressure; the 10+10 cache is untouched
+  limit_ = low_now ? kLiveLowSize : kLiveSize;
+  if (len_ > limit_) {
+    while (len_ > limit_) {
+      start_ = (start_ + 1) % kLiveSize;
+      --len_;
+    }
+    while (len_ > 0 && live_[start_] != '\n') {
+      start_ = (start_ + 1) % kLiveSize;
+      --len_;
+    }
+    if (len_ > 0 && live_[start_] == '\n') {
+      start_ = (start_ + 1) % kLiveSize;
+      --len_;
+    }
+  }
+
+  // remove repeated identical lines; the first line of any repeat is shown
   const uint32_t now = millis();
   for (uint8_t i = 0; i < kRateSlots; ++i) {
     const RateEntry& entry = rate_[i];
@@ -159,7 +137,45 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   snprintf(slot.msg, sizeof(slot.msg), "%s", msg);
   rate_next_ = static_cast<uint8_t>((rate_next_ + 1) % kRateSlots);
 
-  emit(level, tag, msg);
+  const uint32_t seq = nextSeq_++;
+  char line[224];
+  int n = snprintf(line, sizeof(line), "#%lu %c %s: ",
+                   static_cast<unsigned long>(seq), levelChar(level), tag);
+  if (n < 0) {
+    return;
+  }
+  size_t used = static_cast<size_t>(n);
+  if (used >= sizeof(line) - 2) {
+    used = sizeof(line) - 2;
+  }
+  size_t room = sizeof(line) - used - 2;
+  size_t m = strlen(msg);
+  if (m > room) {
+    m = room;
+  }
+  memcpy(line + used, msg, m);
+  used += m;
+  line[used++] = '\n';
+  line[used] = '\0';
+
+  // WARN/ERROR are cached even when the selected level hides them
+  if (level == LogLevel::Warn) {
+    appendCache(warn_cache_, warn_count_, warn_next_, seq, line, used);
+  } else if (level == LogLevel::Error) {
+    appendCache(error_cache_, error_count_, error_next_, seq, line, used);
+  }
+
+  // stream and mirror only lines at or above the selected verbosity
+  if (static_cast<uint8_t>(level) < static_cast<uint8_t>(verbosity_)) {
+    return;
+  }
+  appendLive(line, used);
+  if (begun_) {
+    size_t serial_room = static_cast<size_t>(Serial.availableForWrite());
+    if (serial_room >= used) {
+      Serial.write(reinterpret_cast<const uint8_t*>(line), used);
+    }
+  }
 }
 
 // level-specific wrappers
@@ -170,14 +186,12 @@ void LogService::logf(LogLevel level, const char* tag, const char* fmt, ...) {
   va_end(ap);
 }
 
-#ifdef VULPDEX_DEBUG_LOGS
 void LogService::debug(const char* tag, const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   vlogf(LogLevel::Debug, tag, fmt, ap);
   va_end(ap);
 }
-#endif
 
 void LogService::info(const char* tag, const char* fmt, ...) {
   va_list ap;
@@ -241,33 +255,6 @@ void LogService::appendCache(CachedLine (&cache)[kCacheCount], uint8_t& count,
     ++count;
   }
   next = static_cast<uint8_t>((next + 1) % kCacheCount);
-}
-
-void LogService::appendLine(uint32_t seq, LogLevel level, const char* line,
-                            size_t len) {
-  // shrink the live window first under pressure; the 10+10 cache is untouched
-  limit_ = lowMemoryMode() ? kLiveLowSize : kLiveSize;
-  // trim the existing window down to the new limit at a line boundary
-  if (len_ > limit_) {
-    while (len_ > limit_) {
-      start_ = (start_ + 1) % kLiveSize;
-      --len_;
-    }
-    while (len_ > 0 && live_[start_] != '\n') {
-      start_ = (start_ + 1) % kLiveSize;
-      --len_;
-    }
-    if (len_ > 0 && live_[start_] == '\n') {
-      start_ = (start_ + 1) % kLiveSize;
-      --len_;
-    }
-  }
-  appendLive(line, len);
-  if (level == LogLevel::Warn) {
-    appendCache(warn_cache_, warn_count_, warn_next_, seq, line, len);
-  } else if (level == LogLevel::Error) {
-    appendCache(error_cache_, error_count_, error_next_, seq, line, len);
-  }
 }
 
 // escape a line for json output

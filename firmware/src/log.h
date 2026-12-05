@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <Preferences.h>
 #include <stdarg.h>
 
 // log levels written to serial and the live buffer
@@ -30,18 +31,8 @@ class LogService {
   void vlogf(LogLevel level, const char* tag, const char* fmt, va_list ap);
   void logf(LogLevel level, const char* tag, const char* fmt, ...)
       __attribute__((format(printf, 4, 5)));
-#ifdef VULPDEX_DEBUG_LOGS
   void debug(const char* tag, const char* fmt, ...)
       __attribute__((format(printf, 3, 4)));
-#else
-  // release builds compile DEBUG out entirely; enable with
-  // -DVULPDEX_DEBUG_LOGS for a diagnostic build only
-  void debug(const char* tag, const char* fmt, ...)
-      __attribute__((format(printf, 3, 4))) {
-    (void)tag;
-    (void)fmt;
-  }
-#endif
   void info(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void warn(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void error(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -62,6 +53,12 @@ class LogService {
   void setLowMemoryOverride(bool on);
   bool lowMemoryMode() const;
 
+  // stream verbosity: Error shows errors, Warning adds warnings, Info adds
+  // info, Debug adds debug lines. Persisted in NVS.
+  void setVerbosity(LogLevel level);
+  LogLevel verbosity() const { return verbosity_; }
+  static const char* levelName(LogLevel level);
+
  private:
   struct CachedLine {
     uint32_t seq = 0;
@@ -70,7 +67,6 @@ class LogService {
 
   // append one formatted line (without its trailing newline) to the live
   // buffer and, for WARN/ERROR, to the retention cache
-  void appendLine(uint32_t seq, LogLevel level, const char* line, size_t len);
   void appendLive(const char* line, size_t len);
   static void appendCache(CachedLine (&cache)[kCacheCount], uint8_t& count,
                           uint8_t& next, uint32_t seq, const char* line,
@@ -95,6 +91,9 @@ class LogService {
 
   uint32_t nextSeq_ = 1;
   bool begun_ = false;
+  Preferences prefs_;
+  bool prefs_ok_ = false;
+  LogLevel verbosity_ = LogLevel::Error;
 
   // low-memory throttling state
   bool forced_low_ = false;
