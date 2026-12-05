@@ -30,6 +30,41 @@ void LogService::begin(unsigned long baud) {
   // never block the loop on a missing host
   Serial.setTxTimeoutMs(0);
   begun_ = true;
+
+  // restore the persisted stream verbosity; default to errors only
+  prefs_ok_ = prefs_.begin("log", false);
+  if (prefs_ok_) {
+    uint8_t stored =
+        prefs_.getUChar("level", static_cast<uint8_t>(LogLevel::Error));
+    if (stored > static_cast<uint8_t>(LogLevel::Error)) {
+      stored = static_cast<uint8_t>(LogLevel::Error);
+    }
+    verbosity_ = static_cast<LogLevel>(stored);
+  }
+}
+
+const char* LogService::levelName(LogLevel level) {
+  switch (level) {
+    case LogLevel::Error:
+      return "error";
+    case LogLevel::Warn:
+      return "warning";
+    case LogLevel::Info:
+      return "info";
+    case LogLevel::Debug:
+      return "debug";
+  }
+  return "error";
+}
+
+void LogService::setVerbosity(LogLevel level) {
+  if (level > LogLevel::Error) {
+    level = LogLevel::Error;
+  }
+  verbosity_ = level;
+  if (prefs_ok_) {
+    prefs_.putUChar("level", static_cast<uint8_t>(level));
+  }
 }
 
 // one-letter level used in every log line
@@ -295,14 +330,18 @@ String LogService::json(uint32_t since) const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
 
-  // since == 0 seeds the last 10 warnings and 10 errors plus the cursor
+  // since == 0 seeds the cache at the selected verbosity plus the cursor
   if (since == 0) {
     out.reserve(2 * kCacheCount * kCacheLine + 160);
     out += "{\"lines\":[";
     const CachedLine* entries[2 * kCacheCount];
     size_t count = 0;
-    for (uint8_t i = 0; i < warn_count_; ++i) {
-      entries[count++] = &warn_cache_[i];
+    const bool include_warnings =
+        static_cast<uint8_t>(verbosity_) >= static_cast<uint8_t>(LogLevel::Warn);
+    if (include_warnings) {
+      for (uint8_t i = 0; i < warn_count_; ++i) {
+        entries[count++] = &warn_cache_[i];
+      }
     }
     for (uint8_t i = 0; i < error_count_; ++i) {
       entries[count++] = &error_cache_[i];
@@ -334,10 +373,12 @@ String LogService::json(uint32_t since) const {
     out += ",\"buffered\":";
     out += static_cast<unsigned long>(len_);
     out += ",\"seeded\":true,\"warnings\":";
-    out += static_cast<unsigned>(warn_count_);
+    out += static_cast<unsigned>(include_warnings ? warn_count_ : 0);
     out += ",\"errors\":";
     out += static_cast<unsigned>(error_count_);
-    out += ",\"truncated\":false}";
+    out += ",\"level\":\"";
+    out += levelName(verbosity_);
+    out += "\",\"truncated\":false}";
     return out;
   }
 
@@ -422,6 +463,8 @@ String LogService::json(uint32_t since) const {
     out += note;
     out += "\"";
   }
-  out += "}";
+  out += ",\"level\":\"";
+  out += levelName(verbosity_);
+  out += "\"}";
   return out;
 }

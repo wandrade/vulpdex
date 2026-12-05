@@ -302,7 +302,12 @@ a{color:var(--accent)}
 <!-- device log panel -->
 <section id="panel-log">
 <div class="card"><h2>Device log</h2>
-<p class="hint">New lines appear while this tab is open.</p>
+<div class="row" id="log-level-row"><span class="muted">Level</span>
+<label><input type="radio" name="log-level" value="error">Error</label>
+<label><input type="radio" name="log-level" value="warning">Warning</label>
+<label><input type="radio" name="log-level" value="info">Info</label>
+<label><input type="radio" name="log-level" value="debug">Debug</label>
+</div>
 <div id="log-scroll" class="log-scroll" role="log" aria-live="off"><pre id="log-lines" style="margin:0;font:inherit;white-space:pre-wrap"></pre></div>
 <div class="log-foot"><p id="log-note" class="hint" style="margin:0"></p><button id="log-jump" class="hidden" type="button">Jump to latest</button></div>
 </div>
@@ -1867,6 +1872,17 @@ let logLoaded = false;
 let logFollow = true;
 let logTimer = null;
 function setLogNote(text) { $('log-note').textContent = text || ''; }
+function applyLogLevel(level) {
+  document.querySelectorAll('input[name="log-level"]').forEach(r => {
+    r.checked = r.value === level;
+  });
+}
+async function setLogLevel(level) {
+  try {
+    await api('/api/log/level', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({level})});
+    await fetchLog(true);
+  } catch (e) { setLogNote(e.message); }
+}
 function logAtBottom(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 24; }
 // append a poll without re-rendering the buffer
 function appendLogLines(lines) {
@@ -1898,6 +1914,7 @@ async function fetchLog(reset) {
   const previous = logCursor;
   const j = await api('/api/log?since=' + logCursor);
   const lines = j.lines || [];
+  if (j.level) applyLogLevel(j.level);
   if (previous > 0 && typeof j.next === 'number' && j.next < previous) {
     setLogNote('log restarted');
   } else if (lines.length && lines[0].seq > expected) {
@@ -2226,6 +2243,9 @@ $('log-jump').addEventListener('click', () => {
   logFollow = true;
   $('log-jump').classList.add('hidden');
 });
+document.querySelectorAll('input[name="log-level"]').forEach(r => r.addEventListener('change', () => {
+  if (r.checked) setLogLevel(r.value);
+}));
 // pin change button
 $('set-pin-change').addEventListener('click', () => {
   if (!webPinEnabled) return;

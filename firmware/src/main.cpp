@@ -837,7 +837,9 @@ void handleStatus() {
   body += static_cast<unsigned long>(MemoryGuard::lowEntries());
   body += ",\"polls_deferred\":";
   body += static_cast<unsigned long>(MemoryGuard::pollsDeferred());
-  body += "},\"watchdog\":{\"timeout_s\":";
+  body += "},\"log\":{\"level\":\"";
+  body += Log.levelName(Log.verbosity());
+  body += "\"},\"watchdog\":{\"timeout_s\":";
   body += static_cast<unsigned long>(kTaskWatchdogSeconds);
   body += ",\"main_max_ms\":";
   body += static_cast<unsigned long>(main_loop_max_ms);
@@ -1572,6 +1574,38 @@ void handleDebugMemoryGet() {
   sendJson(200, body);
 }
 
+// set the persisted log stream verbosity
+void handleLogLevel() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  const String level = jsonString(doc.root()->get("level"), "");
+  LogLevel parsed = LogLevel::Error;
+  if (level == "error") {
+    parsed = LogLevel::Error;
+  } else if (level == "warning" || level == "warn") {
+    parsed = LogLevel::Warn;
+  } else if (level == "info") {
+    parsed = LogLevel::Info;
+  } else if (level == "debug") {
+    parsed = LogLevel::Debug;
+  } else {
+    sendError(400, "level must be error, warning, info or debug");
+    return;
+  }
+  Log.setVerbosity(parsed);
+  String body = "{\"ok\":true,\"level\":\"";
+  body += Log.levelName(Log.verbosity());
+  body += "\"}";
+  sendJson(200, body);
+}
+
 // deterministic low-memory log policy test: enable the throttle, emit lines
 // that must be suppressed or rate limited, and disable it again
 void handleDebugLogPressure() {
@@ -1593,7 +1627,9 @@ void handleDebugLogPressure() {
       emit_count = 20;
     }
     LogLevel level = LogLevel::Info;
-    if (emit_level == "warn") {
+    if (emit_level == "debug") {
+      level = LogLevel::Debug;
+    } else if (emit_level == "warn") {
       level = LogLevel::Warn;
     } else if (emit_level == "error") {
       level = LogLevel::Error;
@@ -5475,6 +5511,7 @@ void setup() {
   server.on("/api/debug/nvs/schema", HTTP_POST, handleNvsSchema);
   server.on("/api/debug/log/pressure", HTTP_POST, handleDebugLogPressure);
   server.on("/api/debug/memory", HTTP_GET, handleDebugMemoryGet);
+  server.on("/api/log/level", HTTP_POST, handleLogLevel);
   
   
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
