@@ -3,6 +3,7 @@
 #include <Arduino.h>
 #include <stdarg.h>
 
+// log levels written to serial and the ring
 enum class LogLevel : uint8_t {
   Debug = 0,
   Info = 1,
@@ -12,6 +13,7 @@ enum class LogLevel : uint8_t {
 
 
 
+// serial and ring-buffer logger
 class LogService {
  public:
   static const size_t kRingSize = 8192;
@@ -27,12 +29,15 @@ class LogService {
   void error(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
   
+  // build the log json, optionally after a sequence number
   String json(uint32_t since = 0) const;
 
+  // sequence helpers for the api
   uint32_t lastSeq() const { return nextSeq_ - 1; }
   size_t buffered() const { return len_; }
 
  private:
+  // ring storage and counters
   void appendLine(const char* line, size_t len);
   static char levelChar(LogLevel level);
 
@@ -43,4 +48,5 @@ class LogService {
   bool begun_ = false;
 };
 
+// shared logger instance
 extern LogService Log;

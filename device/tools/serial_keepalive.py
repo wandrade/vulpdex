@@ -10,14 +10,17 @@ become unreachable for OTA and HTTP. Reading and discarding output keeps the
 firmware's loop moving.
 """
 
+# standard library and serial port modules
 import sys
 import time
 
 import serial
 
+# port name and run duration from the caller
 port = sys.argv[1]
 seconds = float(sys.argv[2])
 
+# open the port without asserting the control lines
 s = serial.Serial()
 s.port = port
 s.baudrate = 115200
@@ -27,18 +30,22 @@ s.dtr = False
 s.rts = False
 s.open()
 
+# ping and drain until the deadline
 deadline = time.time() + seconds
 last_ping = 0.0
 while time.time() < deadline:
     try:
         now = time.time()
         if now - last_ping >= 1.0:
+            # send a newline about once a second
             s.write(b"\n")
             last_ping = now
+        # discard any pending device output
         while s.in_waiting:
             s.read(s.in_waiting)
     except Exception:
         pass
     time.sleep(0.05)
 
+# release the port
 s.close()

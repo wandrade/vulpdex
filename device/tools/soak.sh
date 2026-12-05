@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# sample device health and report soak results
 
 
 
@@ -20,8 +21,10 @@
 
 
 
+# strict shell options
 set -uo pipefail
 
+# host, interval and output defaults
 HOST="${VULPDEX_HOST:-${JUKESLOT_HOST:-10.55.41.176}}"
 INTERVAL="${SOAK_INTERVAL:-300}"
 STAMP="$(date -u +%Y%m%d)"
@@ -29,6 +32,7 @@ OUT="${SOAK_OUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/soak-${STAMP}.
 MIN_HEAP_KB="${SOAK_MIN_HEAP_KB:-30}"
 MIN_WEB_BYTES="${SOAK_MIN_WEB_BYTES:-40000}"
 
+# read one field from the version json
 field() {
   
   python3 - "$1" "$2" <<'PY' 2>/dev/null
@@ -45,6 +49,7 @@ except Exception:
 PY
 }
 
+# summarize a soak csv and print a verdict
 report() {
   local file="$1"
   [ -f "$file" ] || { echo "no such file: $file" >&2; exit 1; }
@@ -106,12 +111,15 @@ else:
 PY
 }
 
+# take one health sample and append it to the csv
 sample_once() {
   local now iso code ms body web_code web_size web_encoding web_wire_size
   local web_headers web_body
+  # capture the timestamp
   now=$(date +%s)
   iso=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   local out
+  # query the version endpoint
   out=$(curl -s --max-time 10 -w '\n%{http_code} %{time_total}' "http://${HOST}/api/version" 2>/dev/null)
   code=$(printf '%s' "$out" | tail -n1 | awk '{print $1}')
   ms=$(printf '%s' "$out" | tail -n1 | awk '{print int($2*1000)}')
@@ -122,6 +130,7 @@ sample_once() {
   
   
   
+  # fetch the web page and its headers
   web_headers=$(mktemp) || web_headers="/tmp/vulpdex-web-$$.h"
   web_body=$(mktemp) || web_body="/tmp/vulpdex-web-$$.b"
   web_code=$(curl -s --compressed --max-time 15 -D "$web_headers" -o "$web_body" \
@@ -134,6 +143,7 @@ sample_once() {
   web_encoding=$(awk 'BEGIN{IGNORECASE=1} /^Content-Encoding:/{v=$2} END{gsub(/\r/,"",v); print v}' "$web_headers" 2>/dev/null)
   rm -f "$web_headers" "$web_body"
   local version boot uptime heap polls failures recov consec playing tags mqtt vol
+  # pull health fields from the response
   version=$(field "$body" 'd.get("version","")')
   boot=$(field "$body" 'd.get("boot_count","")')
   uptime=$(field "$body" 'd.get("uptime","")')
@@ -147,6 +157,7 @@ sample_once() {
   mqtt=$(field "$body" 'd.get("health",{}).get("mqtt_enabled","")')
   vol=$(field "$body" 'd.get("settings",{}).get("stored_volume","")')
 
+  # create the csv header on first run
   if [ ! -f "$OUT" ]; then
     printf '%s\n' 'epoch,timestamp_utc,http_code,http_ms,version,boot,uptime,heap,polls,failures,recoveries,consecutive,playing,tags,mqtt_enabled,stored_volume,web_code,web_size,web_encoding,web_wire_size' > "$OUT"
   fi
@@ -155,6 +166,7 @@ sample_once() {
     "$polls" "$failures" "$recov" "$consec" "$playing" "$tags" "$mqtt" \
     "$vol" "$web_code" "$web_size" "$web_encoding" "$web_wire_size" >> "$OUT"
 
+  # print the sample with any warning flags
   local flag=""
   if [ "$code" != "200" ]; then flag="$flag HTTP_FAIL"; fi
   if [ -n "$heap" ] && [ "$heap" -lt $((MIN_HEAP_KB * 1024)) ] 2>/dev/null; then flag="$flag LOW_HEAP"; fi
@@ -165,6 +177,7 @@ sample_once() {
   echo "$iso code=$code heap=${heap:-?} boot=${boot:-?} polls=${polls:-?} recov=${recov:-?} playing=${playing:-?} tags=${tags:-?} web=${web_code}/${web_size} enc=${web_encoding:-?} wire=${web_wire_size:-?}${flag}"
 }
 
+# run a one-off sample or a report
 case "${1:-sample}" in
   report)
     report "${2:-$OUT}"

@@ -14,6 +14,7 @@
 class LogService;
 
 
+// a spotify connect device from the web api
 struct SpotifyDeviceInfo {
   String id;
   String name;
@@ -25,6 +26,7 @@ struct SpotifyDeviceInfo {
 
 
 
+// current playback state for the active device
 struct SpotifyPlayerState {
   bool valid = false;
   bool playing = false;
@@ -42,6 +44,7 @@ struct SpotifyPlayerState {
   String repeat;  
 };
 
+// work items handled by the spotify worker
 enum class SpotifyOp : uint8_t {
   None = 0,
   FetchDevices,
@@ -61,11 +64,18 @@ enum class SpotifyOp : uint8_t {
   Authorize,
 };
 
+// outcome of a completed spotify operation
 struct SpotifyResult {
   SpotifyOp op = SpotifyOp::None;
   bool ok = false;
+  // true when the last request in this operation reached the server
+  bool transport = false;
+  // true when this operation actually attempted a network request
+  bool attempted = false;
   int status = 0;
   int retry_after = 0;
+  // generation of the authorize request this result belongs to
+  uint32_t seq = 0;
   String error;
   std::vector<SpotifyDeviceInfo> devices;
   SpotifyPlayerState player;
@@ -89,53 +99,50 @@ struct SpotifyResult {
 
 
 
+// background client that serializes spotify api calls
 class SpotifyClient {
  public:
   void begin(LogService& log);
-  void loop() {}
 
   bool configured() const { return configured_; }
-  
-  bool appCredentialsSet() const {
-    return client_id_.length() > 0 && client_secret_.length() > 0;
-  }
-  bool busy() const { return busy_; }
+
+  bool appCredentialsSet() const;
+  bool busy() const;
   bool hasToken() const;
-  bool tokenValid() const;
-  bool authFailed() const;
+  // true when any refresh token (user or app) can start a session
+  bool hasSessionToken() const;
   bool authRejected() const;
-  String account() const;
-  String scopes() const;
-  
-  
-  bool libraryModify() const;
+  bool authPending() const;
+  // true when the last request reached the server over TLS
+  bool transportHealthy() const;
+  // set by the owner loop once NTP has produced a wall clock
+  void setTimeSynced(bool synced);
+  bool timeSynced() const;
   String lastError() const;
   int lastStatus() const;
-  int lastRetryAfter() const { return last_retry_after_; }
-  uint32_t requests() const;
-  
-  uint32_t workerStackFree() const;
-  uint32_t failures() const;
-  uint32_t tokenRefreshes() const;
-  uint32_t rateLimits() const;
-  uint32_t lastRequestMs() const;
-  uint32_t tokenExpiresInMs() const;
 
+  uint32_t workerStackFree() const;
+
+  // load saved app credentials
   bool loadCredentials();
   
   
+  // persist app credentials and a refresh token
   bool saveCredentials(const String& client_id, const String& client_secret,
                        const String& refresh_token, String& error);
 
   
+  // build json for the config and state endpoints
   String configJson() const;
   String stateJson() const;
 
   
   
+  // queue read and test operations
   bool startFetchDevices();
   bool startFetchPlayer();
   bool startTest();
+  // queue player commands
   bool startTransfer(const String& device_id, bool play);
   bool startPlayContext(const String& device_id, const String& context_uri);
   bool startPlayContextAt(const String& device_id, const String& context_uri,
@@ -149,26 +156,24 @@ class SpotifyClient {
   bool startSetRepeat(const String& device_id, const String& state);
   
   
+  // queue liked-song reads and writes
   bool startFetchLike(const String& track_id);
   bool startSetLike(const String& track_id, bool liked);
   
   
   
+  // queue an authorization code exchange
   bool startAuthorize(const String& code, const String& verifier,
                       const String& redirect_uri);
+  // collect a finished result without blocking
   bool takeAuthorizationResult(SpotifyResult& out, uint32_t timeout_ms);
   bool takeResult(SpotifyResult& out);
 
-  
-  
-  bool testNow(String& error, String& account, String& scopes);
-
-  
-  
-  
-  
+  // build json for the config and state endpoints  
+  // login callback redirect
   static constexpr const char* kRedirectUri =
       "https://wandrade.github.io/vulpdex/spotify-callback.html";
+  // start and validate the authorization code flow
   bool beginAuthorization(const String& device_url, String& url, String& error);
   bool validateAuthorizationState(const String& state, String& device_url,
                                   String& error);
@@ -176,28 +181,34 @@ class SpotifyClient {
   void clearAuthorization();
   
   
+  // switch the refresh token used for sessions
   void setActiveRefreshToken(const String& token, const String& label);
 
   
+  // debug helpers for auth and network failures
   void debugExpireToken();
   void debugForceRateLimit(int seconds);
   bool debugSetHostIp(const String& host, const String& ip);
   void resetAuthFailure();
 
  private:
+  // refresh, retry and dns cache intervals
   static constexpr uint32_t kEarlyRefreshMs = 60000;
   static constexpr uint32_t kAuthRetryMs = 60000;
   static constexpr uint32_t kNetworkRetryMs = 30000;
   static constexpr uint32_t kHostCacheMs = 600000;
 
+  // raw http result
   struct Result {
     bool transport = false;
+    bool attempted = false;
     int status = 0;
     int retry_after = 0;
     String body;
     String error;
   };
 
+  // queued operation with its arguments
   struct Job {
     SpotifyOp op = SpotifyOp::None;
     String a;
@@ -205,8 +216,10 @@ class SpotifyClient {
     String c;
     int number = 0;
     bool flag = false;
+    uint32_t seq = 0;
   };
 
+  // status snapshot published to the ui
   struct Snapshot {
     bool configured = false;
     String client_mask;
@@ -222,42 +235,58 @@ class SpotifyClient {
     int last_status = 0;
     bool auth_failed = false;
     bool auth_rejected = false;
+    bool auth_pending = false;
+    bool transport_ok = true;
+    uint32_t transport_failures = 0;
+    bool time_synced = false;
     String last_error;
     String account;
     String scopes;
     bool library_modify = false;
   };
 
+  // cached dns entry for a spotify host
   struct HostCache {
     bool valid = false;
     IPAddress ip;
     uint32_t resolved_ms = 0;
   };
 
+  // single state lock helpers (recursive)
+  void lockState() const;
+  void unlockState() const;
+
+  // worker task and job execution
   static void workerThunk(void* arg);
   void workerLoop();
   void executeJob(const Job& job, SpotifyResult& result);
   void publishSnapshot();
   Snapshot snapshotCopy() const;
+  // queue a job for the worker
   bool enqueue(SpotifyOp op, const String& a = String(),
-               const String& b = String(), int number = 0, bool flag = false);
+               const String& b = String(), int number = 0, bool flag = false,
+               uint32_t seq = 0, const String& c = String());
 
+  // tls and http plumbing
   Result doRequest(const String& host, WiFiClientSecure& client,
                    const char* method, const String& path,
                    const String& body, const char* content_type,
                    const char* bearer, const char* basic, bool retry_401);
   bool connectHost(WiFiClientSecure& client, const String& host, HostCache& cache,
                    String& error);
+  // token lifecycle
   bool refreshToken(String& error);
   bool parseTokenResponse(const String& body, String& error);
   bool ensureToken(String& error);
   void invalidateToken(const char* reason);
+  // authenticated api request
   Result request(const char* method, const String& path,
                  const String& body = String(),
                  const char* content_type = "application/json");
   bool commandOk(const Result& result, String& error);
   void setError(const String& error);
 
+  // operation implementations
   bool test(String& error, String& account, String& scopes);
   bool authorize(const String& code, const String& verifier,
                  const String& redirect_uri, SpotifyResult& out);
@@ -276,57 +305,69 @@ class SpotifyClient {
   bool fetchLike(const String& track_id, bool& liked, String& error);
   bool setLike(const String& track_id, bool liked, String& error);
 
+  // encoding and formatting helpers
   static String urlEncode(const String& value);
   static String base64Encode(const String& value);
   static String jsonQuote(const String& value);
   static void appendEscaped(String& out, const String& value);
   static String maskId(const String& value);
 
+  // service state
   LogService* log_ = nullptr;
   bool begun_ = false;
   volatile bool configured_ = false;
   bool insecure_warned_ = false;
 
+  // nvs storage for credentials
   Preferences prefs_;
   bool nvs_open_ = false;
 
-  
-  
+  // stored credentials and active token (guarded by state_mutex_)
   String client_id_;
   String client_secret_;
-  String refresh_token_;        
-  String active_refresh_token_; 
+  String refresh_token_;
+  String active_refresh_token_;
   String access_token_;
   String scopes_;
   String account_;
   String last_error_;
+  // token lifetime and retry state
   uint32_t expires_at_ms_ = 0;
   uint32_t token_retry_at_ms_ = 0;
   bool auth_failed_ = false;
   bool auth_rejected_ = false;
+  bool auth_pending_ = false;
+  uint32_t auth_generation_ = 0;
+  // request and failure counters
   uint32_t token_refreshes_ = 0;
   uint32_t requests_ = 0;
   uint32_t failures_ = 0;
   uint32_t rate_limits_ = 0;
+  uint32_t transport_failures_ = 0;
+  bool transport_ok_ = true;
+  bool last_transport_ = false;
+  bool last_attempted_ = false;
+  bool time_synced_ = false;
+  bool time_gate_logged_ = false;
   int last_status_ = 0;
   int last_retry_after_ = 0;
   uint32_t last_request_ms_ = 0;
   volatile int forced_429_seconds_ = 0;
 
+  // tls clients and host caches
   WiFiClientSecure api_client_;
   WiFiClientSecure accounts_client_;
-  
-  
+
+
   HTTPClient api_http_;
   HTTPClient accounts_http_;
   HostCache api_cache_;
   HostCache accounts_cache_;
 
-  
+
+  // worker queue and shared result state
   QueueHandle_t queue_ = nullptr;
-  SemaphoreHandle_t result_mutex_ = nullptr;
-  SemaphoreHandle_t snapshot_mutex_ = nullptr;
-  SemaphoreHandle_t cred_mutex_ = nullptr;
+  SemaphoreHandle_t state_mutex_ = nullptr;
   SemaphoreHandle_t auth_sem_ = nullptr;
   TaskHandle_t worker_ = nullptr;
   volatile bool busy_ = false;

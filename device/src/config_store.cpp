@@ -8,6 +8,7 @@
 #include "version.h"
 
 namespace {
+// nvs namespace names
 constexpr const char* kNamespace = "vulpdex";
 
 
@@ -18,12 +19,14 @@ constexpr const char* kMqttNamespace = "mqtt";
 
 
 
+// namespaces cleared by a factory reset
 const char* const kAllNamespaces[] = {
     "vulpdex", "jukeslot", "net", "mqtt", "slots", "users",
     "devices", "sel",      "counters", "spotify", "utok", "last"};
 constexpr size_t kAllNamespaceCount =
     sizeof(kAllNamespaces) / sizeof(kAllNamespaces[0]);
 
+// bounded copy into a char buffer
 void copyString(char* dst, size_t cap, const String& src) {
   if (cap == 0) {
     return;
@@ -34,6 +37,7 @@ void copyString(char* dst, size_t cap, const String& src) {
 
 
 
+// write a string or remove the key when empty
 bool putOptionalString(Preferences& prefs, const char* key, const char* value) {
   if (value != nullptr && value[0] != '\0') {
     return prefs.putString(key, value) > 0;
@@ -42,6 +46,7 @@ bool putOptionalString(Preferences& prefs, const char* key, const char* value) {
   return true;
 }
 
+// a pin must be six digits
 bool validPinString(const char* value) {
   if (value == nullptr) {
     return false;
@@ -59,9 +64,22 @@ bool validPinString(const char* value) {
 }
 }  
 
+// locked settings snapshots
 DeviceConfig ConfigStore::config() const {
   StateGuard guard(__FILE__, __LINE__);
   return config_;
+}
+
+// return network settings as a snapshot, not a live reference
+NetworkConfig ConfigStore::network() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return network_;
+}
+
+// return mqtt settings as a snapshot, not a live reference
+MqttConfig ConfigStore::mqtt() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return mqtt_;
 }
 
 bool ConfigStore::webPinEnabled() const {
@@ -69,6 +87,7 @@ bool ConfigStore::webPinEnabled() const {
   return config_.web_pin_enabled;
 }
 
+// open nvs, create defaults and count the boot
 bool ConfigStore::begin() {
   defaults_written_ = false;
   ready_ = false;
@@ -76,6 +95,7 @@ bool ConfigStore::begin() {
   bool exists = false;
   uint32_t raw_boot = 0;
   {
+    // probe for an existing schema before opening
     Preferences probe;
     bool opened = probe.begin(kNamespace, true);
     if (opened) {
@@ -96,21 +116,24 @@ bool ConfigStore::begin() {
   if (!exists) {
     
     
+    // copy settings from the old namespace once
     if (migrateLegacyNamespace()) {
       exists = true;
     }
   }
 
+  // write defaults when nothing exists
   if (!exists) {
     log_.info("NVS", "no schema found, writing defaults");
     if (!writeDefaults()) {
       return false;
     }
     defaults_written_ = true;
-  } else if (!loadExisting()) {
-    return false;
+  } else {
+    loadExisting();
   }
 
+  // rewrite defaults when the schema changed
   if (config_.schema != kSchemaVersion) {
     log_.warn("NVS", "schema %u differs from %u, rewriting defaults",
               static_cast<unsigned>(config_.schema),
@@ -121,6 +144,7 @@ bool ConfigStore::begin() {
     defaults_written_ = true;
   }
 
+  // count this boot and store the version
   boot_count_ = prefs_.getULong("boot", 0) + 1;
   size_t boot_written = prefs_.putULong("boot", boot_count_);
   prefs_.putString("version", VULPDEX_VERSION);
@@ -129,6 +153,7 @@ bool ConfigStore::begin() {
             static_cast<unsigned long>(raw_boot),
             static_cast<unsigned>(boot_written));
 
+  // load the network and mqtt settings
   loadNetwork();
   loadMqtt();
 
@@ -137,6 +162,7 @@ bool ConfigStore::begin() {
   return true;
 }
 
+// copy settings from the old namespace
 bool ConfigStore::migrateLegacyNamespace() {
   Preferences legacy;
   if (!legacy.begin(kLegacyNamespace, true)) {
@@ -150,6 +176,7 @@ bool ConfigStore::migrateLegacyNamespace() {
   bool ok = true;
   unsigned copied = 0;
 
+  // copy the numeric keys
   
   if (legacy.isKey("schema")) {
     ok = prefs_.putUShort("schema", legacy.getUShort("schema", kSchemaVersion)) && ok;
@@ -186,6 +213,7 @@ bool ConfigStore::migrateLegacyNamespace() {
     ++copied;
   }
 
+  // copy the string keys
   
   const char* const kStringKeys[] = {"user", "device", "pin", "version",
                                      "probe"};
@@ -218,7 +246,8 @@ bool ConfigStore::migrateLegacyNamespace() {
   return true;
 }
 
-bool ConfigStore::loadExisting() {
+// read settings and clamp bad values
+void ConfigStore::loadExisting() {
   config_.schema = prefs_.getUShort("schema", kSchemaVersion);
   copyString(config_.user, sizeof(config_.user), prefs_.getString("user", ""));
   copyString(config_.device, sizeof(config_.device), prefs_.getString("device", ""));
@@ -233,6 +262,7 @@ bool ConfigStore::loadExisting() {
     snprintf(pin_, sizeof(pin_), "000000");
   }
 
+  // clamp values that fall outside their range
   if (config_.led_brightness > 100) {
     config_.led_brightness = 100;
   }
@@ -245,11 +275,12 @@ bool ConfigStore::loadExisting() {
   if (config_.play_mode > 2) {
     config_.play_mode = 0;
   }
-  return true;
 }
 
+// write fresh defaults but keep a custom pin
 bool ConfigStore::writeDefaults() {
   
+  // reset settings but keep a custom pin
   char kept_pin[sizeof(pin_)] = "000000";
   String stored_pin = prefs_.getString("pin", "000000");
   copyString(kept_pin, sizeof(kept_pin), stored_pin);
@@ -282,6 +313,7 @@ bool ConfigStore::writeDefaults() {
   return ok;
 }
 
+// persist a setting and bump the revision
 bool ConfigStore::setUser(const char* value) {
   StateGuard guard(__FILE__, __LINE__);
   copyString(config_.user, sizeof(config_.user), String(value));
@@ -350,6 +382,7 @@ bool ConfigStore::setWebPinEnabled(bool value) {
   return ready_ && prefs_.putBool("web_pin_enabled", value);
 }
 
+// web pin handling
 bool ConfigStore::pinIsDefault() const {
   StateGuard guard(__FILE__, __LINE__);
   return strcmp(pin_, "000000") == 0;
@@ -361,6 +394,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
     return false;
   }
   
+  // compare without an early exit
   unsigned char diff = 0;
   for (size_t i = 0; i < 6; ++i) {
     diff |= static_cast<unsigned char>(candidate[i]) ^
@@ -369,6 +403,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
   return diff == 0;
 }
 
+// store the pin, or remove it when it is the default
 bool ConfigStore::setPin(const String& value) {
   StateGuard guard(__FILE__, __LINE__);
   if (!validPinString(value.c_str())) {
@@ -381,6 +416,7 @@ bool ConfigStore::setPin(const String& value) {
       
       
       
+      // remove the key when the pin is the default
       ok = prefs_.remove("pin");
     } else {
       ok = prefs_.putString("pin", pin_) > 0;
@@ -392,6 +428,7 @@ bool ConfigStore::setPin(const String& value) {
   return ok;
 }
 
+// free form probe value
 bool ConfigStore::setProbe(const char* value) {
   return ready_ && putOptionalString(prefs_, "probe", value ? value : "");
 }
@@ -400,6 +437,7 @@ String ConfigStore::probe() {
   return prefs_.getString("probe", "");
 }
 
+// read network settings
 bool ConfigStore::loadNetwork() {
   network_ = NetworkConfig();
 
@@ -426,6 +464,7 @@ bool ConfigStore::loadNetwork() {
   return true;
 }
 
+// write network settings
 bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
   Preferences net;
   if (!net.begin(kNetworkNamespace, false)) {
@@ -449,13 +488,19 @@ bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
     return false;
   }
 
-  network_ = cfg;
+  {
+    // publish the new settings atomically to every reader
+    StateGuard guard(__FILE__, __LINE__);
+    network_ = cfg;
+    ++revision_;
+  }
   log_.info("NVS", "net saved ssid='%s' password_set=%d static=%d ip='%s'",
-            network_.ssid, network_.password[0] != '\0' ? 1 : 0,
-            network_.static_ip ? 1 : 0, network_.ip);
+            cfg.ssid, cfg.password[0] != '\0' ? 1 : 0,
+            cfg.static_ip ? 1 : 0, cfg.ip);
   return true;
 }
 
+// clear only the network namespace
 bool ConfigStore::clearNetwork() {
   Preferences net;
   if (!net.begin(kNetworkNamespace, false)) {
@@ -470,22 +515,29 @@ bool ConfigStore::clearNetwork() {
     return false;
   }
 
-  network_ = NetworkConfig();
+  {
+    StateGuard guard(__FILE__, __LINE__);
+    network_ = NetworkConfig();
+    ++revision_;
+  }
   log_.info("NVS", "net namespace cleared, vulpdex settings untouched");
   return true;
 }
 
+// namespaces cleared by a factory reset
 const char* const* ConfigStore::factoryResetNamespaces(size_t& count) {
   count = kAllNamespaceCount;
   return kAllNamespaces;
 }
 
+// clear every namespace and reset in-memory settings
 bool ConfigStore::factoryResetAll() {
   bool ok = true;
   for (size_t i = 0; i < kAllNamespaceCount; ++i) {
     Preferences prefs;
     
     
+    // open each namespace writable so it can be cleared
     if (!prefs.begin(kAllNamespaces[i], false)) {
       log_.error("NVS", "factory reset: cannot open namespace %s",
                  kAllNamespaces[i]);
@@ -502,10 +554,15 @@ bool ConfigStore::factoryResetAll() {
 
   
   
-  config_ = DeviceConfig();
-  network_ = NetworkConfig();
-  mqtt_ = MqttConfig();
-  snprintf(pin_, sizeof(pin_), "000000");
+  // reset in-memory settings after clearing
+  {
+    StateGuard guard(__FILE__, __LINE__);
+    config_ = DeviceConfig();
+    network_ = NetworkConfig();
+    mqtt_ = MqttConfig();
+    snprintf(pin_, sizeof(pin_), "000000");
+    ++revision_;
+  }
 
   if (ok) {
     log_.warn("NVS",
@@ -518,6 +575,7 @@ bool ConfigStore::factoryResetAll() {
   return ok;
 }
 
+// read mqtt settings
 bool ConfigStore::loadMqtt() {
   mqtt_ = MqttConfig();
 
@@ -553,6 +611,7 @@ bool ConfigStore::loadMqtt() {
   return true;
 }
 
+// write mqtt settings
 bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
   Preferences prefs;
   if (!prefs.begin(kMqttNamespace, false)) {
@@ -575,21 +634,26 @@ bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
     return false;
   }
 
-  mqtt_ = cfg;
-  if (mqtt_.port == 0) {
-    mqtt_.port = 1883;
+  {
+    // publish the new settings atomically to every reader
+    StateGuard guard(__FILE__, __LINE__);
+    mqtt_ = cfg;
+    if (mqtt_.port == 0) {
+      mqtt_.port = 1883;
+    }
+    ++revision_;
   }
   log_.info("NVS",
             "mqtt saved enabled=%d host='%s' port=%u user_set=%d "
             "password_set=%d client_id='%s' discovery=%d",
-            mqtt_.enabled ? 1 : 0, mqtt_.host,
-            static_cast<unsigned>(mqtt_.port),
-            mqtt_.user[0] != '\0' ? 1 : 0,
-            mqtt_.password[0] != '\0' ? 1 : 0, mqtt_.client_id,
-            mqtt_.discovery ? 1 : 0);
+            cfg.enabled ? 1 : 0, cfg.host, static_cast<unsigned>(cfg.port),
+            cfg.user[0] != '\0' ? 1 : 0,
+            cfg.password[0] != '\0' ? 1 : 0, cfg.client_id,
+            cfg.discovery ? 1 : 0);
   return true;
 }
 
+// log the loaded settings
 void ConfigStore::logSummary() const {
   log_.info("NVS",
             "schema=%u user='%s' device='%s' play=%u bright=%u volume=%.2f "

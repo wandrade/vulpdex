@@ -1,5 +1,6 @@
 #include "mqtt_bridge.h"
 
+#include <new>
 #include <string.h>
 #include <vector>
 
@@ -20,11 +21,22 @@
 
 namespace {
 
+// shared bridge for the client callback
 MqttBridge* g_bridge = nullptr;
 
+// connection state names
 const char* kStateNames[] = {"disabled", "waiting-wifi", "connecting",
                              "connected", "backoff"};
 
+// map a state ordinal to its name
+const char* stateNameFor(uint8_t index) {
+  if (index >= sizeof(kStateNames) / sizeof(kStateNames[0])) {
+    return "unknown";
+  }
+  return kStateNames[index];
+}
+
+// escape a value for json output
 void appendEscaped(String& out, const String& value) {
   for (size_t i = 0; i < value.length(); ++i) {
     char c = value[i];
@@ -58,13 +70,14 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
+// return a trimmed copy of a string
 String trimmed(const String& value) {
   String out = value;
   out.trim();
   return out;
 }
 
-}  
+}
 
 void MqttBridge::begin(LogService& log, ConfigStore& config,
                        NetworkService& network, Identity& identity,
@@ -72,6 +85,7 @@ void MqttBridge::begin(LogService& log, ConfigStore& config,
                        SlotStore& slots, Registries& registries,
                        SelectionStore& selections, PlaybackController& playback,
                        TagHandler& tag_handler, LedService& led) {
+  // store service dependencies
   log_ = &log;
   config_ = &config;
   network_ = &network;
@@ -85,36 +99,164 @@ void MqttBridge::begin(LogService& log, ConfigStore& config,
   tag_handler_ = &tag_handler;
   led_ = &led;
 
-  client_.setCallback(callbackThunk);
-  client_.setBufferSize(kBufferSize);
-  client_.setKeepAlive(kKeepAliveSec);
-  client_.setSocketTimeout(3);
+  // the resolver is shared between the bridge and the Spotify worker
+  dnsLockBegin();
+
+  // bridge state is read by the web task, so guard the snapshot
+  lock_ = xSemaphoreCreateRecursiveMutex();
+  if (lock_ == nullptr) {
+    log.error("MQTT", "cannot allocate bridge mutex");
+  }
+
   g_bridge = this;
+  cfg_ = config_->mqtt();
+  last_config_rev_seen_ = config_->revision();
+  cfg_dirty_ = false;
 
-  const MqttConfig& cfg = config_->mqtt();
-  state_ = cfg.enabled ? State::WaitingWifi : State::Disabled;
   snapshotBaselines();
+  setState(cfg_.enabled ? State::WaitingWifi : State::Disabled);
+  refreshSnapshot();
 
-  log.info("MQTT", "bridge %s (host='%s' port=%u discovery=%d)",
-           cfg.enabled ? "enabled" : "disabled by default", cfg.host,
-           static_cast<unsigned>(cfg.port), cfg.discovery ? 1 : 0);
+  // the publish buffer is allocated lazily, so a disabled bridge costs no
+  // heap and cannot starve a TLS handshake
+  log.info("MQTT",
+           "bridge %s (host='%s' port=%u discovery=%d, buffer=0 heap=%lu)",
+           cfg_.enabled ? "enabled" : "disabled by default", cfg_.host,
+           static_cast<unsigned>(cfg_.port), cfg_.discovery ? 1 : 0,
+           static_cast<unsigned long>(ESP.getFreeHeap()));
   begun_ = true;
+
+  if (cfg_.enabled) {
+    ensureTask();
+  }
 }
 
-bool MqttBridge::enabled() const {
-  return config_ != nullptr && config_->mqtt().enabled;
+void MqttBridge::lock() {
+  if (lock_ != nullptr) {
+    xSemaphoreTakeRecursive(lock_, portMAX_DELAY);
+  }
 }
 
-bool MqttBridge::connected() {
-  return state_ == State::Connected && client_.connected();
+void MqttBridge::unlock() {
+  if (lock_ != nullptr) {
+    xSemaphoreGiveRecursive(lock_);
+  }
+}
+
+bool MqttBridge::ensureTask() {
+  if (task_ != nullptr) {
+    return true;
+  }
+  const uint32_t before = ESP.getFreeHeap();
+  if (xTaskCreate(taskThunk, "mqtt", kTaskStack, this, kTaskPriority, &task_) !=
+      pdPASS) {
+    task_ = nullptr;
+    log_->error("MQTT", "cannot start the mqtt worker task");
+    return false;
+  }
+  log_->info("MQTT", "worker task started (stack %u, heap %lu -> %lu)",
+             static_cast<unsigned>(kTaskStack),
+             static_cast<unsigned long>(before),
+             static_cast<unsigned long>(ESP.getFreeHeap()));
+  return true;
+}
+
+void MqttBridge::taskThunk(void* argument) {
+  static_cast<MqttBridge*>(argument)->taskLoop();
+}
+
+void MqttBridge::taskLoop() {
+  for (;;) {
+    if (!begun_) {
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
+
+    // apply configuration changes outside the main loop
+    const uint32_t revision = config_->revision();
+    if (cfg_dirty_ || revision != last_config_rev_seen_) {
+      cfg_dirty_ = false;
+      last_config_rev_seen_ = revision;
+      const MqttConfig cfg = config_->mqtt();
+      applyConfig(cfg);
+    }
+
+    if (!cfg_.enabled) {
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
+
+    // wait for the station link without touching the socket
+    if (!network_->connected()) {
+      if (client_ != nullptr && client_->connected()) {
+        client_->disconnect();
+      }
+      broker_ip_valid_ = false;
+      retry_ms_ = 0;
+      backoff_ms_ = kMinBackoffMs;
+      setState(State::WaitingWifi);
+      refreshSnapshot();
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
+
+    // allocate the publish buffer only when MQTT will really be used
+    if (!ensureClient()) {
+      refreshSnapshot();
+      vTaskDelay(backoff_ms_);
+      continue;
+    }
+
+    if (!client_->connected()) {
+      const uint32_t now = millis();
+      if (static_cast<int32_t>(now - retry_ms_) < 0) {
+        refreshSnapshot();
+        vTaskDelay(pdMS_TO_TICKS(50));
+        continue;
+      }
+      attemptConnect(cfg_);
+      refreshSnapshot();
+      continue;
+    }
+
+    setState(State::Connected);
+    client_->loop();
+
+    const uint32_t now = millis();
+    if (static_cast<int32_t>(now - last_check_ms_) >=
+        static_cast<int32_t>(kChangeCheckMs)) {
+      last_check_ms_ = now;
+      checkChanges();
+    }
+
+    // a failed subscription is retried with backoff
+    if (!subscriptions_ok_ &&
+        static_cast<int32_t>(now - next_subscribe_ms_) >= 0) {
+      subscribeCommands();
+    }
+
+    if (static_cast<int32_t>(now - next_publish_ms_) >= 0) {
+      flushChanges();
+    }
+
+    refreshSnapshot();
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+}
+
+void MqttBridge::loop() {
+  // All socket, DNS and publish work runs in the bridge task. Nothing may
+  // block here, so this entry point is deliberately inert.
 }
 
 const char* MqttBridge::stateName() const {
-  size_t index = static_cast<size_t>(state_);
-  if (index >= sizeof(kStateNames) / sizeof(kStateNames[0])) {
-    return "unknown";
+  State state = state_;
+  if (lock_ != nullptr) {
+    xSemaphoreTakeRecursive(lock_, portMAX_DELAY);
+    state = state_;
+    xSemaphoreGiveRecursive(lock_);
   }
-  return kStateNames[index];
+  return stateNameFor(static_cast<uint8_t>(state));
 }
 
 String MqttBridge::topicId() const {
@@ -122,6 +264,7 @@ String MqttBridge::topicId() const {
 }
 
 String MqttBridge::topic(const char* suffix) const {
+  // build a full topic path
   String out = "vulpdex/";
   out += topicId();
   out += '/';
@@ -130,124 +273,336 @@ String MqttBridge::topic(const char* suffix) const {
 }
 
 String MqttBridge::clientId() const {
-  const MqttConfig& cfg = config_->mqtt();
+  // prefer the configured client id
+  const MqttConfig cfg = config_->mqtt();
   if (cfg.client_id[0] != '\0') {
     return String(cfg.client_id);
   }
   return String(identity_->mqttClientId());
 }
 
-void MqttBridge::loop() {
-  if (!begun_) {
-    return;
+bool MqttBridge::ensureClient() {
+  if (client_ != nullptr) {
+    return true;
   }
-
-  if (!config_->mqtt().enabled) {
-    if (client_.connected()) {
-      publish(topic("availability"), "offline", true);
-      client_.disconnect();
-    }
-    state_ = State::Disabled;
-    return;
+  const uint32_t before = ESP.getFreeHeap();
+  client_ = new (std::nothrow) PubSubClient(wifi_);
+  if (client_ == nullptr) {
+    ++failures_;
+    setLastError("client allocation failed");
+    log_->error("MQTT", "cannot allocate mqtt client (heap %lu)",
+                static_cast<unsigned long>(before));
+    scheduleRetry(millis());
+    setState(State::Backoff);
+    return false;
   }
-
-  if (!network_->connected()) {
-    if (client_.connected()) {
-      client_.disconnect();
-    }
-    if (state_ != State::WaitingWifi) {
-      state_ = State::WaitingWifi;
-      backoff_ms_ = kMinBackoffMs;
-      retry_ms_ = 0;
-    }
-    return;
+  client_->setCallback(callbackThunk);
+  client_->setKeepAlive(kKeepAliveSec);
+  client_->setSocketTimeout(3);
+  if (!client_->setBufferSize(kBufferSize)) {
+    ++failures_;
+    setLastError("publish buffer allocation failed");
+    log_->error("MQTT",
+                "cannot allocate %u-byte publish buffer (heap %lu, max "
+                "block %lu)",
+                static_cast<unsigned>(kBufferSize),
+                static_cast<unsigned long>(ESP.getFreeHeap()),
+                static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    delete client_;
+    client_ = nullptr;
+    scheduleRetry(millis());
+    setState(State::Backoff);
+    return false;
   }
-
-  if (!client_.connected()) {
-    if (state_ == State::WaitingWifi) {
-      state_ = State::Connecting;
-    }
-    const uint32_t now = millis();
-    if (now < retry_ms_) {
-      return;
-    }
-    attemptConnect();
-    return;
-  }
-
-  state_ = State::Connected;
-  client_.loop();
-
-  const uint32_t now = millis();
-  if (now - last_check_ms_ >= kChangeCheckMs) {
-    last_check_ms_ = now;
-    checkChanges();
-    flushChanges();
-  }
+  log_->info("MQTT",
+             "publish buffer %u bytes allocated (heap %lu -> %lu, max block "
+             "%lu)",
+             static_cast<unsigned>(client_->getBufferSize()),
+             static_cast<unsigned long>(before),
+             static_cast<unsigned long>(ESP.getFreeHeap()),
+             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+  return true;
 }
 
-void MqttBridge::attemptConnect() {
-  const MqttConfig& cfg = config_->mqtt();
-  if (cfg.host[0] == '\0') {
-    last_error_ = "host is empty";
-    ++failures_;
-    state_ = State::Backoff;
-    log_->warn("MQTT", "enabled with no broker host, staying off");
-    scheduleRetry(millis());
+void MqttBridge::releaseClient() {
+  if (client_ == nullptr) {
     return;
   }
-  client_.setServer(cfg.host, cfg.port);
+  const uint32_t before = ESP.getFreeHeap();
+  const uint16_t freed = client_->getBufferSize();
+  delete client_;
+  client_ = nullptr;
+  subscriptions_ok_ = false;
+  log_->info("MQTT", "client released, %u-byte buffer freed (heap %lu -> %lu)",
+             static_cast<unsigned>(freed),
+             static_cast<unsigned long>(before),
+             static_cast<unsigned long>(ESP.getFreeHeap()));
+  refreshSnapshot();
+}
+
+void MqttBridge::applyConfig(const MqttConfig& cfg) {
+  const MqttConfig old = cfg_;
+  const bool was_connected = client_ != nullptr && client_->connected();
+  const bool broker_changed =
+      strcmp(old.host, cfg.host) != 0 || old.port != cfg.port ||
+      strcmp(old.user, cfg.user) != 0 ||
+      strcmp(old.password, cfg.password) != 0 ||
+      strcmp(old.client_id, cfg.client_id) != 0;
+
+  if (!cfg.enabled) {
+    if (was_connected) {
+      if (old.discovery && discovery_published_) {
+        clearDiscovery();
+      }
+      publish(topic("availability"), "offline", true);
+      client_->disconnect();
+    }
+    discovery_published_ = false;
+    broker_ip_valid_ = false;
+    subscriptions_ok_ = false;
+    releaseClient();
+    retry_ms_ = 0;
+    next_publish_ms_ = 0;
+    backoff_ms_ = kMinBackoffMs;
+    publish_backoff_ms_ = kMinBackoffMs;
+    setLastError("");
+    setState(State::Disabled);
+    state_dirty_ = true;
+    slots_dirty_ = true;
+    tables_dirty_ = true;
+    cfg_ = cfg;
+    cfg_dirty_ = false;
+    log_->info("MQTT", "bridge disabled, publish buffer released");
+    refreshSnapshot();
+    return;
+  }
+
+  if (was_connected && broker_changed) {
+    // clear discovery on the broker we are leaving
+    if (old.discovery && discovery_published_) {
+      clearDiscovery();
+    }
+    publish(topic("availability"), "offline", true);
+    client_->disconnect();
+    releaseClient();
+    discovery_published_ = false;
+    broker_ip_valid_ = false;
+    subscriptions_ok_ = false;
+    retry_ms_ = 0;
+    next_publish_ms_ = 0;
+    backoff_ms_ = kMinBackoffMs;
+    publish_backoff_ms_ = kMinBackoffMs;
+    state_dirty_ = true;
+    slots_dirty_ = true;
+    tables_dirty_ = true;
+    setState(State::Connecting);
+    log_->info("MQTT", "broker changed to %s:%u, reconnecting", cfg.host,
+               static_cast<unsigned>(cfg.port));
+  } else if (was_connected) {
+    // discovery can change without a reconnect
+    if (old.discovery && !cfg.discovery && discovery_published_) {
+      clearDiscovery();
+      discovery_published_ = false;
+      log_->info("MQTT", "discovery disabled, retained entities cleared");
+    } else if (!old.discovery && cfg.discovery) {
+      publishDiscovery();
+      discovery_published_ = true;
+    }
+  } else if (broker_changed) {
+    broker_ip_valid_ = false;
+    retry_ms_ = 0;
+    backoff_ms_ = kMinBackoffMs;
+  }
+
+  cfg_ = cfg;
+  cfg_dirty_ = false;
+  if (!was_connected) {
+    setState(network_->connected() ? State::Connecting : State::WaitingWifi);
+  }
+  log_->info("MQTT", "settings applied, bridge now %s",
+             cfg_.enabled ? "enabled" : "disabled");
+  refreshSnapshot();
+}
+
+bool MqttBridge::resolveBroker(const MqttConfig& cfg) {
+  if (cfg.host[0] == '\0') {
+    setLastError("host is empty");
+    return false;
+  }
+
+  // a literal address needs no resolver
+  IPAddress literal;
+  if (literal.fromString(cfg.host)) {
+    broker_ip_ = literal;
+    broker_ip_valid_ = true;
+    snprintf(broker_host_, sizeof(broker_host_), "%s", cfg.host);
+    broker_port_ = cfg.port;
+    broker_resolved_ms_ = millis();
+    return true;
+  }
+
+  const uint32_t now = millis();
+  if (broker_ip_valid_ && strcmp(broker_host_, cfg.host) == 0 &&
+      broker_port_ == cfg.port &&
+      static_cast<int32_t>(now - broker_resolved_ms_) <
+          static_cast<int32_t>(kBrokerCacheMs)) {
+    return true;
+  }
+
+  IPAddress address;
+  uint32_t started = millis();
+  bool resolved = false;
+  {
+    // the lwIP resolver is shared with the Spotify worker and is not
+    // reentrant
+    DnsGuard guard;
+    resolved = WiFi.hostByName(cfg.host, address);
+  }
+  if (!resolved) {
+    broker_ip_valid_ = false;
+    setLastError(String("dns lookup failed for ") + cfg.host);
+    log_->warn("MQTT", "DNS lookup failed for %s (heap %lu)", cfg.host,
+               static_cast<unsigned long>(ESP.getFreeHeap()));
+    return false;
+  }
+
+  broker_ip_ = address;
+  broker_ip_valid_ = true;
+  snprintf(broker_host_, sizeof(broker_host_), "%s", cfg.host);
+  broker_port_ = cfg.port;
+  broker_resolved_ms_ = millis();
+  log_->info("MQTT", "DNS %s -> %s (%lu ms, heap %lu)", cfg.host,
+             address.toString().c_str(),
+             static_cast<unsigned long>(millis() - started),
+             static_cast<unsigned long>(ESP.getFreeHeap()));
+  return true;
+}
+
+bool MqttBridge::attemptConnect(const MqttConfig& cfg) {
+  if (cfg.host[0] == '\0') {
+    ++failures_;
+    setLastError("host is empty");
+    log_->warn("MQTT", "enabled with no broker host, staying off");
+    setState(State::Backoff);
+    scheduleRetry(millis());
+    return false;
+  }
+
+  setState(State::Connecting);
+  if (!resolveBroker(cfg)) {
+    ++failures_;
+    setState(State::Backoff);
+    scheduleRetry(millis());
+    return false;
+  }
+
+  // configure the server, identity and last will
+  client_->setServer(broker_ip_, cfg.port);
   String id = clientId();
   String will_topic = topic("availability");
 
   bool ok = false;
+  // use credentials when configured
   if (cfg.user[0] != '\0') {
     const char* password = cfg.password[0] != '\0' ? cfg.password : nullptr;
-    ok = client_.connect(id.c_str(), cfg.user, password, will_topic.c_str(), 0,
-                         true, "offline");
+    ok = client_->connect(id.c_str(), cfg.user, password, will_topic.c_str(), 0,
+                          true, "offline");
   } else {
-    ok = client_.connect(id.c_str(), will_topic.c_str(), 0, true, "offline");
+    ok = client_->connect(id.c_str(), will_topic.c_str(), 0, true, "offline");
   }
 
+  // back off after a failed connection
   if (!ok) {
     ++failures_;
     char rc[16];
-    snprintf(rc, sizeof(rc), "%d", client_.state());
-    last_error_ = String("connect failed rc=") + rc;
+    snprintf(rc, sizeof(rc), "%d", client_->state());
+    setLastError(String("connect failed rc=") + rc);
+    // resolve again on the next attempt in case the address changed
+    broker_ip_valid_ = false;
     log_->warn("MQTT", "connect to %s:%u failed (rc %d), retry in %lu ms",
-               cfg.host, static_cast<unsigned>(cfg.port), client_.state(),
+               cfg.host, static_cast<unsigned>(cfg.port), client_->state(),
                static_cast<unsigned long>(backoff_ms_));
-    state_ = State::Backoff;
+    setState(State::Backoff);
     scheduleRetry(millis());
-    return;
+    return false;
   }
 
+  // mark the connection healthy
   ++connects_;
   if (connects_ > 1) {
     ++reconnects_;
   }
-  state_ = State::Connected;
   backoff_ms_ = kMinBackoffMs;
   retry_ms_ = 0;
-  last_error_ = "";
-  log_->info("MQTT", "connected to %s:%u as '%s' (topic id %s)", cfg.host,
-             static_cast<unsigned>(cfg.port), id.c_str(),
+  setLastError("");
+  setState(State::Connected);
+  log_->info("MQTT", "connected to %s:%u as '%s' (topic id %s)",
+             cfg.host, static_cast<unsigned>(cfg.port), id.c_str(),
              topicId().c_str());
 
+  // command topics are not retained: clear any stale retained command before
+  // subscribing so the broker cannot replay an old action on every reconnect
+  clearRetainedCommands();
+  if (!subscribeCommands()) {
+    next_subscribe_ms_ = millis() + backoff_ms_;
+  }
+
+  // announce availability and publish initial state
+  publish(topic("availability"), "online", true);
+  state_dirty_ = true;
+  slots_dirty_ = true;
+  tables_dirty_ = true;
+  publishAll();
+  snapshotBaselines();
+  refreshSnapshot();
+  return true;
+}
+
+void MqttBridge::clearRetainedCommands() {
+  if (client_ == nullptr || !client_->connected()) {
+    return;
+  }
   static const char* kCommands[] = {"play",     "pause",    "next",
                                     "previous", "volume",   "user",
                                     "device",   "slot"};
   for (const char* command : kCommands) {
     String cmd_topic = topic((String("cmd/") + command).c_str());
-    client_.subscribe(cmd_topic.c_str(), 0);
+    if (!client_->publish(cmd_topic.c_str(),
+                          reinterpret_cast<const uint8_t*>(""), 0, true)) {
+      log_->debug("MQTT", "could not clear retained %s", cmd_topic.c_str());
+    }
   }
+}
 
-  publish(topic("availability"), "online", true);
-  publishAll();
-  snapshotBaselines();
+bool MqttBridge::subscribeCommands() {
+  if (client_ == nullptr || !client_->connected()) {
+    return false;
+  }
+  static const char* kCommands[] = {"play",     "pause",    "next",
+                                    "previous", "volume",   "user",
+                                    "device",   "slot"};
+  bool ok = true;
+  for (const char* command : kCommands) {
+    String cmd_topic = topic((String("cmd/") + command).c_str());
+    if (!client_->subscribe(cmd_topic.c_str(), 0)) {
+      ok = false;
+      ++failures_;
+      log_->warn("MQTT", "subscribe %s failed (rc %d), will retry",
+                 cmd_topic.c_str(), client_->state());
+    }
+  }
+  subscriptions_ok_ = ok;
+  if (ok) {
+    log_->info("MQTT", "subscribed to command topics");
+  } else {
+    next_subscribe_ms_ = millis() + backoff_ms_;
+  }
+  refreshSnapshot();
+  return ok;
 }
 
 void MqttBridge::scheduleRetry(uint32_t now) {
+  // double the retry delay up to the cap
   retry_ms_ = now + backoff_ms_;
   backoff_ms_ *= 2;
   if (backoff_ms_ > kMaxBackoffMs) {
@@ -255,8 +610,17 @@ void MqttBridge::scheduleRetry(uint32_t now) {
   }
 }
 
+void MqttBridge::schedulePublishRetry() {
+  next_publish_ms_ = millis() + publish_backoff_ms_;
+  publish_backoff_ms_ *= 2;
+  if (publish_backoff_ms_ > kMaxBackoffMs) {
+    publish_backoff_ms_ = kMaxBackoffMs;
+  }
+}
+
 void MqttBridge::callbackThunk(char* topic, uint8_t* payload,
                                unsigned int length) {
+  // forward the client callback to the bridge
   if (g_bridge != nullptr) {
     g_bridge->handleMessage(topic, payload, length);
   }
@@ -267,21 +631,25 @@ void MqttBridge::handleMessage(char* topic_name, uint8_t* payload,
   if (topic_name == nullptr) {
     return;
   }
+  // reject topics outside the command prefix
   String full(topic_name);
   String base = topic("cmd/");
   if (!full.startsWith(base)) {
     return;
   }
   String command = full.substring(base.length());
+  // copy the payload into a string
   String body;
   body.reserve(length);
   for (unsigned int i = 0; i < length; ++i) {
     body += static_cast<char>(payload[i]);
   }
 
+  // run the command and log the result
   String message;
   const bool ok = handleCommand(command, body, message);
   ++commands_;
+  refreshSnapshot();
   if (ok) {
     log_->info("MQTT", "cmd %s '%s' -> %s", command.c_str(),
                trimmed(body).c_str(), message.c_str());
@@ -293,6 +661,7 @@ void MqttBridge::handleMessage(char* topic_name, uint8_t* payload,
 
 bool MqttBridge::handleCommand(const String& command, const String& payload,
                                String& message) {
+  // dispatch each command to its handler
   message = "";
   const String value = trimmed(payload);
 
@@ -320,6 +689,7 @@ bool MqttBridge::handleCommand(const String& command, const String& payload,
     return true;
   }
   if (command == "volume") {
+    // parse the volume as a strict percentage
     if (value.length() == 0) {
       message = "volume requires 0-100";
       return false;
@@ -347,12 +717,14 @@ bool MqttBridge::handleCommand(const String& command, const String& payload,
     return handleSlotCommand(payload, message);
   }
 
+  // report an unknown command
   message = String("unknown command '") + command + "'";
   return false;
 }
 
 bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
   JsonDoc doc;
+  // parse and validate the slot payload
   String error;
   if (!doc.parse(payload, error)) {
     message = String("slot payload: ") + error;
@@ -370,6 +742,7 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
     message = "slot must be 01-32";
     return false;
   }
+  // resolve the field name
   int field_index = -1;
   if (field == "rfid") {
     field_index = SlotStore::kRfid;
@@ -386,9 +759,7 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
     return false;
   }
 
-  
-  
-  
+  // wrap the single field in a slot table payload
   JsonValue root_value;
   root_value.type = JsonValue::kObject;
   JsonValue* fields = new JsonValue();
@@ -402,6 +773,7 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
   snprintf(slot_key, sizeof(slot_key), "%02ld", slot);
   root_value.members.push_back(std::make_pair(String(slot_key), fields));
 
+  // apply the change through the slot store
   std::vector<SlotFieldResult> applied;
   std::vector<SlotFieldResult> rejected;
   String error_out;
@@ -409,6 +781,7 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
     message = error_out.length() > 0 ? error_out : "slot write refused";
     return false;
   }
+  // report the applied or rejected change
   if (!rejected.empty()) {
     message = rejected[0].reason;
     return false;
@@ -422,7 +795,8 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
 }
 
 String MqttBridge::stateJson() {
-  const DeviceConfig& cfg = config_->config();
+  const DeviceConfig cfg = config_->config();
+  // build the retained state payload
   String out;
   out.reserve(2600);
   out += "{\"id\":\"";
@@ -432,6 +806,7 @@ String MqttBridge::stateJson() {
   out += "\",\"uptime\":";
   out += static_cast<unsigned long>(millis() / 1000);
 
+  // report reader tags and poll timing
   out += ",\"tags\":{\"tag1\":\"";
   appendEscaped(out, reader_->tag1());
   out += "\",\"tag2\":\"";
@@ -447,12 +822,14 @@ String MqttBridge::stateJson() {
   out += ",\"poll_ms\":";
   out += poll;
 
+  // report user and device selections
   out += ",\"selections\":{\"user\":\"";
   appendEscaped(out, selections_->user());
   out += "\",\"device\":\"";
   appendEscaped(out, selections_->device());
   out += "\"}";
 
+  // report playback, volume and led state
   out += ",\"playback\":";
   out += playback_->statusJson();
 
@@ -463,6 +840,7 @@ String MqttBridge::stateJson() {
   out += ",\"led\":";
   out += led_->statusJson();
 
+  // report the current settings
   out += ",\"settings\":{\"play_mode\":";
   out += static_cast<unsigned>(cfg.play_mode);
   out += ",\"shuffle\":";
@@ -475,66 +853,138 @@ String MqttBridge::stateJson() {
   return out;
 }
 
-bool MqttBridge::publish(const String& topic, const String& payload,
-                         bool retained) {
-  if (!client_.connected()) {
+bool MqttBridge::publishBytes(const String& topic, const uint8_t* payload,
+                              size_t length, bool retained) {
+  // skip publishing while offline
+  if (client_ == nullptr || !client_->connected()) {
     return false;
   }
-  last_payload_bytes_ = static_cast<uint32_t>(payload.length());
+  // track the largest payload seen
+  last_payload_bytes_ = static_cast<uint32_t>(length);
   if (last_payload_bytes_ > max_payload_bytes_) {
     max_payload_bytes_ = last_payload_bytes_;
   }
-  
-  
-  
-  const size_t needed = payload.length() + topic.length() + 8;
-  if (needed > kBufferSize) {
+
+  // compare against the buffer the client actually allocated
+  const uint16_t capacity = client_->getBufferSize();
+  const size_t needed = length + topic.length() + 8;
+  if (capacity == 0 || needed > capacity) {
     ++failures_;
     ++oversized_skips_;
     log_->error("MQTT",
                 "publish %s skipped: %u-byte payload needs %u bytes, buffer "
                 "is %u",
-                topic.c_str(), static_cast<unsigned>(payload.length()),
+                topic.c_str(), static_cast<unsigned>(length),
                 static_cast<unsigned>(needed),
-                static_cast<unsigned>(kBufferSize));
+                static_cast<unsigned>(capacity));
     return false;
   }
-  if (!client_.publish(topic.c_str(), payload.c_str(), retained)) {
+  if (!client_->publish(topic.c_str(), payload,
+                        static_cast<unsigned int>(length), retained)) {
     ++failures_;
     log_->warn("MQTT", "publish %s failed (%u bytes)", topic.c_str(),
-               static_cast<unsigned>(payload.length()));
+               static_cast<unsigned>(length));
     return false;
   }
   ++publishes_;
   return true;
 }
 
+bool MqttBridge::publish(const String& topic, const String& payload,
+                         bool retained) {
+  return publishBytes(topic,
+                      reinterpret_cast<const uint8_t*>(payload.c_str()),
+                      payload.length(), retained);
+}
+
+bool MqttBridge::publishTable(const char* suffix, const String& payload) {
+  if (client_ == nullptr || !client_->connected()) {
+    return false;
+  }
+  const String base = topic(suffix);
+  const uint16_t capacity = client_->getBufferSize();
+  const size_t overhead = base.length() + 8;
+  if (capacity == 0) {
+    return false;
+  }
+  if (payload.length() + overhead <= capacity) {
+    return publish(base, payload, true);
+  }
+
+  // Oversized tables used to be dropped. Publish a manifest on the base topic
+  // and split the body into numbered retained parts instead.
+  const size_t max_part = capacity > overhead + 64 ? capacity - overhead : 0;
+  if (max_part < 64) {
+    ++failures_;
+    ++oversized_skips_;
+    log_->error("MQTT", "table %s skipped: buffer too small for any chunk",
+                suffix);
+    return false;
+  }
+  const size_t parts = (payload.length() + max_part - 1) / max_part;
+  char manifest[96];
+  snprintf(manifest, sizeof(manifest),
+           "{\"chunked\":true,\"parts\":%u,\"bytes\":%u}",
+           static_cast<unsigned>(parts),
+           static_cast<unsigned>(payload.length()));
+  bool ok = publish(base, String(manifest), true);
+  for (size_t i = 0; i < parts; ++i) {
+    const size_t offset = i * max_part;
+    size_t length = payload.length() - offset;
+    if (length > max_part) {
+      length = max_part;
+    }
+    String part_topic = base;
+    part_topic += '/';
+    part_topic += static_cast<unsigned long>(i + 1);
+    ok = publishBytes(
+             part_topic,
+             reinterpret_cast<const uint8_t*>(payload.c_str()) + offset,
+             length, true) &&
+         ok;
+  }
+  if (ok) {
+    log_->warn("MQTT", "table %s split into %u retained chunks (%u bytes)",
+               suffix, static_cast<unsigned>(parts),
+               static_cast<unsigned>(payload.length()));
+  }
+  return ok;
+}
+
 void MqttBridge::publishState() {
-  publish(topic("state"), stateJson(), true);
-  state_dirty_ = false;
+  if (publish(topic("state"), stateJson(), true)) {
+    state_dirty_ = false;
+  }
 }
 
 void MqttBridge::publishSlots() {
-  publish(topic("slots"), slots_->tableJson(), true);
-  slots_dirty_ = false;
+  if (publishTable("slots", slots_->tableJson())) {
+    slots_dirty_ = false;
+  }
 }
 
 void MqttBridge::publishTables() {
-  publish(topic("users"), registries_->usersTableJson(), true);
-  publish(topic("devices"), registries_->devicesTableJson(), true);
-  tables_dirty_ = false;
+  const bool users_ok = publishTable("users", registries_->usersTableJson());
+  const bool devices_ok =
+      publishTable("devices", registries_->devicesTableJson());
+  if (users_ok && devices_ok) {
+    tables_dirty_ = false;
+  }
 }
 
 void MqttBridge::publishAll() {
+  // publish every retained topic
   publishState();
   publishSlots();
   publishTables();
-  if (config_->mqtt().discovery) {
+  if (cfg_.discovery) {
     publishDiscovery();
+    discovery_published_ = true;
   }
 }
 
 void MqttBridge::checkChanges() {
+  // mark state dirty when reader inputs change
   if (reader_->revision() != last_reader_rev_) {
     last_reader_rev_ = reader_->revision();
     state_dirty_ = true;
@@ -551,6 +1001,7 @@ void MqttBridge::checkChanges() {
     last_playback_rev_ = playback_->stateRevision();
     state_dirty_ = true;
   }
+  // mark state dirty when led feedback changes
   if (led_->effectiveFamily() != last_led_family_ ||
       led_->ackActive() != last_led_ack_ ||
       led_->rejectActive() != last_led_reject_) {
@@ -559,6 +1010,7 @@ void MqttBridge::checkChanges() {
     last_led_reject_ = led_->rejectActive();
     state_dirty_ = true;
   }
+  // mark tables or slots dirty when their sources change
   if (slots_->revision() != last_slots_rev_) {
     last_slots_rev_ = slots_->revision();
     slots_dirty_ = true;
@@ -570,6 +1022,7 @@ void MqttBridge::checkChanges() {
 }
 
 void MqttBridge::flushChanges() {
+  // publish only the topics that changed, keeping a dirty flag on failure
   if (state_dirty_) {
     publishState();
   }
@@ -579,12 +1032,17 @@ void MqttBridge::flushChanges() {
   if (tables_dirty_) {
     publishTables();
   }
+  if (state_dirty_ || slots_dirty_ || tables_dirty_) {
+    schedulePublishRetry();
+  } else {
+    publish_backoff_ms_ = kMinBackoffMs;
+    next_publish_ms_ = millis() + kChangeCheckMs;
+  }
 }
 
 void MqttBridge::snapshotBaselines() {
-  if (reader_ == nullptr) {
-    return;
-  }
+  // record current revisions without clearing dirty flags, so a failed
+  // publish is retried rather than treated as delivered
   last_reader_rev_ = reader_->revision();
   last_slots_rev_ = slots_->revision();
   last_registries_rev_ = registries_->revision();
@@ -594,40 +1052,65 @@ void MqttBridge::snapshotBaselines() {
   last_led_family_ = led_->effectiveFamily();
   last_led_ack_ = led_->ackActive();
   last_led_reject_ = led_->rejectActive();
-  state_dirty_ = false;
-  slots_dirty_ = false;
-  tables_dirty_ = false;
 }
 
 void MqttBridge::onConfigChanged() {
-  if (client_.connected()) {
-    if (!config_->mqtt().discovery) {
-      clearDiscovery();
-    }
-    publish(topic("availability"), "offline", true);
-    client_.disconnect();
+  // never touch the socket from the caller's task
+  cfg_dirty_ = true;
+  const MqttConfig cfg = config_->mqtt();
+  if (cfg.enabled) {
+    ensureTask();
   }
-  backoff_ms_ = kMinBackoffMs;
-  retry_ms_ = 0;
-  last_error_ = "";
-  state_dirty_ = true;
-  slots_dirty_ = true;
-  tables_dirty_ = true;
-  state_ = config_->mqtt().enabled ? State::WaitingWifi : State::Disabled;
-  log_->info("MQTT", "settings applied, bridge now %s",
-             config_->mqtt().enabled ? "enabled" : "disabled");
+  log_->info("MQTT", "settings changed, worker will apply (enabled=%d)",
+             cfg.enabled ? 1 : 0);
+}
+
+void MqttBridge::setState(State state) {
+  lock();
+  state_ = state;
+  unlock();
+}
+
+void MqttBridge::setLastError(const String& error) {
+  last_error_ = error;
+}
+
+void MqttBridge::refreshSnapshot() {
+  lock();
+  snapshot_.state = state_;
+  snapshot_.connected = client_ != nullptr && client_->connected();
+  snapshot_.connects = connects_;
+  snapshot_.reconnects = reconnects_;
+  snapshot_.publishes = publishes_;
+  snapshot_.commands = commands_;
+  snapshot_.failures = failures_;
+  snapshot_.last_payload_bytes = last_payload_bytes_;
+  snapshot_.max_payload_bytes = max_payload_bytes_;
+  snapshot_.oversized_skips = oversized_skips_;
+  snapshot_.backoff_ms = backoff_ms_;
+  snapshot_.buffer_size = client_ != nullptr ? client_->getBufferSize() : 0;
+  if (snapshot_.last_error != last_error_) {
+    snapshot_.last_error = last_error_;
+  }
+  unlock();
 }
 
 String MqttBridge::statusJson() {
-  const MqttConfig& cfg = config_->mqtt();
+  Snapshot snap;
+  lock();
+  snap = snapshot_;
+  unlock();
+
+  const MqttConfig cfg = config_->mqtt();
+  // build the bridge status response from the protected snapshot
   String out;
-  out.reserve(420);
+  out.reserve(480);
   out += "{\"enabled\":";
   out += cfg.enabled ? "true" : "false";
   out += ",\"state\":\"";
-  out += stateName();
+  out += stateNameFor(static_cast<uint8_t>(snap.state));
   out += "\",\"connected\":";
-  out += (state_ == State::Connected && client_.connected()) ? "true" : "false";
+  out += snap.connected ? "true" : "false";
   out += ",\"host\":\"";
   appendEscaped(out, String(cfg.host));
   out += "\",\"port\":";
@@ -637,30 +1120,31 @@ String MqttBridge::statusJson() {
   out += "\",\"discovery\":";
   out += cfg.discovery ? "true" : "false";
   out += ",\"connects\":";
-  out += static_cast<unsigned long>(connects_);
+  out += static_cast<unsigned long>(snap.connects);
   out += ",\"reconnects\":";
-  out += static_cast<unsigned long>(reconnects_);
+  out += static_cast<unsigned long>(snap.reconnects);
   out += ",\"publishes\":";
-  out += static_cast<unsigned long>(publishes_);
+  out += static_cast<unsigned long>(snap.publishes);
   out += ",\"commands\":";
-  out += static_cast<unsigned long>(commands_);
+  out += static_cast<unsigned long>(snap.commands);
   out += ",\"failures\":";
-  out += static_cast<unsigned long>(failures_);
+  out += static_cast<unsigned long>(snap.failures);
   out += ",\"buffer_size\":";
-  out += static_cast<unsigned>(kBufferSize);
+  out += static_cast<unsigned>(snap.buffer_size);
   out += ",\"max_payload_bytes\":";
-  out += static_cast<unsigned long>(max_payload_bytes_);
+  out += static_cast<unsigned long>(snap.max_payload_bytes);
   out += ",\"oversized_skips\":";
-  out += static_cast<unsigned long>(oversized_skips_);
+  out += static_cast<unsigned long>(snap.oversized_skips);
   out += ",\"backoff_ms\":";
-  out += static_cast<unsigned long>(backoff_ms_);
+  out += static_cast<unsigned long>(snap.backoff_ms);
   out += ",\"last_error\":\"";
-  appendEscaped(out, last_error_);
+  appendEscaped(out, snap.last_error);
   out += "\"}";
   return out;
 }
 
 void MqttBridge::publishDiscovery() {
+  // describe the device for home assistant
   const String node = String("vulpdex_") + identity_->suffixLower();
   const String prefix = String("vulpdex/") + identity_->suffixLower() + "/";
   String device = "\"dev\":{\"ids\":[\"";
@@ -679,6 +1163,7 @@ void MqttBridge::publishDiscovery() {
                                     {"Pause", "pause"},
                                     {"Next", "next"},
                                     {"Previous", "previous"}};
+  // publish a button for each transport command
   for (const Button& button : kButtons) {
     String t = String("homeassistant/button/") + node + "/" + button.command +
                "/config";
@@ -699,6 +1184,7 @@ void MqttBridge::publishDiscovery() {
   }
 
   {
+    // publish the volume control
     String t = String("homeassistant/number/") + node + "/volume/config";
     String p = "{\"name\":\"Volume\",\"uniq_id\":\"";
     p += node;
@@ -713,6 +1199,7 @@ void MqttBridge::publishDiscovery() {
   }
 
   {
+    // publish the tag count sensor
     String t = String("homeassistant/sensor/") + node + "/tags/config";
     String p = "{\"name\":\"Tag count\",\"uniq_id\":\"";
     p += node;
@@ -725,6 +1212,7 @@ void MqttBridge::publishDiscovery() {
   }
 
   {
+    // publish the playing sensor
     String t = String("homeassistant/sensor/") + node + "/playing/config";
     String p = "{\"name\":\"Playing\",\"uniq_id\":\"";
     p += node;
@@ -738,6 +1226,7 @@ void MqttBridge::publishDiscovery() {
 }
 
 void MqttBridge::clearDiscovery() {
+  // remove every discovery entity
   const String node = String("vulpdex_") + identity_->suffixLower();
   static const char* kPaths[] = {"button/x/play",   "button/x/pause",
                                  "button/x/next",   "button/x/previous",

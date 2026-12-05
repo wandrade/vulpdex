@@ -11,6 +11,7 @@
 
 #include "json_util.h"
 #include "log.h"
+#include "network.h"
 #include "spotify_ca.h"
 #include "version.h"
 
@@ -19,12 +20,15 @@ namespace {
 const char kApiHost[] = "api.spotify.com";
 const char kAccountsHost[] = "accounts.spotify.com";
 
+// accept success responses with or without a body
 bool statusOk(int status) {
   return status == 200 || status == 202 || status == 204;
 }
 
+// accept only responses that carry json
 bool statusJsonOk(int status) { return status == 200; }
 
+// map an operation to a short log label
 const char* opName(SpotifyOp op) {
   switch (op) {
     case SpotifyOp::FetchDevices:
@@ -64,6 +68,7 @@ const char* opName(SpotifyOp op) {
 }
 
 
+// encode bytes for the pkce challenge and state
 String base64UrlEncode(const uint8_t* data, size_t length) {
   static const char* table =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
@@ -80,6 +85,7 @@ String base64UrlEncode(const uint8_t* data, size_t length) {
     out += table[v & 0x3F];
     i += 3;
   }
+  // padding is omitted in url-safe base64
   const size_t rest = length - i;
   if (rest == 1) {
     const uint32_t v = static_cast<uint32_t>(data[i]) << 16;
@@ -95,6 +101,7 @@ String base64UrlEncode(const uint8_t* data, size_t length) {
   return out;
 }
 
+// map one base64 character to its value
 int base64UrlValue(char c) {
   if (c >= 'A' && c <= 'Z') return c - 'A';
   if (c >= 'a' && c <= 'z') return c - 'a' + 26;
@@ -104,6 +111,7 @@ int base64UrlValue(char c) {
   return -1;
 }
 
+// decode a url-safe state value
 String base64UrlDecode(const String& input) {
   String out;
   out.reserve(input.length() * 3 / 4 + 4);
@@ -124,6 +132,7 @@ String base64UrlDecode(const String& input) {
   return out;
 }
 
+// make a random verifier or nonce
 String randomUrlToken(size_t length) {
   static const char* alphabet =
       "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~";
@@ -135,6 +144,7 @@ String randomUrlToken(size_t length) {
   return out;
 }
 
+// scopes requested when the user signs in
 const char kAuthorizeScopes[] =
     "user-read-private user-read-email playlist-read-private "
     "playlist-read-collaborative user-modify-playback-state user-library-read "
@@ -146,12 +156,14 @@ const char kAuthorizeScopes[] =
 void SpotifyClient::begin(LogService& log) {
   log_ = &log;
   begun_ = true;
+  // open the nvs namespace used for credentials
   if (!nvs_open_) {
     nvs_open_ = prefs_.begin("spotify", false);
     if (!nvs_open_) {
       log_->warn("SPOT", "cannot open NVS namespace 'spotify'; credentials RAM only");
     }
   }
+  // load saved credentials and clear stale login state
   loadCredentials();
   
   
@@ -160,6 +172,7 @@ void SpotifyClient::begin(LogService& log) {
   
   
   
+  // pin the spotify roots and set tls timeouts
   api_client_.setCACert(kSpotifyCaBundle);
   accounts_client_.setCACert(kSpotifyCaBundle);
   
@@ -168,13 +181,11 @@ void SpotifyClient::begin(LogService& log) {
   api_client_.setTimeout(10);
   accounts_client_.setTimeout(10);
 
-  snapshot_mutex_ = xSemaphoreCreateMutex();
-  cred_mutex_ = xSemaphoreCreateMutex();
-  result_mutex_ = xSemaphoreCreateMutex();
+  // create the state lock, queue and worker task
+  state_mutex_ = xSemaphoreCreateRecursiveMutex();
   auth_sem_ = xSemaphoreCreateBinary();
   queue_ = xQueueCreate(2, sizeof(Job*));
-  if (snapshot_mutex_ != nullptr && cred_mutex_ != nullptr &&
-      result_mutex_ != nullptr && auth_sem_ != nullptr && queue_ != nullptr) {
+  if (state_mutex_ != nullptr && auth_sem_ != nullptr && queue_ != nullptr) {
     BaseType_t created = xTaskCreate(workerThunk, "spotify", 10240, this, 1,
                                      &worker_);
     if (created != pdPASS) {
@@ -184,6 +195,7 @@ void SpotifyClient::begin(LogService& log) {
   } else {
     log_->error("SPOT", "cannot allocate Spotify worker primitives");
   }
+  // publish the initial status snapshot
   publishSnapshot();
 
   if (!insecure_warned_) {
@@ -201,6 +213,20 @@ uint32_t SpotifyClient::workerStackFree() const {
   return worker_ != nullptr ? uxTaskGetStackHighWaterMark(worker_) : 0;
 }
 
+// take the single client state lock
+void SpotifyClient::lockState() const {
+  if (state_mutex_ != nullptr) {
+    xSemaphoreTakeRecursive(state_mutex_, portMAX_DELAY);
+  }
+}
+
+// release the single client state lock
+void SpotifyClient::unlockState() const {
+  if (state_mutex_ != nullptr) {
+    xSemaphoreGiveRecursive(state_mutex_);
+  }
+}
+
 void SpotifyClient::workerThunk(void* arg) {
   static_cast<SpotifyClient*>(arg)->workerLoop();
 }
@@ -208,35 +234,54 @@ void SpotifyClient::workerThunk(void* arg) {
 void SpotifyClient::workerLoop() {
   for (;;) {
     Job* job = nullptr;
+    // block until a job arrives
     if (xQueueReceive(queue_, &job, portMAX_DELAY) != pdTRUE || job == nullptr) {
       continue;
     }
     SpotifyResult result;
     result.op = job->op;
+    result.seq = job->seq;
+    // run the job and discard it
     executeJob(*job, result);
+    const uint32_t seq = job->seq;
     delete job;
-    result.status = last_status_;
-    result.retry_after = last_retry_after_;
+    // the result carries its own status; never overwrite it with a stale one
     publishSnapshot();
-    if (log_ != nullptr) {
-      log_->info("SPOT", "worker %s -> %s (%s)", opName(result.op),
-                 result.ok ? "ok" : "failed",
-                 result.ok ? "" : result.error.c_str());
-    }
+    log_->info("SPOT", "worker %s -> %s (%s)", opName(result.op),
+               result.ok ? "ok" : "failed",
+               result.ok ? "" : result.error.c_str());
     if (result.op == SpotifyOp::Authorize) {
-      xSemaphoreTake(result_mutex_, portMAX_DELAY);
-      auth_result_ = std::move(result);
-      xSemaphoreGive(result_mutex_);
-      xSemaphoreGive(auth_sem_);
+      bool current = false;
+      lockState();
+      // discard a result from a superseded authorization attempt
+      current = seq == auth_generation_;
+      if (current) {
+        auth_pending_ = false;
+        auth_result_ = std::move(result);
+      }
+      unlockState();
+      if (current) {
+        // wake the owner loop waiting on authorization
+        xSemaphoreGive(auth_sem_);
+      }
     } else {
-      xSemaphoreTake(result_mutex_, portMAX_DELAY);
+      // store the result for the next poll
+      lockState();
       result_ = std::move(result);
-      xSemaphoreGive(result_mutex_);
+      unlockState();
     }
   }
 }
 
 void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
+  // transport starts unknown for every job
+  last_transport_ = false;
+  last_attempted_ = false;
+  lockState();
+  last_status_ = 0;
+  last_retry_after_ = 0;
+  unlockState();
+  // dispatch by operation type
   switch (job.op) {
     case SpotifyOp::FetchDevices:
       result.ok = fetchDevices(result.devices, result.error);
@@ -294,44 +339,75 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
       result.error = "unknown Spotify operation";
       break;
   }
+  result.transport = last_transport_;
+  result.attempted = last_attempted_;
+  // the last request in this job owns the status
+  lockState();
+  result.status = last_status_;
+  result.retry_after = result.transport && last_status_ == 429
+                           ? last_retry_after_
+                           : 0;
+  unlockState();
 }
 
 bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
-                            int number, bool flag) {
-  if (queue_ == nullptr || busy_) {
+                            int number, bool flag, uint32_t seq,
+                            const String& c) {
+  // no worker means no work can ever finish; never claim to be busy
+  if (queue_ == nullptr || worker_ == nullptr) {
     return false;
   }
+  // claim the single request slot
+  lockState();
+  if (busy_) {
+    unlockState();
+    return false;
+  }
+  busy_ = true;
+  unlockState();
+  // copy the arguments onto the heap for the worker
   Job* job = new Job();
   if (job == nullptr) {
+    lockState();
+    busy_ = false;
+    unlockState();
     return false;
   }
   job->op = op;
   job->a = a;
   job->b = b;
+  job->c = c;
   job->number = number;
   job->flag = flag;
-  busy_ = true;
+  job->seq = seq;
+  // hand the job to the worker queue
   if (xQueueSend(queue_, &job, 0) != pdTRUE) {
+    lockState();
     busy_ = false;
+    unlockState();
     delete job;
     return false;
   }
   return true;
 }
 
+// queue read and test requests
 bool SpotifyClient::startFetchDevices() { return enqueue(SpotifyOp::FetchDevices); }
 bool SpotifyClient::startFetchPlayer() { return enqueue(SpotifyOp::FetchPlayer); }
 bool SpotifyClient::startTest() { return enqueue(SpotifyOp::Test); }
 
+// queue a device transfer
 bool SpotifyClient::startTransfer(const String& device_id, bool play) {
   return enqueue(SpotifyOp::Transfer, device_id, String(), 0, play);
 }
 
+// queue context playback on a device
 bool SpotifyClient::startPlayContext(const String& device_id,
                                      const String& context_uri) {
   return enqueue(SpotifyOp::PlayContext, device_id, context_uri);
 }
 
+// queue context playback from a saved position
 bool SpotifyClient::startPlayContextAt(const String& device_id,
                                        const String& context_uri,
                                        long position_ms) {
@@ -355,6 +431,7 @@ bool SpotifyClient::startPrevious(const String& device_id) {
   return enqueue(SpotifyOp::Previous, device_id);
 }
 
+// queue volume and playback mode changes
 bool SpotifyClient::startSetVolume(const String& device_id, int percent) {
   return enqueue(SpotifyOp::SetVolume, device_id, String(), percent);
 }
@@ -368,6 +445,7 @@ bool SpotifyClient::startSetRepeat(const String& device_id,
   return enqueue(SpotifyOp::SetRepeat, device_id, state);
 }
 
+// queue liked-song reads and writes
 bool SpotifyClient::startFetchLike(const String& track_id) {
   return enqueue(SpotifyOp::FetchLike, track_id);
 }
@@ -379,21 +457,27 @@ bool SpotifyClient::startSetLike(const String& track_id, bool liked) {
 bool SpotifyClient::startAuthorize(const String& code,
                                    const String& verifier,
                                    const String& redirect_uri) {
-  if (queue_ == nullptr || busy_) {
+  if (queue_ == nullptr || worker_ == nullptr) {
     return false;
   }
-  Job* job = new Job();
-  if (job == nullptr) {
-    return false;
+  // drain a stale wake-up before arming this attempt
+  if (auth_sem_ != nullptr) {
+    while (xSemaphoreTake(auth_sem_, 0) == pdTRUE) {
+    }
   }
-  job->op = SpotifyOp::Authorize;
-  job->a = code;
-  job->b = verifier;
-  job->c = redirect_uri;
-  busy_ = true;
-  if (xQueueSend(queue_, &job, 0) != pdTRUE) {
-    busy_ = false;
-    delete job;
+  // arm a new generation and drop any old result
+  lockState();
+  const uint32_t seq = ++auth_generation_;
+  auth_pending_ = true;
+  auth_result_ = SpotifyResult();
+  unlockState();
+  if (!enqueue(SpotifyOp::Authorize, code, verifier, 0, false, seq,
+               redirect_uri)) {
+    lockState();
+    if (auth_generation_ == seq) {
+      auth_pending_ = false;
+    }
+    unlockState();
     return false;
   }
   return true;
@@ -404,53 +488,58 @@ bool SpotifyClient::takeAuthorizationResult(SpotifyResult& out,
   if (auth_sem_ == nullptr) {
     return false;
   }
+  // wait for the worker to finish authorization
   if (xSemaphoreTake(auth_sem_, pdMS_TO_TICKS(timeout_ms)) != pdTRUE) {
-    busy_ = false;
+    // the worker may still be running; never release the request slot here
     return false;
   }
-  if (result_mutex_ != nullptr) {
-    xSemaphoreTake(result_mutex_, portMAX_DELAY);
+  // take ownership of the stored result
+  bool got = false;
+  lockState();
+  if (auth_result_.op == SpotifyOp::Authorize &&
+      auth_result_.seq == auth_generation_) {
+    out = std::move(auth_result_);
+    auth_result_ = SpotifyResult();
+    auth_pending_ = false;
+    busy_ = false;
+    got = true;
+  } else {
+    // discard a stale result from a superseded attempt
+    auth_result_ = SpotifyResult();
   }
-  out = std::move(auth_result_);
-  auth_result_ = SpotifyResult();
-  if (result_mutex_ != nullptr) {
-    xSemaphoreGive(result_mutex_);
-  }
-  busy_ = false;
-  return true;
+  unlockState();
+  return got;
 }
 
 bool SpotifyClient::takeResult(SpotifyResult& out) {
-  if (result_mutex_ == nullptr) {
+  if (state_mutex_ == nullptr) {
     return false;
   }
   bool got = false;
-  xSemaphoreTake(result_mutex_, portMAX_DELAY);
+  // swap out a finished result if one exists
+  lockState();
   if (result_.op != SpotifyOp::None) {
     out = std::move(result_);
     result_ = SpotifyResult();
+    busy_ = false;
     got = true;
   }
-  xSemaphoreGive(result_mutex_);
-  if (got) {
-    busy_ = false;
-  }
+  unlockState();
   return got;
 }
 
 void SpotifyClient::publishSnapshot() {
-  if (snapshot_mutex_ == nullptr) {
+  if (state_mutex_ == nullptr) {
     return;
   }
   Snapshot snapshot;
+  // copy every shared field under the single state lock
+  lockState();
   snapshot.configured = configured_;
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
-    snapshot.client_mask = maskId(client_id_);
-    snapshot.secret_set = client_secret_.length() > 0;
-    snapshot.refresh_set = refresh_token_.length() > 0;
-    xSemaphoreGive(cred_mutex_);
-  }
+  snapshot.client_mask = maskId(client_id_);
+  snapshot.secret_set = client_secret_.length() > 0;
+  snapshot.refresh_set = refresh_token_.length() > 0;
+  // derive token lifetime from the expiry time
   snapshot.token_present = access_token_.length() > 0;
   uint32_t now = millis();
   int32_t remaining = static_cast<int32_t>(expires_at_ms_ - now);
@@ -463,68 +552,128 @@ void SpotifyClient::publishSnapshot() {
   snapshot.last_status = last_status_;
   snapshot.auth_failed = auth_failed_;
   snapshot.auth_rejected = auth_rejected_;
+  snapshot.auth_pending = auth_pending_;
+  snapshot.transport_ok = transport_ok_;
+  snapshot.transport_failures = transport_failures_;
+  snapshot.time_synced = time_synced_;
   snapshot.last_error = last_error_;
   snapshot.account = account_;
   snapshot.scopes = scopes_;
   snapshot.library_modify = scopes_.indexOf("user-library-modify") >= 0;
-  xSemaphoreTake(snapshot_mutex_, portMAX_DELAY);
+  // store the snapshot for readers
   snapshot_ = std::move(snapshot);
-  xSemaphoreGive(snapshot_mutex_);
+  unlockState();
 }
 
 SpotifyClient::Snapshot SpotifyClient::snapshotCopy() const {
   Snapshot snapshot;
-  if (snapshot_mutex_ == nullptr) {
+  if (state_mutex_ == nullptr) {
     return snapshot;
   }
-  xSemaphoreTake(snapshot_mutex_, portMAX_DELAY);
+  // take a consistent copy under the lock
+  lockState();
   snapshot = snapshot_;
-  xSemaphoreGive(snapshot_mutex_);
+  unlockState();
   return snapshot;
 }
 
-bool SpotifyClient::hasToken() const { return snapshotCopy().token_present; }
-bool SpotifyClient::tokenValid() const { return snapshotCopy().token_valid; }
-bool SpotifyClient::authFailed() const { return snapshotCopy().auth_failed; }
-bool SpotifyClient::authRejected() const { return snapshotCopy().auth_rejected; }
-String SpotifyClient::account() const { return snapshotCopy().account; }
-String SpotifyClient::scopes() const { return snapshotCopy().scopes; }
-
-bool SpotifyClient::libraryModify() const {
-  return snapshotCopy().library_modify;
+bool SpotifyClient::appCredentialsSet() const {
+  lockState();
+  const bool set = client_id_.length() > 0 && client_secret_.length() > 0;
+  unlockState();
+  return set;
 }
+
+bool SpotifyClient::busy() const {
+  lockState();
+  const bool busy = busy_;
+  unlockState();
+  return busy;
+}
+
+bool SpotifyClient::authPending() const {
+  lockState();
+  const bool pending = auth_pending_;
+  unlockState();
+  return pending;
+}
+
+bool SpotifyClient::transportHealthy() const {
+  lockState();
+  const bool ok = transport_ok_;
+  unlockState();
+  return ok;
+}
+
+void SpotifyClient::setTimeSynced(bool synced) {
+  lockState();
+  const bool changed = time_synced_ != synced;
+  time_synced_ = synced;
+  if (synced) {
+    time_gate_logged_ = false;
+  }
+  unlockState();
+  if (!changed) {
+    return;
+  }
+  log_->info("SPOT", "clock %s; Spotify requests %s",
+             synced ? "synced (NTP)" : "not synced",
+             synced ? "enabled" : "held until NTP");
+  publishSnapshot();
+}
+
+bool SpotifyClient::timeSynced() const {
+  lockState();
+  const bool synced = time_synced_;
+  unlockState();
+  return synced;
+}
+
+bool SpotifyClient::hasToken() const {
+  lockState();
+  const bool present = access_token_.length() > 0;
+  unlockState();
+  return present;
+}
+
+bool SpotifyClient::hasSessionToken() const {
+  lockState();
+  const bool present = access_token_.length() > 0 ||
+                       active_refresh_token_.length() > 0 ||
+                       refresh_token_.length() > 0;
+  unlockState();
+  return present;
+}
+
+bool SpotifyClient::authRejected() const {
+  lockState();
+  const bool rejected = auth_rejected_;
+  unlockState();
+  return rejected;
+}
+
 String SpotifyClient::lastError() const { return snapshotCopy().last_error; }
 int SpotifyClient::lastStatus() const { return snapshotCopy().last_status; }
 
-uint32_t SpotifyClient::requests() const { return snapshotCopy().requests; }
-uint32_t SpotifyClient::failures() const { return snapshotCopy().failures; }
-
-uint32_t SpotifyClient::tokenRefreshes() const {
-  return snapshotCopy().token_refreshes;
-}
-
-uint32_t SpotifyClient::rateLimits() const {
-  return snapshotCopy().rate_limits;
-}
-
-uint32_t SpotifyClient::lastRequestMs() const { return last_request_ms_; }
-
-uint32_t SpotifyClient::tokenExpiresInMs() const {
-  return snapshotCopy().expires_in_ms;
-}
-
 bool SpotifyClient::loadCredentials() {
+  lockState();
+  // fall back to credentials already held in ram
   if (!nvs_open_) {
-    configured_ = client_id_.length() > 0 && client_secret_.length() > 0 &&
-                  refresh_token_.length() > 0;
-    return configured_;
+    configured_ = client_id_.length() > 0 && client_secret_.length() > 0;
+    const bool ok = configured_;
+    unlockState();
+    return ok;
   }
+  // read credentials from nvs
   client_id_ = prefs_.getString("cid", "");
   client_secret_ = prefs_.getString("csec", "");
   refresh_token_ = prefs_.getString("rtok", "");
-  configured_ = client_id_.length() > 0 && client_secret_.length() > 0 &&
-                refresh_token_.length() > 0;
-  return configured_;
+  // app credentials are what "configured" means; a refresh token is optional
+  // because a per-user token can drive the session on a fresh device
+  configured_ = client_id_.length() > 0 && client_secret_.length() > 0;
+  const bool ok = configured_;
+  unlockState();
+  return ok;
 }
 
 bool SpotifyClient::beginAuthorization(const String& device_url,
@@ -536,17 +685,17 @@ bool SpotifyClient::beginAuthorization(const String& device_url,
     return false;
   }
   String cid;
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
-  }
+  String csec;
+  // copy the app credentials under the lock
+  lockState();
   cid = client_id_;
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreGive(cred_mutex_);
-  }
-  if (cid.length() == 0 || client_secret_.length() == 0) {
+  csec = client_secret_;
+  unlockState();
+  if (cid.length() == 0 || csec.length() == 0) {
     error = "save the Spotify client id and secret first";
     return false;
   }
+  // normalize the device url used as the return address
   String base = device_url;
   base.trim();
   while (base.endsWith("/")) {
@@ -556,22 +705,26 @@ bool SpotifyClient::beginAuthorization(const String& device_url,
     error = "device URL must start with http://";
     return false;
   }
+  // build the pkce verifier challenge and signed state
   const String verifier = randomUrlToken(64);
   const String nonce = randomUrlToken(32);
   uint8_t digest[32];
   mbedtls_sha256_ret(reinterpret_cast<const unsigned char*>(verifier.c_str()),
                      verifier.length(), digest, 0);
   const String challenge = base64UrlEncode(digest, sizeof(digest));
+  // wrap the nonce and device url into the state value
   const String state_json = String("{\"n\":\"") + nonce + "\",\"d\":\"" +
                             base + "\"}";
   const String state = base64UrlEncode(
       reinterpret_cast<const uint8_t*>(state_json.c_str()), state_json.length());
+  // remember the login state for the callback
   if (prefs_.putString("pkce_verifier", verifier) == 0 ||
       prefs_.putString("pkce_nonce", nonce) == 0 ||
       prefs_.putUInt("pkce_expiry", millis() + 600000) == 0) {
     error = "could not store the login state";
     return false;
   }
+  // assemble the authorization url
   url = "https://accounts.spotify.com/authorize?response_type=code";
   url += "&client_id=";
   url += urlEncode(cid);
@@ -596,6 +749,7 @@ bool SpotifyClient::validateAuthorizationState(const String& state,
     error = "spotify NVS namespace is unavailable";
     return false;
   }
+  // check that a login is pending and not expired
   const String nonce = prefs_.getString("pkce_nonce", "");
   const uint32_t expiry = prefs_.getUInt("pkce_expiry", 0);
   if (nonce.length() == 0 ||
@@ -603,6 +757,7 @@ bool SpotifyClient::validateAuthorizationState(const String& state,
     error = "login state expired or was not started";
     return false;
   }
+  // decode and parse the returned state
   JsonDoc doc;
   String parse_error;
   const String decoded = base64UrlDecode(state);
@@ -610,12 +765,14 @@ bool SpotifyClient::validateAuthorizationState(const String& state,
     error = "login state is not valid JSON";
     return false;
   }
+  // confirm the nonce matches the pending login
   const JsonValue* n = doc.root()->get("n");
   const JsonValue* d = doc.root()->get("d");
   if (n == nullptr || !n->isString() || n->text != nonce) {
     error = "login state nonce does not match";
     return false;
   }
+  // confirm the device url is a plain http address
   if (d == nullptr || !d->isString() || !d->text.startsWith("http://")) {
     error = "login state device URL is invalid";
     return false;
@@ -625,6 +782,7 @@ bool SpotifyClient::validateAuthorizationState(const String& state,
 }
 
 String SpotifyClient::authorizationVerifier() {
+  // read back the verifier saved for this login
   return prefs_.getString("pkce_verifier", "");
 }
 
@@ -632,6 +790,7 @@ void SpotifyClient::clearAuthorization() {
   if (!nvs_open_) {
     return;
   }
+  // drop any stored login state
   prefs_.remove("pkce_verifier");
   prefs_.remove("pkce_nonce");
   prefs_.remove("pkce_expiry");
@@ -640,13 +799,19 @@ void SpotifyClient::clearAuthorization() {
 bool SpotifyClient::authorize(const String& code, const String& verifier,
                               const String& redirect_uri, SpotifyResult& out) {
   out.op = SpotifyOp::Authorize;
-  const String cid = client_id_;
-  const String csec = client_secret_;
+  // copy the app credentials for the exchange
+  String cid;
+  String csec;
+  lockState();
+  cid = client_id_;
+  csec = client_secret_;
+  unlockState();
   if (cid.length() == 0 || csec.length() == 0) {
     out.error = "spotify app credentials are not configured";
     return false;
   }
 
+  // exchange the authorization code for tokens
   String body = "grant_type=authorization_code&code=" + urlEncode(code);
   body += "&redirect_uri=" + urlEncode(redirect_uri);
   body += "&client_id=" + urlEncode(cid);
@@ -656,6 +821,7 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
                            body, "application/x-www-form-urlencoded", nullptr,
                            nullptr, false);
   accounts_client_.stop();
+  // report a failed exchange
   if (!token.transport || token.status != 200) {
     out.error = token.transport ? String("token exchange HTTP ") + token.status
                                 : token.error;
@@ -664,12 +830,14 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
     return false;
   }
 
+  // parse the token response
   JsonDoc token_doc;
   String parse_error;
   if (!token_doc.parse(token.body, parse_error)) {
     out.error = "token response is not valid JSON";
     return false;
   }
+  // pull the tokens and granted scopes
   const JsonValue* access = token_doc.root()->get("access_token");
   const JsonValue* refresh = token_doc.root()->get("refresh_token");
   const JsonValue* scope = token_doc.root()->get("scope");
@@ -682,10 +850,16 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   const long expires_in = jsonLong(token_doc.root()->get("expires_in"), 3600);
 
   
-  
-  const String old_access = access_token_;
-  const uint32_t old_expires = expires_at_ms_;
-  const String old_scopes = scopes_;
+
+  // use the new token briefly to read the profile
+  String old_access;
+  uint32_t old_expires = 0;
+  String old_scopes;
+  String bearer;
+  lockState();
+  old_access = access_token_;
+  old_expires = expires_at_ms_;
+  old_scopes = scopes_;
   access_token_ = access->text;
   expires_at_ms_ = millis() + static_cast<uint32_t>(expires_in) * 1000UL;
   if (scope != nullptr && scope->isString()) {
@@ -693,12 +867,19 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   } else {
     scopes_ = kAuthorizeScopes;
   }
+  bearer = access_token_;
+  unlockState();
+  // read the profile for the account name
   Result me = doRequest(kApiHost, api_client_, "GET", "/v1/me", "", nullptr,
-                        access_token_.c_str(), nullptr, false);
+                        bearer.c_str(), nullptr, false);
+  // put the previous token state back
+  lockState();
   access_token_ = old_access;
   expires_at_ms_ = old_expires;
   scopes_ = old_scopes;
+  unlockState();
   api_client_.stop();
+  // report a failed profile request
   if (!me.transport || me.status != 200) {
     out.error = me.transport ? String("profile request HTTP ") + me.status
                              : me.error;
@@ -706,17 +887,20 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
                out.error.c_str());
     return false;
   }
+  // parse the profile response
   JsonDoc me_doc;
   if (!me_doc.parse(me.body, parse_error)) {
     out.error = "profile response is not valid JSON";
     return false;
   }
+  // require the spotify user id
   const JsonValue* id = me_doc.root()->get("id");
   const JsonValue* display = me_doc.root()->get("display_name");
   if (id == nullptr || !id->isString() || id->text.length() == 0) {
     out.error = "profile response is missing the Spotify user id";
     return false;
   }
+  // return the authorization outcome
   out.op = SpotifyOp::Authorize;
   out.ok = true;
   out.account = id->text;
@@ -736,10 +920,10 @@ void SpotifyClient::setActiveRefreshToken(const String& token,
                                           const String& label) {
   String next = token;
   next.trim();
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
-  }
+  // swap the active token under the shared state lock
+  lockState();
   const bool changed = next != active_refresh_token_;
+  // a new token invalidates the current access token
   if (changed) {
     active_refresh_token_ = next;
     access_token_ = "";
@@ -748,12 +932,12 @@ void SpotifyClient::setActiveRefreshToken(const String& token,
     auth_failed_ = false;
     auth_rejected_ = false;
   }
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreGive(cred_mutex_);
-  }
-  if (changed && log_ != nullptr) {
+  unlockState();
+  // log which token source is now active
+  if (changed) {
     log_->info("SPOT", "active token source: %s",
                next.length() > 0 ? label.c_str() : "app credential fallback");
+    publishSnapshot();
   }
 }
 
@@ -762,67 +946,80 @@ bool SpotifyClient::saveCredentials(const String& client_id,
                                     const String& refresh_token,
                                     String& error) {
   error = "";
-  if (busy_) {
-    error = "a Spotify request is in progress; retry in a moment";
-    return false;
-  }
+  // copy the inputs and trim them
   String cid = client_id;
   String csec = client_secret;
   String rtok = refresh_token;
   cid.trim();
   csec.trim();
   rtok.trim();
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
-  }
+  lockState();
+  // fill blank fields from the stored credentials
   if (cid.length() == 0) {
     cid = client_id_;
   }
   if (csec.length() == 0) {
     csec = client_secret_;
   }
-  if (rtok.length() == 0) {
+  const bool rotated = cid != client_id_ || csec != client_secret_;
+  if (rtok.length() == 0 && !rotated) {
     rtok = refresh_token_;
   }
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreGive(cred_mutex_);
-  }
-  if (cid.length() == 0 || csec.length() == 0 || rtok.length() == 0) {
-    error = "client_id, client_secret and refresh_token are required";
+  // only app credentials are required; a user token can supply the session
+  if (cid.length() == 0 || csec.length() == 0) {
+    unlockState();
+    error = "client_id and client_secret are required";
     return false;
   }
   if (!nvs_open_) {
+    unlockState();
     error = "spotify NVS namespace is unavailable";
     return false;
   }
-  bool ok = prefs_.putString("cid", cid) && prefs_.putString("csec", csec) &&
-            prefs_.putString("rtok", rtok);
+  // save the credentials to nvs
+  bool ok = prefs_.putString("cid", cid) && prefs_.putString("csec", csec);
+  if (ok) {
+    if (rtok.length() == 0) {
+      prefs_.remove("rtok");
+    } else {
+      ok = prefs_.putString("rtok", rtok);
+    }
+  }
   if (!ok) {
+    unlockState();
     error = "failed to save spotify credentials";
     return false;
   }
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
-  }
+  // publish the new credentials to the client state
   client_id_ = cid;
   client_secret_ = csec;
   refresh_token_ = rtok;
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreGive(cred_mutex_);
-  }
   configured_ = true;
-  invalidateToken("credentials changed");
-  resetAuthFailure();
+  // rotating the app invalidates every token issued for the old app
+  if (rotated) {
+    active_refresh_token_.clear();
+    log_->warn("SPOT",
+               "app credentials changed; the active per-user token was "
+               "cleared and users must sign in again");
+  }
+  // reset token and account state for the new credentials
+  access_token_.clear();
+  expires_at_ms_ = 0;
+  token_retry_at_ms_ = 0;
+  auth_failed_ = false;
+  auth_rejected_ = false;
   account_.clear();
   scopes_.clear();
+  last_error_.clear();
+  unlockState();
   publishSnapshot();
-  if (log_ != nullptr) {
-    log_->info("SPOT", "credentials saved (values not logged)");
-  }
+  log_->info("SPOT", "credentials saved (refresh token %s)",
+             rtok.length() > 0 ? "present" : "absent");
   return true;
 }
 
 String SpotifyClient::maskId(const String& value) {
+  // mask credential and id values for display
   if (value.length() == 0) {
     return String();
   }
@@ -833,6 +1030,7 @@ String SpotifyClient::maskId(const String& value) {
 }
 
 void SpotifyClient::appendEscaped(String& out, const String& value) {
+  // escape characters that cannot appear in json
   for (size_t i = 0; i < value.length(); ++i) {
     unsigned char c = static_cast<unsigned char>(value[i]);
     switch (c) {
@@ -865,6 +1063,7 @@ void SpotifyClient::appendEscaped(String& out, const String& value) {
 }
 
 String SpotifyClient::configJson() const {
+  // assemble the config json
   Snapshot s = snapshotCopy();
   String out;
   out.reserve(640);
@@ -900,6 +1099,14 @@ String SpotifyClient::configJson() const {
   out += s.auth_failed ? "true" : "false";
   out += ",\"auth_rejected\":";
   out += s.auth_rejected ? "true" : "false";
+  out += ",\"auth_pending\":";
+  out += s.auth_pending ? "true" : "false";
+  out += ",\"transport_ok\":";
+  out += s.transport_ok ? "true" : "false";
+  out += ",\"transport_failures\":";
+  out += static_cast<unsigned long>(s.transport_failures);
+  out += ",\"ntp_synced\":";
+  out += s.time_synced ? "true" : "false";
   out += ",\"last_error\":\"";
   appendEscaped(out, s.last_error);
   out += "\",\"insecure_tls\":false,\"tls_pinned\":true}";
@@ -907,13 +1114,14 @@ String SpotifyClient::configJson() const {
 }
 
 String SpotifyClient::stateJson() const {
+  // assemble the state json
   Snapshot s = snapshotCopy();
   String out;
   out.reserve(340);
   out += "{\"configured\":";
   out += s.configured ? "true" : "false";
   out += ",\"busy\":";
-  out += busy_ ? "true" : "false";
+  out += busy() ? "true" : "false";
   out += ",\"library_modify\":";
   out += s.library_modify ? "true" : "false";
   out += ",\"token\":\"";
@@ -934,6 +1142,12 @@ String SpotifyClient::stateJson() const {
   out += s.auth_failed ? "true" : "false";
   out += ",\"auth_rejected\":";
   out += s.auth_rejected ? "true" : "false";
+  out += ",\"auth_pending\":";
+  out += s.auth_pending ? "true" : "false";
+  out += ",\"transport_ok\":";
+  out += s.transport_ok ? "true" : "false";
+  out += ",\"ntp_synced\":";
+  out += s.time_synced ? "true" : "false";
   out += ",\"last_error\":\"";
   appendEscaped(out, s.last_error);
   out += "\",\"account\":\"";
@@ -943,34 +1157,41 @@ String SpotifyClient::stateJson() const {
 }
 
 void SpotifyClient::invalidateToken(const char* reason) {
+  // force the next request to fetch a new token
+  lockState();
   access_token_.clear();
   expires_at_ms_ = 0;
-  if (log_ != nullptr && reason != nullptr) {
-    log_->info("SPOT", "access token invalidated: %s", reason);
-  }
+  unlockState();
+  log_->info("SPOT", "access token invalidated: %s", reason);
 }
 
 void SpotifyClient::resetAuthFailure() {
+  // clear the paused auth state
+  lockState();
   auth_failed_ = false;
   auth_rejected_ = false;
   token_retry_at_ms_ = 0;
   last_error_.clear();
+  unlockState();
 }
 
 void SpotifyClient::debugExpireToken() {
-  if (busy_) {
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "debug: expire ignored, worker busy");
-    }
+  // refuse while the worker is busy
+  if (busy()) {
+    log_->warn("SPOT", "debug: expire ignored, worker busy");
     return;
   }
-  if (access_token_.length() > 0) {
+  // push the expiry into the past
+  lockState();
+  const bool has_token = access_token_.length() > 0;
+  if (has_token) {
     expires_at_ms_ = millis() - 1;
+  }
+  unlockState();
+  if (has_token) {
     publishSnapshot();
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "debug: access token forced expired; next request must refresh");
-    }
-  } else if (log_ != nullptr) {
+    log_->warn("SPOT", "debug: access token forced expired; next request must refresh");
+  } else {
     log_->warn("SPOT", "debug: no access token to expire");
   }
 }
@@ -982,20 +1203,23 @@ void SpotifyClient::debugForceRateLimit(int seconds) {
   if (seconds > 300) {
     seconds = 300;
   }
+  // arm the next request to return a rate limit
+  lockState();
   forced_429_seconds_ = seconds;
-  if (log_ != nullptr) {
-    log_->warn("SPOT", "debug: next request will return a synthetic 429 (%d s)", seconds);
-  }
+  unlockState();
+  log_->warn("SPOT", "debug: next request will return a synthetic 429 (%d s)", seconds);
 }
 
 bool SpotifyClient::debugSetHostIp(const String& host, const String& ip) {
-  if (busy_) {
+  if (busy()) {
     return false;
   }
+  // validate the requested address
   IPAddress address;
   if (!address.fromString(ip)) {
     return false;
   }
+  // pick the cache for the host
   HostCache* cache = nullptr;
   if (host == kApiHost) {
     cache = &api_cache_;
@@ -1004,13 +1228,13 @@ bool SpotifyClient::debugSetHostIp(const String& host, const String& ip) {
   } else {
     return false;
   }
+  lockState();
   cache->valid = true;
   cache->ip = address;
   cache->resolved_ms = millis();
-  if (log_ != nullptr) {
-    log_->warn("SPOT", "debug: %s pinned to %s", host.c_str(),
-               address.toString().c_str());
-  }
+  unlockState();
+  log_->warn("SPOT", "debug: %s pinned to %s", host.c_str(),
+             address.toString().c_str());
   return true;
 }
 
@@ -1020,6 +1244,7 @@ String SpotifyClient::base64Encode(const String& value) {
   String out;
   out.reserve(((value.length() + 2) / 3) * 4);
   size_t length = value.length();
+  // encode three bytes at a time with padding
   for (size_t i = 0; i < length; i += 3) {
     uint32_t a = static_cast<unsigned char>(value[i]);
     uint32_t b = i + 1 < length ? static_cast<unsigned char>(value[i + 1]) : 0;
@@ -1037,6 +1262,7 @@ String SpotifyClient::urlEncode(const String& value) {
   String out;
   out.reserve(value.length() * 3);
   static const char* hex = "0123456789ABCDEF";
+  // percent-encode everything outside the unreserved set
   for (size_t i = 0; i < value.length(); ++i) {
     unsigned char c = static_cast<unsigned char>(value[i]);
     if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -1061,14 +1287,22 @@ String SpotifyClient::jsonQuote(const String& value) {
 bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
                                 HostCache& cache, String& error) {
   error = "";
+  // reuse an open connection
   if (client.connected()) {
     return true;
   }
   uint32_t now = millis();
+  // resolve the host when the cache is missing or stale
   if (!cache.valid || (now - cache.resolved_ms) > kHostCacheMs) {
     IPAddress address;
     uint32_t started = millis();
-    if (!WiFi.hostByName(host.c_str(), address)) {
+    bool resolved = false;
+    {
+      // the lwIP resolver is shared with the MQTT worker and is not reentrant
+      DnsGuard guard;
+      resolved = WiFi.hostByName(host.c_str(), address);
+    }
+    if (!resolved) {
       cache.valid = false;
       error = String("dns lookup failed for ") + host;
       return false;
@@ -1076,25 +1310,42 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
     cache.ip = address;
     cache.valid = true;
     cache.resolved_ms = now;
-    if (log_ != nullptr) {
-      log_->info("SPOT", "DNS %s -> %s (%lu ms)", host.c_str(),
-                 address.toString().c_str(),
-                 static_cast<unsigned long>(millis() - started));
-    }
+    log_->info("SPOT", "DNS %s -> %s (%lu ms)", host.c_str(),
+               address.toString().c_str(),
+               static_cast<unsigned long>(millis() - started));
   }
-  
-  
-  
+  // one connect attempt per request; the caller owns any retry policy
+  const String ip = cache.ip.toString();
   if (!client.connect(cache.ip, 443, host.c_str(), kSpotifyCaBundle, nullptr,
                       nullptr)) {
+    // keep the resolved address for the error report before invalidating
     cache.valid = false;
-    error = String("TLS connect failed for ") + host;
+    char tls_buf[128] = {0};
+    client.lastError(tls_buf, sizeof(tls_buf));
+    const String tls_error = tls_buf;
+    String kind = "TLS";
+    if (!timeSynced()) {
+      kind = "TLS/time (clock not synced)";
+    } else if (tls_error.indexOf("not yet valid") >= 0 ||
+               tls_error.indexOf("expired") >= 0 ||
+               tls_error.indexOf("ASN1") >= 0) {
+      kind = "TLS/time (certificate date check)";
+    }
+    error = kind + String(" connect failed for ") + host + " at " + ip;
+    if (tls_error.length() > 0) {
+      error += String(": ") + tls_error;
+    }
+    log_->warn("SPOT", "TLS connect failed for %s: heap free=%lu max_block=%lu",
+               host.c_str(),
+               static_cast<unsigned long>(ESP.getFreeHeap()),
+               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
     return false;
   }
-  if (log_ != nullptr) {
-    log_->debug("SPOT", "connected to %s at %s", host.c_str(),
-                cache.ip.toString().c_str());
-  }
+  log_->debug("SPOT",
+              "connected to %s at %s; free heap=%lu max_block=%lu",
+              host.c_str(), ip.c_str(),
+              static_cast<unsigned long>(ESP.getFreeHeap()),
+              static_cast<unsigned long>(ESP.getMaxAllocHeap()));
   return true;
 }
 
@@ -1103,6 +1354,7 @@ SpotifyClient::Result SpotifyClient::doRequest(
     const String& path, const String& body, const char* content_type,
     const char* bearer, const char* basic, bool retry_401) {
   Result result;
+  // normalize the method and strip the query for logs
   String method_text = method != nullptr ? String(method) : String("GET");
   String path_prefix = path;
   int query = path_prefix.indexOf('?');
@@ -1110,148 +1362,235 @@ SpotifyClient::Result SpotifyClient::doRequest(
     path_prefix = path_prefix.substring(0, query);
   }
 
-  HostCache& cache = (host == kAccountsHost) ? accounts_cache_ : api_cache_;
-  String connect_error;
-  if (!connectHost(client, host, cache, connect_error)) {
-    
-    
-    
-    client.stop();
-    delay(100);
-    if (!connectHost(client, host, cache, connect_error)) {
-      result.transport = false;
-      result.status = 0;
-      result.error = connect_error;
-      ++failures_;
-      setError(result.error);
-      if (log_ != nullptr) {
-        log_->warn("SPOT", "HTTP %s %s: %s (after retry)",
-                   method_text.c_str(), path_prefix.c_str(),
-                   connect_error.c_str());
-      }
-      return result;
-    }
-  }
+  // every request starts with a clean transport status
+  lockState();
+  last_status_ = 0;
+  last_retry_after_ = 0;
+  unlockState();
 
-  
-  
-  
-  HTTPClient& http = (host == kAccountsHost) ? accounts_http_ : api_http_;
-  
-  
-  http.setReuse(host != kAccountsHost);
-  http.setConnectTimeout(6000);
-  http.setTimeout(8000);
-  if (!http.begin(client, host, 443, path, true)) {
+  // no wall clock means certificate dates cannot be validated
+  if (!timeSynced()) {
+    last_transport_ = false;
+    last_attempted_ = false;
     result.transport = false;
     result.status = 0;
-    result.error = "https begin failed";
+    result.error = "clock not synced (NTP pending)";
+    lockState();
     ++failures_;
-    setError(result.error);
-    client.stop();
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "HTTP %s %s: cannot begin TLS connection",
+    last_error_ = result.error;
+    const bool first = !time_gate_logged_;
+    time_gate_logged_ = true;
+    unlockState();
+    if (first) {
+      log_->info("SPOT",
+                 "HTTP %s %s held: clock not synced, waiting for NTP",
                  method_text.c_str(), path_prefix.c_str());
     }
     return result;
   }
-  http.addHeader("User-Agent", "vulpdex/" VULPDEX_VERSION);
-  if (bearer != nullptr && bearer[0] != '\0') {
-    http.addHeader("Authorization", String("Bearer ") + bearer);
-  } else if (basic != nullptr && basic[0] != '\0') {
-    http.addHeader("Authorization", String("Basic ") + basic);
-  }
-  if (content_type != nullptr && body.length() > 0) {
-    http.addHeader("Content-Type", content_type);
-  }
-  
-  
-  if (body.length() == 0 &&
-      (method_text == "PUT" || method_text == "POST")) {
-    http.addHeader("Content-Length", "0");
+
+  // pick the host cache and issue exactly one connect attempt
+  HostCache& cache = (host == kAccountsHost) ? accounts_cache_ : api_cache_;
+  HTTPClient& http = (host == kAccountsHost) ? accounts_http_ : api_http_;
+  String connect_error;
+  if (!connectHost(client, host, cache, connect_error)) {
+    last_transport_ = false;
+    last_attempted_ = true;
+    result.transport = false;
+    result.status = 0;
+    result.error = connect_error;
+    lockState();
+    ++failures_;
+    const uint32_t streak = ++transport_failures_;
+    transport_ok_ = false;
+    last_error_ = result.error;
+    unlockState();
+    if (streak == 1) {
+      log_->warn("SPOT", "HTTP %s %s: %s", method_text.c_str(),
+                 path_prefix.c_str(), connect_error.c_str());
+    } else {
+      log_->debug("SPOT", "HTTP %s %s: %s (attempt %lu)", method_text.c_str(),
+                  path_prefix.c_str(), connect_error.c_str(),
+                  static_cast<unsigned long>(streak));
+    }
+    client.stop();
+    return result;
   }
 
+  // at most two sends: one retry when the server dropped the connection
+  bool transport_fail = false;
+  String failure_error;
   uint32_t started = millis();
-  int code = 0;
-  if (method_text == "GET") {
-    code = http.GET();
-  } else if (method_text == "PUT") {
-    code = http.PUT(body);
-  } else if (method_text == "POST") {
-    code = http.POST(body);
-  } else if (method_text == "DELETE") {
-    code = http.sendRequest("DELETE");
-  } else {
-    code = http.sendRequest(method_text.c_str());
-  }
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (attempt > 0) {
+      // the dropped socket cannot be reused
+      client.stop();
+      String retry_error;
+      if (!connectHost(client, host, cache, retry_error)) {
+        transport_fail = true;
+        failure_error = retry_error;
+        break;
+      }
+    }
+    // tune reuse and timeouts for this host
+    http.setReuse(host != kAccountsHost);
+    http.setConnectTimeout(6000);
+    http.setTimeout(8000);
+    if (!http.begin(client, host, 443, path, true)) {
+      http.end();
+      transport_fail = true;
+      failure_error = "https begin failed";
+      break;
+    }
+    // add auth and content headers
+    http.addHeader("User-Agent", "vulpdex/" VULPDEX_VERSION);
+    if (bearer != nullptr && bearer[0] != '\0') {
+      http.addHeader("Authorization", String("Bearer ") + bearer);
+    } else if (basic != nullptr && basic[0] != '\0') {
+      http.addHeader("Authorization", String("Basic ") + basic);
+    }
+    if (content_type != nullptr && body.length() > 0) {
+      http.addHeader("Content-Type", content_type);
+    }
+    // empty bodies still need an explicit length
+    if (body.length() == 0 &&
+        (method_text == "PUT" || method_text == "POST")) {
+      http.addHeader("Content-Length", "0");
+    }
 
-  ++requests_;
-  last_status_ = code;
-  last_request_ms_ = millis() - started;
-  if (log_ != nullptr) {
-    log_->debug("SPOT", "HTTP %s %s remote %s", method_text.c_str(),
-                path_prefix.c_str(), client.remoteIP().toString().c_str());
-  }
-  if (code > 0) {
+    // send the request
+    int code = 0;
+    if (method_text == "GET") {
+      code = http.GET();
+    } else if (method_text == "PUT") {
+      code = http.PUT(body);
+    } else if (method_text == "POST") {
+      code = http.POST(body);
+    } else if (method_text == "DELETE") {
+      code = http.sendRequest("DELETE");
+    } else {
+      code = http.sendRequest(method_text.c_str());
+    }
+    ++requests_;
+    lockState();
+    last_status_ = code;
+    unlockState();
+    const String remote = client.remoteIP().toString();
+
+    if (code <= 0) {
+      http.end();
+      // a lost connection gets exactly one fresh attempt
+      if (code == HTTPC_ERROR_CONNECTION_LOST && attempt == 0) {
+        log_->debug("SPOT", "HTTP %s %s connection lost; retrying once",
+                    method_text.c_str(), path_prefix.c_str());
+        continue;
+      }
+      client.stop();
+      transport_fail = true;
+      failure_error = http.errorToString(code);
+      break;
+    }
+
+    // read the body: -1 means chunked, 0 means no body
     result.transport = true;
     result.status = code;
-    
-    
-    
+    result.body = "";
+    bool chunked = false;
     if (code != 204) {
-      int size = http.getSize();
-      if (size > 0) {
+      const int size = http.getSize();
+      chunked = size < 0;
+      if (size != 0) {
         result.body = http.getString();
       }
     }
-    String retry = http.header("Retry-After");
-    if (retry.length() > 0) {
-      result.retry_after = retry.toInt();
-      last_retry_after_ = result.retry_after;
-    } else {
-      result.retry_after = 0;
-      last_retry_after_ = 0;
+    // a declared length that does not match means a truncated body
+    const String declared_header = http.header("Content-Length");
+    const int declared = declared_header.length() > 0 ? declared_header.toInt() : 0;
+    // capture the rate limit hint
+    const String retry = http.header("Retry-After");
+    result.retry_after = retry.length() > 0 ? retry.toInt() : 0;
+    lockState();
+    last_retry_after_ = result.retry_after;
+    unlockState();
+    http.end();
+
+    const bool short_body =
+        !chunked && declared > 0 &&
+        static_cast<int>(result.body.length()) != declared;
+    // never keep a chunked or truncated socket for reuse
+    if (chunked || short_body) {
+      client.stop();
     }
+    if (short_body) {
+      const unsigned got = static_cast<unsigned>(result.body.length());
+      result.transport = false;
+      result.status = 0;
+      result.body = "";
+      transport_fail = true;
+      failure_error = String("short body (") + got + " of " + declared +
+                      " bytes)";
+      break;
+    }
+    // drop a rejected connection
     if (code >= 400) {
-      ++failures_;
-      setError(String("HTTP ") + code);
-      if (log_ != nullptr) {
-        log_->warn("SPOT", "HTTP %s %s -> %d (%lu ms)",
-                   method_text.c_str(), path_prefix.c_str(), code,
-                   static_cast<unsigned long>(last_request_ms_));
-      }
-    } else {
-      if (log_ != nullptr) {
-        log_->info("SPOT", "HTTP %s %s -> %d (%lu ms)",
-                   method_text.c_str(), path_prefix.c_str(), code,
-                   static_cast<unsigned long>(last_request_ms_));
-      }
+      client.stop();
     }
-  } else {
+    log_->debug("SPOT", "HTTP %s %s code=%d remote=%s chunked=%d bytes=%u",
+                method_text.c_str(), path_prefix.c_str(), code,
+                remote.c_str(), chunked ? 1 : 0,
+                static_cast<unsigned>(result.body.length()));
+    break;
+  }
+
+  last_request_ms_ = millis() - started;
+  if (transport_fail) {
+    last_transport_ = false;
+    last_attempted_ = true;
     result.transport = false;
-    result.status = code;
-    result.error = http.errorToString(code);
+    result.status = 0;
+    result.error = failure_error;
+    lockState();
     ++failures_;
-    setError(result.error);
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "HTTP %s %s transport error %d: %s (%lu ms)",
-                 method_text.c_str(), path_prefix.c_str(), code,
+    const uint32_t streak = ++transport_failures_;
+    transport_ok_ = false;
+    last_status_ = 0;
+    last_retry_after_ = 0;
+    last_error_ = result.error.length() > 0 ? result.error
+                                            : String("transport error");
+    unlockState();
+    if (streak == 1) {
+      log_->warn("SPOT", "HTTP %s %s transport error: %s (%lu ms)",
+                 method_text.c_str(), path_prefix.c_str(),
                  result.error.c_str(),
                  static_cast<unsigned long>(last_request_ms_));
+    } else {
+      log_->debug("SPOT", "HTTP %s %s transport error: %s (attempt %lu, %lu ms)",
+                  method_text.c_str(), path_prefix.c_str(),
+                  result.error.c_str(), static_cast<unsigned long>(streak),
+                  static_cast<unsigned long>(last_request_ms_));
     }
+    return result;
   }
-  const String conn_header = http.header("Connection");
-  http.end();
-  
-  
-  if (code < 0 || (code > 0 && code >= 400)) {
-    client.stop();
+
+  // the server answered over TLS; the link is healthy even on an error code
+  last_transport_ = true;
+  last_attempted_ = true;
+  lockState();
+  transport_ok_ = true;
+  transport_failures_ = 0;
+  if (result.status >= 400) {
+    ++failures_;
+    last_error_ = String("HTTP ") + result.status;
   }
-  if (log_ != nullptr) {
-    log_->debug("SPOT", "HTTP %s %s code=%d conn=%s client_after=%d",
-                method_text.c_str(), path_prefix.c_str(), code,
-                conn_header.length() > 0 ? conn_header.c_str() : "none",
-                client.connected() ? 1 : 0);
+  unlockState();
+  if (result.status >= 400) {
+    log_->warn("SPOT", "HTTP %s %s -> %d (%lu ms)", method_text.c_str(),
+               path_prefix.c_str(), result.status,
+               static_cast<unsigned long>(last_request_ms_));
+  } else {
+    log_->info("SPOT", "HTTP %s %s -> %d (%lu ms)", method_text.c_str(),
+               path_prefix.c_str(), result.status,
+               static_cast<unsigned long>(last_request_ms_));
   }
   return result;
 }
@@ -1263,26 +1602,32 @@ bool SpotifyClient::parseTokenResponse(const String& body, String& error) {
     error = String("token response is not valid JSON: ") + parse_error;
     return false;
   }
+  // read the access token
   const JsonValue* token = doc.root()->get("access_token");
   if (token == nullptr || !token->isString() || token->text.length() == 0) {
     error = "token response missing access_token";
     return false;
   }
+  // default the lifetime when the server omits it
   long expires_in = jsonLong(doc.root()->get("expires_in"), 0);
   if (expires_in <= 0) {
     expires_in = 3600;
   }
-  access_token_ = token->text;
+  // refresh early so requests do not race expiry
   uint32_t lifetime = static_cast<uint32_t>(expires_in) * 1000UL;
   uint32_t early = kEarlyRefreshMs;
   if (lifetime <= early * 2) {
     early = lifetime / 2;
   }
-  expires_at_ms_ = millis() + lifetime - early;
+  // update the scopes when the server reports them
   const JsonValue* scope = doc.root()->get("scope");
+  lockState();
+  access_token_ = token->text;
+  expires_at_ms_ = millis() + lifetime - early;
   if (scope != nullptr && scope->isString()) {
     scopes_ = scope->text;
   }
+  unlockState();
   return true;
 }
 
@@ -1291,20 +1636,25 @@ bool SpotifyClient::refreshToken(String& error) {
   String cid;
   String csec;
   String rtok;
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreTake(cred_mutex_, portMAX_DELAY);
-  }
+  // copy credentials and the active refresh token under the lock
+  lockState();
   cid = client_id_;
   csec = client_secret_;
   rtok = active_refresh_token_.length() > 0 ? active_refresh_token_
                                             : refresh_token_;
-  if (cred_mutex_ != nullptr) {
-    xSemaphoreGive(cred_mutex_);
-  }
-  if (cid.length() == 0 || csec.length() == 0 || rtok.length() == 0) {
-    error = "spotify is not configured";
+  const bool user_token = active_refresh_token_.length() > 0;
+  unlockState();
+  // require the app credentials, then a token from either source
+  if (cid.length() == 0 || csec.length() == 0) {
+    error = "spotify app credentials are not configured";
     return false;
   }
+  if (rtok.length() == 0) {
+    error = user_token ? String("no Spotify user token is active")
+                       : String("no Spotify user is signed in (use Add User)");
+    return false;
+  }
+  // ask the accounts host for a new access token
   String body = "grant_type=refresh_token&refresh_token=" + urlEncode(rtok);
   String basic = base64Encode(cid + ":" + csec);
   Result result = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
@@ -1313,6 +1663,7 @@ bool SpotifyClient::refreshToken(String& error) {
   
   accounts_client_.stop();
 
+  // build a useful error from a refused refresh
   if (!result.transport || result.status != 200) {
     String detail = result.error.length() > 0 ? result.error : String("HTTP ") + result.status;
     if (result.body.length() > 0) {
@@ -1330,67 +1681,88 @@ bool SpotifyClient::refreshToken(String& error) {
         }
       }
     }
-    bool first_failure = !auth_failed_;
+  // pause retries and remember the failure
+    bool first_failure = false;
     bool network_failure = !result.transport;
     bool rejected = result.transport && result.status >= 400;
     uint32_t retry_ms = network_failure ? kNetworkRetryMs : kAuthRetryMs;
+    lockState();
+    first_failure = !auth_failed_;
     auth_failed_ = true;
     auth_rejected_ = rejected;
     token_retry_at_ms_ = millis() + retry_ms;
     last_error_ = String("token refresh failed: ") + detail;
     error = last_error_;
-    if (first_failure && log_ != nullptr) {
+    unlockState();
+    // log only the first failure in a streak
+    if (first_failure) {
       log_->error("SPOT", "token refresh failed: %s; retry in %lu s",
                   detail.c_str(), static_cast<unsigned long>(retry_ms / 1000));
     }
+    publishSnapshot();
     return false;
   }
 
+  // store the new token or record a parse failure
   if (!parseTokenResponse(result.body, error)) {
+    lockState();
     auth_failed_ = true;
     auth_rejected_ = false;
     token_retry_at_ms_ = millis() + kNetworkRetryMs;
     last_error_ = error;
-    if (log_ != nullptr) {
-      log_->error("SPOT", "%s; retry in %lu s", error.c_str(),
-                  static_cast<unsigned long>(kNetworkRetryMs / 1000));
-    }
+    unlockState();
+    log_->error("SPOT", "%s; retry in %lu s", error.c_str(),
+                static_cast<unsigned long>(kNetworkRetryMs / 1000));
     return false;
   }
 
+  // clear the failure state after a good refresh
+  lockState();
   ++token_refreshes_;
   auth_failed_ = false;
   auth_rejected_ = false;
   token_retry_at_ms_ = 0;
   last_error_.clear();
-  if (log_ != nullptr) {
-    log_->info("SPOT", "token refreshed (expires in %lu s, scope %u chars)",
-               static_cast<unsigned long>(
-                   (static_cast<int32_t>(expires_at_ms_ - millis()) + 999) / 1000),
-               static_cast<unsigned>(scopes_.length()));
-  }
+  const uint32_t expires_in_s = static_cast<uint32_t>(
+      (static_cast<int32_t>(expires_at_ms_ - millis()) + 999) / 1000);
+  const unsigned scope_len = static_cast<unsigned>(scopes_.length());
+  unlockState();
+  log_->info("SPOT", "token refreshed (expires in %lu s, scope %u chars)",
+             static_cast<unsigned long>(expires_in_s), scope_len);
   return true;
 }
 
 bool SpotifyClient::ensureToken(String& error) {
   error = "";
-  if (!configured_) {
-    error = "spotify is not configured";
+  lockState();
+  const bool configured = configured_;
+  const bool token_present = access_token_.length() > 0;
+  const int32_t token_left = static_cast<int32_t>(expires_at_ms_ - millis());
+  const bool failed = auth_failed_;
+  const int32_t retry_left = static_cast<int32_t>(token_retry_at_ms_ - millis());
+  const String last = last_error_;
+  if (!configured) {
+    unlockState();
+    error = "spotify app credentials are not configured";
     return false;
   }
-  uint32_t now = millis();
-  if (access_token_.length() > 0 &&
-      static_cast<int32_t>(expires_at_ms_ - now) > 0) {
+  // reuse a token that is still valid
+  if (token_present && token_left > 0) {
+    unlockState();
     return true;
   }
-  if (auth_failed_) {
-    if (static_cast<int32_t>(token_retry_at_ms_ - now) > 0) {
-      error = last_error_.length() > 0 ? last_error_
-                                       : String("spotify authentication failed");
-      return false;
-    }
+  // respect the retry window after a failure
+  if (failed && retry_left > 0) {
+    unlockState();
+    error = last.length() > 0 ? last
+                              : String("spotify authentication failed");
+    return false;
+  }
+  if (failed) {
     auth_failed_ = false;
   }
+  unlockState();
+  // otherwise refresh now
   return refreshToken(error);
 }
 
@@ -1399,63 +1771,88 @@ SpotifyClient::Result SpotifyClient::request(const char* method,
                                              const String& body,
                                              const char* content_type) {
   Result result;
+  // refuse requests before startup
   if (!begun_) {
     result.error = "spotify client not started";
     return result;
   }
-  if (!configured_) {
-    result.error = "spotify is not configured";
+  lockState();
+  const bool configured = configured_;
+  const int forced = forced_429_seconds_;
+  if (forced > 0) {
+    forced_429_seconds_ = 0;
+  }
+  unlockState();
+  if (!configured) {
+    result.error = "spotify app credentials are not configured";
     setError(result.error);
     return result;
   }
-  if (forced_429_seconds_ > 0) {
+  // return the synthetic rate limit when armed
+  if (forced > 0) {
+    last_transport_ = true;
+    last_attempted_ = false;
     result.transport = true;
     result.status = 429;
-    result.retry_after = forced_429_seconds_;
+    result.retry_after = forced;
+    lockState();
     last_status_ = 429;
-    last_retry_after_ = forced_429_seconds_;
-    forced_429_seconds_ = 0;
+    last_retry_after_ = forced;
     ++rate_limits_;
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "synthetic 429 returned (Retry-After %d s)",
-                 result.retry_after);
-    }
+    unlockState();
+    log_->warn("SPOT", "synthetic 429 returned (Retry-After %d s)",
+               result.retry_after);
     return result;
   }
 
+  // make sure a token is available
   String token_error;
   if (!ensureToken(token_error)) {
     result.error = token_error;
     return result;
   }
 
+  // copy the bearer so a refresh cannot swap it mid-request
+  String bearer;
+  lockState();
+  bearer = access_token_;
+  unlockState();
   result = doRequest(kApiHost, api_client_, method, path, body, content_type,
-                     access_token_.c_str(), nullptr, true);
+                     bearer.c_str(), nullptr, true);
 
+  // refresh once and retry after a 401
   if (result.transport && result.status == 401) {
     invalidateToken("401 from API");
     if (ensureToken(token_error)) {
+      lockState();
+      bearer = access_token_;
+      unlockState();
       result = doRequest(kApiHost, api_client_, method, path, body,
-                         content_type, access_token_.c_str(), nullptr, false);
+                         content_type, bearer.c_str(), nullptr, false);
     } else {
       result.error = token_error;
     }
   }
+  // count rate limits
   if (result.transport && result.status == 429) {
+    lockState();
     ++rate_limits_;
+    unlockState();
   }
+  // pause requests when the retry is still rejected
   if (result.transport && result.status == 401) {
+    lockState();
     auth_failed_ = true;
     token_retry_at_ms_ = millis() + kAuthRetryMs;
     last_error_ = "unauthorized (401)";
-    if (log_ != nullptr) {
-      log_->error("SPOT", "API returned 401 after refresh; requests paused");
-    }
+    unlockState();
+    log_->error("SPOT", "API returned 401 after refresh; requests paused");
   }
   return result;
 }
 
 bool SpotifyClient::commandOk(const Result& result, String& error) {
+  // map a result to success or an error message
   if (result.transport && statusOk(result.status)) {
     return true;
   }
@@ -1471,66 +1868,63 @@ bool SpotifyClient::test(String& error, String& account, String& scopes) {
   error = "";
   account = "";
   scopes = "";
+  // make sure a token is available
   if (!ensureToken(error)) {
     return false;
   }
+  // read the current profile
   Result result = request("GET", "/v1/me");
   if (!result.transport || !statusJsonOk(result.status)) {
     error = result.transport ? String("HTTP ") + result.status : result.error;
     return false;
   }
+  // parse the account name
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
     error = String("profile response is not valid JSON: ") + parse_error;
     return false;
   }
+  // prefer the display name over the id
   String display = jsonString(doc.root()->get("display_name"), "");
   String id = jsonString(doc.root()->get("id"), "");
+  lockState();
   account_ = display.length() > 0 ? display : id;
   account = account_;
   scopes = scopes_;
-  if (log_ != nullptr) {
-    log_->info("SPOT", "account check ok (%s), scope %u chars",
-               display.length() > 0 ? "display name present" : "id only",
-               static_cast<unsigned>(scopes_.length()));
-  }
-  return account_.length() > 0;
-}
-
-bool SpotifyClient::testNow(String& error, String& account, String& scopes) {
-  error = "";
-  account = "";
-  scopes = "";
-  if (busy_) {
-    error = "a Spotify request is in progress; retry in a moment";
-    return false;
-  }
-  bool ok = test(error, account, scopes);
-  publishSnapshot();
-  return ok;
+  const unsigned scope_len = static_cast<unsigned>(scopes_.length());
+  const bool have_account = account_.length() > 0;
+  unlockState();
+  log_->info("SPOT", "account check ok (%s), scope %u chars",
+             display.length() > 0 ? "display name present" : "id only",
+             scope_len);
+  return have_account;
 }
 
 bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
                                  String& error) {
   out.clear();
   error = "";
+  // fetch the device list
   Result result = request("GET", "/v1/me/player/devices");
   if (!result.transport || !statusJsonOk(result.status)) {
     error = result.transport ? String("HTTP ") + result.status : result.error;
     return false;
   }
+  // parse the device array
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
     error = String("devices response is not valid JSON: ") + parse_error;
     return false;
   }
+  // require the devices array
   const JsonValue* devices = doc.root()->get("devices");
   if (devices == nullptr || !devices->isArray()) {
     error = "devices response missing the devices array";
     return false;
   }
+  // copy each usable device
   for (const JsonValue* item : devices->items) {
     if (item == nullptr || !item->isObject()) {
       continue;
@@ -1539,6 +1933,7 @@ bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
     device.id = jsonString(item->get("id"), "");
     device.name = jsonString(item->get("name"), "");
     device.type = jsonString(item->get("type"), "");
+    // read the flags and volume
     const JsonValue* active = item->get("is_active");
     device.active = active != nullptr && active->type == JsonValue::kBool &&
                     active->boolean;
@@ -1550,6 +1945,7 @@ bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
     if (volume != nullptr && volume->isNumber()) {
       device.volume_percent = static_cast<int>(volume->number);
     }
+    // skip entries without a name
     if (device.name.length() > 0) {
       out.push_back(device);
     }
@@ -1560,7 +1956,9 @@ bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
 bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   out = SpotifyPlayerState();
   error = "";
+  // fetch the current playback state
   Result result = request("GET", "/v1/me/player");
+  // no active playback is a valid empty state
   if (result.transport && result.status == 204) {
     return true;
   }
@@ -1571,6 +1969,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   if (result.body.length() == 0) {
     return true;
   }
+  // parse the player object
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
@@ -1583,6 +1982,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
     return false;
   }
   out.valid = true;
+  // read playback and device details
   const JsonValue* playing = root->get("is_playing");
   out.playing = playing != nullptr && playing->type == JsonValue::kBool &&
                 playing->boolean;
@@ -1595,11 +1995,13 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
       out.volume_percent = static_cast<int>(volume->number);
     }
   }
+  // read progress and context
   out.progress_ms = jsonLong(root->get("progress_ms"), 0);
   const JsonValue* context = root->get("context");
   if (context != nullptr && context->isObject()) {
     out.context_uri = jsonString(context->get("uri"), "");
   }
+  // read the current track
   const JsonValue* item = root->get("item");
   if (item != nullptr && item->isObject()) {
     out.track_name = jsonString(item->get("name"), "");
@@ -1613,6 +2015,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
         out.artist_name = jsonString(first->get("name"), "");
       }
     }
+    // fall back to the show name for podcasts
     if (out.artist_name.length() == 0) {
       const JsonValue* show = item->get("show");
       if (show != nullptr && show->isObject()) {
@@ -1620,6 +2023,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
       }
     }
   }
+  // read the playback mode
   const JsonValue* shuffle = root->get("shuffle_state");
   out.shuffle = shuffle != nullptr && shuffle->type == JsonValue::kBool &&
                 shuffle->boolean;
@@ -1628,6 +2032,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
 }
 
 bool SpotifyClient::transfer(const String& device_id, bool play, String& error) {
+  // build the transfer body
   String body = "{\"device_ids\":[" + jsonQuote(device_id) + "],\"play\":";
   body += play ? "true}" : "false}";
   Result result = request("PUT", "/v1/me/player", body);
@@ -1637,6 +2042,7 @@ bool SpotifyClient::transfer(const String& device_id, bool play, String& error) 
 bool SpotifyClient::playContext(const String& device_id,
                                 const String& context_uri, long position_ms,
                                 String& error) {
+  // build the play request for the target device
   String path = "/v1/me/player/play?device_id=" + urlEncode(device_id);
   String body = "{\"context_uri\":" + jsonQuote(context_uri);
   if (position_ms > 0) {
@@ -1674,6 +2080,7 @@ bool SpotifyClient::previous(const String& device_id, String& error) {
 
 bool SpotifyClient::setVolume(const String& device_id, int percent,
                               String& error) {
+  // keep the volume in range
   if (percent < 0) {
     percent = 0;
   }
@@ -1710,16 +2117,17 @@ bool SpotifyClient::fetchLike(const String& track_id, bool& liked,
     error = "no track id";
     return false;
   }
+  // ask whether the track is saved
   Result result = request(
       "GET", "/v1/me/tracks/contains?ids=" + urlEncode(track_id));
+  // report transport errors first
   if (!result.transport) {
     error = result.error.length() > 0 ? result.error : String("transport error");
     return false;
   }
+  // explain a missing library permission
   if (result.status == 403) {
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "library read 403: %.160s", result.body.c_str());
-    }
+    log_->warn("SPOT", "library read 403: %.160s", result.body.c_str());
     error =
         "Spotify refused the library request (HTTP 403). Re-authenticate this "
         "user so the token grants user-library-read. If it persists, check the "
@@ -1730,17 +2138,20 @@ bool SpotifyClient::fetchLike(const String& track_id, bool& liked,
     error = String("HTTP ") + result.status;
     return false;
   }
+  // parse the boolean answer
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
     error = String("contains response is not valid JSON: ") + parse_error;
     return false;
   }
+  // require a non-empty array
   const JsonValue* root = doc.root();
   if (root == nullptr || !root->isArray() || root->items.empty()) {
     error = "contains response is not a non-empty array";
     return false;
   }
+  // the answer is a single boolean
   const JsonValue* first = root->items[0];
   if (first == nullptr || first->type != JsonValue::kBool) {
     error = "contains response is not boolean";
@@ -1757,15 +2168,15 @@ bool SpotifyClient::setLike(const String& track_id, bool liked,
     error = "no track id";
     return false;
   }
+  // add or remove the track from the library
   Result result = request(liked ? "PUT" : "DELETE",
                           "/v1/me/tracks?ids=" + urlEncode(track_id));
   if (result.transport && statusOk(result.status)) {
     return true;
   }
+  // explain a missing modify permission
   if (result.transport && result.status == 403) {
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "library write 403: %.160s", result.body.c_str());
-    }
+    log_->warn("SPOT", "library write 403: %.160s", result.body.c_str());
     error =
         "Spotify refused the like change (HTTP 403). Re-authenticate this user "
         "so the token grants user-library-modify (Add User again).";
@@ -1779,4 +2190,8 @@ bool SpotifyClient::setLike(const String& track_id, bool liked,
   return false;
 }
 
-void SpotifyClient::setError(const String& error) { last_error_ = error; }
+void SpotifyClient::setError(const String& error) {
+  lockState();
+  last_error_ = error;
+  unlockState();
+}

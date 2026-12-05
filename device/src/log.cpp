@@ -6,15 +6,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+// global logger
 LogService Log;
 
 void LogService::begin(unsigned long baud) {
+  // start the usb serial port
   Serial.begin(baud);
-  
+
+  // never block the loop on a missing host
   Serial.setTxTimeoutMs(0);
   begun_ = true;
 }
 
+// one-letter level used in every log line
 char LogService::levelChar(LogLevel level) {
   switch (level) {
     case LogLevel::Debug:
@@ -29,11 +33,13 @@ char LogService::levelChar(LogLevel level) {
   return 'I';
 }
 
+// format one line and send it to the ring and serial
 void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list ap) {
   StateGuard guard(__FILE__, __LINE__);
   char msg[160];
   vsnprintf(msg, sizeof(msg), fmt, ap);
 
+  // build the line header
   char line[224];
   int n = snprintf(line, sizeof(line), "#%lu %c %s: ",
                    static_cast<unsigned long>(nextSeq_++), levelChar(level), tag);
@@ -44,6 +50,7 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list
   if (used >= sizeof(line) - 2) {
     used = sizeof(line) - 2;
   }
+  // clamp the message to the line buffer
   size_t room = sizeof(line) - used - 2;  
   size_t m = strlen(msg);
   if (m > room) {
@@ -54,11 +61,13 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list
   line[used++] = '\n';
   line[used] = '\0';
 
+  // keep the line in the ring buffer
   appendLine(line, used);
   if (begun_) {
-    
-    
-    
+
+
+
+    // mirror to usb only when the host is reading
     size_t room = static_cast<size_t>(Serial.availableForWrite());
     if (room >= used) {
       Serial.write(reinterpret_cast<const uint8_t*>(line), used);
@@ -66,6 +75,7 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list
   }
 }
 
+// level-specific wrappers
 void LogService::logf(LogLevel level, const char* tag, const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -101,6 +111,7 @@ void LogService::error(const char* tag, const char* fmt, ...) {
   va_end(ap);
 }
 
+// append to the ring and drop whole lines on overflow
 void LogService::appendLine(const char* line, size_t len) {
   bool overflowed = false;
   for (size_t i = 0; i < len; ++i) {
@@ -114,6 +125,7 @@ void LogService::appendLine(const char* line, size_t len) {
   }
 
   
+  // advance to the next line boundary
   if (overflowed) {
     while (len_ > 0 && ring_[start_] != '\n') {
       start_ = (start_ + 1) % kRingSize;
@@ -126,6 +138,7 @@ void LogService::appendLine(const char* line, size_t len) {
   }
 }
 
+// escape a line for json output
 static void appendJsonEscaped(String& out, const char* s, size_t len) {
   for (size_t i = 0; i < len; ++i) {
     unsigned char c = static_cast<unsigned char>(s[i]);
@@ -158,6 +171,7 @@ static void appendJsonEscaped(String& out, const char* s, size_t len) {
   }
 }
 
+// build the log json with a sequence filter
 String LogService::json(uint32_t since) const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
@@ -168,6 +182,7 @@ String LogService::json(uint32_t since) const {
   char line[256];
   size_t lineLen = 0;
 
+  // walk the ring one line at a time
   for (size_t i = 0; i < len_; ++i) {
     char c = ring_[(start_ + i) % kRingSize];
     if (lineLen < sizeof(line) - 1) {
@@ -183,11 +198,13 @@ String LogService::json(uint32_t since) const {
       --textLen;
     }
 
+    // read the sequence number from the prefix
     uint32_t seq = 0;
     if (line[0] == '#') {
       seq = static_cast<uint32_t>(strtoul(line + 1, nullptr, 10));
     }
 
+    // skip lines already sent
     if (seq > since) {
       if (!first) {
         out += ',';
@@ -203,6 +220,7 @@ String LogService::json(uint32_t since) const {
     lineLen = 0;
   }
 
+  // add the next sequence and buffer size
   out += "],\"next\":";
   out += static_cast<unsigned long>(lastSeq());
   out += ",\"buffered\":";

@@ -12,12 +12,14 @@ class NotificationService;
 
 
 
+// one cartridge slot as stored
 struct SlotRecord {
   char rfid[65] = "";
   char name[65] = "";
   char playlist[256] = "";
 };
 
+// outcome of one field write
 struct SlotFieldResult {
   int slot = 0;       
   int field = 0;      
@@ -28,30 +30,34 @@ struct SlotFieldResult {
 
 
 
+// the 32-cartridge slot table
 class SlotStore {
  public:
+  // fixed table size and field ids
   static constexpr int kCount = 32;
   static constexpr int kRfid = 0;
   static constexpr int kName = 1;
   static constexpr int kPlaylist = 2;
 
+  // wire up services and load the table
   void begin(LogService& log, NotificationService& notifications);
   void loop();
 
   
   
+  // read slots and search by rfid
   SlotRecord at(int index) const;
   int count() const { return kCount; }
   bool slotEmpty(int index) const;
 
   bool findByUid(const String& uid, int& index) const;
-  String playlistForUid(const String& uid, bool& found) const;
-  int freeRfidSlot() const;  
+  int freeRfidSlot() const;
   int usedRfidCount() const;
   bool bootWindow() const { return millis() < kBootWriteWindowMs; }
 
   
   
+  // delayed re-pack control and status
   void noteTagRead();
   void scheduleRepack();
   void runRepack();
@@ -60,16 +66,20 @@ class SlotStore {
   uint32_t lastRepackDelayMs() const { return last_repack_delay_ms_; }
   
   
+  // change counter
   uint32_t revision() const { return revision_; }
   
+  // remaining hold and delay in milliseconds
   uint32_t tagReadHoldMs() const;
   
   uint32_t repackDueMs() const;
 
   
+  // json export and bulk changes
   String tableJson() const;
   bool putSlots(const JsonValue* slotsObject, std::vector<SlotFieldResult>& applied,
                 std::vector<SlotFieldResult>& rejected, String& error);
+  // remove, move and import helpers
   bool removeSlot(int slot, bool& ok, String& message);
   bool moveSlot(int from, int to, bool& ok, String& message);
   
@@ -79,30 +89,36 @@ class SlotStore {
 
   
   
+  // tag registration helpers
   bool addTagToFreeSlot(const String& uid, int& slot);
   bool readRfid(int slot, String& out) const;
 
   
   
   
+  // validation path used by tests
   bool simulateIncomingWrite(int slot, int field, const String& value,
                              String& reason);
   
   
+  // bypass the guards for a raw write
   bool setRawField(int slot, int field, const String& value);
 
   
+  // playlist validation
   static bool normalizePlaylist(const String& input, String& canonical,
                                 String& reason);
   static bool isCommandValue(const String& value);
 
  private:
+  // timings
   static constexpr uint32_t kBootWriteWindowMs = 5000;
   static constexpr uint32_t kRepackDebounceMs = 500;
   static constexpr uint32_t kRepackCheckMs = 50;
   static constexpr uint32_t kTagReadHoldMs = 1500;
   static constexpr uint32_t kRepairDelayMs = 50;
 
+  // internal record and nvs helpers
   void load();
   void persistSlot(int index);
   void persistField(int index, int field);
@@ -111,8 +127,8 @@ class SlotStore {
   void canonicaliseAll();
   void repairPending();
   void warnOnce(int index, int field, const char* what);
-  int fieldIndexForKind(int kind) const { return kind; }
 
+  // services and runtime state
   LogService* log_ = nullptr;
   NotificationService* notifications_ = nullptr;
   Preferences prefs_;
@@ -121,8 +137,10 @@ class SlotStore {
   bool internal_ = false;
   bool packing_ = false;
 
+  // live slot table
   SlotRecord slots_[kCount];
 
+  // re-pack and revision state
   uint32_t repack_due_ = 0;
   uint32_t tag_read_until_ = 0;
   uint32_t last_repack_check_ = 0;
@@ -131,10 +149,12 @@ class SlotStore {
   uint32_t last_repack_delay_ms_ = 0;
   uint32_t revision_ = 0;
 
+  // one warning mask per field
   uint32_t warn_rfid_mask_ = 0;
   uint32_t warn_name_mask_ = 0;
   uint32_t warn_playlist_mask_ = 0;
 
+  // pending repairs after a rejected write
   struct Repair {
     bool active = false;
     int slot = 0;

@@ -4,10 +4,10 @@
 #include "notification.h"
 #include "playback.h"
 #include "registries.h"
-#include "selections.h"
 
 namespace {
 
+// copy and trim a label
 String trimCopy(const String& input) {
   String value = input;
   value.trim();
@@ -16,18 +16,18 @@ String trimCopy(const String& input) {
 
 }  
 
+// keep the service references
 void RegistrationService::begin(LogService& log,
                                 NotificationService& notifications,
                                 Registries& registries,
-                                SelectionStore& selections,
                                 PlaybackController& playback) {
   log_ = &log;
   notifications_ = &notifications;
   registries_ = &registries;
-  selections_ = &selections;
   playback_ = &playback;
 }
 
+// take the first word of a label
 String RegistrationService::firstWord(const String& value) {
   String trimmed = trimCopy(value);
   int space = trimmed.indexOf(' ');
@@ -40,6 +40,7 @@ String RegistrationService::firstWord(const String& value) {
   return trimmed;
 }
 
+// derive a short label from the account name
 String RegistrationService::accountTail(const String& account) {
   String value = trimCopy(account);
   if (value.startsWith("media_player.")) {
@@ -56,15 +57,14 @@ String RegistrationService::accountTail(const String& account) {
   return value;
 }
 
+// refresh or append a user when a person tag is read
 void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
                                            int slot) {
   ++attempts_;
-  if (registries_ == nullptr || selections_ == nullptr || playback_ == nullptr) {
-    return;
-  }
 
-  
-  
+
+
+  // require a valid cartridge user command
   int user = 0;
   if (cartridge_user >= 1 && cartridge_user <= Registries::kUserCount &&
       registries_->userUsed(cartridge_user)) {
@@ -83,6 +83,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
   const UserRecord caller_record = registries_->userAt(user - 1);
   String account = trimCopy(String(caller_record.account));
   String caller_label = trimCopy(String(caller_record.label));
+  // the cartridge user must have an account
   if (account.length() == 0) {
     ++not_registered_;
     notifications_->emit("reg.user_not_registered", uid.c_str());
@@ -94,6 +95,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
   
   
   
+  // shared accounts cannot supply one label
   const int account_users = registries_->accountUserCount(account);
   if (account_users > 1) {
     log_->info("REG",
@@ -103,6 +105,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
     return;
   }
 
+  // stop if the account already maps to another user
   const int existing = registries_->userIndexForAccount(account);
   if (existing > 0 && existing != user) {
     log_->warn("REG",
@@ -112,6 +115,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
     return;
   }
 
+  // ask playback for the player name
   String player_name;
   bool online = false;
   const bool resolved = playback_->userPlayer(
@@ -127,6 +131,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
   String friendly = resolved ? trimCopy(player_name) : String();
   String tail = accountTail(account);
 
+  // pick a label from the strongest source
   String label = caller;
   const char* source = "caller name";
   if (label.length() == 0) {
@@ -148,6 +153,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
     return;
   }
 
+  // refresh only placeholder labels on an existing user
   if (existing > 0) {
     String existing_label = trimCopy(String(registries_->userAt(existing - 1).label));
     if (existing_label.length() > 0) {
@@ -159,6 +165,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
       const bool placeholder =
           norm_existing == norm_caller || norm_existing == norm_tail ||
           (norm_friendly.length() > 0 && norm_existing == norm_friendly);
+      // keep a real label
       if (!placeholder) {
         log_->info("REG",
                    "tag %s: user %02d keeps real label '%s'; '%s' from %s "
@@ -168,6 +175,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
         return;
       }
     }
+    // refresh the existing user
     bool changed = false;
     if (!registries_->refreshUserLabel(existing, label, changed)) {
       log_->warn("REG", "tag %s: cannot refresh user %02d", uid.c_str(),
@@ -183,6 +191,7 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
     return;
   }
 
+  // append a new user when the account is free
   if (account_users == 0) {
     int free_slot = 0;
     String message;

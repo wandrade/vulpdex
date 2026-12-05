@@ -18,9 +18,11 @@ namespace {
 
 
 
+// magic and version stamped into every slot blob
 constexpr uint32_t kSlotBlobMagic = 0x4A534C54UL;  
 constexpr uint8_t kSlotBlobVersion = 1;
 
+// on-flash shape of one slot record
 struct __attribute__((packed)) SlotBlob {
   uint32_t magic;
   uint8_t version;
@@ -29,10 +31,12 @@ struct __attribute__((packed)) SlotBlob {
   char playlist[256];
 };
 
+// nvs key for one slot record
 void slotBlobKey(int index, char* out, size_t cap) {
   snprintf(out, cap, "b%02d", index + 1);
 }
 
+// copy a slot record into its blob form
 void fillSlotBlob(const SlotRecord& record, SlotBlob& blob) {
   memset(&blob, 0, sizeof(blob));
   blob.magic = kSlotBlobMagic;
@@ -42,17 +46,20 @@ void fillSlotBlob(const SlotRecord& record, SlotBlob& blob) {
   snprintf(blob.playlist, sizeof(blob.playlist), "%s", record.playlist);
 }
 
+// a slot is empty when all three fields are blank
 bool slotRecordEmpty(const SlotRecord& record) {
   return record.rfid[0] == '\0' && record.name[0] == '\0' &&
          record.playlist[0] == '\0';
 }
 
+// strip surrounding whitespace from a copy
 String trimCopy(const String& input) {
   String value = input;
   value.trim();
   return value;
 }
 
+// copy a string into a fixed-size buffer
 void copyTo(char* dst, size_t cap, const String& value) {
   if (cap == 0) {
     return;
@@ -61,6 +68,7 @@ void copyTo(char* dst, size_t cap, const String& value) {
   dst[cap - 1] = '\0';
 }
 
+// accept only 1-based slot numbers
 bool parseIntKey(const String& key, int max, int& out) {
   String trimmed = trimCopy(key);
   if (trimmed.length() == 0 || trimmed.length() > 2) {
@@ -79,6 +87,7 @@ bool parseIntKey(const String& key, int max, int& out) {
   return true;
 }
 
+// escape a string for json output
 void appendEscaped(String& out, const char* text) {
   if (text == nullptr) {
     return;
@@ -114,6 +123,7 @@ void appendEscaped(String& out, const char* text) {
   }
 }
 
+// json name for a slot field
 const char* fieldName(int field) {
   switch (field) {
     case SlotStore::kRfid:
@@ -125,6 +135,7 @@ const char* fieldName(int field) {
   }
 }
 
+// spotify types the store accepts
 bool acceptedType(const String& type) {
   return type == "playlist" || type == "album" || type == "artist" ||
          type == "track" || type == "show" || type == "episode";
@@ -132,6 +143,7 @@ bool acceptedType(const String& type) {
 
 }  
 
+// legacy nvs key for a single field
 String SlotStore::fieldKey(int index, int field) const {
   char key[4];
   snprintf(key, sizeof(key), "%c%02d",
@@ -139,11 +151,13 @@ String SlotStore::fieldKey(int index, int field) const {
   return String(key);
 }
 
+// random, resume and user/device references are commands
 bool SlotStore::isCommandValue(const String& value) {
   return value == "random" || value == "resume" ||
          value.startsWith("user:") || value.startsWith("device:");
 }
 
+// reduce a playlist reference to a canonical type:id
 bool SlotStore::normalizePlaylist(const String& input, String& canonical,
                                   String& reason) {
   canonical = "";
@@ -157,11 +171,13 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
     return true;
   }
 
+  // split the input into a type and an id
   String type;
   String ident;
   const String https_prefix = "https://open.spotify.com/";
   const String http_prefix = "http://open.spotify.com/";
 
+  // strip query and fragment from a web link
   if (value.startsWith(https_prefix) || value.startsWith(http_prefix)) {
     int cut = value.indexOf('?');
     int hash = value.indexOf('#');
@@ -199,6 +215,7 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
       ident = ident.substring(more + 1);
     }
   } else {
+    // handle spotify: uris and bare ids
     String rest = value;
     if (rest.startsWith("spotify:")) {
       rest = rest.substring(8);
@@ -213,6 +230,7 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
     }
   }
 
+  // trim any query or fragment left on the id
   int cut = ident.indexOf('?');
   int hash = ident.indexOf('#');
   if (cut < 0 || (hash >= 0 && hash < cut)) {
@@ -221,6 +239,7 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
   if (cut >= 0) {
     ident = ident.substring(0, cut);
   }
+  // reject empty ids and stray slashes
   if (ident.length() == 0) {
     reason = "Spotify id is empty";
     return false;
@@ -229,20 +248,25 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
     reason = "unexpected '/' in Spotify reference";
     return false;
   }
+  // only known spotify types are accepted
   if (!acceptedType(type)) {
     reason = "unsupported Spotify type";
     return false;
   }
+  // rebuild the reference as type:id
   canonical = type + ":" + ident;
   return true;
 }
 
+// wire up services and reset the table
 void SlotStore::begin(LogService& log, NotificationService& notifications) {
   log_ = &log;
   notifications_ = &notifications;
+  // start from an empty table
   for (int i = 0; i < kCount; ++i) {
     slots_[i] = SlotRecord();
   }
+  // load, normalise and re-pack after boot
   load();
   canonicaliseAll();
   ready_ = true;
@@ -253,12 +277,14 @@ void SlotStore::begin(LogService& log, NotificationService& notifications) {
              usedRfidCount());
 }
 
+// open the nvs namespace holding the slot table
 void SlotStore::load() {
   nvs_open_ = prefs_.begin("slots", false);
   if (!nvs_open_) {
     log_->warn("SLOTS", "cannot open NVS namespace 'slots'; running in RAM");
     return;
   }
+  // load each slot from its atomic blob
   for (int i = 0; i < kCount; ++i) {
     char key[4];
     slotBlobKey(i, key, sizeof(key));
@@ -276,6 +302,7 @@ void SlotStore::load() {
       continue;
     }
 
+    // report a blob that does not match the current format
     if (blob_len > 0) {
       log_->warn("SLOTS",
                  "slot %02d record is not a valid v%u blob (%u bytes); "
@@ -286,6 +313,7 @@ void SlotStore::load() {
 
     
     
+    // fall back to the old per-field keys
     String rfid = prefs_.getString(fieldKey(i, kRfid).c_str(), "");
     String name = prefs_.getString(fieldKey(i, kName).c_str(), "");
     String playlist = prefs_.getString(fieldKey(i, kPlaylist).c_str(), "");
@@ -293,6 +321,7 @@ void SlotStore::load() {
     copyTo(slots_[i].name, sizeof(slots_[i].name), name);
     copyTo(slots_[i].playlist, sizeof(slots_[i].playlist), playlist);
 
+    // drop legacy keys of an empty slot
     if (slotRecordEmpty(slots_[i])) {
       if (blob_len > 0) {
         prefs_.remove(key);  
@@ -300,6 +329,7 @@ void SlotStore::load() {
       continue;
     }
 
+    // rewrite migrated slots as one blob
     SlotBlob migrated;
     fillSlotBlob(slots_[i], migrated);
     if (prefs_.putBytes(key, &migrated, sizeof(migrated)) == sizeof(migrated)) {
@@ -318,6 +348,7 @@ void SlotStore::persistField(int index, int field) {
   
   
   
+  // write the whole record, the field argument is kept for callers
   (void)field;
   ++revision_;
   if (!nvs_open_) {
@@ -337,10 +368,12 @@ void SlotStore::persistField(int index, int field) {
   }
 }
 
+// persist a slot through its rfid field
 void SlotStore::persistSlot(int index) {
   persistField(index, kRfid);
 }
 
+// copy a value into the matching record field
 void SlotStore::setField(int index, int field, const String& value) {
   if (field == kRfid) {
     copyTo(slots_[index].rfid, sizeof(slots_[index].rfid), value);
@@ -351,6 +384,7 @@ void SlotStore::setField(int index, int field, const String& value) {
   }
 }
 
+// rewrite stored playlists into canonical form
 void SlotStore::canonicaliseAll() {
   for (int i = 0; i < kCount; ++i) {
     String raw = slots_[i].playlist;
@@ -364,6 +398,7 @@ void SlotStore::canonicaliseAll() {
                  i + 1, raw.c_str(), reason.c_str());
       continue;
     }
+    // store the canonical form when it differs
     if (canonical != raw) {
       setField(i, kPlaylist, canonical);
       persistField(i, kPlaylist);
@@ -373,6 +408,7 @@ void SlotStore::canonicaliseAll() {
   }
 }
 
+// read a slot by zero-based index
 SlotRecord SlotStore::at(int index) const {
   StateGuard guard(__FILE__, __LINE__);
   if (index < 0 || index >= kCount) {
@@ -381,6 +417,7 @@ SlotRecord SlotStore::at(int index) const {
   return slots_[index];
 }
 
+// report whether a slot holds nothing
 bool SlotStore::slotEmpty(int index) const {
   StateGuard guard(__FILE__, __LINE__);
   if (index < 0 || index >= kCount) {
@@ -390,6 +427,7 @@ bool SlotStore::slotEmpty(int index) const {
          slots_[index].playlist[0] == '\0';
 }
 
+// find the slot holding an rfid
 bool SlotStore::findByUid(const String& uid, int& index) const {
   StateGuard guard(__FILE__, __LINE__);
   if (uid.length() == 0) {
@@ -404,13 +442,7 @@ bool SlotStore::findByUid(const String& uid, int& index) const {
   return false;
 }
 
-String SlotStore::playlistForUid(const String& uid, bool& found) const {
-  StateGuard guard(__FILE__, __LINE__);
-  int index = -1;
-  found = findByUid(uid, index);
-  return found ? String(slots_[index].playlist) : String();
-}
-
+// first slot without an rfid, or -1
 int SlotStore::freeRfidSlot() const {
   StateGuard guard(__FILE__, __LINE__);
   for (int i = 0; i < kCount; ++i) {
@@ -421,6 +453,7 @@ int SlotStore::freeRfidSlot() const {
   return -1;
 }
 
+// count slots that hold an rfid
 int SlotStore::usedRfidCount() const {
   StateGuard guard(__FILE__, __LINE__);
   int count = 0;
@@ -432,11 +465,13 @@ int SlotStore::usedRfidCount() const {
   return count;
 }
 
+// hold re-packs while a tag is being read
 void SlotStore::noteTagRead() {
   StateGuard guard(__FILE__, __LINE__);
   tag_read_until_ = millis() + kTagReadHoldMs;
 }
 
+// queue a re-pack after a debounce
 void SlotStore::scheduleRepack() {
   StateGuard guard(__FILE__, __LINE__);
   if (!ready_ || internal_ || packing_) {
@@ -446,6 +481,7 @@ void SlotStore::scheduleRepack() {
   repack_due_ = last_schedule_ms_ + kRepackDebounceMs;
 }
 
+// warn once per slot and field
 void SlotStore::warnOnce(int index, int field, const char* what) {
   uint32_t bit = 1u << index;
   uint32_t* mask = field == kRfid ? &warn_rfid_mask_
@@ -459,6 +495,7 @@ void SlotStore::warnOnce(int index, int field, const char* what) {
              fieldName(field), what);
 }
 
+// reorder the table into its canonical layout
 void SlotStore::runRepack() {
   StateGuard guard(__FILE__, __LINE__);
   if (packing_) {
@@ -466,6 +503,7 @@ void SlotStore::runRepack() {
   }
   packing_ = true;
 
+  // classify every slot by what it holds
   int music[32], empty[32], users[32], devices[32], randoms[32], resumes[32];
   int mc = 0, ec = 0, uc = 0, dc = 0, rc = 0, resc = 0;
 
@@ -500,13 +538,7 @@ void SlotStore::runRepack() {
     }
   }
 
-  int total = mc + ec + uc + dc + rc + resc;
-  if (total > kCount) {
-    log_->warn("SLOTS", "Cannot re-pack: %d filled slots exceed %d", total, kCount);
-    packing_ = false;
-    return;
-  }
-
+  // target position for every slot
   int target[kCount];
   for (int i = 0; i < kCount; ++i) {
     target[i] = -1;
@@ -517,6 +549,7 @@ void SlotStore::runRepack() {
   
   
   
+  // helpers to test and assign a run of slots
   auto in_place_asc = [](const int* entries, int count, int start) {
     for (int k = 0; k < count; ++k) {
       if (entries[k] != start + k) {
@@ -547,6 +580,7 @@ void SlotStore::runRepack() {
   };
 
   
+  // music and empty slots take the low end
   if (!in_place_asc(music, mc, 0)) {
     assign_ascending(music, mc, 0);
   }
@@ -557,6 +591,7 @@ void SlotStore::runRepack() {
   
   
   
+  // command slots pack from the top down
   int high = kCount - 1;
   if (!in_place_block(resumes, resc, high)) {
     assign_descending(resumes, resc, high);
@@ -575,6 +610,7 @@ void SlotStore::runRepack() {
   }
   high -= uc;
 
+  // follow target positions until every slot is placed
   bool any_changed = false;
   bool changed[kCount];
   for (int i = 0; i < kCount; ++i) {
@@ -608,6 +644,7 @@ void SlotStore::runRepack() {
     target[p] = occupied_target;
   }
 
+  // persist only the slots that moved
   for (int i = 0; i < kCount; ++i) {
     if (changed[i]) {
       persistSlot(i);
@@ -625,6 +662,7 @@ void SlotStore::runRepack() {
   }
 }
 
+// repair rejected writes and run the delayed re-pack
 void SlotStore::loop() {
   StateGuard guard(__FILE__, __LINE__);
   uint32_t now = millis();
@@ -642,6 +680,7 @@ void SlotStore::loop() {
   }
 }
 
+// remaining time a tag read blocks a re-pack
 uint32_t SlotStore::tagReadHoldMs() const {
   StateGuard guard(__FILE__, __LINE__);
   uint32_t now = millis();
@@ -651,6 +690,7 @@ uint32_t SlotStore::tagReadHoldMs() const {
   return tag_read_until_ - now;
 }
 
+// remaining time until the scheduled re-pack
 uint32_t SlotStore::repackDueMs() const {
   StateGuard guard(__FILE__, __LINE__);
   if (repack_due_ == 0) {
@@ -663,6 +703,7 @@ uint32_t SlotStore::repackDueMs() const {
   return repack_due_ - now;
 }
 
+// apply a batch of slot changes from the api
 bool SlotStore::putSlots(const JsonValue* slotsObject,
                          std::vector<SlotFieldResult>& applied,
                          std::vector<SlotFieldResult>& rejected,
@@ -676,6 +717,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
     return false;
   }
 
+  // collect every requested field change first
   struct Change {
     int slot = 0;  
     int field = 0;
@@ -719,6 +761,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
     }
   }
 
+  // validate every change before applying any
   bool boot_window = bootWindow();
   for (Change& change : changes) {
     const SlotRecord& record = slots_[change.slot - 1];
@@ -733,6 +776,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
     result.field = change.field;
     result.value = value;
 
+    // reject fields that are too long
     size_t limit = change.field == kPlaylist ? 255 : 64;
     if (value.length() > static_cast<int>(limit)) {
       result.reason = String(fieldName(change.field)) + " longer than " +
@@ -742,6 +786,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
       continue;
     }
 
+    // reject writes during the boot window
     if (boot_window) {
       result.reason = "boot write window";
       rejected.push_back(result);
@@ -749,6 +794,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
       continue;
     }
 
+    // an rfid may be set once and never cleared or changed
     if (change.field == kRfid) {
       if (old[0] != '\0') {
         if (value.length() == 0) {
@@ -769,6 +815,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
       continue;
     }
 
+    // empty values cannot overwrite existing content
     if (value.length() == 0) {
       if (old[0] != '\0') {
         result.reason = String("empty over non-empty ") + fieldName(change.field) +
@@ -782,6 +829,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
       continue;
     }
 
+    // playlists must normalise cleanly
     if (change.field == kPlaylist) {
       String canonical;
       String reason;
@@ -800,12 +848,14 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
     applied.push_back(result);
   }
 
+  // one rejected field discards the whole batch
   if (!rejected.empty()) {
     
     applied.clear();
     return true;
   }
 
+  // write accepted changes and persist touched slots
   bool wrote = false;
   bool touched[kCount];
   for (int i = 0; i < kCount; ++i) {
@@ -815,6 +865,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
   
   
   
+  // set every field whose canonical value changed
   for (const Change& change : changes) {
     const SlotRecord& record = slots_[change.slot - 1];
     const char* old = change.field == kRfid ? record.rfid
@@ -826,18 +877,21 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
       wrote = true;
     }
   }
+  // persist every touched slot
   for (int i = 0; i < kCount; ++i) {
     if (touched[i]) {
       persistSlot(i);
     }
   }
   internal_ = false;
+  // re-pack once the batch is stored
   if (wrote) {
     scheduleRepack();
   }
   return true;
 }
 
+// replace the whole table from an import
 bool SlotStore::replaceAll(const std::vector<SlotRecord>& records) {
   StateGuard guard(__FILE__, __LINE__);
   if (records.size() != static_cast<size_t>(kCount)) {
@@ -855,6 +909,7 @@ bool SlotStore::replaceAll(const std::vector<SlotRecord>& records) {
   return true;
 }
 
+// clear a slot and notify listeners
 bool SlotStore::removeSlot(int slot, bool& ok, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   ok = false;
@@ -863,6 +918,7 @@ bool SlotStore::removeSlot(int slot, bool& ok, String& message) {
     notifications_->emit("slot.invalid", slot);
     return false;
   }
+  // refuse invalid or already empty slots
   if (slotEmpty(slot - 1)) {
     message = "slot already empty";
     notifications_->emit("slot.already_empty", slot);
@@ -883,6 +939,7 @@ bool SlotStore::removeSlot(int slot, bool& ok, String& message) {
   return true;
 }
 
+// move one slot to another, swapping if occupied
 bool SlotStore::moveSlot(int from, int to, bool& ok, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   ok = false;
@@ -905,6 +962,7 @@ bool SlotStore::moveSlot(int from, int to, bool& ok, String& message) {
     return false;
   }
 
+  // move or swap the two records
   bool occupied = !slotEmpty(to - 1);
   internal_ = true;
   SlotRecord source = slots_[from - 1];
@@ -927,6 +985,7 @@ bool SlotStore::moveSlot(int from, int to, bool& ok, String& message) {
   return true;
 }
 
+// park an unknown tag in the first free rfid slot
 bool SlotStore::addTagToFreeSlot(const String& uid, int& slot) {
   StateGuard guard(__FILE__, __LINE__);
   slot = 0;
@@ -947,6 +1006,7 @@ bool SlotStore::addTagToFreeSlot(const String& uid, int& slot) {
   return true;
 }
 
+// read the rfid stored in a slot
 bool SlotStore::readRfid(int slot, String& out) const {
   StateGuard guard(__FILE__, __LINE__);
   out = "";
@@ -957,6 +1017,7 @@ bool SlotStore::readRfid(int slot, String& out) const {
   return true;
 }
 
+// validate an incoming write without applying it
 bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
                                       String& reason) {
   StateGuard guard(__FILE__, __LINE__);
@@ -973,6 +1034,7 @@ bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
   String trimmed = trimCopy(value);
   size_t limit = field == kPlaylist ? 255 : 64;
 
+  // decide whether the write must be refused
   bool refuse = false;
   if (bootWindow()) {
     reason = "boot write window";
@@ -1004,6 +1066,7 @@ bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
     }
   }
 
+  // a refused write schedules a repair from the cache
   if (refuse) {
     warnOnce(index, field, reason.c_str());
     
@@ -1037,6 +1100,7 @@ bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
   return true;
 }
 
+// bypass the guards for a test write
 bool SlotStore::setRawField(int slot, int field, const String& value) {
   StateGuard guard(__FILE__, __LINE__);
   if (!ready_ || slot < 1 || slot > kCount || field < 0 || field > 2) {
@@ -1049,6 +1113,7 @@ bool SlotStore::setRawField(int slot, int field, const String& value) {
   return true;
 }
 
+// restore slots whose rejected writes came due
 void SlotStore::repairPending() {
   uint32_t now = millis();
   for (Repair& repair : repairs_) {
@@ -1070,6 +1135,7 @@ void SlotStore::repairPending() {
   }
 }
 
+// serialise the whole table as json
 String SlotStore::tableJson() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;

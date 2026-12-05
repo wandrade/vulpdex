@@ -14,6 +14,7 @@
 
 namespace {
 
+// earliest sane timestamp for the clock
 constexpr uint32_t kUnixEpochFloor = 1700000000UL;
 
 
@@ -22,11 +23,13 @@ constexpr uint32_t kUnixEpochFloor = 1700000000UL;
 
 
 
+// blob magic values and registry versions
 constexpr uint32_t kUserBlobMagic = 0x4A535552UL;   
 constexpr uint32_t kDeviceBlobMagic = 0x4A534456UL;  
 constexpr uint8_t kRegistryBlobVersion = 1;          
 constexpr uint8_t kDeviceBlobVersion = 2;            
 
+// packed nvs record for one user slot
 struct __attribute__((packed)) UserBlob {
   uint32_t magic;
   uint8_t version;
@@ -36,6 +39,7 @@ struct __attribute__((packed)) UserBlob {
 
 
 
+// legacy device record without an alias
 struct __attribute__((packed)) DeviceBlobV1 {
   uint32_t magic;
   uint8_t version;
@@ -43,6 +47,7 @@ struct __attribute__((packed)) DeviceBlobV1 {
   uint32_t last_seen_day;
 };
 
+// current device record with alias
 struct __attribute__((packed)) DeviceBlob {
   uint32_t magic;
   uint8_t version;
@@ -51,20 +56,24 @@ struct __attribute__((packed)) DeviceBlob {
   uint32_t last_seen_day;
 };
 
+// build the nvs key for a user slot
 void userBlobKey(int index, char* out, size_t cap) {
   snprintf(out, cap, "u%02d", index + 1);
 }
 
+// build the nvs key for a device slot
 void deviceBlobKey(int index, char* out, size_t cap) {
   snprintf(out, cap, "e%02d", index + 1);
 }
 
+// trim whitespace from a copy
 String trimCopy(const String& input) {
   String value = input;
   value.trim();
   return value;
 }
 
+// copy a string into a fixed buffer
 void copyTo(char* dst, size_t cap, const String& value) {
   if (cap == 0) {
     return;
@@ -73,11 +82,13 @@ void copyTo(char* dst, size_t cap, const String& value) {
   dst[cap - 1] = '\0';
 }
 
+// treat placeholder names as empty
 bool isBlank(const String& value) {
   return value.length() == 0 || value == "unknown" || value == "unavailable" ||
          value == "none";
 }
 
+// parse a two digit slot key within range
 bool parseIntKey(const String& key, int max, int& out) {
   String trimmed = trimCopy(key);
   if (trimmed.length() == 0 || trimmed.length() > 2) {
@@ -96,6 +107,7 @@ bool parseIntKey(const String& key, int max, int& out) {
   return true;
 }
 
+// write a json escaped string
 void appendEscaped(String& out, const char* text) {
   if (text == nullptr) {
     return;
@@ -131,6 +143,7 @@ void appendEscaped(String& out, const char* text) {
   }
 }
 
+// format a slot number with two digits
 String twoDigit(int number) {
   char value[4];
   snprintf(value, sizeof(value), "%02d", number);
@@ -139,11 +152,13 @@ String twoDigit(int number) {
 
 }  
 
+// fold unicode quotes and whitespace into plain ascii
 String Registries::normalizeDeviceName(const String& input) {
   String out;
   out.reserve(input.length());
   bool pending_space = false;
 
+  // rewrite the name character by character
   for (size_t i = 0; i < input.length();) {
     unsigned char c = static_cast<unsigned char>(input[i]);
     
@@ -200,6 +215,7 @@ String Registries::normalizeDeviceName(const String& input) {
     }
     
     
+    // lowercase ascii letters
     if (c >= 'A' && c <= 'Z') {
       out += static_cast<char>(c - 'A' + 'a');
     } else {
@@ -210,10 +226,12 @@ String Registries::normalizeDeviceName(const String& input) {
   return out;
 }
 
+// check that the clock is past the epoch floor
 bool Registries::timeValid() {
   return time(nullptr) > static_cast<time_t>(kUnixEpochFloor);
 }
 
+// return the current utc day number
 uint32_t Registries::todayUtcDay() {
   if (!timeValid()) {
     return 0;
@@ -221,6 +239,7 @@ uint32_t Registries::todayUtcDay() {
   return static_cast<uint32_t>(time(nullptr) / 86400);
 }
 
+// return a slot record under lock
 UserRecord Registries::userAt(int index) const {
   StateGuard guard(__FILE__, __LINE__);
   if (index < 0 || index >= kUserCount) {
@@ -229,6 +248,7 @@ UserRecord Registries::userAt(int index) const {
   return users_[index];
 }
 
+// return a slot record under lock
 DeviceRecord Registries::deviceAt(int index) const {
   StateGuard guard(__FILE__, __LINE__);
   if (index < 0 || index >= kDeviceCount) {
@@ -237,16 +257,19 @@ DeviceRecord Registries::deviceAt(int index) const {
   return devices_[index];
 }
 
+// report whether the player source is up
 bool Registries::anyPlayerAvailable() const {
   StateGuard guard(__FILE__, __LINE__);
   return provider_ != nullptr && provider_->available();
 }
 
+// store service pointers and start with empty tables
 void Registries::begin(LogService& log, NotificationService& notifications,
                        SelectionStore& selections) {
   log_ = &log;
   notifications_ = &notifications;
   selections_ = &selections;
+  // clear both slot tables
   for (int i = 0; i < kUserCount; ++i) {
     users_[i] = UserRecord();
   }
@@ -255,6 +278,7 @@ void Registries::begin(LogService& log, NotificationService& notifications,
   }
   loadUsers();
   loadDevices();
+  // open the token namespace
   token_nvs_ = token_prefs_.begin("utok", false);
   if (!token_nvs_) {
     log_->warn("REG", "cannot open NVS namespace 'utok'; per-user Spotify "
@@ -262,28 +286,34 @@ void Registries::begin(LogService& log, NotificationService& notifications,
   }
   
   
+  // repair the selected user slot
   healUserSelection("boot");
+  // report readiness
   log_->info("REG", "registries ready, users=%d devices=%d", userCount(),
              deviceCount());
 }
 
+// open the user namespace
 void Registries::loadUsers() {
   user_nvs_ = user_prefs_.begin("users", false);
   if (!user_nvs_) {
     log_->warn("REG", "cannot open NVS namespace 'users'; RAM only");
     return;
   }
+  // read each user slot
   for (int i = 0; i < kUserCount; ++i) {
     char key[4];
     userBlobKey(i, key, sizeof(key));
     UserBlob blob;
     size_t len = user_prefs_.getBytes(key, &blob, sizeof(blob));
+    // load a current record
     if (len == sizeof(blob) && blob.magic == kUserBlobMagic &&
         blob.version == kRegistryBlobVersion) {
       copyTo(users_[i].account, sizeof(users_[i].account), String(blob.account));
       copyTo(users_[i].label, sizeof(users_[i].label), String(blob.label));
       continue;
     }
+    // fall back to legacy account and label keys
     if (len > 0) {
       log_->warn("REG", "user %02d record is not a valid blob (%u bytes); "
                         "falling back to legacy keys",
@@ -298,6 +328,7 @@ void Registries::loadUsers() {
     copyTo(users_[i].label, sizeof(users_[i].label),
            user_prefs_.getString(label_key, ""));
 
+    // rewrite legacy keys as one atomic record
     if (users_[i].used()) {
       UserBlob migrated;
       memset(&migrated, 0, sizeof(migrated));
@@ -320,17 +351,20 @@ void Registries::loadUsers() {
   }
 }
 
+// open the device namespace
 void Registries::loadDevices() {
   device_nvs_ = device_prefs_.begin("devices", false);
   if (!device_nvs_) {
     log_->warn("REG", "cannot open NVS namespace 'devices'; RAM only");
     return;
   }
+  // read each device slot
   for (int i = 0; i < kDeviceCount; ++i) {
     char key[4];
     deviceBlobKey(i, key, sizeof(key));
     DeviceBlob blob;
     size_t len = device_prefs_.getBytes(key, &blob, sizeof(blob));
+    // load a current record
     if (len == sizeof(blob) && blob.magic == kDeviceBlobMagic &&
         blob.version == kDeviceBlobVersion) {
       copyTo(devices_[i].source, sizeof(devices_[i].source),
@@ -340,6 +374,7 @@ void Registries::loadDevices() {
       continue;
     }
 
+    // migrate a legacy record to the alias-aware form
     DeviceBlobV1 old;
     const size_t old_len =
         device_prefs_.getBytes(key, &old, sizeof(old));
@@ -365,6 +400,7 @@ void Registries::loadDevices() {
       continue;
     }
 
+    // fall back to legacy source and day keys
     if (len > 0 || old_len > 0) {
       log_->warn("REG", "device %02d record is not a valid blob (%u bytes); "
                         "falling back to legacy keys",
@@ -379,6 +415,7 @@ void Registries::loadDevices() {
     devices_[i].alias[0] = '\0';
     devices_[i].last_seen_day = device_prefs_.getUInt(day_key, 0);
 
+    // rewrite legacy keys as one atomic record
     if (devices_[i].used()) {
       DeviceBlob migrated;
       memset(&migrated, 0, sizeof(migrated));
@@ -401,6 +438,7 @@ void Registries::loadDevices() {
   }
 }
 
+// write one packed user record
 void Registries::saveUser(int index) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
@@ -409,6 +447,7 @@ void Registries::saveUser(int index) {
   }
   char key[4];
   userBlobKey(index, key, sizeof(key));
+  // drop the record when the slot is empty
   if (!users_[index].used()) {
     user_prefs_.remove(key);
     return;
@@ -424,6 +463,7 @@ void Registries::saveUser(int index) {
   }
 }
 
+// rewrite every user slot from the import
 bool Registries::replaceUsers(const std::vector<UserRecord>& records) {
   StateGuard guard(__FILE__, __LINE__);
   if (records.size() != static_cast<size_t>(kUserCount)) {
@@ -438,6 +478,7 @@ bool Registries::replaceUsers(const std::vector<UserRecord>& records) {
   return true;
 }
 
+// rewrite every device slot from the import
 bool Registries::replaceDevices(const std::vector<DeviceRecord>& records) {
   StateGuard guard(__FILE__, __LINE__);
   if (records.size() != static_cast<size_t>(kDeviceCount)) {
@@ -452,6 +493,7 @@ bool Registries::replaceDevices(const std::vector<DeviceRecord>& records) {
   return true;
 }
 
+// write one packed device record
 void Registries::saveDevice(int index) {
   ++revision_;
   if (!device_nvs_) {
@@ -459,6 +501,7 @@ void Registries::saveDevice(int index) {
   }
   char key[4];
   deviceBlobKey(index, key, sizeof(key));
+  // drop the record when the slot is empty
   if (!devices_[index].used()) {
     device_prefs_.remove(key);
     return;
@@ -476,16 +519,19 @@ void Registries::saveDevice(int index) {
   }
 }
 
+// validate the slot number and check it is filled
 bool Registries::userUsed(int user) const {
   StateGuard guard(__FILE__, __LINE__);
   return user >= 1 && user <= kUserCount && users_[user - 1].used();
 }
 
+// validate the slot number and check it is filled
 bool Registries::deviceUsed(int device) const {
   StateGuard guard(__FILE__, __LINE__);
   return device >= 1 && device <= kDeviceCount && devices_[device - 1].used();
 }
 
+// count filled user slots
 int Registries::userCount() const {
   StateGuard guard(__FILE__, __LINE__);
   int count = 0;
@@ -497,6 +543,7 @@ int Registries::userCount() const {
   return count;
 }
 
+// count filled device slots
 int Registries::deviceCount() const {
   StateGuard guard(__FILE__, __LINE__);
   int count = 0;
@@ -508,6 +555,7 @@ int Registries::deviceCount() const {
   return count;
 }
 
+// return the first empty user slot or -1
 int Registries::lowestFreeUser() const {
   for (int i = 0; i < kUserCount; ++i) {
     if (!users_[i].used()) {
@@ -517,6 +565,7 @@ int Registries::lowestFreeUser() const {
   return -1;
 }
 
+// return the first empty device slot or -1
 int Registries::lowestFreeDevice() const {
   for (int i = 0; i < kDeviceCount; ++i) {
     if (!devices_[i].used()) {
@@ -526,11 +575,9 @@ int Registries::lowestFreeDevice() const {
   return -1;
 }
 
+// keep the current selection when its slot is filled
 void Registries::healUserSelection(const char* reason) {
   StateGuard guard(__FILE__, __LINE__);
-  if (selections_ == nullptr) {
-    return;
-  }
   int selected = 0;
   bool needs = false;
   bool has_selection =
@@ -538,6 +585,7 @@ void Registries::healUserSelection(const char* reason) {
   if (has_selection && users_[selected - 1].used()) {
     return;
   }
+  // otherwise fall back to the lowest filled slot
   int lowest = -1;
   for (int i = 0; i < kUserCount; ++i) {
     if (users_[i].used()) {
@@ -554,17 +602,20 @@ void Registries::healUserSelection(const char* reason) {
     }
     return;
   }
+  // clear the selection when no users remain
   if (selections_->user().length() > 0) {
     selections_->clearUser();
     log_->info("REG", "self-heal (%s): no users, selection cleared", reason);
   }
 }
 
+// apply a partial user table from json
 bool Registries::putUsers(const JsonValue* usersObject,
                           std::vector<RegistryFieldResult>& applied,
                           std::vector<RegistryFieldResult>& rejected,
                           String& error) {
   StateGuard guard(__FILE__, __LINE__);
+  // reset the result lists
   applied.clear();
   rejected.clear();
   error = "";
@@ -581,6 +632,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
   };
   std::vector<Change> changes;
 
+  // validate each requested user entry
   for (const auto& member : usersObject->members) {
     int index = 0;
     if (!parseIntKey(member.first, kUserCount, index)) {
@@ -592,6 +644,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
       error = String("user '") + member.first + "' must be an object";
       return false;
     }
+    // start from the slot's current values
     Change change;
     change.index = index;
     change.account = users_[index - 1].account;
@@ -618,6 +671,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
     }
     change.clear = change.account.length() == 0 && change.label.length() == 0;
 
+    // reject values that break the slot rules
     RegistryFieldResult result;
     result.index = index;
     result.field = has_account ? "account" : "label";
@@ -640,13 +694,16 @@ bool Registries::putUsers(const JsonValue* usersObject,
     changes.push_back(change);
   }
 
+  // stop before writing when anything was rejected
   if (!rejected.empty()) {
     applied.clear();
     return true;
   }
 
+  // apply each accepted change
   for (const Change& change : changes) {
     int index = change.index - 1;
+    // clear the slot when both fields are empty
     if (change.clear) {
       users_[index] = UserRecord();
       saveUser(index);
@@ -657,6 +714,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
       applied.push_back(result);
       continue;
     }
+    // store the new account and label
     copyTo(users_[index].account, sizeof(users_[index].account), change.account);
     copyTo(users_[index].label, sizeof(users_[index].label), change.label);
     saveUser(index);
@@ -672,11 +730,13 @@ bool Registries::putUsers(const JsonValue* usersObject,
     applied.push_back(label_result);
   }
 
+  // repair selection after the writes
   healUserSelection("put users");
   log_->info("REG", "users written, %d entries now", userCount());
   return true;
 }
 
+// reject an out of range or empty slot
 bool Registries::removeUser(int user, bool& ok, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   ok = false;
@@ -690,6 +750,7 @@ bool Registries::removeUser(int user, bool& ok, String& message) {
     notifications_->emit("user.already_empty", user);
     return false;
   }
+  // clear the slot and repair selection
   users_[user - 1] = UserRecord();
   saveUser(user - 1);
   healUserSelection("remove user");
@@ -700,6 +761,7 @@ bool Registries::removeUser(int user, bool& ok, String& message) {
   return true;
 }
 
+// trim and validate the new account
 bool Registries::appendUser(const String& account, const String& label, int& slot,
                             String& message) {
   StateGuard guard(__FILE__, __LINE__);
@@ -714,6 +776,7 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
     message = "user field longer than 64 characters";
     return false;
   }
+  // require a free slot
   int free = lowestFreeUser();
   if (free < 0) {
     message = "user list full";
@@ -722,6 +785,7 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
                                                     : trimmed_account.c_str());
     return false;
   }
+  // store the new account and label
   int index = free - 1;
   copyTo(users_[index].account, sizeof(users_[index].account), trimmed_account);
   copyTo(users_[index].label, sizeof(users_[index].label), trimmed_label);
@@ -736,6 +800,7 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
   return true;
 }
 
+// match the exact account
 int Registries::userIndexForSpotifyAccount(const String& id) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = id;
@@ -743,6 +808,7 @@ int Registries::userIndexForSpotifyAccount(const String& id) const {
   if (target.length() == 0) {
     return 0;
   }
+  // scan filled slots for the account
   for (int i = 0; i < kUserCount; ++i) {
     if (!users_[i].used()) {
       continue;
@@ -754,6 +820,7 @@ int Registries::userIndexForSpotifyAccount(const String& id) const {
   return 0;
 }
 
+// match normalized labels
 int Registries::userIndexForLabel(const String& label) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = normalizeDeviceName(label);
@@ -771,10 +838,12 @@ int Registries::userIndexForLabel(const String& label) const {
   return 0;
 }
 
+// overwrite a user slot with spotify identity
 bool Registries::setSpotifyUserIdentity(int user, const String& account,
                                         const String& label, String& error) {
   StateGuard guard(__FILE__, __LINE__);
   error = "";
+  // validate the slot and fields
   if (user < 1 || user > kUserCount) {
     error = "user number out of range";
     return false;
@@ -789,6 +858,7 @@ bool Registries::setSpotifyUserIdentity(int user, const String& account,
     error = "Spotify user field longer than 64 characters";
     return false;
   }
+  // store the identity
   copyTo(users_[user - 1].account, sizeof(users_[user - 1].account),
          next_account);
   copyTo(users_[user - 1].label, sizeof(users_[user - 1].label), next_label);
@@ -796,6 +866,7 @@ bool Registries::setSpotifyUserIdentity(int user, const String& account,
   return true;
 }
 
+// store or remove a trimmed token
 bool Registries::setUserRefreshToken(int user, const String& token) {
   StateGuard guard(__FILE__, __LINE__);
   if (!token_nvs_ || user < 1 || user > kUserCount) {
@@ -805,6 +876,7 @@ bool Registries::setUserRefreshToken(int user, const String& token) {
   snprintf(key, sizeof(key), "t%02d", user);
   String value = token;
   value.trim();
+  // drop the token when empty
   if (value.length() == 0) {
     token_prefs_.remove(key);
     return true;
@@ -812,6 +884,7 @@ bool Registries::setUserRefreshToken(int user, const String& token) {
   return token_prefs_.putString(key, value) == value.length();
 }
 
+// read the stored token
 String Registries::userRefreshToken(int user) {
   StateGuard guard(__FILE__, __LINE__);
   if (!token_nvs_ || user < 1 || user > kUserCount) {
@@ -822,10 +895,12 @@ String Registries::userRefreshToken(int user) {
   return token_prefs_.getString(key, "");
 }
 
+// clear the token
 void Registries::clearUserRefreshToken(int user) {
   setUserRefreshToken(user, "");
 }
 
+// match normalized accounts
 int Registries::userIndexForAccount(const String& account) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = normalizeDeviceName(account);
@@ -843,6 +918,7 @@ int Registries::userIndexForAccount(const String& account) const {
   return 0;
 }
 
+// count slots with the same account
 int Registries::accountUserCount(const String& account) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = normalizeDeviceName(account);
@@ -861,6 +937,7 @@ int Registries::accountUserCount(const String& account) const {
   return count;
 }
 
+// skip invalid or unchanged labels
 bool Registries::refreshUserLabel(int user, const String& label,
                                   bool& changed) {
   StateGuard guard(__FILE__, __LINE__);
@@ -875,6 +952,7 @@ bool Registries::refreshUserLabel(int user, const String& label,
   if (trimmed == users_[user - 1].label) {
     return true;
   }
+  // store a changed label
   copyTo(users_[user - 1].label, sizeof(users_[user - 1].label), trimmed);
   saveUser(user - 1);
   changed = true;
@@ -882,11 +960,13 @@ bool Registries::refreshUserLabel(int user, const String& label,
   return true;
 }
 
+// apply a partial device table from json
 bool Registries::putDevices(const JsonValue* devicesObject,
                             std::vector<RegistryFieldResult>& applied,
                             std::vector<RegistryFieldResult>& rejected,
                             String& error) {
   StateGuard guard(__FILE__, __LINE__);
+  // reset the result lists
   applied.clear();
   rejected.clear();
   error = "";
@@ -905,6 +985,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
   };
   std::vector<Change> changes;
 
+  // validate each requested device entry
   for (const auto& member : devicesObject->members) {
     int index = 0;
     if (!parseIntKey(member.first, kDeviceCount, index)) {
@@ -918,6 +999,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
     }
     Change change;
     change.index = index;
+    // accept source and alias when present
     const JsonValue* source = entry->get("source");
     const JsonValue* alias = entry->get("alias");
     if (source != nullptr) {
@@ -955,11 +1037,13 @@ bool Registries::putDevices(const JsonValue* devicesObject,
         continue;
       }
     }
+    // require at least one field
     if (!change.has_source && !change.has_alias) {
       error = String("device '") + member.first +
               "' needs a source or alias field";
       return false;
     }
+    // require an existing source before an alias
     if (!change.has_source && !devices_[index - 1].used()) {
       RegistryFieldResult result;
       result.index = index;
@@ -972,20 +1056,23 @@ bool Registries::putDevices(const JsonValue* devicesObject,
     changes.push_back(change);
   }
 
+  // stop before writing when anything was rejected
   if (!rejected.empty()) {
     applied.clear();
     return true;
   }
 
+  // resolve the current online sources
   std::vector<String> raw;
   std::vector<String> norms;
   bool have_union = buildUnion(raw, norms);
 
+  // apply each accepted change
   for (const Change& change : changes) {
     int index = change.index - 1;
+    // clear the slot and any selection
     if (change.clear) {
-      bool was_selected = selections_ != nullptr &&
-                          selections_->device() == twoDigit(change.index);
+      bool was_selected = selections_->device() == twoDigit(change.index);
       devices_[index] = DeviceRecord();
       saveDevice(index);
       if (was_selected) {
@@ -1000,6 +1087,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
       continue;
     }
 
+    // stamp last seen from the online union
     if (change.has_source) {
       bool same = devices_[index].used() &&
                   String(devices_[index].source) == change.source;
@@ -1018,12 +1106,14 @@ bool Registries::putDevices(const JsonValue* devicesObject,
         }
       }
     }
+    // write the alias
     if (change.has_alias) {
       copyTo(devices_[index].alias, sizeof(devices_[index].alias),
              change.alias);
     }
     saveDevice(index);
 
+    // report the applied fields
     if (change.has_source) {
       RegistryFieldResult result;
       result.index = change.index;
@@ -1044,6 +1134,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
   return true;
 }
 
+// reject an out of range or empty slot
 bool Registries::removeDevice(int device, bool& ok, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   ok = false;
@@ -1057,9 +1148,9 @@ bool Registries::removeDevice(int device, bool& ok, String& message) {
     notifications_->emit("device.already_empty", device);
     return false;
   }
+  // clear the slot and any selection
   String name = devices_[device - 1].source;
-  bool selected = selections_ != nullptr &&
-                  selections_->device() == twoDigit(device);
+  bool selected = selections_->device() == twoDigit(device);
   devices_[device - 1] = DeviceRecord();
   saveDevice(device - 1);
   if (selected) {
@@ -1073,6 +1164,7 @@ bool Registries::removeDevice(int device, bool& ok, String& message) {
   return true;
 }
 
+// pull the current source list
 bool Registries::buildUnion(std::vector<String>& raw,
                             std::vector<String>& norms) const {
   raw.clear();
@@ -1083,6 +1175,7 @@ bool Registries::buildUnion(std::vector<String>& raw,
   std::vector<String> sources;
   provider_->sources(sources);
   std::vector<std::pair<String, String>> unique;
+  // drop blank and duplicate names
   for (const String& source : sources) {
     String trimmed = trimCopy(source);
     if (isBlank(trimmed)) {
@@ -1103,6 +1196,7 @@ bool Registries::buildUnion(std::vector<String>& raw,
       unique.emplace_back(trimmed, norm);
     }
   }
+  // sort the survivors
   std::sort(unique.begin(), unique.end(),
             [](const std::pair<String, String>& a,
                const std::pair<String, String>& b) {
@@ -1115,6 +1209,7 @@ bool Registries::buildUnion(std::vector<String>& raw,
   return true;
 }
 
+// look for an existing normalized source
 bool Registries::normalizedRegistered(const String& norm) const {
   for (int i = 0; i < kDeviceCount; ++i) {
     if (devices_[i].used() && normalizeDeviceName(devices_[i].source) == norm) {
@@ -1124,6 +1219,7 @@ bool Registries::normalizedRegistered(const String& norm) const {
   return false;
 }
 
+// reset the attempt state and results
 bool Registries::refreshDevices(bool force, int& added,
                                 std::vector<String>& unmapped, String& status) {
   StateGuard guard(__FILE__, __LINE__);
@@ -1133,16 +1229,19 @@ bool Registries::refreshDevices(bool force, int& added,
   last_refresh_ms_ = millis();
   refresh_attempted_ = true;
 
+  // suspend without a player
   if (provider_ == nullptr || !provider_->available()) {
     status = "suspended: no player available";
     log_->debug("REG", "device refresh skipped: no player available");
     return false;
   }
 
+  // gather the current sources
   std::vector<String> raw;
   std::vector<String> norms;
   buildUnion(raw, norms);
 
+  // collect sources that have no slot
   std::vector<String> new_names;
   std::vector<String> new_norms;
   for (size_t i = 0; i < raw.size(); ++i) {
@@ -1157,6 +1256,7 @@ bool Registries::refreshDevices(bool force, int& added,
     new_norms.push_back(norm);
   }
 
+  // fill empty slots or report unmapped names
   for (const String& name : new_names) {
     int free = lowestFreeDevice();
     if (free < 0) {
@@ -1170,6 +1270,7 @@ bool Registries::refreshDevices(bool force, int& added,
     log_->info("REG", "device %02d registered as '%s'", free, name.c_str());
   }
 
+  // update last seen for every slot
   uint32_t today = todayUtcDay();
   for (int i = 0; i < kDeviceCount; ++i) {
     if (!devices_[i].used()) {
@@ -1188,6 +1289,7 @@ bool Registries::refreshDevices(bool force, int& added,
     }
   }
 
+  // report names that did not fit
   if (!unmapped.empty()) {
     String list;
     for (const String& name : unmapped) {
@@ -1199,6 +1301,7 @@ bool Registries::refreshDevices(bool force, int& added,
     notifications_->emit("registry.device_full", list.c_str());
   }
 
+  // record the successful refresh
   status = "refreshed";
   Counters.inc("refreshes");
   log_->info("REG", "device refresh: %d added, %d unmapped, %d registered",
@@ -1206,6 +1309,7 @@ bool Registries::refreshDevices(bool force, int& added,
   return true;
 }
 
+// suspend without a player or clock
 bool Registries::pruneDevices(bool force, int& pruned, String& status) {
   StateGuard guard(__FILE__, __LINE__);
   pruned = 0;
@@ -1221,11 +1325,13 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
     return false;
   }
 
+  // gather the current sources
   std::vector<String> raw;
   std::vector<String> norms;
   buildUnion(raw, norms);
   uint32_t today = todayUtcDay();
 
+  // keep online slots fresh and expire stale ones
   for (int i = 0; i < kDeviceCount; ++i) {
     if (!devices_[i].used()) {
       continue;
@@ -1244,6 +1350,7 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
       saveDevice(i);
       continue;
     }
+    // drop slots past the retention window
     if (today >= devices_[i].last_seen_day &&
         today - devices_[i].last_seen_day >= kRetentionDays) {
       String name = devices_[i].source;
@@ -1252,14 +1359,14 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
       ++pruned;
       notifications_->emit("registry.device_pruned", i + 1, name.c_str(),
                            static_cast<unsigned long>(kRetentionDays));
-      if (selections_ != nullptr &&
-          selections_->device() == twoDigit(i + 1)) {
+      if (selections_->device() == twoDigit(i + 1)) {
         selections_->clearDevice();
         notifications_->emit("registry.device_selection_cleared");
       }
     }
   }
 
+  // record the prune run
   last_prune_day_ = today;
   status = "pruned";
   Counters.inc("prunes");
@@ -1268,12 +1375,14 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
   return true;
 }
 
+// run the scheduled refresh and prune work
 void Registries::loop() {
   StateGuard guard(__FILE__, __LINE__);
   uint32_t now = millis();
 
   
   
+  // run one prune after boot once the clock is valid
   if (!boot_prune_done_ && timeValid()) {
     boot_prune_done_ = true;
     int pruned = 0;
@@ -1281,6 +1390,7 @@ void Registries::loop() {
     pruneDevices(false, pruned, status);
   }
 
+  // refresh on schedule when a player is available
   bool available = anyPlayerAvailable();
   if (!refresh_attempted_ || now - last_refresh_ms_ >= kRefreshMs) {
     if (available && timeValid()) {
@@ -1301,6 +1411,7 @@ void Registries::loop() {
   
   
   
+  // run the daily prune at the set hour
   if (timeValid()) {
     time_t now_t = time(nullptr);
     struct tm tmv;
@@ -1317,6 +1428,7 @@ void Registries::loop() {
   }
 }
 
+// reject invalid or empty slots
 bool Registries::ageDevice(int device, uint32_t days, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   if (device < 1 || device > kDeviceCount) {
@@ -1327,6 +1439,7 @@ bool Registries::ageDevice(int device, uint32_t days, String& message) {
     message = "device already empty";
     return false;
   }
+  // backdate the slot
   uint32_t today = todayUtcDay();
   if (today == 0) {
     message = "clock not synced";
@@ -1341,15 +1454,7 @@ bool Registries::ageDevice(int device, uint32_t days, String& message) {
   return true;
 }
 
-void Registries::setLastSeen(int device, uint32_t day) {
-  StateGuard guard(__FILE__, __LINE__);
-  if (device < 1 || device > kDeviceCount) {
-    return;
-  }
-  devices_[device - 1].last_seen_day = day;
-  saveDevice(device - 1);
-}
-
+// build the full user table json
 String Registries::usersTableJson() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
@@ -1371,6 +1476,7 @@ String Registries::usersTableJson() const {
   return out;
 }
 
+// build the filled user summary json
 String Registries::usersSummaryJson() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
@@ -1399,6 +1505,7 @@ String Registries::usersSummaryJson() const {
   return out;
 }
 
+// build the full device table json
 String Registries::devicesTableJson() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
@@ -1427,6 +1534,7 @@ String Registries::devicesTableJson() const {
   return out;
 }
 
+// count online devices and build the summary json
 String Registries::devicesSummaryJson() const {
   StateGuard guard(__FILE__, __LINE__);
   int online = 0;
@@ -1444,6 +1552,7 @@ String Registries::devicesSummaryJson() const {
   out += ",\"offline\":";
   out += String(deviceCount() - online);
   out += ",\"entries\":[";
+  // list the filled slots
   bool first = true;
   for (int i = 0; i < kDeviceCount; ++i) {
     if (!devices_[i].used()) {

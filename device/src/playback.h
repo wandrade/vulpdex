@@ -28,9 +28,11 @@ class SelectionStore;
 
 
 
+// playback controller for the selected spotify device
 class PlaybackController : public DeviceSourceProvider,
                            public PlaybackCommandSink {
  public:
+  // timing constants for polling and job waits
   static constexpr uint32_t kDeviceRefreshMs = 30000;
   static constexpr uint32_t kPollPlayingMs = 2500;
   static constexpr uint32_t kPollIdleMs = 30000;
@@ -40,6 +42,7 @@ class PlaybackController : public DeviceSourceProvider,
   static constexpr uint32_t kExternalGuardMs = 1500;
   static constexpr float kExternalThreshold = 0.02f;
 
+  // wire up the controller with its services
   void begin(LogService& log, NotificationService& notifications,
              ConfigStore& config, Registries& registries,
              SelectionStore& selections, DisplayService& display,
@@ -48,10 +51,12 @@ class PlaybackController : public DeviceSourceProvider,
   void loop();
 
   
+  // device source provider interface
   bool available() const override;
   void sources(std::vector<String>& out) const override;
 
   
+  // transport and target commands
   bool hasTarget() const override;
   String targetName() const override;
   bool playPause(bool playing) override;
@@ -63,18 +68,17 @@ class PlaybackController : public DeviceSourceProvider,
 
   
   
+  // like state for the current track
   bool toggleLike(String& error);
-  bool liked() const { return liked_; }
-  bool likeKnown() const { return like_known_; }
-  bool likeSupported() const {
-    return current_.valid && current_.item_type == "track" &&
-           current_.track_id.length() > 0;
-  }
-  String trackId() const { return current_.track_id; }
-  String trackName() const { return current_.track_name; }
-  String likeError() const { return like_error_; }
+  bool liked() const;
+  bool likeKnown() const;
+  bool likeSupported() const;
+  String trackId() const;
+  String trackName() const;
+  String likeError() const;
 
   
+  // high level playback requests
   bool playContext(const String& playlist_uri, const String& source_name,
                    uint8_t mode, String& message, long position_ms = 0);
   bool resumeSession(String& message);
@@ -88,9 +92,12 @@ class PlaybackController : public DeviceSourceProvider,
   bool pollNow(String& message);
   void cancelJob(const char* reason);
   void setLastPlayed(const String& player, const String& playlist);
+  // force the selected per-user token to be re-read after a login
+  void pokeUserToken();
 
   
   
+  // player and device lookups
   bool userPlayer(const String& account, const String& label, String& name,
                   bool& online) const;
   bool selectedUserPlayer(String& name, bool& online) const;
@@ -101,16 +108,20 @@ class PlaybackController : public DeviceSourceProvider,
   bool deviceAvailable(const String& name) const;
   bool pauseDeviceByName(const String& name, String& message);
 
+  // status and debug entry points
   String statusJson();
   bool debugCommand(const JsonValue* root, String& message);
-  
-  bool playing() const { return last_real_playing_; }
+
+  // true when spotify reports playback
+  bool playing() const;
 
   
   
+  // bumped whenever playback state changes
   uint32_t stateRevision() const { return state_revision_; }
 
  private:
+  // background job state machine
   enum class JobKind : uint8_t { None, Play, Transfer };
   enum class JobStep : uint8_t {
     Idle = 0,
@@ -129,6 +140,7 @@ class PlaybackController : public DeviceSourceProvider,
     WaitPlayingResult,
   };
 
+  // pending play or transfer job
   struct Job {
     JobKind kind = JobKind::None;
     JobStep step = JobStep::Idle;
@@ -143,6 +155,7 @@ class PlaybackController : public DeviceSourceProvider,
     bool ghost = false;
   };
 
+  // resolved target player
   struct Target {
     bool found = false;
     bool online = false;
@@ -152,6 +165,15 @@ class PlaybackController : public DeviceSourceProvider,
     String source;
   };
 
+  // playback and transport commands queued for free slots
+  void maybeSendUserCommands();
+  bool userIntentPending() const;
+  void onTransportResult(bool ok);
+  uint32_t pollIntervalMs() const;
+  void maybeAdoptVolume();
+  void flushDeferredWrites();
+
+  // periodic work driven by loop
   void syncActiveUserToken();
   void tickJobs();
   void detectTargetChange();
@@ -168,6 +190,7 @@ class PlaybackController : public DeviceSourceProvider,
   void maybePushShuffle();
   void maybeAuthNotice();
   void maybeHealth();
+  // spotify result handlers
   void handleSpotifyResult(const SpotifyResult& result);
   void onDevices(const SpotifyResult& result);
   void onPlayer(const SpotifyResult& result);
@@ -175,6 +198,7 @@ class PlaybackController : public DeviceSourceProvider,
   void onJobCommand(const SpotifyResult& result);
   void advanceJobAfterPlayer(const SpotifyPlayerState& state);
 
+  // start a spotify request
   bool requestDevices();
   bool requestPlayer();
   bool requestTransfer(const String& device_id, bool play);
@@ -188,8 +212,8 @@ class PlaybackController : public DeviceSourceProvider,
   bool requestVolume(const String& device_id, int percent);
   bool requestShuffle(const String& device_id, bool on);
   bool requestRepeat(const String& device_id, const String& state);
-  bool requestPending() const { return request_pending_; }
 
+  // apply polled state and job bookkeeping
   void applyPlayerState(const SpotifyPlayerState& state);
   void recordTick();
   void finishJob();
@@ -207,6 +231,7 @@ class PlaybackController : public DeviceSourceProvider,
   void saveLastPlayed();
   bool targetOnline() const;
 
+  // services used by the controller
   LogService* log_ = nullptr;
   NotificationService* notifications_ = nullptr;
   ConfigStore* config_ = nullptr;
@@ -217,6 +242,7 @@ class PlaybackController : public DeviceSourceProvider,
   SpotifyClient* spotify_ = nullptr;
   ButtonService* buttons_ = nullptr;
 
+  // controller and device list state
   bool begun_ = false;
   std::vector<SpotifyDeviceInfo> devices_;
   bool devices_valid_ = false;
@@ -224,6 +250,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool devices_due_ = true;
   String devices_error_;
 
+  // remembered device ids and the active target
   struct CachedId {
     String norm;
     String id;
@@ -233,6 +260,7 @@ class PlaybackController : public DeviceSourceProvider,
   Target target_;
   String target_key_;
 
+  // last polled player state
   SpotifyPlayerState current_;
   bool have_polled_ = false;
   uint32_t last_poll_ms_ = 0;
@@ -242,9 +270,23 @@ class PlaybackController : public DeviceSourceProvider,
   bool real_state_seen_ = false;
   bool last_real_playing_ = false;
 
+  // rate limit backoff
   uint32_t next_allowed_ms_ = 0;
   bool rate_limit_notified_ = false;
 
+  // transport failure backoff (2.5 s -> 30/60/120 s)
+  uint32_t transport_fail_streak_ = 0;
+  uint32_t next_poll_ms_ = 0;
+  bool time_synced_seen_ = false;
+
+  // latched user intentions, retried until the worker accepts them
+  bool pending_pause_ = false;
+  bool pending_resume_ = false;
+  bool pending_next_ = false;
+  bool pending_previous_ = false;
+  String pending_pause_id_;
+
+  // shared request state and like bookkeeping
   bool request_pending_ = false;
   SpotifyOp request_op_ = SpotifyOp::None;
   bool liked_ = false;
@@ -260,9 +302,10 @@ class PlaybackController : public DeviceSourceProvider,
   String last_result_error_;
   uint32_t last_result_ms_ = 0;
 
+  // job in progress
   Job job_;
-  bool job_pause_other_sent_ = false;
 
+  // last played recording
   bool record_pending_ = false;
   String record_device_name_;
   String record_device_id_;
@@ -275,24 +318,42 @@ class PlaybackController : public DeviceSourceProvider,
   String last_playlist_;
   uint32_t last_recorded_ms_ = 0;
 
+  // pending volume, repeat and shuffle pushes
   bool volume_push_pending_ = false;
   uint32_t last_volume_command_ms_ = 0;
   uint32_t volume_push_retry_ms_ = 0;
   bool volume_step_pending_ = false;
+  uint32_t volume_step_retry_ms_ = 0;
   int volume_step_percent_ = 0;
+  bool volume_inflight_step_ = false;
+  bool volume_inflight_push_ = false;
   bool repeat_push_pending_ = false;
   uint32_t repeat_push_retry_ms_ = 0;
+  bool shuffle_push_pending_ = false;
+  bool shuffle_push_from_config_ = false;
+  uint8_t shuffle_pending_mode_ = 0;
   uint32_t shuffle_retry_ms_ = 0;
   uint8_t last_repeat_ = 0;
   uint8_t last_mode_ = 0;
 
+  // deferred writes that must not run under the shared lock
+  bool save_record_pending_ = false;
+  bool volume_adopt_pending_ = false;
+  float volume_adopt_level_ = 0.0f;
+
+  // auth and transport health
   bool auth_notified_ = false;
   bool transport_ok_ = true;
+  bool health_applied_ = false;
+  bool health_unreachable_ = false;
+  bool health_token_ = false;
   String last_error_;
 
+  // last played storage
   Preferences last_prefs_;
   bool last_nvs_ = false;
 
+  // counters for status output
   uint32_t device_refreshes_ = 0;
   uint32_t polls_ = 0;
   uint32_t transfers_ = 0;

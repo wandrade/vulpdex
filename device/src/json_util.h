@@ -9,6 +9,7 @@
 
 
 
+// minimal json value tree
 class JsonValue {
  public:
   enum Type : uint8_t { kNull, kBool, kNumber, kString, kArray, kObject };
@@ -31,13 +32,17 @@ class JsonValue {
   bool isNumber() const { return type == kNumber; }
 
   
+  // object member lookup
   const JsonValue* get(const char* key) const;
-  
+
+  // array element lookup
   const JsonValue* at(size_t index) const;
-  
+
+  // string value with a fallback
   String asString(const String& fallback = String()) const;
 };
 
+// parsed json document
 class JsonDoc {
  public:
   JsonDoc() = default;
@@ -53,5 +58,6 @@ class JsonDoc {
 };
 
 
+// typed accessors with fallbacks
 String jsonString(const JsonValue* node, const String& fallback = String());
 long jsonLong(const JsonValue* node, long fallback = 0, bool* ok = nullptr);

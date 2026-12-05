@@ -18,6 +18,7 @@
 
 
 
+// recursive state lock shared by all services
 void stateLockBegin();
 bool stateLockReady();
 
@@ -26,6 +27,7 @@ void stateUnlock();
 
 
 
+// lock statistics for the status api
 uint32_t stateLockWaitMaxUs();
 uint32_t stateLockHoldMaxUs();
 uint32_t stateLockContentionCount();
@@ -36,10 +38,12 @@ uint32_t stateLockMaxHoldLine();
 
 
 
+// scoped lock guard
 class StateGuard {
  public:
-  
-  
+
+
+  // file and line are used for the slowest hold report
   explicit StateGuard(const char* file = nullptr, int line = 0);
   ~StateGuard();
 

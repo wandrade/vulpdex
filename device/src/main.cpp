@@ -6,8 +6,10 @@
 #include <WebServer.h>
 #include <WiFiClient.h>
 #include <ctype.h>
+#include <errno.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <lwip/sockets.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
 #include <freertos/task.h>
@@ -45,10 +47,117 @@
 
 namespace {
 
+// Bounded-send web server.
+//
+// The stock WebServer ignores short writes, so a slow client can block the
+// web task for up to ten seconds and a truncated body is silently accepted.
+// This subclass checks every write, aborts the real member socket on a short
+// write or deadline, and exposes the live client for the idle reaper.
+class HardenedWebServer : public WebServer {
+ public:
+  explicit HardenedWebServer(uint16_t port = 80) : WebServer(port) {}
+
+  bool activeClientConnected() { return _currentClient.connected(); }
+  int activeClientAvailable() { return _currentClient.available(); }
+
+  void closeActiveClient() {
+    _currentClient.stop();
+    _currentClient = WiFiClient();
+    _currentStatus = HC_NONE;
+  }
+
+  bool clientAborted() const { return aborted_; }
+
+  void handleClient() override {
+    // a fresh connection starts with the abort flag cleared
+    if (_currentStatus == HC_NONE) {
+      aborted_ = false;
+    }
+    WebServer::handleClient();
+  }
+
+ protected:
+  size_t _currentClientWrite(const char* data, size_t length) override {
+    if (length == 0) {
+      return 0;
+    }
+    const size_t sent = writeBounded(data, length);
+    if (sent != length) {
+      aborted_ = true;
+      closeActiveClient();
+    }
+    return sent;
+  }
+
+  size_t _currentClientWrite_P(PGM_P data, size_t length) override {
+    if (length == 0) {
+      return 0;
+    }
+    const size_t sent =
+        writeBounded(reinterpret_cast<const char*>(data), length);
+    if (sent != length) {
+      aborted_ = true;
+      closeActiveClient();
+    }
+    return sent;
+  }
+
+ private:
+  static constexpr uint32_t kWriteDeadlineMs = 2000;
+
+  // write with a hard per-call deadline instead of the driver's 10 s retry
+  size_t writeBounded(const char* data, size_t length) {
+    const int fd = _currentClient.fd();
+    if (fd < 0 || !_currentClient.connected()) {
+      return 0;
+    }
+    size_t sent = 0;
+    const uint32_t started = millis();
+    while (sent < length) {
+      const uint32_t elapsed = millis() - started;
+      if (elapsed >= kWriteDeadlineMs) {
+        break;
+      }
+      uint32_t slice_ms = kWriteDeadlineMs - elapsed;
+      if (slice_ms > 50) {
+        slice_ms = 50;
+      }
+      fd_set set;
+      FD_ZERO(&set);
+      FD_SET(fd, &set);
+      timeval timeout;
+      timeout.tv_sec = 0;
+      timeout.tv_usec = static_cast<long>(slice_ms) * 1000;
+      const int ready = select(fd + 1, nullptr, &set, nullptr, &timeout);
+      if (ready < 0) {
+        break;
+      }
+      if (ready == 0) {
+        continue;
+      }
+      const int result =
+          static_cast<int>(::send(fd, data + sent, length - sent,
+                                  MSG_DONTWAIT));
+      if (result > 0) {
+        sent += static_cast<size_t>(result);
+        continue;
+      }
+      if (result < 0 && errno == EAGAIN) {
+        continue;
+      }
+      break;
+    }
+    return sent;
+  }
+
+  bool aborted_ = false;
+};
+
+// shared service instances
 Identity identity;
 ConfigStore config(Log);
 NetworkService network(Log, identity, config);
-WebServer server(80);
+HardenedWebServer server(80);
 
 NotificationService notifications;
 SlotStore slots;
@@ -73,6 +182,7 @@ MqttBridge mqtt;
 
 
 
+// task priorities and stack sizes
 constexpr UBaseType_t kReaderTaskPriority = 3;
 constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
@@ -83,6 +193,7 @@ constexpr uint32_t kReaderTaskStack = 10240;
 constexpr uint32_t kWebTaskStack = 10240;
 constexpr uint32_t kLedTaskStack = 3072;
 
+// task handles and loop counters
 TaskHandle_t reader_task = nullptr;
 TaskHandle_t web_task = nullptr;
 TaskHandle_t led_task = nullptr;
@@ -97,15 +208,18 @@ void readerTaskThunk(void*) {
     
     
     
+    // poll the reader
     reader.loop();
     if (reader.takePollFinished()) {
       
       
       
+      // a completed poll carries a new tag
       tag_service.loop();
       tag_handler.loop();
       last_tag_ms = millis();
       reader.loop();
+    // keep tag handling ticking while the reader is idle
     } else if (!reader.transactionActive()) {
       const uint32_t now = millis();
       if (static_cast<int32_t>(now - last_tag_ms) >= 10) {
@@ -114,6 +228,7 @@ void readerTaskThunk(void*) {
         tag_handler.loop();
       }
     }
+    // step aside so other tasks get time
     ++reader_task_loops;
     vTaskDelay(1);
   }
@@ -123,16 +238,19 @@ void webTaskThunk(void*) {
   
   
   for (;;) {
+    // serve http requests and police idle clients
     server.handleClient();
     httpWatchdog();
     ++web_task_loops;
     
     
+    // yield to the rest of the system
     vTaskDelay(2);
   }
 }
 
 void ledTaskThunk(void*) {
+  // drive the led on a fixed tick
   TickType_t last = xTaskGetTickCount();
   for (;;) {
     led.loop();
@@ -140,6 +258,7 @@ void ledTaskThunk(void*) {
   }
 }
 
+// startup and restart coordination
 bool services_started = false;
 
 volatile bool restart_pending = false;
@@ -147,6 +266,7 @@ volatile uint32_t restart_at_ms = 0;
 
 
 
+// firmware upload state and counters
 enum class OtaState : uint8_t { Idle, Active, Done, Failed, Denied };
 OtaState ota_state = OtaState::Idle;
 String ota_error;
@@ -155,11 +275,22 @@ size_t ota_total = 0;
 size_t ota_written = 0;
 bool ota_multipart = false;
 
+// pending network changes
 volatile bool net_apply_pending = false;
 volatile bool net_reset_pending = false;
 volatile uint32_t net_action_at_ms = 0;
 
+// radio operations are serialized onto the main loop, never the web task
+volatile bool portal_open_pending = false;
+volatile bool portal_close_pending = false;
+volatile bool net_scan_pending = false;
+SemaphoreHandle_t net_scan_done = nullptr;
+bool net_scan_ok = false;
+String net_scan_error;
+String net_scan_json;
 
+
+// pending link drop and filesystem state
 volatile bool link_action_pending = false;
 volatile bool link_action_down = false;
 volatile uint32_t link_action_at_ms = 0;
@@ -171,14 +302,17 @@ volatile bool littlefs_mounted = false;
 
 
 
+// http idle-client watchdog settings
 constexpr uint32_t kHttpIdleClientMs = 4000;
 bool http_client_tracked = false;
 uint32_t http_client_last_data_ms = 0;
 uint32_t http_idle_kills = 0;
 
+// boot button and factory reset constants
 constexpr uint8_t kRandomPin = 3;             
 constexpr uint32_t kFactoryResetHoldMs = 10000;  
 
+// json helpers and a callback thunk
 const char* boolJson(bool value) { return value ? "true" : "false"; }
 
 void tagSightedThunk(const String& uid, void* context) {
@@ -231,6 +365,7 @@ bool validIpString(const String& text) {
   return text.length() > 0 && addr.fromString(text.c_str());
 }
 
+// pull a named string out of a json body
 bool jsonExtractString(const String& doc, const char* key, String& out,
                        bool& found) {
   found = false;
@@ -293,6 +428,7 @@ bool jsonExtractString(const String& doc, const char* key, String& out,
   return false;
 }
 
+// pull a named boolean out of a json body
 bool jsonExtractBool(const String& doc, const char* key, bool& out, bool& found) {
   found = false;
   String needle = "\"";
@@ -361,6 +497,7 @@ String suppliedPin() {
 
 
 
+// shared helpers defined lower in the file
 void appendSettingsFields(String& body);
 void appendSelectionsFields(String& body);
 bool readJsonObject(JsonDoc& doc, String& error);
@@ -369,10 +506,12 @@ bool requirePin(bool allow_default = false) {
   
   
   
+  // skip the gate when the web pin is off
   if (!config.webPinEnabled()) {
     return true;
   }
   const String supplied = suppliedPin();
+  // reject missing or wrong pins
   if (supplied.length() == 0) {
     sendPinError(401, "PIN required");
     return false;
@@ -381,6 +520,7 @@ bool requirePin(bool allow_default = false) {
     sendPinError(401, "wrong PIN");
     return false;
   }
+  // force a pin change before anything else
   if (!allow_default && config.pinIsDefault()) {
     sendJson(403,
              "{\"ok\":false,\"error\":\"PIN change required\","
@@ -391,6 +531,7 @@ bool requirePin(bool allow_default = false) {
 }
 
 String networkStateJson() {
+  // build the network status block
   String body;
   body.reserve(320);
   body += "\"connected\":";
@@ -401,6 +542,7 @@ String networkStateJson() {
   body += network.ip();
   body += "\",\"rssi\":";
   body += network.rssi();
+  // portal and provisioning state
   body += ",\"portal_open\":";
   body += boolJson(network.portalOpen());
   body += ",\"provisioning\":";
@@ -409,6 +551,7 @@ String networkStateJson() {
   body += boolJson(!network.connected() && network.ssid()[0] != '\0');
   body += ",\"station_status\":";
   body += network.stationStatus();
+  // access point and identity details
   body += ",\"ap_ssid\":\"";
   body += jsonEscape(network.apSsid().c_str());
   body += "\",\"hostname\":\"";
@@ -425,6 +568,7 @@ String networkStateJson() {
   body += network.wifiMode();
   body += ",\"credential_source\":\"";
   body += network.credentialSource();
+  // clock and uptime
   body += "\",\"ntp_synced\":";
   body += boolJson(network.timeSynced());
   body += ",\"time\":";
@@ -435,11 +579,13 @@ String networkStateJson() {
 }
 
 void handleVersion() {
+  // collect config and ota partition info
   const DeviceConfig& cfg = config.config();
   const esp_partition_t* running = esp_ota_get_running_partition();
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
   const char* running_label = running ? running->label : "none";
   const char* next_label = next ? next->label : "none";
+  // build the version and health document
   char body[3328];
   snprintf(body, sizeof(body),
            "{\"version\":\"%s\",\"id\":\"%s\",\"app_size\":%lu,"
@@ -472,6 +618,7 @@ void handleVersion() {
            "\"lock_wait_max_us\":%lu,\"lock_hold_max_us\":%lu,"
            "\"lock_contention\":%lu,"
            "\"lock_hold_file\":\"%s\",\"lock_hold_line\":%lu}}",
+           // firmware and network identity
            VULPDEX_VERSION, identity.deviceName(),
            static_cast<unsigned long>(ESP.getSketchSize()),
            static_cast<unsigned long>(ESP.getFreeHeap()),
@@ -493,6 +640,7 @@ void handleVersion() {
            static_cast<unsigned>(cfg.repeat), boolJson(littlefs_mounted),
            static_cast<unsigned long>(littlefs_mounted ? LittleFS.totalBytes() : 0),
            static_cast<unsigned long>(littlefs_mounted ? LittleFS.usedBytes() : 0),
+           // reader health counters
            static_cast<unsigned long>(reader.polls()),
            static_cast<unsigned long>(reader.failures()),
            static_cast<unsigned long>(reader.recoveries()),
@@ -505,6 +653,7 @@ void handleVersion() {
            boolJson(playback.playing()), reader.count(),
            boolJson(config.mqtt().enabled),
            static_cast<unsigned long>(http_idle_kills),
+           // task priorities and stack headroom
            static_cast<unsigned>(kReaderTaskPriority),
            static_cast<unsigned>(kWebTaskPriority),
            static_cast<unsigned>(kMainTaskPriority),
@@ -522,6 +671,7 @@ void handleVersion() {
            static_cast<unsigned>(spotify.workerStackFree()),
            static_cast<unsigned long>(reader_task_loops),
            static_cast<unsigned long>(web_task_loops),
+           // lock contention stats
            static_cast<unsigned long>(stateLockWaitMaxUs()),
            static_cast<unsigned long>(stateLockHoldMaxUs()),
            static_cast<unsigned long>(stateLockContentionCount()),
@@ -537,9 +687,11 @@ void handleStatus() {
   
   
   
+  // fast mode trims the payload for dashboards
   const bool fast = server.hasArg("fast");
   String body;
   body.reserve(fast ? 2600 : 4600);
+  // identity and network block
   body += "{\"version\":\"";
   body += VULPDEX_VERSION;
   body += "\",\"id\":\"";
@@ -551,6 +703,7 @@ void handleStatus() {
   body += "}";
 
   
+  // reader state
   body += ",\"reader\":{\"enabled\":";
   body += boolJson(reader.enabled());
   body += ",\"initialized\":";
@@ -563,6 +716,7 @@ void handleStatus() {
   body += static_cast<unsigned long>(reader.initAttempts());
   body += "}";
 
+  // current tag details
   body += ",\"tag1\":\"";
   body += jsonEscape(reader.tag1().c_str());
   body += "\",\"tag2\":\"";
@@ -578,12 +732,14 @@ void handleStatus() {
   body += ",\"poll_ms\":";
   body += poll;
 
+  // selections
   body += ",\"selections\":{\"user\":\"";
   body += jsonEscape(selections.user().c_str());
   body += "\",\"device\":\"";
   body += jsonEscape(selections.device().c_str());
   body += "\"}";
 
+  // slot usage
   body += ",\"slots\":{\"count\":";
   body += SlotStore::kCount;
   body += ",\"with_rfid\":";
@@ -598,6 +754,7 @@ void handleStatus() {
   body += slots.bootWindow() ? static_cast<unsigned long>(5000 - millis()) : 0UL;
   body += "}";
 
+  // fast responses stop after the live state
   if (fast) {
     body += ",\"tag_handler\":";
     body += tag_handler.statusJson();
@@ -612,12 +769,14 @@ void handleStatus() {
     return;
   }
 
+  // registry summaries
   body += ",\"registries\":{\"users\":";
   body += registries.usersSummaryJson();
   body += ",\"devices\":";
   body += registries.devicesSummaryJson();
   body += "}";
 
+  // onboarding state
   body += ",\"onboarding\":{\"credentials_configured\":";
   body += boolJson(spotify.appCredentialsSet());
   body += ",\"users_count\":";
@@ -628,6 +787,7 @@ void handleStatus() {
   body += boolJson(network.provisioning());
   body += "}";
 
+  // tag rejection stats
   body += ",\"reject\":{\"tag\":\"";
   body += jsonEscape(tag_service.rejectTag().c_str());
   body += "\",\"until_ms\":";
@@ -640,9 +800,11 @@ void handleStatus() {
   body += static_cast<unsigned long>(tag_service.verifiesFailed());
   body += "}";
 
+  // tag handler state
   body += ",\"tag_handler\":";
   body += tag_handler.statusJson();
 
+  // notifications
   body += ",\"notifications\":{\"count\":";
   body += static_cast<unsigned long>(notifications.count());
   body += ",\"ring\":";
@@ -654,13 +816,16 @@ void handleStatus() {
   body += "}";
 
   body += ',';
+  // settings fields
   appendSettingsFields(body);
 
+  // spotify and playback
   body += ",\"spotify\":";
   body += spotify.stateJson();
   body += ",\"playback\":";
   body += playback.statusJson();
 
+  // buttons, led and mqtt
   body += ",\"buttons\":";
   body += buttons.statusJson();
 
@@ -670,12 +835,14 @@ void handleStatus() {
   body += ",\"mqtt\":";
   body += mqtt.statusJson();
 
+  // count configured slots
   int configured_slots = 0;
   for (int i = 0; i < SlotStore::kCount; ++i) {
     if (!slots.slotEmpty(i)) {
       ++configured_slots;
     }
   }
+  // config summary
   body += ",\"config\":{\"format\":\"vulpdex-config\",\"version\":1,"
           "\"slots_configured\":";
   body += configured_slots;
@@ -689,6 +856,7 @@ void handleStatus() {
   body += boolJson(config.webPinEnabled());
   body += "}";
 
+  // counters
   body += ",\"counters\":";
   body += Counters.json();
   body += "}";
@@ -696,7 +864,8 @@ void handleStatus() {
 }
 
 void handleNetworkGet() {
-  const NetworkConfig& nc = config.network();
+  const NetworkConfig nc = config.network();
+  // stored config plus live state
   String body;
   body.reserve(640);
   body += "{\"network\":{\"ssid\":\"";
@@ -724,12 +893,14 @@ void handleNetworkPut() {
     sendError(400, "JSON body required");
     return;
   }
+  // read the body and start from stored config
   const String body = server.arg("plain");
   NetworkConfig nc = config.network();
 
   String value;
   bool found = false;
 
+  // ssid must be present and sane
   if (jsonExtractString(body, "ssid", value, found) && found) {
     value.trim();
     if (value.length() == 0) {
@@ -747,6 +918,7 @@ void handleNetworkPut() {
   }
 
   
+  // a blank password keeps the stored one
   if (jsonExtractString(body, "password", value, found) && found &&
       value.length() > 0) {
     if (value.length() > 63) {
@@ -758,6 +930,7 @@ void handleNetworkPut() {
 
   bool flag = false;
   bool flag_found = false;
+  // static addressing flag
   if (jsonExtractBool(body, "static", flag, flag_found) && flag_found) {
     nc.static_ip = flag;
   }
@@ -774,6 +947,7 @@ void handleNetworkPut() {
       {"dns", nc.dns1, sizeof(nc.dns1)},
   };
 
+  // copy address fields with validation
   for (const FieldSpec& field : fields) {
     if (!jsonExtractString(body, field.key, value, found) || !found) {
       continue;
@@ -793,6 +967,7 @@ void handleNetworkPut() {
   }
 
   
+  // static mode needs a full address set
   if (nc.static_ip) {
     if (nc.ip[0] == '\0' || nc.mask[0] == '\0' || nc.gw[0] == '\0') {
       sendError(400, "static addressing requires ip, mask and gw");
@@ -809,8 +984,10 @@ void handleNetworkPut() {
     return;
   }
   
+  // keep dns2 in step with dns1
   snprintf(nc.dns2, sizeof(nc.dns2), "%s", nc.dns1);
 
+  // persist and reconnect
   if (!config.saveNetwork(nc)) {
     sendError(500, "failed to save network settings");
     return;
@@ -843,24 +1020,43 @@ void handleNetworkPut() {
 }
 
 void handleNetworkPortalClose() {
-  network.closePortal();
-  sendJson(200, "{\"ok\":true,\"portal_open\":false}");
+  // schedule the radio change for the main loop
+  portal_close_pending = true;
+  portal_open_pending = false;
+  const uint32_t started = millis();
+  while (network.portalOpen() && millis() - started < 1500) {
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  String body = "{\"ok\":true,\"scheduled\":true,\"portal_open\":";
+  body += boolJson(network.portalOpen());
+  body += "}";
+  sendJson(200, body);
 }
 
 void handleNetworkPortal() {
-  network.openPortal(true);
-  String body = "{\"ok\":true,\"portal_open\":";
-  body += boolJson(network.portalOpen());
+  // schedule the radio change for the main loop
+  portal_open_pending = true;
+  portal_close_pending = false;
+  const uint32_t started = millis();
+  while (!network.portalOpen() && millis() - started < 1500) {
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  const bool open = network.portalOpen();
+  String body = "{\"ok\":";
+  body += boolJson(open);
+  body += ",\"scheduled\":true,\"portal_open\":";
+  body += boolJson(open);
   body += ",\"ssid\":\"";
   body += jsonEscape(identity.apSsid());
   body += "\",\"ap_ip\":\"";
-  body += network.apIp();
+  body += open ? network.apIp() : String();
   body += "\"}";
   sendJson(200, body);
 }
 
 void handleNetworkFactoryReset() {
   
+  // clear only the network namespace
   bool ok = config.clearNetwork();
   if (!ok) {
     sendError(500, "failed to clear the net namespace");
@@ -883,6 +1079,7 @@ void handleFactoryReset() {
   if (!requirePin()) {
     return;
   }
+  // erase everything and reboot
   bool ok = config.factoryResetAll();
   if (!ok) {
     sendError(500, "factory reset completed with errors; see the log");
@@ -901,7 +1098,8 @@ void handleFactoryReset() {
 
 
 String mqttConfigJson() {
-  const MqttConfig& cfg = config.mqtt();
+  const MqttConfig cfg = config.mqtt();
+  // build the mqtt config block
   String body;
   body.reserve(360);
   body += "{\"enabled\":";
@@ -943,12 +1141,14 @@ void handleMqttPut() {
   if (!requirePin()) {
     return;
   }
+  // parse the request body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // accept the mqtt object or a flat body
   const JsonValue* node = doc.root()->get("mqtt");
   if (node != nullptr && !node->isObject()) {
     sendError(400, "mqtt must be an object");
@@ -956,9 +1156,11 @@ void handleMqttPut() {
   }
   const JsonValue* body_node = node != nullptr ? node : doc.root();
 
+  // apply each field that is present
   MqttConfig cfg = config.mqtt();
   const JsonValue* value = nullptr;
 
+  // toggle flags
   value = body_node->get("enabled");
   if (value != nullptr) {
     if (value->type != JsonValue::kBool) {
@@ -977,6 +1179,7 @@ void handleMqttPut() {
     cfg.discovery = value->boolean;
   }
 
+  // connection details
   value = body_node->get("host");
   if (value != nullptr) {
     if (!value->isString()) {
@@ -1019,6 +1222,7 @@ void handleMqttPut() {
     snprintf(cfg.user, sizeof(cfg.user), "%s", value->text.c_str());
   }
 
+  // a blank password keeps the stored one
   value = body_node->get("password");
   if (value != nullptr) {
     if (!value->isString()) {
@@ -1049,10 +1253,12 @@ void handleMqttPut() {
              value->text.c_str());
   }
 
+  // enabled mqtt needs a host
   if (cfg.enabled && cfg.host[0] == '\0') {
     sendError(400, "host is required when MQTT is enabled");
     return;
   }
+  // save and reconnect
   if (!config.saveMqtt(cfg)) {
     sendError(500, "failed to save MQTT settings");
     return;
@@ -1076,8 +1282,10 @@ void handleDebugNetworkLink() {
     sendError(400, error.c_str());
     return;
   }
+  // read the requested action
   String action = jsonString(doc.root()->get("action"), "");
   long hold = jsonLong(doc.root()->get("hold_ms"), 45000);
+  // drop the link for a bounded time
   if (action == "drop" || action == "down") {
     if (hold < 5000) {
       hold = 5000;
@@ -1089,6 +1297,7 @@ void handleDebugNetworkLink() {
     link_action_down = true;
     link_hold_ms = static_cast<uint32_t>(hold);
     link_action_at_ms = millis() + 300;
+  // restore the link
   } else if (action == "restore" || action == "up") {
     link_action_pending = true;
     link_action_down = false;
@@ -1097,6 +1306,7 @@ void handleDebugNetworkLink() {
     sendError(400, "action must be drop or restore");
     return;
   }
+  // report what was scheduled
   String body = "{\"ok\":true,\"scheduled\":\"";
   body += link_action_down ? "drop" : "restore";
   body += "\",\"hold_ms\":";
@@ -1152,6 +1362,7 @@ void handleRestart() {
   if (!requirePin()) {
     return;
   }
+  // acknowledge then reboot shortly
   sendJson(200, "{\"ok\":true,\"message\":\"restarting\"}");
   restart_pending = true;
   
@@ -1164,6 +1375,7 @@ void handleRestart() {
 
 bool readJsonObject(JsonDoc& doc, String& error) {
   error = "";
+  // reject missing, oversized or malformed bodies
   if (!server.hasArg("plain")) {
     error = "JSON body required";
     return false;
@@ -1184,6 +1396,7 @@ bool readJsonObject(JsonDoc& doc, String& error) {
 }
 
 void appendSlotApplied(String& out, const std::vector<SlotFieldResult>& results) {
+  // render accepted slot fields
   out += "\"applied\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const SlotFieldResult& result = results[i];
@@ -1208,6 +1421,7 @@ void appendSlotApplied(String& out, const std::vector<SlotFieldResult>& results)
 
 void appendSlotRejected(String& out,
                         const std::vector<SlotFieldResult>& results) {
+  // render rejected slot fields and reasons
   out += "\"rejected\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const SlotFieldResult& result = results[i];
@@ -1234,6 +1448,7 @@ void appendSlotRejected(String& out,
 
 void appendRegistryApplied(String& out,
                            const std::vector<RegistryFieldResult>& results) {
+  // render accepted registry fields
   out += "\"applied\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const RegistryFieldResult& result = results[i];
@@ -1256,6 +1471,7 @@ void appendRegistryApplied(String& out,
 
 void appendRegistryRejected(String& out,
                             const std::vector<RegistryFieldResult>& results) {
+  // render rejected registry fields and reasons
   out += "\"rejected\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const RegistryFieldResult& result = results[i];
@@ -1289,18 +1505,21 @@ void handleSlotsPut() {
   if (!requirePin()) {
     return;
   }
+  // apply a batch of slot fields
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // collect accepted and rejected fields
   std::vector<SlotFieldResult> applied;
   std::vector<SlotFieldResult> rejected;
   if (!slots.putSlots(doc.root()->get("slots"), applied, rejected, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // report each field
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
   body += "{\"ok\":";
@@ -1317,12 +1536,14 @@ void handleSlotRemove() {
   if (!requirePin()) {
     return;
   }
+  // read the remove request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // remove and report
   int slot = static_cast<int>(jsonLong(doc.root()->get("slot"), 0));
   bool ok = false;
   String message;
@@ -1339,12 +1560,14 @@ void handleSlotMove() {
   if (!requirePin()) {
     return;
   }
+  // read the move request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // move and report
   int from = static_cast<int>(jsonLong(doc.root()->get("from"), 0));
   int to = static_cast<int>(jsonLong(doc.root()->get("to"), 0));
   bool ok = false;
@@ -1369,18 +1592,23 @@ void handleUsersPut() {
   if (!requirePin()) {
     return;
   }
+  // apply a batch of user entries
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // collect accepted and rejected entries
   std::vector<RegistryFieldResult> applied;
   std::vector<RegistryFieldResult> rejected;
   if (!registries.putUsers(doc.root()->get("users"), applied, rejected, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // account labels changed; re-read the selected user token
+  playback.pokeUserToken();
+  // report each entry
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
   body += "{\"ok\":";
@@ -1399,16 +1627,22 @@ void handleUserRemove() {
   if (!requirePin()) {
     return;
   }
+  // read the remove request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // remove and report
   int user = static_cast<int>(jsonLong(doc.root()->get("user"), 0));
   bool ok = false;
   String message;
   registries.removeUser(user, ok, message);
+  if (ok) {
+    // the removed user's token must not stay active
+    playback.pokeUserToken();
+  }
   String body = "{\"ok\":";
   body += boolJson(ok);
   body += ",\"message\":\"";
@@ -1432,12 +1666,14 @@ void handleDevicesPut() {
   if (!requirePin()) {
     return;
   }
+  // apply a batch of device entries
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // collect accepted and rejected entries
   std::vector<RegistryFieldResult> applied;
   std::vector<RegistryFieldResult> rejected;
   if (!registries.putDevices(doc.root()->get("devices"), applied, rejected,
@@ -1445,6 +1681,7 @@ void handleDevicesPut() {
     sendError(400, error.c_str());
     return;
   }
+  // report each entry
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
   body += "{\"ok\":";
@@ -1465,6 +1702,7 @@ void handleDebugPruneHour() {
   if (!requirePin()) {
     return;
   }
+  // toggle the forced prune hour
   bool enabled = true;
   if (server.hasArg("enabled")) {
     enabled = server.arg("enabled") != "0";
@@ -1482,12 +1720,14 @@ void handleDeviceRemove() {
   if (!requirePin()) {
     return;
   }
+  // read the remove request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // remove and report
   int device = static_cast<int>(jsonLong(doc.root()->get("device"), 0));
   bool ok = false;
   String message;
@@ -1508,10 +1748,12 @@ void handleDevicesRefresh() {
   if (!requirePin()) {
     return;
   }
+  // refresh from the playback provider
   int added = 0;
   std::vector<String> unmapped;
   String status;
   bool ok = registries.refreshDevices(true, added, unmapped, status);
+  // report new and unmapped devices
   String body = "{\"ok\":";
   body += boolJson(ok);
   body += ",\"status\":\"";
@@ -1538,6 +1780,7 @@ void handleDevicesRefresh() {
 
 
 String spotifyDeviceBase() {
+  // build the device url for spotify callbacks
   String host = server.hostHeader();
   if (host.length() == 0) {
     host = network.ip();
@@ -1549,6 +1792,7 @@ String spotifyDeviceBase() {
 }
 
 void sendSpotifyRedirect(const String& base, const String& query) {
+  // send the browser back to the spa
   String target = base;
   while (target.endsWith("/")) {
     target.remove(target.length() - 1);
@@ -1565,6 +1809,7 @@ void handleSpotifyLogin() {
   }
   String url;
   String error;
+  // start the authorization flow
   if (!spotify.beginAuthorization(spotifyDeviceBase(), url, error)) {
     sendError(400, error.c_str());
     return;
@@ -1579,7 +1824,70 @@ void handleSpotifyLogin() {
   sendJson(200, body);
 }
 
+// apply a finished spotify authorization on the owner loop
+volatile bool spotify_login_pending = false;
+String spotify_login_result;
+
+void setSpotifyLoginResult(const String& value) {
+  StateGuard guard(__FILE__, __LINE__);
+  spotify_login_result = value;
+}
+
+String spotifyLoginResultCopy() {
+  StateGuard guard(__FILE__, __LINE__);
+  return spotify_login_result;
+}
+
+void processSpotifyAuthorization() {
+  SpotifyResult result;
+  if (!spotify.takeAuthorizationResult(result, 0)) {
+    return;
+  }
+  spotify.clearAuthorization();
+  spotify_login_pending = false;
+  if (!result.ok) {
+    setSpotifyLoginResult("error:exchange_failed");
+    Log.warn("SPOT", "authorization exchange failed");
+    return;
+  }
+  // match the account to a user slot
+  int slot = registries.userIndexForSpotifyAccount(result.account);
+  if (slot == 0) {
+    slot = registries.userIndexForLabel(result.display_name);
+  }
+  String user_error;
+  if (slot > 0) {
+    if (!registries.setSpotifyUserIdentity(slot, result.account,
+                                           result.display_name, user_error)) {
+      setSpotifyLoginResult("error:user_store");
+      return;
+    }
+  } else {
+    String message;
+    if (!registries.appendUser(result.account, result.display_name, slot,
+                               message)) {
+      setSpotifyLoginResult(message.indexOf("full") >= 0
+                                ? "error:user_slots_full"
+                                : "error:user_store");
+      return;
+    }
+  }
+  // store the refresh token and select the user
+  if (!registries.setUserRefreshToken(slot, result.refresh_token)) {
+    setSpotifyLoginResult("error:token_store");
+    return;
+  }
+  selections.setUser(SelectionStore::canonical(slot));
+  char stored[32];
+  snprintf(stored, sizeof(stored), "ok:%02d", slot);
+  setSpotifyLoginResult(stored);
+  Log.info("SPOT", "authorization stored for user slot %02d", slot);
+  // force the controller to adopt the new token immediately
+  playback.pokeUserToken();
+}
+
 void handleSpotifyCallback() {
+  // validate the callback and queue the exchange
   const String base = spotifyDeviceBase();
   const String code = server.arg("code");
   const String state = server.arg("state");
@@ -1599,65 +1907,15 @@ void handleSpotifyCallback() {
     sendSpotifyRedirect(base, "login=error&code=verifier_missing");
     return;
   }
-  
-  
-  const uint32_t wait_start = millis();
-  while (spotify.busy() && millis() - wait_start < 10000) {
-    delay(50);
-  }
-  if (spotify.busy()) {
-    sendSpotifyRedirect(base, "login=error&code=busy");
-    return;
-  }
+  // queue the exchange on the worker and return to the spa at once
   if (!spotify.startAuthorize(code, verifier, SpotifyClient::kRedirectUri)) {
     spotify.clearAuthorization();
     sendSpotifyRedirect(base, "login=error&code=busy");
     return;
   }
-  SpotifyResult result;
-  if (!spotify.takeAuthorizationResult(result, 30000)) {
-    spotify.clearAuthorization();
-    sendSpotifyRedirect(base, "login=error&code=timeout");
-    return;
-  }
-  spotify.clearAuthorization();
-  if (!result.ok) {
-    Log.warn("SPOT", "authorization exchange failed");
-    sendSpotifyRedirect(base, "login=error&code=exchange_failed");
-    return;
-  }
-
-  int slot = registries.userIndexForSpotifyAccount(result.account);
-  if (slot == 0) {
-    slot = registries.userIndexForLabel(result.display_name);
-  }
-  String user_error;
-  if (slot > 0) {
-    if (!registries.setSpotifyUserIdentity(slot, result.account,
-                                           result.display_name,
-                                           user_error)) {
-      sendSpotifyRedirect(base, "login=error&code=user_store");
-      return;
-    }
-  } else {
-    String message;
-    if (!registries.appendUser(result.account, result.display_name, slot,
-                               message)) {
-      sendSpotifyRedirect(base,
-                          message.indexOf("full") >= 0
-                              ? "login=error&code=user_slots_full"
-                              : "login=error&code=user_store");
-      return;
-    }
-  }
-  if (!registries.setUserRefreshToken(slot, result.refresh_token)) {
-    sendSpotifyRedirect(base, "login=error&code=token_store");
-    return;
-  }
-  selections.setUser(SelectionStore::canonical(slot));
-  char query[64];
-  snprintf(query, sizeof(query), "login=ok&slot=%02d", slot);
-  sendSpotifyRedirect(base, query);
+  spotify_login_pending = true;
+  setSpotifyLoginResult("");
+  sendSpotifyRedirect(base, "login=pending");
 }
 
 void handleSpotifyGet() {
@@ -1666,6 +1924,7 @@ void handleSpotifyGet() {
   }
   
   
+  // merge live state into the config block
   String body = spotify.configJson();
   if (body.endsWith("}")) {
     body.remove(body.length() - 1);
@@ -1678,7 +1937,11 @@ void handleSpotifyGet() {
   body += Registries::kUserCount - registries.userCount();
   body += ",\"provisioning\":";
   body += boolJson(network.provisioning());
-  body += '}';
+  body += ",\"login_pending\":";
+  body += boolJson(spotify_login_pending || spotify.authPending());
+  body += ",\"login_result\":\"";
+  body += jsonEscape(spotifyLoginResultCopy().c_str());
+  body += "\"}";
   sendJson(200, body);
 }
 
@@ -1686,38 +1949,29 @@ void handleSpotifyPut() {
   if (!requirePin()) {
     return;
   }
-  
-  
-  const uint32_t save_wait = millis();
-  while (spotify.busy() && millis() - save_wait < 10000) {
-    delay(50);
-  }
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // read the credentials
   const JsonValue* root = doc.root();
   String client_id = jsonString(root->get("client_id"), "");
   String client_secret = jsonString(root->get("client_secret"), "");
   String refresh_token = jsonString(root->get("refresh_token"), "");
+  // save and queue a connection test; the worker reports the outcome
   if (!spotify.saveCredentials(client_id, client_secret, refresh_token, error)) {
     sendError(400, error.c_str());
     return;
   }
-  String account;
-  String scopes;
-  String test_error;
-  bool ok = spotify.testNow(test_error, account, scopes);
+  const bool queued = spotify.startTest();
   String body = "{\"ok\":";
-  body += boolJson(ok);
-  body += ",\"saved\":true,\"account\":\"";
-  body += jsonEscape(account.c_str());
-  body += "\",\"scopes\":\"";
-  body += jsonEscape(scopes.c_str());
-  body += "\",\"error\":\"";
-  body += jsonEscape(test_error.c_str());
+  body += boolJson(queued);
+  body += ",\"saved\":true,\"queued\":";
+  body += boolJson(queued);
+  body += ",\"account\":\"\",\"scopes\":\"\",\"error\":\"";
+  body += jsonEscape(queued ? "" : "busy; the test will run on the next free slot");
   body += "\",\"spotify\":";
   body += spotify.configJson();
   body += '}';
@@ -1728,23 +1982,15 @@ void handleSpotifyTest() {
   if (!requirePin()) {
     return;
   }
-  const uint32_t test_wait = millis();
-  while (spotify.busy() && millis() - test_wait < 10000) {
-    delay(50);
-  }
-  String error;
-  String account;
-  String scopes;
-  bool ok = spotify.testNow(error, account, scopes);
+  // queue the account check on the worker and return at once
+  const bool queued = spotify.startTest();
   String body = "{\"ok\":";
-  body += boolJson(ok);
+  body += boolJson(queued);
+  body += ",\"queued\":";
+  body += boolJson(queued);
   body += ",\"error\":\"";
-  body += jsonEscape(error.c_str());
-  body += "\",\"account\":\"";
-  body += jsonEscape(account.c_str());
-  body += "\",\"scopes\":\"";
-  body += jsonEscape(scopes.c_str());
-  body += "\",\"spotify\":";
+  body += jsonEscape(queued ? "" : "a Spotify request is already in progress");
+  body += "\",\"account\":\"\",\"scopes\":\"\",\"spotify\":";
   body += spotify.configJson();
   body += '}';
   sendJson(200, body);
@@ -1761,12 +2007,14 @@ void handleDebugPlaybackPost() {
   if (!requirePin()) {
     return;
   }
+  // parse the command
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // run it and report
   String message;
   bool ok = playback.debugCommand(doc.root(), message);
   String body = "{\"ok\":";
@@ -1785,6 +2033,7 @@ void handleLikeToggle() {
   if (!requirePin()) {
     return;
   }
+  // toggle the like and report state
   String error;
   const bool ok = playback.toggleLike(error);
   String body = "{\"ok\":";
@@ -1809,6 +2058,7 @@ void handleLikeToggle() {
 
 void appendSettingsFields(String& body) {
   const DeviceConfig& cfg = config.config();
+  // render the settings and selection fields
   body += "\"settings\":{\"user\":\"";
   body += jsonEscape(selections.user().c_str());
   body += "\",\"device\":\"";
@@ -1843,6 +2093,7 @@ void appendSettingsBody(String& body) {
 }
 
 struct SettingsValues {
+  // parsed settings with presence flags
   bool has_user = false;
   String user;
   bool user_repaired = false;
@@ -1864,6 +2115,7 @@ struct SettingsValues {
 };
 
 bool parseJsonIntegerField(const JsonValue* node, long min_value, long max_value,
+                           // accept only whole numbers in range
                            long& out) {
   if (node == nullptr || !node->isNumber()) {
     return false;
@@ -1884,6 +2136,7 @@ bool parseJsonIntegerField(const JsonValue* node, long min_value, long max_value
 
 
 bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
+                         // validate each settings field
                          String& field, String& reason) {
   field = "";
   reason = "";
@@ -1892,6 +2145,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     return false;
   }
 
+  // selection slots
   const JsonValue* user = node->get("user");
   if (user != nullptr) {
     if (!user->isString()) {
@@ -1940,6 +2194,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.device = value;
   }
 
+  // playback and led settings
   const JsonValue* play_mode = node->get("play_mode");
   if (play_mode != nullptr) {
     long value = 0;
@@ -1964,6 +2219,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.led_brightness = value;
   }
 
+  // volume, shuffle and repeat
   const JsonValue* volume = node->get("stored_volume");
   if (volume != nullptr) {
     if (!volume->isNumber() || volume->number < 0.0 ||
@@ -1999,6 +2255,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.repeat = value;
   }
 
+  // web pin toggle
   const JsonValue* web_pin = node->get("web_pin_enabled");
   if (web_pin != nullptr) {
     if (web_pin->type != JsonValue::kBool) {
@@ -2014,6 +2271,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
 }
 
 bool applySettingsValues(const SettingsValues& values) {
+  // apply only the supplied fields
   bool ok = true;
   if (values.has_user) {
     ok = selections.setUser(values.user) && ok;
@@ -2043,6 +2301,7 @@ bool applySettingsValues(const SettingsValues& values) {
   return ok;
 }
 
+// helpers for the applied-field list
 void appendAppliedString(String& body, bool& first, const char* key,
                          const String& value) {
   if (!first) {
@@ -2092,6 +2351,7 @@ void handleSettingsPut() {
   if (!requirePin()) {
     return;
   }
+  // parse the body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -2101,6 +2361,7 @@ void handleSettingsPut() {
 
   
   
+  // accept an optional settings wrapper
   const JsonValue* settings_node = doc.root()->get("settings");
   if (settings_node != nullptr && !settings_node->isObject()) {
     sendError(400, "settings must be an object");
@@ -2110,6 +2371,7 @@ void handleSettingsPut() {
   SettingsValues values;
   String field;
   String reason;
+  // validate and apply
   if (!parseSettingsValues(node, values, field, reason)) {
     String message = field.length() > 0 ? field + ": " + reason : reason;
     sendError(400, message.c_str());
@@ -2120,6 +2382,7 @@ void handleSettingsPut() {
     return;
   }
 
+  // report what changed
   String body = "{\"ok\":true,\"applied\":{";
   bool first = true;
   if (values.has_user) {
@@ -2151,6 +2414,7 @@ void handleSettingsPut() {
     appendAppliedBool(body, first, "web_pin_enabled",
                       config.webPinEnabled());
   }
+  // include repaired selections and current settings
   body += "},\"repaired\":{\"user\":";
   body += boolJson(values.user_repaired);
   body += ",\"device\":";
@@ -2166,6 +2430,7 @@ void handleSettingsPut() {
 
 
 void handlePinStatus() {
+  // report pin state without revealing it
   String body = "{\"ok\":true,\"pin_set\":true,\"is_default\":";
   body += boolJson(config.pinIsDefault());
   body += ",\"web_pin_enabled\":";
@@ -2180,6 +2445,7 @@ void handlePinVerify() {
   
   
   if (!config.webPinEnabled()) {
+    // no gate when the pin is disabled
     sendJson(200, "{\"ok\":true,\"must_change\":false}");
     return;
   }
@@ -2189,6 +2455,7 @@ void handlePinVerify() {
     sendError(400, error.c_str());
     return;
   }
+  // check the supplied pin
   const JsonValue* node = doc.root()->get("pin");
   if (node == nullptr || !node->isString()) {
     sendError(400, "pin must be a string");
@@ -2198,6 +2465,7 @@ void handlePinVerify() {
   candidate.trim();
   if (!config.verifyPin(candidate)) {
     
+    // answer wrong pins with the pin flag
     sendPinError(401, "wrong PIN");
     return;
   }
@@ -2209,6 +2477,7 @@ void handlePinVerify() {
 
 void handlePinPut() {
   
+  // requires the current pin even if default
   if (!requirePin(true)) {
     return;
   }
@@ -2218,6 +2487,7 @@ void handlePinPut() {
     sendError(400, error.c_str());
     return;
   }
+  // accept new or pin
   const JsonValue* node = doc.root()->get("new");
   if (node == nullptr) {
     node = doc.root()->get("pin");
@@ -2228,6 +2498,7 @@ void handlePinPut() {
   }
   String value = node->text;
   value.trim();
+  // must be exactly six digits
   if (value.length() != 6) {
     sendError(400, "new must be exactly six digits");
     return;
@@ -2238,10 +2509,12 @@ void handlePinPut() {
       return;
     }
   }
+  // reject reusing the current pin
   if (config.verifyPin(value)) {
     sendError(400, "new PIN must differ from the current PIN");
     return;
   }
+  // save the new pin
   if (!config.setPin(value)) {
     sendError(500, "failed to save the PIN");
     return;
@@ -2268,6 +2541,7 @@ void handleDebugNotification() {
   if (!requirePin()) {
     return;
   }
+  // read the notification code
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -2279,6 +2553,7 @@ void handleDebugNotification() {
     sendError(400, "code must be a string");
     return;
   }
+  // emit a demo notification
   if (!notifications.emitDemo(code->text.c_str())) {
     sendError(404, "unknown notification code");
     return;
@@ -2293,6 +2568,7 @@ String twoDigitKey(int number);
 
 void appendIsoTime(String& out) {
   time_t now = time(nullptr);
+  // skip timestamps before the clock is set
   if (now < static_cast<time_t>(1600000000)) {
     return;
   }
@@ -2308,12 +2584,14 @@ void appendIsoTime(String& out) {
 
 String buildConfigDocument() {
   const DeviceConfig& cfg = config.config();
+  // build an exportable config document
   String out;
   out.reserve(14000);
   out += "{\"format\":\"vulpdex-config\",\"version\":1,\"captured_at\":\"";
   appendIsoTime(out);
   out += "\",\"slots\":{";
   bool first = true;
+  // collect slots with data
   for (int i = 0; i < SlotStore::kCount; ++i) {
     if (slots.slotEmpty(i)) {
       continue;
@@ -2336,6 +2614,7 @@ String buildConfigDocument() {
 
   out += "},\"users\":{";
   first = true;
+  // collect used users
   for (int i = 0; i < Registries::kUserCount; ++i) {
     const UserRecord& record = registries.userAt(i);
     if (!record.used()) {
@@ -2356,6 +2635,7 @@ String buildConfigDocument() {
 
   out += "},\"devices\":{";
   first = true;
+  // collect used devices
   for (int i = 0; i < Registries::kDeviceCount; ++i) {
     const DeviceRecord& record = registries.deviceAt(i);
     if (!record.used()) {
@@ -2376,6 +2656,7 @@ String buildConfigDocument() {
     out += '}';
   }
 
+  // copy the settings
   out += "},\"settings\":{\"user\":\"";
   out += jsonEscape(selections.user().c_str());
   out += "\",\"device\":\"";
@@ -2400,6 +2681,7 @@ void handleConfigExport() {
   if (!requirePin()) {
     return;
   }
+  // send the config as a download
   String body = buildConfigDocument();
   server.sendHeader("Content-Disposition",
                     "attachment; filename=vulpdex-config.json");
@@ -2407,6 +2689,7 @@ void handleConfigExport() {
 }
 
 struct ImportReject {
+  // one rejected import field
   String table;
   String entry;
   String field;
@@ -2433,6 +2716,7 @@ String twoDigitKey(int number) {
 }
 
 bool parseImportKey(const String& key, int max, int& out) {
+  // accept numeric keys in range
   String trimmed = key;
   trimmed.trim();
   if (trimmed.length() == 0 || trimmed.length() > 2) {
@@ -2453,12 +2737,14 @@ bool parseImportKey(const String& key, int max, int& out) {
 
 void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
                  std::vector<ImportReject>& rejects) {
+  // start from an empty slot table
   out.assign(SlotStore::kCount, SlotRecord());
   if (node == nullptr || !node->isObject()) {
     addImportReject(rejects, "slots", "-", "-", "",
                     "slots must be an object");
     return;
   }
+  // read each slot key
   for (const auto& member : node->members) {
     int slot = 0;
     if (!parseImportKey(member.first, SlotStore::kCount, slot)) {
@@ -2475,6 +2761,7 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
     SlotRecord record;
     bool ok = true;
 
+    // copy the rfid
     const JsonValue* rfid = fields->get("rfid");
     if (rfid != nullptr) {
       if (!rfid->isString()) {
@@ -2494,6 +2781,7 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
       }
     }
 
+    // copy the name
     const JsonValue* name = fields->get("name");
     if (name != nullptr) {
       if (!name->isString()) {
@@ -2513,6 +2801,7 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
       }
     }
 
+    // copy and normalize the playlist
     const JsonValue* playlist = fields->get("playlist");
     if (playlist != nullptr) {
       if (!playlist->isString()) {
@@ -2545,6 +2834,7 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
     }
   }
 
+  // reject duplicate rfids
   for (int i = 0; i < SlotStore::kCount; ++i) {
     if (out[i].rfid[0] == '\0') {
       continue;
@@ -2565,12 +2855,14 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
 
 void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
                  std::vector<ImportReject>& rejects) {
+  // start from an empty user table
   out.assign(Registries::kUserCount, UserRecord());
   if (node == nullptr || !node->isObject()) {
     addImportReject(rejects, "users", "-", "-", "",
                     "users must be an object");
     return;
   }
+  // read each user key
   for (const auto& member : node->members) {
     int user = 0;
     if (!parseImportKey(member.first, Registries::kUserCount, user)) {
@@ -2587,6 +2879,7 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
     UserRecord record;
     bool ok = true;
 
+    // account field
     const JsonValue* account = entry->get("account");
     if (account != nullptr) {
       if (!account->isString()) {
@@ -2606,6 +2899,7 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
       }
     }
 
+    // label field
     const JsonValue* label = entry->get("label");
     if (label != nullptr) {
       if (!label->isString()) {
@@ -2625,6 +2919,7 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
       }
     }
 
+    // accounts are required for labels
     if (ok && record.account[0] == '\0' && record.label[0] != '\0') {
       addImportReject(rejects, "users", member.first, "account", "",
                       "account required when a label is set");
@@ -2638,12 +2933,14 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
 
 void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
                    std::vector<ImportReject>& rejects) {
+  // start from an empty device table
   out.assign(Registries::kDeviceCount, DeviceRecord());
   if (node == nullptr || !node->isObject()) {
     addImportReject(rejects, "devices", "-", "-", "",
                     "devices must be an object");
     return;
   }
+  // read each device key
   for (const auto& member : node->members) {
     int device = 0;
     if (!parseImportKey(member.first, Registries::kDeviceCount, device)) {
@@ -2673,6 +2970,7 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
     DeviceRecord record;
     copyField(record.source, sizeof(record.source), value);
 
+    // optional alias
     const JsonValue* alias = entry->get("alias");
     if (alias != nullptr) {
       if (!alias->isString()) {
@@ -2690,6 +2988,7 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
       copyField(record.alias, sizeof(record.alias), alias_value);
     }
 
+    // last seen day
     const JsonValue* day = entry->get("last_seen_day");
     if (day != nullptr) {
       long parsed = 0;
@@ -2709,6 +3008,7 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
 
 void appendImportRejected(String& out,
                           const std::vector<ImportReject>& rejects) {
+  // render rejected import fields
   out += "\"rejected\":[";
   for (size_t i = 0; i < rejects.size(); ++i) {
     if (i != 0) {
@@ -2734,6 +3034,7 @@ void handleConfigImport() {
   if (!requirePin()) {
     return;
   }
+  // parse the document
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -2743,6 +3044,7 @@ void handleConfigImport() {
   const JsonValue* root = doc.root();
   std::vector<ImportReject> rejects;
 
+  // accept known formats
   const JsonValue* format = root->get("format");
   
   
@@ -2753,6 +3055,7 @@ void handleConfigImport() {
                     format != nullptr && format->isString() ? format->text : "",
                     "format must be vulpdex-config");
   }
+  // only version 1 is supported
   const JsonValue* version = root->get("version");
   long version_value = 0;
   if (!parseJsonIntegerField(version, 1, 1, version_value)) {
@@ -2760,6 +3063,7 @@ void handleConfigImport() {
                     "version must be 1");
   }
 
+  // stage each table from the document
   std::vector<SlotRecord> next_slots;
   std::vector<UserRecord> next_users;
   std::vector<DeviceRecord> next_devices;
@@ -2767,6 +3071,7 @@ void handleConfigImport() {
   importUsers(root->get("users"), next_users, rejects);
   importDevices(root->get("devices"), next_devices, rejects);
 
+  // optional settings
   SettingsValues settings;
   const JsonValue* settings_node = root->get("settings");
   bool has_settings = settings_node != nullptr;
@@ -2779,6 +3084,7 @@ void handleConfigImport() {
     }
   }
 
+  // reject the whole document on any error
   if (!rejects.empty()) {
     String body = "{\"ok\":false,\"applied\":{},";
     appendImportRejected(body, rejects);
@@ -2789,6 +3095,7 @@ void handleConfigImport() {
     return;
   }
 
+  // apply everything at once
   if (!slots.replaceAll(next_slots) ||
       !registries.replaceUsers(next_users) ||
       !registries.replaceDevices(next_devices)) {
@@ -2801,6 +3108,7 @@ void handleConfigImport() {
   }
   registries.healUserSelection("import");
 
+  // count what was imported
   int slot_count = 0;
   for (const SlotRecord& record : next_slots) {
     if (record.rfid[0] != '\0' || record.name[0] != '\0' ||
@@ -2821,6 +3129,7 @@ void handleConfigImport() {
     }
   }
 
+  // report the result
   String body = "{\"ok\":true,\"applied\":{\"slots\":";
   body += slot_count;
   body += ",\"users\":";
@@ -2837,6 +3146,7 @@ void handleConfigImport() {
 }
 
 bool otaAuthorized(String& message, int& code, bool& must_change) {
+  // ota shares the web pin gate
   must_change = false;
   if (!config.webPinEnabled()) {
     return true;
@@ -2862,6 +3172,7 @@ bool otaAuthorized(String& message, int& code, bool& must_change) {
 }
 
 void resetOtaState() {
+  // clear upload bookkeeping
   ota_state = OtaState::Idle;
   ota_error = "";
   ota_http_code = 0;
@@ -2878,6 +3189,7 @@ String updateErrorMessage() {
 
 
 void handleOtaRaw() {
+  // firmware arrives as a raw body
   const String content_type = server.header("Content-Type");
   if (content_type.startsWith("multipart/")) {
     ota_multipart = true;
@@ -2890,7 +3202,9 @@ void handleOtaRaw() {
   
   
   HTTPRaw& raw = server.raw();
+  // handle each raw body phase
   switch (raw.status) {
+    // start: authorize and check the size
     case RAW_START: {
       resetOtaState();
       String message;
@@ -2904,6 +3218,7 @@ void handleOtaRaw() {
         return;
       }
       size_t total = static_cast<size_t>(server.clientContentLength());
+      // reject sizes the update cannot hold
       if (total == 0 || total > 0x1A0000UL) {
         ota_state = OtaState::Denied;
         ota_error = "invalid firmware size";
@@ -2912,6 +3227,7 @@ void handleOtaRaw() {
                  static_cast<unsigned long>(total));
         return;
       }
+      // prepare the update
       if (!Update.begin(total, U_FLASH)) {
         ota_state = OtaState::Denied;
         ota_error = updateErrorMessage();
@@ -2927,10 +3243,12 @@ void handleOtaRaw() {
       break;
     }
     case RAW_WRITE: {
+      // stream each chunk to flash
       if (ota_state != OtaState::Active) {
         return;
       }
       size_t written = Update.write(raw.buf, raw.currentSize);
+      // abort on a short write
       if (written != raw.currentSize) {
         ota_error = updateErrorMessage();
         Update.abort();
@@ -2944,6 +3262,7 @@ void handleOtaRaw() {
       break;
     }
     case RAW_END: {
+      // verify the received total
       if (ota_state != OtaState::Active) {
         return;
       }
@@ -2957,6 +3276,7 @@ void handleOtaRaw() {
                   static_cast<unsigned long>(ota_total));
         return;
       }
+      // finalize the image
       if (!Update.end(true)) {
         ota_error = updateErrorMessage();
         ota_state = OtaState::Failed;
@@ -2970,6 +3290,7 @@ void handleOtaRaw() {
       break;
     }
     case RAW_ABORTED: {
+      // client went away mid-upload
       if (ota_state == OtaState::Active) {
         Update.abort();
         ota_state = OtaState::Failed;
@@ -2983,6 +3304,7 @@ void handleOtaRaw() {
 }
 
 void handleOta() {
+  // reject multipart uploads
   if (ota_multipart) {
     resetOtaState();
     sendError(400,
@@ -2991,6 +3313,7 @@ void handleOta() {
     return;
   }
   if (ota_state == OtaState::Done) {
+    // success triggers a reboot
     String body = "{\"ok\":true,\"size\":";
     body += static_cast<unsigned long>(ota_written);
     body += ",\"reboot\":true}";
@@ -3001,6 +3324,7 @@ void handleOta() {
     return;
   }
   if (ota_state == OtaState::Denied || ota_state == OtaState::Failed) {
+    // report stored failures
     const int code = ota_http_code != 0 ? ota_http_code : 400;
     String body = "{\"ok\":false,\"error\":\"";
     body += jsonEscape(ota_error.c_str());
@@ -3017,6 +3341,7 @@ void handleOta() {
   
   
   resetOtaState();
+  // no body: fall back to the pin gate
   if (!requirePin()) {
     return;
   }
@@ -3027,6 +3352,7 @@ void handleOta() {
 
 
 bool clientAcceptsGzip() {
+  // honor gzip unless the client refuses it
   if (!server.hasHeader("Accept-Encoding")) {
     return false;
   }
@@ -3057,10 +3383,12 @@ void handleSpa() {
   
   
   
+  // prefer the gzip build when allowed
   const bool gzip = clientAcceptsGzip() && kSpaPageGzLen > 0;
   const char* body = gzip ? reinterpret_cast<const char*>(kSpaPageGz)
                           : kSpaPage;
   const size_t total = gzip ? kSpaPageGzLen : kSpaPageLen;
+  // cache headers and encoding
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("X-Content-Type-Options", "nosniff");
   server.sendHeader("Vary", "Accept-Encoding");
@@ -3069,8 +3397,27 @@ void handleSpa() {
   }
   server.setContentLength(total);
   server.send(200, "text/html", "");
+  // a short write on the header means the connection is already gone
+  if (server.clientAborted()) {
+    Log.warn("HTTP", "SPA aborted while sending headers");
+    return;
+  }
+  // stream in chunks to bound memory and check every write
   constexpr size_t kChunk = 2048;
+  constexpr uint32_t kSpaDeadlineMs = 30000;
+  const uint32_t started = millis();
   for (size_t offset = 0; offset < total; offset += kChunk) {
+    if (server.clientAborted()) {
+      Log.warn("HTTP", "SPA aborted at %u/%u bytes", static_cast<unsigned>(offset),
+               static_cast<unsigned>(total));
+      return;
+    }
+    if (millis() - started >= kSpaDeadlineMs) {
+      Log.warn("HTTP", "SPA deadline exceeded at %u/%u bytes",
+               static_cast<unsigned>(offset), static_cast<unsigned>(total));
+      server.closeActiveClient();
+      return;
+    }
     size_t length = total - offset;
     if (length > kChunk) {
       length = kChunk;
@@ -3079,9 +3426,13 @@ void handleSpa() {
     yield();
     delay(1);
   }
+  if (server.clientAborted()) {
+    Log.warn("HTTP", "SPA aborted while streaming");
+  }
 }
 
 void handleDebugReader() {
+  // reader health snapshot
   if (!requirePin()) {
     return;
   }
@@ -3134,6 +3485,7 @@ void handleDebugReaderFail() {
   if (!requirePin()) {
     return;
   }
+  // force a bounded number of poll failures
   long count = 5;
   if (server.hasArg("count")) {
     count = server.arg("count").toInt();
@@ -3163,24 +3515,28 @@ void handleDebugReaderInject() {
   if (!requirePin()) {
     return;
   }
+  // parse the injection request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // clear any injected tag
   const JsonValue* clear = doc.root()->get("clear");
   if (clear != nullptr && clear->type == JsonValue::kBool && clear->boolean) {
     reader.clearInjected();
     sendJson(200, "{\"ok\":true,\"injected\":false}");
     return;
   }
+  // require a tag to inject
   const JsonValue* tag = doc.root()->get("tag");
   if (tag == nullptr || !tag->isString() || tag->text.length() == 0) {
     sendError(400, "tag required (or clear=true)");
     return;
   }
   String tag2;
+  // optional second tag and hold time
   const JsonValue* second = doc.root()->get("tag2");
   if (second != nullptr && second->isString()) {
     tag2 = second->text;
@@ -3218,6 +3574,7 @@ void handleDebugTagsPost() {
   if (!requirePin()) {
     return;
   }
+  // parse the command
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3231,6 +3588,7 @@ void handleDebugTagsPost() {
   }
   String arg = jsonString(doc.root()->get("arg"), "");
   String message;
+  // run it and report
   bool ok = tag_handler.debugCommand(op, arg, message);
   String body = "{\"ok\":";
   body += boolJson(ok);
@@ -3246,12 +3604,14 @@ void handleDebugProvider() {
   if (!requirePin()) {
     return;
   }
+  // parse the request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
+  // clear the fake provider
   const JsonValue* clear = doc.root()->get("clear");
   if (clear != nullptr && clear->type == JsonValue::kBool && clear->boolean) {
     test_provider.clear();
@@ -3261,6 +3621,7 @@ void handleDebugProvider() {
     sendJson(200, "{\"ok\":true,\"available\":false,\"sources\":[]}");
     return;
   }
+  // read availability and sources
   const JsonValue* available_node = doc.root()->get("available");
   bool available = true;
   if (available_node != nullptr && available_node->type == JsonValue::kBool) {
@@ -3281,6 +3642,7 @@ void handleDebugProvider() {
       sources.push_back(item->text);
     }
   }
+  // install the fake provider
   test_provider.set(available, sources);
   registries.setProvider(&test_provider);
   String body = "{\"ok\":true,\"available\":";
@@ -3302,6 +3664,7 @@ void handleDebugAgeDevice() {
   if (!requirePin()) {
     return;
   }
+  // read device and days
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3314,6 +3677,7 @@ void handleDebugAgeDevice() {
     days = 0;
   }
   String message;
+  // age the device and report
   bool ok = registries.ageDevice(device, static_cast<uint32_t>(days), message);
   String body = "{\"ok\":";
   body += boolJson(ok);
@@ -3329,6 +3693,7 @@ void handleDebugPrune() {
   if (!requirePin()) {
     return;
   }
+  // force a prune outside the daily schedule
   int pruned = 0;
   String status;
   bool ran = registries.pruneDevices(true, pruned, status);
@@ -3352,6 +3717,7 @@ void handleDebugRefresh() {
   if (!requirePin()) {
     return;
   }
+  // refresh the device registry from the provider
   int added = 0;
   std::vector<String> unmapped;
   String status;
@@ -3381,6 +3747,7 @@ void handleDebugHeal() {
   if (!requirePin()) {
     return;
   }
+  // repair the stored selection
   registries.healUserSelection("debug");
   String body = "{\"ok\":true,\"selection\":{\"user\":\"";
   body += jsonEscape(selections.user().c_str());
@@ -3394,6 +3761,7 @@ void handleDebugAppendUser() {
   if (!requirePin()) {
     return;
   }
+  // read account and label
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3410,6 +3778,7 @@ void handleDebugAppendUser() {
   if (label != nullptr && label->isString()) {
     label_value = label->text;
   }
+  // append and report the slot
   int slot = 0;
   String message;
   bool ok = registries.appendUser(account->text, label_value, slot, message);
@@ -3429,6 +3798,7 @@ void handleDebugRepack() {
   if (!requirePin()) {
     return;
   }
+  // compact slot storage now
   slots.runRepack();
   String body = "{\"ok\":true,\"repacks\":";
   body += static_cast<unsigned long>(slots.repackCount());
@@ -3442,6 +3812,7 @@ void handleDebugSlotWrite() {
   if (!requirePin()) {
     return;
   }
+  // parse the write
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3456,6 +3827,7 @@ void handleDebugSlotWrite() {
     sendError(400, "slot, field and value are required");
     return;
   }
+  // map the field name
   int field = -1;
   if (field_node->text == "rfid") {
     field = SlotStore::kRfid;
@@ -3467,6 +3839,7 @@ void handleDebugSlotWrite() {
     sendError(400, "field must be rfid, name or playlist");
     return;
   }
+  // simulate the incoming write
   String reason;
   bool ok = slots.simulateIncomingWrite(slot, field, value_node->text, reason);
   String body = "{\"ok\":";
@@ -3474,6 +3847,7 @@ void handleDebugSlotWrite() {
   body += ",\"reason\":\"";
   body += jsonEscape(reason.c_str());
   body += "\",\"value\":\"";
+  // read the value back
   String readback;
   if (field == SlotStore::kRfid) {
     slots.readRfid(slot, readback);
@@ -3492,6 +3866,7 @@ void handleDebugSlots() {
   if (!requirePin()) {
     return;
   }
+  // slot state and counters
   String body = "{\"repacks\":";
   body += static_cast<unsigned long>(slots.repackCount());
   body += ",\"pending_repack\":";
@@ -3518,6 +3893,7 @@ void handleDebugRawSlot() {
   if (!requirePin()) {
     return;
   }
+  // parse the write
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3532,6 +3908,7 @@ void handleDebugRawSlot() {
     sendError(400, "slot, field and value are required");
     return;
   }
+  // map the field name
   int field = -1;
   if (field_node->text == "rfid") {
     field = SlotStore::kRfid;
@@ -3543,6 +3920,7 @@ void handleDebugRawSlot() {
     sendError(400, "field must be rfid, name or playlist");
     return;
   }
+  // store the raw value
   bool ok = slots.setRawField(slot, field, value_node->text);
   sendJson(ok ? 200 : 400,
            ok ? "{\"ok\":true,\"message\":\"raw value stored; reboot to test "
@@ -3558,6 +3936,7 @@ void handleDebugDisplayGet() {
 }
 
 bool jsonBoolMember(const JsonValue* root, const char* key, bool& out) {
+  // read an optional boolean member
   const JsonValue* node = root->get(key);
   if (node == nullptr || node->type != JsonValue::kBool) {
     return false;
@@ -3570,6 +3949,7 @@ void handleDebugDisplayPost() {
   if (!requirePin()) {
     return;
   }
+  // parse the command body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3578,11 +3958,13 @@ void handleDebugDisplayPost() {
   }
   const JsonValue* root = doc.root();
 
+  // clamp the activation window
   long ms = jsonLong(root->get("ms"), 4000);
   if (ms <= 0) {
     ms = 4000;
   }
 
+  // activate one or more display states
   int activated = 0;
   const JsonValue* activate = root->get("activate");
   if (activate != nullptr) {
@@ -3614,11 +3996,13 @@ void handleDebugDisplayPost() {
     }
   }
 
+  // clear transient states
   bool flag = false;
   if (jsonBoolMember(root, "clear_states", flag) && flag) {
     display.debugClearStates();
   }
 
+  // show a warning banner
   const JsonValue* warning = root->get("warning");
   if (warning != nullptr && warning->isNumber()) {
     bool force = false;
@@ -3629,6 +4013,7 @@ void handleDebugDisplayPost() {
     display.dismissWarning();
   }
 
+  // show a rejection notice
   const JsonValue* reject = root->get("reject");
   if (reject != nullptr && reject->isString()) {
     long reject_ms = jsonLong(root->get("reject_ms"), 3000);
@@ -3640,6 +4025,7 @@ void handleDebugDisplayPost() {
     display.debugClearRejection();
   }
 
+  // menu controls
   const JsonValue* menu = root->get("menu");
   bool menu_opened = false;
   if (menu != nullptr && menu->isString()) {
@@ -3654,6 +4040,7 @@ void handleDebugDisplayPost() {
       return;
     }
   }
+  // scroll and commit
   long scroll = jsonLong(root->get("scroll"), 0);
   if (scroll != 0) {
     display.scrollMenu(scroll > 0 ? 1 : -1);
@@ -3662,6 +4049,7 @@ void handleDebugDisplayPost() {
     display.commitMenu();
   }
 
+  // brightness and volume
   const JsonValue* brightness = root->get("brightness_ms");
   if (brightness != nullptr && brightness->isNumber()) {
     display.showBrightness(
@@ -3675,12 +4063,14 @@ void handleDebugDisplayPost() {
   if (jsonBoolMember(root, "volume_ramp", flag)) {
     display.setVolumeRampActive(flag);
   }
+  // show the splash
   const JsonValue* splash = root->get("splash_ms");
   if (splash != nullptr && splash->isNumber()) {
     display.showSplash(
         static_cast<uint32_t>(splash->number > 0 ? splash->number : 0));
   }
 
+  // connection and spotify state
   if (jsonBoolMember(root, "link_down", flag)) {
     display.setDebugLinkDown(flag);
   }
@@ -3694,11 +4084,13 @@ void handleDebugDisplayPost() {
     jsonBoolMember(root, "spotify_token", token_present);
     display.setSpotifyUnreachable(unreachable, token_present);
   }
+  // backdate a spotify failure
   long backdate = jsonLong(root->get("backdate_s"), -1);
   if (backdate > 0) {
     display.backdateSpotifyUnreachable(static_cast<uint32_t>(backdate));
   }
 
+  // set now playing and random pick
   const JsonValue* now_playing = root->get("now_playing");
   if (now_playing != nullptr && now_playing->isString()) {
     display.setNowPlaying(now_playing->text);
@@ -3707,6 +4099,7 @@ void handleDebugDisplayPost() {
   if (random_pick != nullptr && random_pick->isString()) {
     display.setRandomPick(random_pick->text);
   }
+  // resume and playback context
   const JsonValue* resume = root->get("resume_context");
   if (resume != nullptr && resume->isString()) {
     display.setResumeContext(resume->text);
@@ -3716,6 +4109,7 @@ void handleDebugDisplayPost() {
     display.setPlaybackState(playback->text);
   }
 
+  // tag mode and overrides
   const JsonValue* tag_mode = root->get("tag_mode");
   const JsonValue* tag = root->get("tag");
   if (tag_mode != nullptr && tag_mode->isString()) {
@@ -3729,6 +4123,7 @@ void handleDebugDisplayPost() {
   if (playlist_override != nullptr && playlist_override->isString()) {
     display.debugSetPlaylistOverride(playlist_override->text);
   }
+  // set cartridge presence and state
   const JsonValue* cart_presence = root->get("cart_presence");
   if (cart_presence != nullptr && cart_presence->isString()) {
     display.debugSetCartridgePresence(cart_presence->text);
@@ -3745,6 +4140,7 @@ void handleDebugDisplayPost() {
     display.debugSetTrayVisible(flag);
   }
 
+  // report what changed
   String body = "{\"ok\":true,\"activated\":";
   body += activated;
   body += ",\"menu_opened\":";
@@ -3779,18 +4175,21 @@ void handleDebugButtonsPost() {
     return;
   }
   const JsonValue* root = doc.root();
+  // read the injected event
   const String name = jsonString(root->get("button"));
   const String event = jsonString(root->get("event"));
   if (name.length() == 0 || event.length() == 0) {
     sendError(400, "button and event are required");
     return;
   }
+  // timing options
   const JsonValue* press_node = root->get("press_ms");
   const bool has_press = press_node != nullptr && press_node->isNumber();
   const long press_ms = jsonLong(press_node, 0);
   const int repeat = static_cast<int>(jsonLong(root->get("repeat"), 1));
   const long gap_ms = jsonLong(root->get("gap_ms"), 0);
   String message;
+  // inject and report
   if (!buttons.inject(name, event, press_ms, has_press, repeat, gap_ms,
                       message)) {
     sendError(400, message.c_str());
@@ -3830,6 +4229,7 @@ void handleDebugLedPost() {
   if (!requirePin()) {
     return;
   }
+  // parse the command body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3839,6 +4239,7 @@ void handleDebugLedPost() {
   const JsonValue* root = doc.root();
   bool acted = false;
 
+  // fire one-shot feedback
   bool flag = false;
   if (jsonBoolMember(root, "ack", flag) && flag) {
     led.acknowledge();
@@ -3857,6 +4258,7 @@ void handleDebugLedPost() {
     acted = true;
   }
 
+  // optimistic playback feedback
   const JsonValue* optimistic = root->get("optimistic");
   if (optimistic != nullptr) {
     if (optimistic->type == JsonValue::kBool) {
@@ -3883,6 +4285,7 @@ void handleDebugLedPost() {
     }
   }
 
+  // set the playback state
   const JsonValue* playing_node = root->get("playing");
   if (playing_node != nullptr) {
     if (playing_node->type != JsonValue::kBool) {
@@ -3893,6 +4296,7 @@ void handleDebugLedPost() {
     acted = true;
   }
 
+  // set brightness
   const JsonValue* brightness_node = root->get("brightness");
   if (brightness_node != nullptr) {
     bool brightness_ok = false;
@@ -3906,6 +4310,7 @@ void handleDebugLedPost() {
     acted = true;
   }
 
+  // set play mode
   const JsonValue* mode_node = root->get("play_mode");
   if (mode_node != nullptr) {
     bool mode_ok = false;
@@ -3918,6 +4323,7 @@ void handleDebugLedPost() {
     acted = true;
   }
 
+  // require at least one action
   if (!acted) {
     sendError(400, "no LED action supplied");
     return;
@@ -3936,6 +4342,7 @@ void handleNotFound() {
 }
 
 const char kNetworkPage[] =
+    // network page served before the spa loads
     "<!doctype html><html><head><meta charset=\"utf-8\">"
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     "<title>Vulpdex network</title><style>"
@@ -4032,14 +4439,7 @@ const char kNetworkPage[] =
     "refresh();setInterval(refresh,3000);"
     "</script></body></html>";
 
-void handleNetworkScan() {
-  
-  std::vector<NetworkService::ScanEntry> entries;
-  String error;
-  if (!network.scanNetworks(entries, error)) {
-    sendError(503, error.c_str());
-    return;
-  }
+String networksJson(const std::vector<NetworkService::ScanEntry>& entries) {
   String body;
   body.reserve(64 + entries.size() * 96);
   body += "{\"ok\":true,\"networks\":[";
@@ -4060,7 +4460,28 @@ void handleNetworkScan() {
     body += '}';
   }
   body += "]}";
-  sendJson(200, body);
+  return body;
+}
+
+void handleNetworkScan() {
+  // the web task must not drive the radio directly. Hand the scan to the main
+  // loop and wait for its bounded result.
+  if (net_scan_done == nullptr) {
+    sendError(503, "wifi scan unavailable");
+    return;
+  }
+  while (xSemaphoreTake(net_scan_done, 0) == pdTRUE) {
+  }
+  net_scan_pending = true;
+  if (xSemaphoreTake(net_scan_done, pdMS_TO_TICKS(20000)) != pdTRUE) {
+    sendError(504, "wifi scan timed out");
+    return;
+  }
+  if (!net_scan_ok) {
+    sendError(503, net_scan_error.c_str());
+    return;
+  }
+  sendJson(200, net_scan_json);
 }
 
 void handleNetworkPage() {
@@ -4069,14 +4490,17 @@ void handleNetworkPage() {
 
 void checkFactoryResetHold() {
   pinMode(kRandomPin, INPUT_PULLUP);
+  // sample the boot button
   delay(20);
   int level = digitalRead(kRandomPin);
   Log.info("BTN", "Random GPIO3 level at boot %d (idle high; nothing holding it)",
            level);
+  // nothing is holding the button
   if (level != LOW) {
     return;
   }
 
+  // wait for a sustained hold
   Log.warn("BTN",
            "Random held at boot; keep it for 10 s for a FULL factory reset "
            "(all settings, tables and the PIN)");
@@ -4093,6 +4517,7 @@ void checkFactoryResetHold() {
   Log.warn("BTN",
            "Random held 10 s during boot: FULL factory reset, clearing every "
            "namespace");
+  // clear everything and reboot
   bool ok = config.factoryResetAll();
   if (!ok) {
     Log.error("BTN", "factory reset reported errors; rebooting anyway");
@@ -4107,9 +4532,10 @@ void checkFactoryResetHold() {
 
 
 void httpWatchdog() {
-  WiFiClient client = server.client();
+  // close the real member socket, not a by-value copy: WiFiClient copies share
+  // the handle, so stopping a copy leaves the connection open
   const uint32_t now = millis();
-  if (!client.connected()) {
+  if (!server.activeClientConnected()) {
     http_client_tracked = false;
     return;
   }
@@ -4117,25 +4543,46 @@ void httpWatchdog() {
     http_client_tracked = true;
     http_client_last_data_ms = now;
   }
-  if (client.available() > 0) {
+  // traffic resets the idle timer
+  if (server.activeClientAvailable() > 0) {
     http_client_last_data_ms = now;
     return;
   }
+  // never cut off an active upload
   if (ota_state == OtaState::Active) {
-    
     http_client_last_data_ms = now;
     return;
   }
+  // a write already hit its deadline, make sure the socket is gone
+  if (server.clientAborted()) {
+    Log.warn("HTTP", "closing aborted client");
+    server.closeActiveClient();
+    ++http_idle_kills;
+    http_client_tracked = false;
+    return;
+  }
+  // drop the client after the idle window
   if (now - http_client_last_data_ms >= kHttpIdleClientMs) {
     Log.warn("HTTP", "closing idle/half-open client after %lu ms",
              static_cast<unsigned long>(now - http_client_last_data_ms));
-    client.stop();
+    server.closeActiveClient();
     ++http_idle_kills;
     http_client_tracked = false;
   }
 }
 
 void startNetworkServicesOnce() {
+  // Networking came up, so this image is usable. Cancel any pending rollback
+  // left by OTA. If it never reaches this point the bootloader rolls back to
+  // the previous image on the next reset instead of bricking the device.
+  const esp_err_t rollback = esp_ota_mark_app_valid_cancel_rollback();
+  if (rollback == ESP_OK) {
+    Log.info("OTA", "running image marked valid, rollback cancelled");
+  } else {
+    Log.info("OTA", "rollback mark skipped: %s", esp_err_to_name(rollback));
+  }
+
+  // announce the device over mdns
   if (MDNS.begin(identity.hostname())) {
     MDNS.addService("http", "tcp", 80);
     Log.info("MDNS", "http://%s.local/", identity.hostname());
@@ -4143,11 +4590,13 @@ void startNetworkServicesOnce() {
     Log.warn("MDNS", "mDNS start failed for %s.local", identity.hostname());
   }
 
+  // start the arduino ota listener
   ArduinoOTA.setHostname(identity.hostname());
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.setPort(3232);
   
   ArduinoOTA.setTimeout(10000);
+  // log ota progress and errors
   ArduinoOTA.onStart([]() { Log.warn("OTA", "update started"); });
   ArduinoOTA.onEnd([]() { Log.warn("OTA", "update finished, rebooting"); });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
@@ -4164,6 +4613,7 @@ void startNetworkServicesOnce() {
   ArduinoOTA.onError([](ota_error_t error) {
     Log.error("OTA", "error %u", static_cast<unsigned>(error));
   });
+  // mark network services ready
   ArduinoOTA.begin();
 
   Log.info("OTA", "ArduinoOTA ready on port 3232, hostname %s",
@@ -4174,19 +4624,28 @@ void startNetworkServicesOnce() {
 }  
 
 void setup() {
+  // raise the main task priority and bring up logging
   stateLockBegin();
   
   
   vTaskPrioritySet(nullptr, kMainTaskPriority);
   Log.begin(115200);
   delay(10);
+  // the state lock guards cross-task access
   if (!stateLockReady()) {
     Log.error("SYS", "shared-state mutex unavailable; cross-task state is unsafe");
+  }
+
+  // the web task waits on this while the main loop performs a wifi scan
+  net_scan_done = xSemaphoreCreateBinary();
+  if (net_scan_done == nullptr) {
+    Log.error("NET", "cannot allocate scan completion semaphore");
   }
 
   Log.info("BOOT", "Vulpdex firmware %s", VULPDEX_VERSION);
   Log.info("BOOT", "reset reason %d", static_cast<int>(esp_reset_reason()));
 
+  // load identity and stored config
   identity.begin(Log);
 
   if (!config.begin()) {
@@ -4199,6 +4658,7 @@ void setup() {
 
   
   
+  // mount the filesystem, formatting once if needed
   littlefs_mounted = LittleFS.begin(false, "/littlefs", 10, "littlefs");
   if (!littlefs_mounted) {
     Log.warn("FS", "LittleFS mount failed, formatting partition 'littlefs'");
@@ -4216,6 +4676,7 @@ void setup() {
 
   
   
+  // bring up the stores and the reader
   slots.begin(Log, notifications);
   selections.begin(Log);
   registries.begin(Log, notifications, selections);
@@ -4225,6 +4686,7 @@ void setup() {
 
   
   
+  // start the display and led services
   display.begin(Log, identity, config, network, slots, registries, selections,
                 reader, tag_service, AP_PASSWORD);
 
@@ -4235,6 +4697,7 @@ void setup() {
   
   
   
+  // start spotify and playback
   spotify.begin(Log);
   playback.begin(Log, notifications, config, registries, selections, display,
                  led, spotify);
@@ -4242,6 +4705,7 @@ void setup() {
 
   
   
+  // start the button service
   buttons.begin(Log, config, display, registries, notifications, playback);
   buttons.setLedService(&led);
   playback.setButtonService(&buttons);
@@ -4250,12 +4714,14 @@ void setup() {
   
   
   
+  // start the tag handler
   tag_handler.begin(Log, reader, slots, registries, selections, playback, config,
                     notifications, display, led);
   buttons.setPlayStopHandler(&tag_handler);
 
   
   
+  // start the reader and led tasks
   if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
                   kReaderTaskPriority, &reader_task) != pdPASS) {
     reader_task = nullptr;
@@ -4269,20 +4735,24 @@ void setup() {
 
   
   
+  // start mqtt and wifi
   mqtt.begin(Log, config, network, identity, notifications, reader, slots,
              registries, selections, playback, tag_handler, led);
 
   network.begin(WIFI_SSID, WIFI_PASSWORD, AP_PASSWORD);
 
+  // page and version routes
   server.on("/", HTTP_GET, handleSpa);
   server.on("/index.html", HTTP_GET, handleSpa);
   server.on("/network", HTTP_GET, handleNetworkPage);
   server.on("/api/version", HTTP_GET, handleVersion);
   
   
+  // pin gate routes
   server.on("/api/pin/status", HTTP_GET, handlePinStatus);
   server.on("/api/pin/verify", HTTP_POST, handlePinVerify);
   server.on("/api/pin", HTTP_PUT, handlePinPut);
+  // status, data and config routes
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/like/toggle", HTTP_POST, handleLikeToggle);
   server.on("/api/notifications", HTTP_GET, handleNotifications);
@@ -4292,7 +4762,9 @@ void setup() {
   server.on("/api/config/import", HTTP_POST, handleConfigImport);
   
   
+  // firmware upload route
   server.on("/api/ota", HTTP_POST, handleOta, handleOtaRaw);
+  // network settings routes
   server.on("/api/network", HTTP_GET, handleNetworkGet);
   server.on("/api/network", HTTP_PUT, handleNetworkPut);
   server.on("/api/network/scan", HTTP_GET, handleNetworkScan);
@@ -4301,41 +4773,50 @@ void setup() {
   server.on("/api/network/factory-reset", HTTP_POST,
             handleNetworkFactoryReset);
   
+  // reset, mqtt and log routes
   server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
   server.on("/api/mqtt", HTTP_GET, handleMqttGet);
   server.on("/api/mqtt", HTTP_PUT, handleMqttPut);
   server.on("/api/log", HTTP_GET, handleLog);
+  // slot routes
   server.on("/api/slots", HTTP_GET, handleSlotsGet);
   server.on("/api/slots", HTTP_PUT, handleSlotsPut);
   server.on("/api/slots/remove", HTTP_POST, handleSlotRemove);
   server.on("/api/slots/move", HTTP_POST, handleSlotMove);
+  // user routes
   server.on("/api/users", HTTP_GET, handleUsersGet);
   server.on("/api/users", HTTP_PUT, handleUsersPut);
   server.on("/api/users/remove", HTTP_POST, handleUserRemove);
+  // device routes
   server.on("/api/devices", HTTP_GET, handleDevicesGet);
   server.on("/api/devices", HTTP_PUT, handleDevicesPut);
   server.on("/api/devices/remove", HTTP_POST, handleDeviceRemove);
   server.on("/api/devices/refresh", HTTP_POST, handleDevicesRefresh);
+  // spotify routes
   server.on("/api/spotify", HTTP_GET, handleSpotifyGet);
   server.on("/api/spotify", HTTP_PUT, handleSpotifyPut);
   server.on("/api/spotify/test", HTTP_POST, handleSpotifyTest);
   server.on("/api/spotify/login", HTTP_GET, handleSpotifyLogin);
   server.on("/api/spotify/callback", HTTP_GET, handleSpotifyCallback);
+  // playback and settings routes
   server.on("/api/debug/playback", HTTP_GET, handleDebugPlaybackGet);
   server.on("/api/debug/playback", HTTP_POST, handleDebugPlaybackPost);
   server.on("/api/settings", HTTP_GET, handleSettingsGet);
   server.on("/api/settings", HTTP_PUT, handleSettingsPut);
   
   
+  // reader debug routes
   server.on("/api/debug/reader", HTTP_GET, handleDebugReader);
   server.on("/api/debug/reader/stop", HTTP_POST, handleDebugReaderStop);
   server.on("/api/debug/reader/start", HTTP_POST, handleDebugReaderStart);
   server.on("/api/debug/reader/inject", HTTP_POST, handleDebugReaderInject);
   server.on("/api/debug/reader/fail", HTTP_POST, handleDebugReaderFail);
+  // notification and tag debug routes
   server.on("/api/debug/notifications", HTTP_GET, handleDebugNotifications);
   server.on("/api/debug/notification", HTTP_POST, handleDebugNotification);
   server.on("/api/debug/tags", HTTP_GET, handleDebugTagsGet);
   server.on("/api/debug/tags", HTTP_POST, handleDebugTagsPost);
+  // device registry debug routes
   server.on("/api/debug/devices/provider", HTTP_POST, handleDebugProvider);
   server.on("/api/debug/devices/age", HTTP_POST, handleDebugAgeDevice);
   server.on("/api/debug/registry/prune", HTTP_POST, handleDebugPrune);
@@ -4343,10 +4824,12 @@ void setup() {
   server.on("/api/debug/registry/refresh", HTTP_POST, handleDebugRefresh);
   server.on("/api/debug/registry/heal", HTTP_POST, handleDebugHeal);
   server.on("/api/debug/users/append", HTTP_POST, handleDebugAppendUser);
+  // slot debug routes
   server.on("/api/debug/slots", HTTP_GET, handleDebugSlots);
   server.on("/api/debug/slots/repack", HTTP_POST, handleDebugRepack);
   server.on("/api/debug/slots/write", HTTP_POST, handleDebugSlotWrite);
   server.on("/api/debug/slots/raw", HTTP_POST, handleDebugRawSlot);
+  // nvs probe routes
   server.on("/api/debug/nvs", HTTP_GET, handleNvsGet);
   server.on("/api/debug/nvs", HTTP_POST, handleNvsPost);
   
@@ -4354,6 +4837,7 @@ void setup() {
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
   
   
+  // peripheral debug routes
   server.on("/api/debug/display", HTTP_GET, handleDebugDisplayGet);
   server.on("/api/debug/display", HTTP_POST, handleDebugDisplayPost);
   
@@ -4363,16 +4847,20 @@ void setup() {
   
   server.on("/api/debug/led", HTTP_GET, handleDebugLedGet);
   server.on("/api/debug/led", HTTP_POST, handleDebugLedPost);
+  // restart and fallback routes
   server.on("/api/restart", HTTP_POST, handleRestart);
   server.onNotFound(handleNotFound);
   
+  // headers the pin gate and gzip need
   const char* header_keys[] = {"X-Vulpdex-Pin", "X-Jukeslot-Pin",
                                "Content-Type", "Accept-Encoding"};
   server.collectHeaders(header_keys, 4);
+  // start the server
   server.begin();
 
   
   
+  // start the web task
   if (xTaskCreate(webTaskThunk, "web", kWebTaskStack, nullptr, kWebTaskPriority,
                   &web_task) != pdPASS) {
     web_task = nullptr;
@@ -4385,14 +4873,49 @@ void setup() {
 }
 
 void loop() {
+  // queued provisioning AP changes run only here, never on the web task
+  if (portal_close_pending) {
+    portal_close_pending = false;
+    network.closePortal();
+  }
+  if (portal_open_pending) {
+    portal_open_pending = false;
+    network.openPortal(true);
+    if (!network.portalOpen()) {
+      Log.warn("NET", "portal request did not start the AP, will retry");
+    }
+  }
+
+  // run the network state machine
   network.loop();
 
-  
-  
-  
+  // a web request is waiting for this scan to finish
+  if (net_scan_pending) {
+    net_scan_pending = false;
+    std::vector<NetworkService::ScanEntry> entries;
+    String error;
+    net_scan_ok = network.scanNetworks(entries, error);
+    net_scan_error = error;
+    if (net_scan_ok) {
+      net_scan_json = networksJson(entries);
+    }
+    if (net_scan_done != nullptr) {
+      xSemaphoreGive(net_scan_done);
+    }
+  }
+
+  // gate spotify on a wall clock and apply finished logins
+  spotify.setTimeSynced(network.timeSynced());
+  processSpotifyAuthorization();
+
+
+
+
+  // slot maintenance
   slots.loop();
   
   
+  // playback, registries and input
   playback.loop();
   registries.loop();
   buttons.loop();
@@ -4400,14 +4923,18 @@ void loop() {
   display.loop();
   
   
+  // run the mqtt bridge
   mqtt.loop();
 
+  // start network services once connected
   if (!services_started && network.connected()) {
     startNetworkServicesOnce();
   }
 
+  // service arduino ota
   ArduinoOTA.handle();
 
+  // apply scheduled link changes
   if (link_action_pending &&
       static_cast<int32_t>(millis() - link_action_at_ms) >= 0) {
     link_action_pending = false;
@@ -4418,8 +4945,10 @@ void loop() {
     }
   }
 
+  // apply scheduled network changes
   if ((net_apply_pending || net_reset_pending) &&
       static_cast<int32_t>(millis() - net_action_at_ms) >= 0) {
+    // reset or apply the stored network config
     const bool reset = net_reset_pending;
     net_apply_pending = false;
     net_reset_pending = false;
@@ -4433,6 +4962,7 @@ void loop() {
     }
   }
 
+  // reboot when requested
   if (restart_pending && static_cast<int32_t>(millis() - restart_at_ms) >= 0) {
     Log.warn("SYS", "restart requested, rebooting");
     delay(10);
@@ -4441,5 +4971,6 @@ void loop() {
 
   
   
+  // keep the main loop responsive
   delay(2);
 }

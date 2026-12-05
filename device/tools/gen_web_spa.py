@@ -13,34 +13,40 @@ The generated header is a build artifact (see .gitignore). The script writes
 only when the content changes so SCons does not rebuild on every invocation.
 """
 
+# standard library modules
 import base64
 import gzip
 import os
 import sys
 
 try:  
+    # use the platformio env when running under scons
     Import("env")  # noqa: F821
     _ENV = env  # noqa: F821
 except Exception:  
     _ENV = None
 
 
+# find the project root either way
 def _project_dir():
     if _ENV is not None:
         return _ENV.subst("$PROJECT_DIR")
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
+# build the embedded spa header
 def generate():
     project_dir = _project_dir()
     source = os.path.join(project_dir, "src", "web_spa.html")
     target = os.path.join(project_dir, "src", "web_spa_generated.h")
 
+    # read the html source
     with open(source, "rb") as handle:
         html = handle.read()
 
     
     
+    # inline the logo image
     logo_path = os.path.join(project_dir, "src", "vulpdex-logo.png")
     with open(logo_path, "rb") as handle:
         logo_png = handle.read()
@@ -50,6 +56,7 @@ def generate():
         raise RuntimeError("web_spa.html is missing the @@LOGO@@ sentinel")
     html = html.replace(b"@@LOGO@@", logo_uri.encode("ascii"))
 
+    # inline the icon image
     icon_path = os.path.join(project_dir, "src", "vulpdex-icon.png")
     with open(icon_path, "rb") as handle:
         icon_png = handle.read()
@@ -62,6 +69,7 @@ def generate():
     
     
     
+    # embed the setup guide when present
     guide_path = os.path.join(project_dir, "src", "spotify-setup.html")
     guide_embedded = False
     if os.path.exists(guide_path):
@@ -77,16 +85,19 @@ def generate():
     else:
         html = html.replace(b"@@SPOTIFY_SETUP@@", b"")
 
+    # reject content that would break the raw string
     if b")SPAHTML\"" in html:
         raise RuntimeError("web_spa.html contains the raw string delimiter")
     if b"@@HTML@@" in html:
         raise RuntimeError("web_spa.html contains the generator sentinel")
 
     
+    # gzip the page and check the round trip
     packed = gzip.compress(html, compresslevel=9, mtime=0)
     if gzip.decompress(packed) != html:
         raise RuntimeError("gzip round trip failed")
 
+    # assemble the generated header
     lines = []
     lines.append("#pragma once")
     lines.append("")
@@ -99,6 +110,7 @@ def generate():
     lines.append("static const char kSpaPage[] PROGMEM = R\"SPAHTML(@@HTML@@)SPAHTML\";")
     lines.append("static const size_t kSpaPageLen = %d;" % len(html))
     lines.append("")
+    # write the compressed byte array
     lines.append("static const uint8_t kSpaPageGz[] PROGMEM = {")
     for offset in range(0, len(packed), 16):
         chunk = packed[offset:offset + 16]
@@ -107,7 +119,9 @@ def generate():
     lines.append("static const size_t kSpaPageGzLen = %d;" % len(packed))
     lines.append("")
 
+    # substitute the html into the template
     content = "\n".join(lines).replace("@@HTML@@", html.decode("utf-8"))
+    # skip the write when nothing changed
     try:
         with open(target, "r", encoding="utf-8") as handle:
             if handle.read() == content:
@@ -116,11 +130,13 @@ def generate():
         pass
     with open(target, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(content)
+    # report the sizes of what was written
     print("web_spa: %d bytes plain, %d bytes gzip -> %s (full guide %s)" %
           (len(html), len(packed), os.path.relpath(target, project_dir),
            "embedded" if guide_embedded else "not present"))
 
 
+# run the generator when loaded by platformio or by hand
 try:
     generate()
 except Exception as error:  

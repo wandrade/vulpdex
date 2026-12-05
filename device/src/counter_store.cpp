@@ -5,17 +5,20 @@
 #include "log.h"
 #include "state_lock.h"
 
+// global counters shared by all services
 CounterStore Counters;
 
 void CounterStore::begin(LogService& log) {
   log_ = &log;
   count_ = 0;
+  // open the counters namespace
   nvs_open_ = prefs_.begin("counters", false);
   if (!nvs_open_) {
     log_->warn("COUNT", "cannot open NVS namespace 'counters'; RAM only");
     return;
   }
-  
+
+  // load every known counter
   static const char* const keys[] = {"polls",  "tagreads", "adds",
                                      "rejects", "repacks", "removes",
                                      "moves",  "refreshes", "prunes"};
@@ -26,12 +29,14 @@ void CounterStore::begin(LogService& log) {
     entry.persisted = entry.value;
     entry.used = true;
   }
+  // report the loaded values
   log_->info("COUNT", "counters loaded: adds=%lu rejects=%lu repacks=%lu",
              static_cast<unsigned long>(get("adds")),
              static_cast<unsigned long>(get("rejects")),
              static_cast<unsigned long>(get("repacks")));
 }
 
+// reuse an existing entry or create it
 CounterStore::Entry* CounterStore::find(const char* key) {
   for (int i = 0; i < count_; ++i) {
     if (strcmp(entries_[i].key, key) == 0) {
@@ -47,6 +52,7 @@ CounterStore::Entry* CounterStore::find(const char* key) {
   return &entry;
 }
 
+// look up an entry without creating it
 const CounterStore::Entry* CounterStore::find(const char* key) const {
   for (int i = 0; i < count_; ++i) {
     if (strcmp(entries_[i].key, key) == 0) {
@@ -56,6 +62,7 @@ const CounterStore::Entry* CounterStore::find(const char* key) const {
   return nullptr;
 }
 
+// increment a counter and mark it dirty
 void CounterStore::inc(const char* key) {
   StateGuard guard(__FILE__, __LINE__);
   Entry* entry = find(key);
@@ -65,17 +72,19 @@ void CounterStore::inc(const char* key) {
   }
 }
 
+// read a counter value
 uint32_t CounterStore::get(const char* key) const {
   StateGuard guard(__FILE__, __LINE__);
   const Entry* entry = find(key);
   return entry != nullptr ? entry->value : 0;
 }
 
+// flush dirty counters every five seconds
 void CounterStore::loop() {
-  
-  
-  
-  
+
+
+
+  // snapshot outside the lock so nvs writes do not hold it
   struct Pending {
     char key[12];
     uint32_t value;
@@ -87,6 +96,7 @@ void CounterStore::loop() {
     if (!dirty_ || !nvs_open_) {
       return;
     }
+    // rate limit the flush
     uint32_t now = millis();
     if (last_flush_ms_ != 0 && now - last_flush_ms_ < 5000) {
       return;
@@ -105,12 +115,14 @@ void CounterStore::loop() {
     }
   }
 
+  // write the snapshot outside the lock
   for (int i = 0; i < pending_count; ++i) {
     prefs_.putUInt(pending[i].key, pending[i].value);
   }
 
   if (pending_count > 0) {
     StateGuard guard(__FILE__, __LINE__);
+    // mark the flushed values as persisted
     for (int i = 0; i < pending_count; ++i) {
       for (int e = 0; e < count_; ++e) {
         if (strcmp(entries_[e].key, pending[i].key) != 0) {
@@ -127,6 +139,7 @@ void CounterStore::loop() {
   }
 }
 
+// build the counters json object
 String CounterStore::json() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;

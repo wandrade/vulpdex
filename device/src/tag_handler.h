@@ -19,37 +19,49 @@ class SlotStore;
 
 
 
+// turn tag reads into commands and playback
 class TagHandler : public PlayStopHandler {
  public:
+  // settle delays for removal, pairing and follow
   static constexpr uint32_t kRemovalSettleMs = 1000;
+  static constexpr uint32_t kRemovalRetryMs = 2500;
+  static constexpr uint32_t kRemovalTimeoutMs = 30000;
   static constexpr uint32_t kPairSettleMs = 500;
   static constexpr uint32_t kPairOtherAgeMs = 3000;
   static constexpr uint32_t kFollowSettleMs = 1000;
 
+  // wire up the services
   void begin(LogService& log, ReaderService& reader, SlotStore& slots,
              Registries& registries, SelectionStore& selections,
              PlaybackController& playback, ConfigStore& config,
              NotificationService& notifications, DisplayService& display,
              LedService& led);
+  // run pending tag actions
   void loop();
 
   
+  // handle a play or pause tap
   bool playStop(String& message, bool& playing) override;
 
   
+  // debug entry point
   bool debugCommand(const String& op, const String& arg, String& message);
   
   
   
+  // dispatch a tag command
   bool command(const String& op, const String& arg, String& message,
                const String& source);
 
+  // build the status json
   String statusJson();
 
+  // true when the reader is ready
   bool readerAvailable() const;
   bool startupDone() const { return startup_done_; }
 
  private:
+  // what a tag cartridge does
   enum class Kind : uint8_t {
     Empty,
     Other,
@@ -60,11 +72,13 @@ class TagHandler : public PlayStopHandler {
     DeviceCommand,
   };
 
+  // a tag the handler currently holds
   struct Presence {
     String uid;
     uint32_t since = 0;
   };
 
+  // a command and media pair waiting to settle
   struct PairPending {
     bool active = false;
     String trigger;
@@ -74,6 +88,7 @@ class TagHandler : public PlayStopHandler {
     uint32_t due = 0;
   };
 
+  // presence and tag actions
   void reconcile(uint32_t now);
   void onAddition(const String& uid, uint32_t now, const String& other_uid,
                   uint32_t other_since);
@@ -84,6 +99,7 @@ class TagHandler : public PlayStopHandler {
   void processRemoval(uint32_t now);
   void processFollow(uint32_t now);
 
+  // command and media handlers
   bool applyUserCommand(const String& arg, bool pair, const String& trigger);
   bool applyDeviceCommand(const String& arg, bool pair, const String& trigger);
   bool handleResume(const String& uid);
@@ -94,6 +110,7 @@ class TagHandler : public PlayStopHandler {
   void followUser();
   void followDevice();
 
+  // slot and playlist helpers
   String playlistForUid(const String& uid, int& slot) const;
   Kind kindForUid(const String& uid, String& playlist) const;
   static Kind kindOfPlaylist(const String& playlist);
@@ -107,12 +124,14 @@ class TagHandler : public PlayStopHandler {
   void setRandomPick(const String& name);
   bool present(const String& uid) const;
 
+  // name and selection helpers
   static String trimCopy(const String& value);
   static String firstWord(const String& value);
   static String accountTail(const String& account);
   static int resolveUser(const String& arg, Registries& registries);
   static int resolveDevice(const String& arg, Registries& registries);
 
+  // services
   LogService* log_ = nullptr;
   ReaderService* reader_ = nullptr;
   SlotStore* slots_ = nullptr;
@@ -124,17 +143,22 @@ class TagHandler : public PlayStopHandler {
   DisplayService* display_ = nullptr;
   LedService* led_ = nullptr;
 
+  // handler state
   bool begun_ = false;
   bool startup_done_ = false;
   Presence presence_[2];
   String last_tag_;
   String random_pick_;
 
+  // pending pair and removal
   PairPending pair_;
   bool removal_pending_ = false;
   String removal_player_;
   uint32_t removal_due_ = 0;
+  uint32_t removal_retry_at_ = 0;
+  uint32_t removal_deadline_ = 0;
 
+  // follow tracking
   String last_user_value_;
   String last_device_value_;
   bool user_follow_pending_ = false;
@@ -144,6 +168,7 @@ class TagHandler : public PlayStopHandler {
   bool suppress_user_follow_ = false;
   bool suppress_device_follow_ = false;
 
+  // activity counters
   uint32_t additions_ = 0;
   uint32_t media_starts_ = 0;
   uint32_t resumes_ = 0;

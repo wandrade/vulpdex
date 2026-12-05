@@ -21,26 +21,31 @@
 namespace {
 
 
+// pins in button id order and their names
 const uint8_t kPins[] = {0, 1, 2, 3, 8, VULPDEX_LIKE_BUTTON_PIN};
 const char* const kNames[] = {"play", "backward", "forward", "random",
                               "repeat", "like"};
 
 
 
+// how long the brightness readout stays up
 constexpr uint32_t kBrightnessHoldMs = 3600000UL;
 
 
 
 
 
+// safety release for injected holds without a release
 constexpr uint32_t kInjectSafetyMs = 30000UL;
 
+// format a number as two digits
 String twoDigit(int value) {
   char buffer[8];
   snprintf(buffer, sizeof(buffer), "%02d", value);
   return String(buffer);
 }
 
+// readable name for a play mode
 const char* playModeName(uint8_t mode) {
   switch (mode) {
     case 1:
@@ -53,6 +58,7 @@ const char* playModeName(uint8_t mode) {
   }
 }
 
+// readable name for a repeat mode
 const char* repeatName(uint8_t repeat) {
   switch (repeat) {
     case 1:
@@ -67,6 +73,7 @@ const char* repeatName(uint8_t repeat) {
 
 }  
 
+// name for a button id
 const char* buttonName(ButtonId button) {
   const int index = static_cast<int>(button);
   if (index < 0 || index >= static_cast<int>(ButtonId::Count)) {
@@ -75,6 +82,7 @@ const char* buttonName(ButtonId button) {
   return kNames[index];
 }
 
+// parse a button name and its aliases
 bool buttonFromName(const String& name, ButtonId& out) {
   String value = name;
   value.trim();
@@ -112,38 +120,11 @@ bool buttonFromName(const String& name, ButtonId& out) {
 
 
 
-bool LoggingPlaybackSink::playPause(bool playing) {
-  if (log_ != nullptr) {
-    log_->info("PLAY",
-               "optimistic %s accepted (playback sink is a no-op until Phase 8)",
-               playing ? "play" : "pause");
-  }
-  return true;
-}
-
-bool LoggingPlaybackSink::refuse(const char* operation) {
-  if (log_ != nullptr) {
-    log_->warn("PLAY", "%s refused: no target player until Phase 7", operation);
-  }
-  if (notifications_ != nullptr) {
-    notifications_->emit("play.no_target", operation);
-  }
-  return false;
-}
-
-bool LoggingPlaybackSink::next() { return refuse("next track"); }
-
-bool LoggingPlaybackSink::previous() { return refuse("previous track"); }
-
-bool LoggingPlaybackSink::volumeStep(float delta) {
-  (void)delta;
-  return refuse("volume change");
-}
 
 
 
 
-
+// store the services and initialise the pins
 void ButtonService::begin(LogService& log, ConfigStore& config,
                           DisplayService& display, Registries& registries,
                           NotificationService& notifications,
@@ -156,6 +137,7 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
   sink_ = &sink;
 
   const uint32_t now = millis();
+  // seed each input from the current pin level
   for (int i = 0; i < kButtonCount; ++i) {
     Input& in = inputs_[i];
     in = Input();
@@ -187,27 +169,33 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
            static_cast<unsigned>(VULPDEX_LIKE_BUTTON_PIN));
 }
 
+// read the raw pin level
 uint32_t ButtonService::pinLevel(ButtonId button) const {
   return static_cast<uint32_t>(digitalRead(kPins[static_cast<int>(button)]));
 }
 
+// true while a menu is showing
 bool ButtonService::menuOpen() const {
-  return display_ != nullptr && display_->menuOpen();
+  return display_->menuOpen();
 }
 
+// remember the last event for the debug json
 void ButtonService::recordEvent(Input& in, const char* event, uint32_t now) {
   in.last_event = event;
   in.last_event_ms = now;
 }
 
+// debounce inputs, fire edges and tick the ramps
 void ButtonService::loop() {
   if (!begun_) {
     return;
   }
   const uint32_t now = millis();
 
+  // apply any scheduled synthetic edges
   processEdges(now);
 
+  // sample raw levels and debounce changes
   for (int i = 0; i < kButtonCount; ++i) {
     const ButtonId id = static_cast<ButtonId>(i);
     Input& in = inputs_[i];
@@ -215,18 +203,14 @@ void ButtonService::loop() {
     if (raw != in.raw_pressed) {
       in.raw_pressed = raw;
       in.raw_change_ms = now;
-      if (log_ != nullptr) {
-        log_->debug("BTN", "%s raw -> %s", buttonName(id),
-                    raw ? "down" : "up");
-      }
+      log_->debug("BTN", "%s raw -> %s", buttonName(id),
+                  raw ? "down" : "up");
     }
     if (in.raw_pressed != in.stable_pressed &&
         now - in.raw_change_ms >= kDebounceMs) {
       in.stable_pressed = in.raw_pressed;
-      if (log_ != nullptr) {
-        log_->debug("BTN", "%s debounced %s", buttonName(id),
-                    in.stable_pressed ? "down" : "up");
-      }
+      log_->debug("BTN", "%s debounced %s", buttonName(id),
+                  in.stable_pressed ? "down" : "up");
       if (in.stable_pressed) {
         onPress(id, now);
       } else {
@@ -236,6 +220,7 @@ void ButtonService::loop() {
   }
 
   
+  // fire a hold once the press is long enough
   for (int i = 0; i < kButtonCount; ++i) {
     Input& in = inputs_[i];
     if (in.stable_pressed && !in.hold_fired &&
@@ -244,27 +229,24 @@ void ButtonService::loop() {
     }
   }
 
+  // advance any active ramps
   tickVolumeRamp(now);
   tickBrightnessRamp(now);
 
+  // drop the optimistic display when its window ends
   if (optimistic_valid_until_ != 0 &&
       static_cast<int32_t>(now - optimistic_valid_until_) >= 0) {
     optimistic_valid_until_ = 0;
     optimistic_playing_ = false;
     
     
-    if (display_ != nullptr) {
-      display_->setPlaybackState("stopped");
-    }
-    if (led_ != nullptr) {
-      led_->clearOptimistic();
-    }
-    if (log_ != nullptr) {
-      log_->debug("BTN", "optimistic playback display expired after 5 s");
-    }
+    display_->setPlaybackState("stopped");
+    led_->clearOptimistic();
+    log_->debug("BTN", "optimistic playback display expired after 5 s");
   }
 }
 
+// start a press, count it and handle menu scroll
 void ButtonService::onPress(ButtonId button, uint32_t now) {
   const int index = static_cast<int>(button);
   Input& in = inputs_[index];
@@ -273,9 +255,7 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   in.hold_fired = false;
   recordEvent(in, "press", now);
 
-  if (display_ != nullptr) {
-    display_->dismissWarning();
-  }
+  display_->dismissWarning();
 
   
   
@@ -283,77 +263,70 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   if (button == ButtonId::Forward || button == ButtonId::Backward) {
     
     
+    // remember taps that began during led configure
     in.led_tap_block = led_configure_ || repeat_press_active_;
   }
 
+  // a repeat press cancels any active ramp
   if (button == ButtonId::Repeat) {
     repeat_press_active_ = true;
     volume_ramp_active_ = false;
     led_ramp_active_ = false;
-    if (display_ != nullptr) {
-      display_->setVolumeRampActive(false);
-    }
+    display_->setVolumeRampActive(false);
   }
 
   
   
+  // forward and back scroll an open menu
   if ((button == ButtonId::Forward || button == ButtonId::Backward) &&
       menuOpen()) {
     const int direction = button == ButtonId::Forward ? 1 : -1;
     display_->scrollMenu(direction);
-    if (log_ != nullptr) {
-      log_->info("BTN", "%s scrolls %s menu", buttonName(button),
-                 display_->menuIsDevice() ? "device" : "user");
-    }
+    log_->info("BTN", "%s scrolls %s menu", buttonName(button),
+               display_->menuIsDevice() ? "device" : "user");
   }
 
-  if (log_ != nullptr) {
-    log_->debug("BTN", "%s press #%lu (menu %s)", buttonName(button),
-                static_cast<unsigned long>(in.presses),
-                menuOpen() ? "open" : "closed");
-  }
+  log_->debug("BTN", "%s press #%lu (menu %s)", buttonName(button),
+              static_cast<unsigned long>(in.presses),
+              menuOpen() ? "open" : "closed");
 }
 
+// act on a long press for each button
 void ButtonService::onHold(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   in.hold_fired = true;
   in.holds++;
   recordEvent(in, "hold", now);
 
-  if (log_ != nullptr) {
-    log_->debug("BTN", "%s hold fired at %lu ms", buttonName(button),
-                static_cast<unsigned long>(now - in.press_start_ms));
-  }
+  log_->debug("BTN", "%s hold fired at %lu ms", buttonName(button),
+              static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
+    // play has no hold action
     case ButtonId::Play:
       
       break;
 
+    // like hold opens the user menu
     case ButtonId::Like:
       if (menuOpen()) {
         in.suppressed++;
-        if (log_ != nullptr) {
-          log_->info("BTN", "Like hold suppressed: a menu is open");
-        }
+        log_->info("BTN", "Like hold suppressed: a menu is open");
         break;
       }
-      if (display_ == nullptr || !display_->openMenu(false)) {
+      if (!display_->openMenu(false)) {
         
         
-        if (log_ != nullptr) {
-          log_->info("BTN",
-                     "Like hold: no users registered, menu not opened and "
-                     "like suppressed");
-        }
+        log_->info("BTN",
+                   "Like hold: no users registered, menu not opened and "
+                   "like suppressed");
       } else {
         like_menu_opened_ = true;
-        if (log_ != nullptr) {
-          log_->info("BTN", "Like hold opens the user menu");
-        }
+        log_->info("BTN", "Like hold opens the user menu");
       }
       break;
 
+    // hold ramps volume or brightness
     case ButtonId::Backward:
     case ButtonId::Forward: {
       const int direction = button == ButtonId::Forward ? 1 : -1;
@@ -365,45 +338,37 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
       break;
     }
 
+    // random hold opens the device menu
     case ButtonId::Random:
       if (menuOpen() || led_configure_) {
         in.suppressed++;
-        if (log_ != nullptr) {
-          log_->info("BTN", "Random hold suppressed: %s",
-                     menuOpen() ? "a menu is open" : "LED configure active");
-        }
+        log_->info("BTN", "Random hold suppressed: %s",
+                   menuOpen() ? "a menu is open" : "LED configure active");
         break;
       }
-      if (display_ == nullptr || !display_->openMenu(true)) {
-        if (log_ != nullptr) {
-          log_->info("BTN",
-                     "Random hold: device registry is empty, menu refused");
-        }
-      } else if (log_ != nullptr) {
+      if (!display_->openMenu(true)) {
+        log_->info("BTN",
+                   "Random hold: device registry is empty, menu refused");
+      } else {
         log_->info("BTN", "Random hold opens the device menu");
       }
       break;
 
+    // repeat hold enters led configure
     case ButtonId::Repeat:
       if (menuOpen()) {
         in.suppressed++;
-        if (log_ != nullptr) {
-          log_->info("BTN", "Repeat hold suppressed: a menu is open");
-        }
+        log_->info("BTN", "Repeat hold suppressed: a menu is open");
         break;
       }
       led_configure_ = true;
       led_ramp_active_ = false;
       volume_ramp_active_ = false;
-      if (display_ != nullptr) {
-        display_->setVolumeRampActive(false);
-        display_->showBrightness(kBrightnessHoldMs);
-      }
-      if (log_ != nullptr) {
-        log_->info("BTN",
-                   "Repeat hold enters LED configure (brightness %u)",
-                   static_cast<unsigned>(config_->config().led_brightness));
-      }
+      display_->setVolumeRampActive(false);
+      display_->showBrightness(kBrightnessHoldMs);
+      log_->info("BTN",
+                 "Repeat hold enters LED configure (brightness %u)",
+                 static_cast<unsigned>(config_->config().led_brightness));
       break;
 
     case ButtonId::Count:
@@ -411,24 +376,22 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
   }
 }
 
+// finish a press and fire the tap or commit
 void ButtonService::onRelease(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   recordEvent(in, "release", now);
-  if (log_ != nullptr) {
-    log_->debug("BTN", "%s release after %lu ms", buttonName(button),
-                static_cast<unsigned long>(now - in.press_start_ms));
-  }
+  log_->debug("BTN", "%s release after %lu ms", buttonName(button),
+              static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
+    // play taps are ignored while a menu is open
     case ButtonId::Play:
       if (menuOpen()) {
         
         
         in.suppressed++;
         recordEvent(in, "tap_suppressed_menu", now);
-        if (log_ != nullptr) {
-          log_->info("BTN", "Play tap suppressed: a menu is open");
-        }
+        log_->info("BTN", "Play tap suppressed: a menu is open");
         return;
       }
       if (in.hold_fired) {
@@ -438,17 +401,15 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       tapPlay(now);
       return;
 
+    // like release commits the user menu
     case ButtonId::Like:
       if (like_menu_opened_) {
-        const bool committed =
-            display_ != nullptr && display_->commitMenu();
+        const bool committed = display_->commitMenu();
         like_menu_opened_ = false;
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit",
                     now);
-        if (log_ != nullptr) {
-          log_->info("BTN", "Like release commits user menu: %s",
-                     committed ? "selection changed" : "no change");
-        }
+        log_->info("BTN", "Like release commits user menu: %s",
+                   committed ? "selection changed" : "no change");
         return;
       }
       if (in.hold_fired) {
@@ -458,19 +419,19 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       fireTap(ButtonId::Like, now);
       return;
 
+    // stop ramps and fire a tap unless held
     case ButtonId::Backward:
     case ButtonId::Forward:
       volume_ramp_active_ = false;
       led_ramp_active_ = false;
-      if (display_ != nullptr) {
-        display_->setVolumeRampActive(false);
-      }
+      display_->setVolumeRampActive(false);
       if (in.hold_fired) {
         return;
       }
       fireTap(button, now);
       return;
 
+    // random release commits the device menu
     case ButtonId::Random:
       
       
@@ -478,10 +439,8 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (menuOpen() && display_->menuIsDevice()) {
         const bool committed = display_->commitMenu();
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
-        if (log_ != nullptr) {
-          log_->info("BTN", "Random release commits device menu: %s",
-                     committed ? "selection changed" : "no change");
-        }
+        log_->info("BTN", "Random release commits device menu: %s",
+                   committed ? "selection changed" : "no change");
         return;
       }
       if (in.hold_fired) {
@@ -490,6 +449,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       fireTap(ButtonId::Random, now);
       return;
 
+    // repeat release leaves led configure
     case ButtonId::Repeat:
       repeat_press_active_ = false;
       if (led_configure_) {
@@ -506,6 +466,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
   }
 }
 
+// toggle playback with an optimistic display window
 void ButtonService::tapPlay(uint32_t now) {
   Input& in = inputs_[static_cast<int>(ButtonId::Play)];
   in.taps++;
@@ -522,101 +483,88 @@ void ButtonService::tapPlay(uint32_t now) {
     accepted = play_stop_->playStop(detail, playing);
     if (!accepted) {
       in.refused++;
-      if (log_ != nullptr) {
-        log_->info("BTN", "Play tap ignored%s%s",
-                   detail.length() > 0 ? ": " : "",
-                   detail.length() > 0 ? detail.c_str() : "");
-      }
+      log_->info("BTN", "Play tap ignored%s%s",
+                 detail.length() > 0 ? ": " : "",
+                 detail.length() > 0 ? detail.c_str() : "");
       return;
     }
     optimistic = playing;
   } else {
+    // fall back to the sink when no handler is set
     const bool fresh =
         optimistic_valid_until_ != 0 &&
         static_cast<int32_t>(now - optimistic_valid_until_) < 0;
     const bool current = fresh ? optimistic_playing_ : false;
     optimistic = !current;
-    accepted = sink_ != nullptr && sink_->playPause(optimistic);
+    accepted = sink_->playPause(optimistic);
   }
 
   optimistic_playing_ = optimistic;
   optimistic_valid_until_ = now + kOptimisticMs;
-  if (display_ != nullptr) {
-    display_->setPlaybackState(optimistic_playing_ ? "playing" : "paused");
-  }
-  if (led_ != nullptr) {
-    
-    
-    led_->onOptimisticPlay(optimistic_playing_,
-                           config_->config().play_mode);
-  }
+  display_->setPlaybackState(optimistic_playing_ ? "playing" : "paused");
+  
+  
+  // show expected state until real feedback arrives
+  led_->onOptimisticPlay(optimistic_playing_,
+                         config_->config().play_mode);
   if (!accepted) {
     in.refused++;
   }
-  if (log_ != nullptr) {
-    log_->info("BTN", "Play tap -> optimistic %s%s%s",
-               optimistic_playing_ ? "play" : "pause",
-               sink_ != nullptr && sink_->hasTarget() ? "" : " (no target)",
-               detail.length() > 0 ? detail.c_str() : "");
-  }
+  log_->info("BTN", "Play tap -> optimistic %s%s%s",
+             optimistic_playing_ ? "play" : "pause",
+             sink_->hasTarget() ? "" : " (no target)",
+             detail.length() > 0 ? detail.c_str() : "");
 }
 
+// real state replaces the optimistic display
 void ButtonService::noteRealPlayback(bool playing) {
   if (optimistic_valid_until_ == 0) {
     return;
   }
   optimistic_valid_until_ = 0;
   optimistic_playing_ = playing;
-  if (led_ != nullptr) {
-    led_->clearOptimistic();
-  }
-  if (log_ != nullptr) {
-    log_->info("BTN", "real playback state changed to %s; optimistic display "
-                      "expired",
-               playing ? "playing" : "paused");
-  }
+  led_->clearOptimistic();
+  log_->info("BTN", "real playback state changed to %s; optimistic display "
+                    "expired",
+             playing ? "playing" : "paused");
 }
 
+// run the tap action for each button
 void ButtonService::fireTap(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   switch (button) {
+    // forward and back change track
     case ButtonId::Forward:
     case ButtonId::Backward: {
       if (menuOpen()) {
         in.suppressed++;
         recordEvent(in, "tap_suppressed_menu", now);
-        if (log_ != nullptr) {
-          log_->info("BTN", "%s tap suppressed: menu open", buttonName(button));
-        }
+        log_->info("BTN", "%s tap suppressed: menu open", buttonName(button));
         return;
       }
       if (in.led_tap_block || led_configure_ || repeat_press_active_) {
         in.led_tap_block = false;
         in.suppressed++;
         recordEvent(in, "tap_suppressed_led", now);
-        if (log_ != nullptr) {
-          log_->info("BTN",
-                     "%s tap suppressed: press began in LED configure",
-                     buttonName(button));
-        }
+        log_->info("BTN",
+                   "%s tap suppressed: press began in LED configure",
+                   buttonName(button));
         return;
       }
       in.taps++;
       recordEvent(in, "tap", now);
-      const bool ok = sink_ != nullptr &&
-                      (button == ButtonId::Forward ? sink_->next()
-                                                   : sink_->previous());
+      const bool ok = button == ButtonId::Forward ? sink_->next()
+                                                   : sink_->previous();
       if (!ok) {
         in.refused++;
       }
-      if (log_ != nullptr) {
-        log_->info("BTN", "%s tap -> %s%s", buttonName(button),
-                   button == ButtonId::Forward ? "next" : "previous",
-                   ok ? "" : " refused");
-      }
+      log_->info("BTN", "%s tap -> %s%s", buttonName(button),
+                 button == ButtonId::Forward ? "next" : "previous",
+                 ok ? "" : " refused");
       return;
     }
 
+    // random tap toggles the play mode
     case ButtonId::Random: {
       in.taps++;
       recordEvent(in, "tap", now);
@@ -625,44 +573,38 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       
       const uint8_t next = mode == 1 ? 0 : 1;
       config_->setPlayMode(next);
-      if (log_ != nullptr) {
-        log_->info("BTN", "Random tap: play mode %s -> %s",
-                   playModeName(mode), playModeName(next));
-      }
+      log_->info("BTN", "Random tap: play mode %s -> %s",
+                 playModeName(mode), playModeName(next));
       return;
     }
 
+    // repeat tap cycles off, all and one
     case ButtonId::Repeat: {
       in.taps++;
       recordEvent(in, "tap", now);
       const uint8_t repeat = config_->config().repeat;
       const uint8_t next = static_cast<uint8_t>((repeat + 1) % 3);
       config_->setRepeat(next);
-      if (log_ != nullptr) {
-        log_->info("BTN", "Repeat tap: repeat %s -> %s", repeatName(repeat),
-                   repeatName(next));
-      }
+      log_->info("BTN", "Repeat tap: repeat %s -> %s", repeatName(repeat),
+                 repeatName(next));
       return;
     }
 
+    // like tap toggles the current track
     case ButtonId::Like: {
       if (menuOpen()) {
         in.suppressed++;
         recordEvent(in, "tap_suppressed_menu", now);
-        if (log_ != nullptr) {
-          log_->info("BTN", "Like tap suppressed: a menu is open");
-        }
+        log_->info("BTN", "Like tap suppressed: a menu is open");
         return;
       }
       in.taps++;
       recordEvent(in, "tap", now);
-      const bool ok = sink_ != nullptr && sink_->toggleLike();
+      const bool ok = sink_->toggleLike();
       if (!ok) {
         in.refused++;
       }
-      if (log_ != nullptr) {
-        log_->info("BTN", "Like tap -> like toggle%s", ok ? "" : " refused");
-      }
+      log_->info("BTN", "Like tap -> like toggle%s", ok ? "" : " refused");
       return;
     }
 
@@ -672,95 +614,75 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
   }
 }
 
+// begin a volume ramp from a hold
 void ButtonService::startVolumeRamp(int direction, uint32_t now) {
   Input& in = inputs_[static_cast<int>(direction > 0 ? ButtonId::Forward
                                                      : ButtonId::Backward)];
   if (menuOpen() || led_configure_ || repeat_press_active_) {
     in.suppressed++;
-    if (log_ != nullptr) {
-      log_->info("BTN", "volume ramp suppressed (%s)",
-                 menuOpen() ? "menu open"
-                            : (led_configure_ ? "LED configure"
-                                              : "Repeat held"));
-    }
+    log_->info("BTN", "volume ramp suppressed (%s)",
+               menuOpen() ? "menu open"
+                          : (led_configure_ ? "LED configure"
+                                            : "Repeat held"));
     return;
   }
-  if (sink_ == nullptr || !sink_->hasTarget()) {
+  if (!sink_->hasTarget()) {
     in.refused++;
     const char* operation = direction > 0 ? "volume up" : "volume down";
-    if (log_ != nullptr) {
-      log_->warn("BTN", "%s ramp refused: no target player until Phase 7",
-                 operation);
-    }
-    if (notifications_ != nullptr) {
-      notifications_->emit("play.no_target", operation);
-    }
+    log_->warn("BTN", "%s ramp refused: no target player until Phase 7",
+               operation);
+    notifications_->emit("play.no_target", operation);
     return;
   }
   volume_ramp_active_ = true;
   volume_ramp_direction_ = direction;
   volume_next_ms_ = now + kRampMs;
-  if (display_ != nullptr) {
-    display_->setVolumeRampActive(true);
-  }
-  if (log_ != nullptr) {
-    log_->info("BTN", "volume ramp %s starts at %.2f (0.02 per 200 ms)",
-               direction > 0 ? "up" : "down",
-               static_cast<double>(config_->config().stored_volume));
-  }
+  display_->setVolumeRampActive(true);
+  log_->info("BTN", "volume ramp %s starts at %.2f (0.02 per 200 ms)",
+             direction > 0 ? "up" : "down",
+             static_cast<double>(config_->config().stored_volume));
 }
 
+// begin a brightness ramp while led configure is active
 void ButtonService::startBrightnessRamp(int direction, uint32_t now) {
   Input& in = inputs_[static_cast<int>(direction > 0 ? ButtonId::Forward
                                                      : ButtonId::Backward)];
   if (!led_configure_ || menuOpen()) {
     in.suppressed++;
-    if (log_ != nullptr) {
-      log_->info("BTN", "brightness ramp suppressed");
-    }
+    log_->info("BTN", "brightness ramp suppressed");
     return;
   }
   led_ramp_active_ = true;
   led_ramp_direction_ = direction;
   brightness_next_ms_ = now + kRampMs;
   volume_ramp_active_ = false;
-  if (display_ != nullptr) {
-    display_->setVolumeRampActive(false);
-    display_->showBrightness(kBrightnessHoldMs);
-  }
-  if (log_ != nullptr) {
-    log_->info("BTN",
-               "brightness ramp %s starts at %u (2 points per 200 ms)",
-               direction > 0 ? "up" : "down",
-               static_cast<unsigned>(config_->config().led_brightness));
-  }
+  display_->setVolumeRampActive(false);
+  display_->showBrightness(kBrightnessHoldMs);
+  log_->info("BTN",
+             "brightness ramp %s starts at %u (2 points per 200 ms)",
+             direction > 0 ? "up" : "down",
+             static_cast<unsigned>(config_->config().led_brightness));
 }
 
+// leave led configure and restore the status display
 void ButtonService::exitLedConfigure() {
   led_configure_ = false;
   led_ramp_active_ = false;
   volume_ramp_active_ = false;
-  if (display_ != nullptr) {
-    display_->setVolumeRampActive(false);
-    display_->showBrightness(0);
-  }
-  if (log_ != nullptr) {
-    log_->info("BTN", "Repeat release leaves LED configure, status restored");
-  }
+  display_->setVolumeRampActive(false);
+  display_->showBrightness(0);
+  log_->info("BTN", "Repeat release leaves LED configure, status restored");
 }
 
+// step volume while the ramp is active
 void ButtonService::tickVolumeRamp(uint32_t now) {
   if (!volume_ramp_active_) {
     return;
   }
-  if (sink_ == nullptr || !sink_->hasTarget()) {
+  if (!sink_->hasTarget()) {
     volume_ramp_active_ = false;
-    if (display_ != nullptr) {
-      display_->setVolumeRampActive(false);
-    }
-    if (log_ != nullptr) {
-      log_->warn("BTN", "volume ramp stopped: target player disappeared");
-    }
+    display_->setVolumeRampActive(false);
+    log_->warn("BTN", "volume ramp stopped: target player disappeared");
     return;
   }
   if (static_cast<int32_t>(now - volume_next_ms_) < 0) {
@@ -768,6 +690,7 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   }
   
   
+  // resync when the loop fell far behind
   volume_next_ms_ += kRampMs;
   if (static_cast<int32_t>(now - volume_next_ms_) >=
       static_cast<int32_t>(kRampMs)) {
@@ -787,12 +710,11 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   config_->setStoredVolume(level);
   const bool ok = sink_->volumeStep(static_cast<float>(volume_ramp_direction_) *
                                     kVolumeStep);
-  if (log_ != nullptr) {
-    log_->info("BTN", "volume step %.2f (%s)", static_cast<double>(level),
-               ok ? "sent" : "refused");
-  }
+  log_->info("BTN", "volume step %.2f (%s)", static_cast<double>(level),
+             ok ? "sent" : "refused");
 }
 
+// step brightness while led configure is active
 void ButtonService::tickBrightnessRamp(uint32_t now) {
   if (!led_ramp_active_ || !led_configure_) {
     return;
@@ -802,6 +724,7 @@ void ButtonService::tickBrightnessRamp(uint32_t now) {
   }
   
   
+  // resync when the loop fell far behind
   brightness_next_ms_ += kRampMs;
   if (static_cast<int32_t>(now - brightness_next_ms_) >=
       static_cast<int32_t>(kRampMs)) {
@@ -821,21 +744,18 @@ void ButtonService::tickBrightnessRamp(uint32_t now) {
   }
   if (next != current) {
     config_->setLedBrightness(static_cast<uint8_t>(next));
-    if (log_ != nullptr) {
-      log_->info("BTN", "brightness step %u -> %d", static_cast<unsigned>(current),
-                 next);
-    }
+    log_->info("BTN", "brightness step %u -> %d", static_cast<unsigned>(current),
+               next);
   }
-  if (display_ != nullptr) {
-    
-    display_->showBrightness(kBrightnessHoldMs);
-  }
+  
+  display_->showBrightness(kBrightnessHoldMs);
 }
 
 
 
 
 
+// queue a synthetic edge at a given time
 void ButtonService::scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms) {
   for (int i = 0; i < kMaxEdges; ++i) {
     if (!edges_[i].active) {
@@ -848,12 +768,14 @@ void ButtonService::scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms) 
   }
   
   
+  // overwrite the first slot when the queue is full
   edges_[0].active = true;
   edges_[0].button = button;
   edges_[0].pressed = false;
   edges_[0].at_ms = at_ms;
 }
 
+// drop queued edges for a button
 void ButtonService::clearEdges(ButtonId button) {
   for (int i = 0; i < kMaxEdges; ++i) {
     if (edges_[i].active && edges_[i].button == button) {
@@ -862,8 +784,10 @@ void ButtonService::clearEdges(ButtonId button) {
   }
 }
 
+// apply due edges in time order
 void ButtonService::processEdges(uint32_t now) {
   
+  // apply edges in the order they were scheduled
   for (int guard = 0; guard < kMaxEdges; ++guard) {
     int best = -1;
     for (int i = 0; i < kMaxEdges; ++i) {
@@ -885,6 +809,7 @@ void ButtonService::processEdges(uint32_t now) {
   }
 }
 
+// schedule synthetic events from the debug endpoint
 bool ButtonService::inject(const String& button, const String& event,
                            long press_ms, bool has_press_ms, int repeat,
                            long gap_ms, String& message) {
@@ -902,6 +827,7 @@ bool ButtonService::inject(const String& button, const String& event,
   action.trim();
   action.toLowerCase();
 
+  // keep requested repeat and gap values sane
   if (repeat < 1) {
     repeat = 1;
   }
@@ -917,6 +843,7 @@ bool ButtonService::inject(const String& button, const String& event,
 
   const uint32_t now = millis();
   clearEdges(id);
+  // tap and press schedule press and release pairs
   if (action == "tap" || action == "press") {
     uint32_t ms = 120;
     if (action == "press") {
@@ -931,11 +858,13 @@ bool ButtonService::inject(const String& button, const String& event,
     }
     
     
+    // safety release in case no later event arrives
     scheduleEdge(id, false, now + kInjectSafetyMs);
     message = String(action == "tap" ? "tap" : "press") + " x" + String(repeat) +
               (repeat > 1 ? String(" gap ") + String(gap_ms) + " ms" : String()) +
               (action == "press" ? String(" press ") + String(ms) + " ms"
                                  : String(" 120 ms press"));
+  // hold stays down until released or the safety cap
   } else if (action == "hold" || action == "down") {
     scheduleEdge(id, true, now);
     if (has_press_ms && press_ms > 0) {
@@ -946,6 +875,7 @@ bool ButtonService::inject(const String& button, const String& event,
       scheduleEdge(id, false, now + kInjectSafetyMs);
       message = "hold scheduled until a release event (30 s safety cap)";
     }
+  // release schedules a single up edge
   } else if (action == "release" || action == "up") {
     scheduleEdge(id, false, now);
     message = "release scheduled";
@@ -955,13 +885,12 @@ bool ButtonService::inject(const String& button, const String& event,
   }
 
   injected_edges_++;
-  if (log_ != nullptr) {
-    log_->info("BTN", "debug inject %s %s; %s", buttonName(id), action.c_str(),
-               message.c_str());
-  }
+  log_->info("BTN", "debug inject %s %s; %s", buttonName(id), action.c_str(),
+             message.c_str());
   return true;
 }
 
+// build the shared button json body
 void ButtonService::appendButtonJson(String& body, bool full) {
   body += "\"now_ms\":";
   body += static_cast<unsigned long>(millis());
@@ -974,7 +903,7 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   body += ",\"menu_open\":";
   body += (menuOpen() ? "true" : "false");
   body += ",\"menu_device\":";
-  body += (display_ != nullptr && display_->menuIsDevice() ? "true" : "false");
+  body += (display_->menuIsDevice() ? "true" : "false");
   body += ",\"led_configure\":";
   body += (led_configure_ ? "true" : "false");
   body += ",\"repeat_press_active\":";
@@ -1004,16 +933,15 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   body += static_cast<unsigned long>(last_led_step_ms_);
   body += "}";
   body += ",\"target\":{\"present\":";
-  body += (sink_ != nullptr && sink_->hasTarget() ? "true" : "false");
+  body += (sink_->hasTarget() ? "true" : "false");
   body += ",\"name\":\"";
-  if (sink_ != nullptr) {
-    body += sink_->targetName();
-  }
+  body += sink_->targetName();
   body += "\"}";
   body += ",\"injected_edges\":";
   body += static_cast<unsigned long>(injected_edges_);
   body += ",\"buttons\":{";
 
+  // per-button counters and state
   for (int i = 0; i < kButtonCount; ++i) {
     const ButtonId id = static_cast<ButtonId>(i);
     const Input& in = inputs_[i];
@@ -1050,6 +978,7 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   }
   body += '}';
 
+  // include scheduled edges in the full output
   if (full) {
     body += ",\"scheduled\":[";
     bool first = true;
@@ -1074,6 +1003,7 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   }
 }
 
+// full snapshot for the debug endpoint
 String ButtonService::debugJson() {
   String body;
   body.reserve(2200);
@@ -1083,6 +1013,7 @@ String ButtonService::debugJson() {
   return body;
 }
 
+// compact snapshot for the status endpoint
 String ButtonService::statusJson() {
   String body;
   body.reserve(1100);

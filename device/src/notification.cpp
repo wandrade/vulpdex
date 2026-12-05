@@ -8,6 +8,7 @@
 
 namespace {
 
+// log-friendly name for a toast level
 const char* levelName(NotifyLevel level) {
   switch (level) {
     case NotifyLevel::Warn:
@@ -20,6 +21,7 @@ const char* levelName(NotifyLevel level) {
   }
 }
 
+// escape a string for json output
 void appendEscaped(String& out, const String& text) {
   for (size_t i = 0; i < text.length(); ++i) {
     unsigned char c = static_cast<unsigned char>(text[i]);
@@ -52,18 +54,22 @@ void appendEscaped(String& out, const String& text) {
   }
 }
 
+// escape a c string for json output
 void appendEscapedC(String& out, const char* text) {
   appendEscaped(out, String(text != nullptr ? text : ""));
 }
 
+// fallback code for unknown notifications
 const char* const kUnknownCode = "unknown";
 
 
 
 
+// catalogue of every notification the device can emit
 const NotificationService::Definition kCatalogue[] = {
     
     
+    // registration notices
     {"reg.user_not_registered", "user not registered", NotifyLevel::Warn, true,
      8, true, "Tag %s is not registered and no user entry is free.",
      "Tag AA-BB-CC-DD is not registered and no user entry is free."},
@@ -78,6 +84,7 @@ const NotificationService::Definition kCatalogue[] = {
      "All 12 user slots are in use. Marcela was not added."},
 
     
+    // slot notices
     {"slot.invalid", "invalid slot", NotifyLevel::Warn, true, 3, true,
      "'%d' is not a slot number 01-32. Nothing was removed.",
      "'33' is not a slot number 01-32. Nothing was removed."},
@@ -92,6 +99,7 @@ const NotificationService::Definition kCatalogue[] = {
      "Slot %02d is now empty.", "Slot 09 is now empty."},
 
     
+    // user notices
     {"user.invalid", "invalid user", NotifyLevel::Warn, true, 3, true,
      "'%d' is not a user number 01-12. Nothing was removed.",
      "'13' is not a user number 01-12. Nothing was removed."},
@@ -106,6 +114,7 @@ const NotificationService::Definition kCatalogue[] = {
      "User %02d was removed.", "User 02 was removed."},
 
     
+    // device notices
     {"device.invalid", "invalid device", NotifyLevel::Warn, true, 3, true,
      "'%d' is not a device number 01-24. Nothing was removed.",
      "'25' is not a device number 01-24. Nothing was removed."},
@@ -124,6 +133,7 @@ const NotificationService::Definition kCatalogue[] = {
      "The device registry cannot be changed while no player is available."},
 
     
+    // cartridge add notices
     {"add.new_cartridge", "new cartridge", NotifyLevel::Info, false, 3, true,
      "Tag %s registered in slot %02d. Lift and replace it to use it.",
      "Tag EE-EE-EE-EE registered in slot 05. Lift and replace it to use it."},
@@ -135,6 +145,7 @@ const NotificationService::Definition kCatalogue[] = {
      "No free slot for tag FF-FF-FF-FF; all 32 RFID fields are in use."},
 
     
+    // command notices
     {"cmd.no_current_user", "no current user", NotifyLevel::Warn, true, 8,
      true, "No current user. Select a user before using this cartridge.",
      "No current user. Select a user before using this cartridge."},
@@ -154,6 +165,7 @@ const NotificationService::Definition kCatalogue[] = {
      8, true, "Unknown device tag %s.", "Unknown device tag AA-00-11-22."},
 
     
+    // playback notices
     {"play.source_unavailable", "device unavailable (source)",
      NotifyLevel::Warn, true, 7, false,
      "Device '%s' is unavailable as a playback source.",
@@ -178,6 +190,7 @@ const NotificationService::Definition kCatalogue[] = {
 
     
     
+    // spotify notices
     {"spotify.auth_error", "Spotify authentication failed", NotifyLevel::Warn,
      true, 7, true,
      "Spotify rejected the credentials: %s. Fix them on the Spotify page.",
@@ -190,6 +203,7 @@ const NotificationService::Definition kCatalogue[] = {
 
     
     
+    // like notices
     {"like.liked", "liked", NotifyLevel::Info, false, 17, true,
      "Liked \"%s\".", "Liked \"Pine and Resin\"."},
     {"like.unliked", "removed from Liked Songs", NotifyLevel::Info, false, 17,
@@ -203,6 +217,7 @@ const NotificationService::Definition kCatalogue[] = {
      "No current track to like.", "No current track to like."},
 
     
+    // registry notices
     {"registry.device_full", "device registry full", NotifyLevel::Warn, true,
      3, true,
      "No free device number for: %s. The registry holds 24 numbers. Existing "
@@ -221,6 +236,7 @@ const NotificationService::Definition kCatalogue[] = {
      "The selected device was removed, so no device is selected now."},
 
     
+    // slot move notices
     {"slot.moved", "slot moved", NotifyLevel::Info, false, 3, true,
      "Slot %02d moved to %02d.", "Slot 05 moved to 12."},
     {"slot.swapped", "slot swapped", NotifyLevel::Info, false, 3, true,
@@ -230,11 +246,13 @@ const NotificationService::Definition kCatalogue[] = {
      "Move 05 to 12 was not applied: source slot empty."},
 };
 
+// number of catalogue entries
 constexpr size_t kCatalogueCount =
     sizeof(kCatalogue) / sizeof(kCatalogue[0]);
 
 }  
 
+// look up a catalogue entry by code
 const NotificationService::Definition* NotificationService::find(
     const char* code) {
   if (code == nullptr) {
@@ -248,8 +266,10 @@ const NotificationService::Definition* NotificationService::find(
   return nullptr;
 }
 
+// expose the catalogue size
 size_t NotificationService::catalogueCount() { return kCatalogueCount; }
 
+// store one entry and log it
 void NotificationService::addFormatted(NotifyLevel level, const char* title,
                                        const char* code, bool persistent,
                                        const char* message) {
@@ -266,6 +286,7 @@ void NotificationService::addFormatted(NotifyLevel level, const char* title,
     ++size_;
   }
 
+  // mirror the entry to the log at the matching level
   Log.logf(level == NotifyLevel::Info
                ? LogLevel::Info
                : (level == NotifyLevel::Warn ? LogLevel::Warn : LogLevel::Error),
@@ -273,6 +294,7 @@ void NotificationService::addFormatted(NotifyLevel level, const char* title,
            entry.code.c_str());
 }
 
+// format a message and store it
 void NotificationService::add(NotifyLevel level, const char* title,
                               const char* code, bool persistent,
                               const char* fmt, va_list ap) {
@@ -281,9 +303,11 @@ void NotificationService::add(NotifyLevel level, const char* title,
   addFormatted(level, title, code, persistent, message);
 }
 
+// emit a notification by code
 void NotificationService::emit(const char* code, ...) {
   StateGuard guard(__FILE__, __LINE__);
   const Definition* def = find(code);
+  // unknown codes become an internal error
   if (def == nullptr) {
     Log.error("NOTIFY", "unknown notification code '%s'",
               code != nullptr ? code : "");
@@ -300,6 +324,7 @@ void NotificationService::emit(const char* code, ...) {
   va_end(ap);
 }
 
+// emit the sample text for a code
 bool NotificationService::emitDemo(const char* code) {
   StateGuard guard(__FILE__, __LINE__);
   const Definition* def = find(code);
@@ -310,6 +335,7 @@ bool NotificationService::emitDemo(const char* code) {
   return true;
 }
 
+// append one entry as json
 void appendEntryJson(String& out, const NotificationService::Entry& entry) {
   out += "{\"seq\":";
   out += static_cast<unsigned long>(entry.seq);
@@ -328,6 +354,7 @@ void appendEntryJson(String& out, const NotificationService::Entry& entry) {
   out += "\"}";
 }
 
+// serialise the ring oldest first
 String NotificationService::json() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
@@ -347,6 +374,7 @@ String NotificationService::json() const {
   return out;
 }
 
+// serialise the newest entry
 String NotificationService::lastJson() const {
   StateGuard guard(__FILE__, __LINE__);
   if (size_ == 0) {
@@ -359,6 +387,7 @@ String NotificationService::lastJson() const {
   return out;
 }
 
+// serialise the full catalogue
 String NotificationService::catalogueJson() {
   String out;
   out.reserve(256 + kCatalogueCount * 190);

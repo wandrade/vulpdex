@@ -28,6 +28,7 @@
 
 
 
+# transmit an image to the esp32 ota service
 from __future__ import print_function
 import socket
 import sys
@@ -38,6 +39,7 @@ import hashlib
 import random
 
 
+# flash targets and progress flag
 FLASH = 0
 SPIFFS = 100
 AUTH = 200
@@ -46,6 +48,7 @@ PROGRESS = False
 
 
 
+# draw upload progress or a dot per chunk
 def update_progress(progress):
   if (PROGRESS):
     barLength = 60 
@@ -69,8 +72,10 @@ def update_progress(progress):
     sys.stderr.write('.')
     sys.stderr.flush()
 
+# upload the image to the device over tcp
 def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, command = FLASH):
   
+# open a local socket for the device to connect back
   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
   server_address = (localAddr, localPort)
   logging.info('Starting on %s:%s', str(server_address[0]), str(server_address[1]))
@@ -81,6 +86,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
     logging.error("Listen Failed")
     return 1
 
+# read the image size and checksum
   content_size = os.path.getsize(filename)
   f = open(filename,'rb')
   file_md5 = hashlib.md5(f.read()).hexdigest()
@@ -89,6 +95,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
   message = '%d %d %d %s\n' % (command, localPort, content_size, file_md5)
 
   
+# invite the device and wait for its reply
   inv_trys = 0
   data = ''
   msg = 'Sending invitation to %s ' % (remoteAddr)
@@ -119,6 +126,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
   if (inv_trys == 10):
     logging.error('No response from the ESP')
     return 1
+# answer the device authentication challenge
   if (data != "OK"):
     if(data.startswith('AUTH')):
       nonce = data.split()[1]
@@ -152,6 +160,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
       return 1
   sock2.close()
 
+# wait for the device to dial back
   logging.info('Waiting for device...')
   try:
     
@@ -166,6 +175,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
     logging.error('No response from device')
     sock.close()
     return 1
+# stream the image in chunks
   try:
     f = open(filename, "rb")
     if (PROGRESS):
@@ -174,6 +184,8 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
       sys.stderr.write('Uploading')
       sys.stderr.flush()
     offset = 0
+    # an empty image never enters the loop, so initialise this first
+    lastResponseContainedOK = False
     while True:
       chunk = f.read(1024)
       if not chunk: break
@@ -192,6 +204,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
         sock.close()
         return 1
 
+# device confirmed the last chunk
     if lastResponseContainedOK:
       logging.info('Success')
       connection.close()
@@ -199,6 +212,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
       sock.close()
       return 0
 
+# wait for the flash result
     sys.stderr.write('\n')
     logging.info('Waiting for result...')
     try:
@@ -221,8 +235,8 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
           f.close()
           sock.close()
           return 1
-    except e:
-      logging.error('No Result!')
+    except Exception as e:
+      logging.error('No Result! (%s)', e)
       connection.close()
       f.close()
       sock.close()
@@ -237,6 +251,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
 
 
 
+# build the command line parser
 def parser(unparsed_args):
   parser = optparse.OptionParser(
     usage = "%prog [options]",
@@ -244,6 +259,7 @@ def parser(unparsed_args):
   )
 
   
+# device and host address options
   group = optparse.OptionGroup(parser, "Destination")
   group.add_option("-i", "--ip",
     dest = "esp_ip",
@@ -272,6 +288,7 @@ def parser(unparsed_args):
   parser.add_option_group(group)
 
   
+# password option
   group = optparse.OptionGroup(parser, "Authentication")
   group.add_option("-a", "--auth",
     dest = "auth",
@@ -282,6 +299,7 @@ def parser(unparsed_args):
   parser.add_option_group(group)
 
   
+# image file and spiffs options
   group = optparse.OptionGroup(parser, "Image")
   group.add_option("-f", "--file",
     dest = "image",
@@ -298,6 +316,7 @@ def parser(unparsed_args):
   parser.add_option_group(group)
 
   
+# logging, progress and timeout options
   group = optparse.OptionGroup(parser, "Output")
   group.add_option("-d", "--debug",
     dest = "debug",
@@ -325,8 +344,10 @@ def parser(unparsed_args):
 
 
 
+# parse options and run the upload
 def main(args):
   options = parser(args)
+# configure logging
   loglevel = logging.WARNING
   if (options.debug):
     loglevel = logging.DEBUG
@@ -335,16 +356,19 @@ def main(args):
   logging.debug("Options: %s", str(options))
 
   
+# apply progress and timeout options
   global PROGRESS
   PROGRESS = options.progress
 
   global TIMEOUT
   TIMEOUT = options.timeout
   
+# require a device address and image
   if (not options.esp_ip or not options.image):
     logging.critical("Not enough arguments.")
     return 1
 
+# choose flash or spiffs upload
   command = FLASH
   if (options.spiffs):
     command = SPIFFS

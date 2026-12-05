@@ -9,6 +9,7 @@ class LogService;
 
 
 
+// station and static addressing settings
 struct NetworkConfig {
   char ssid[33] = "";
   char password[64] = "";
@@ -22,6 +23,7 @@ struct NetworkConfig {
 
 
 
+// mqtt bridge settings
 struct MqttConfig {
   bool enabled = false;
   char host[64] = "";
@@ -34,6 +36,7 @@ struct MqttConfig {
 
 
 
+// persisted device settings
 struct DeviceConfig {
   uint16_t schema = 1;
   char user[3] = "";
@@ -46,19 +49,23 @@ struct DeviceConfig {
   bool web_pin_enabled = false; 
 };
 
+// nvs backed settings store
 class ConfigStore {
  public:
   static const uint16_t kSchemaVersion = 1;
 
   explicit ConfigStore(LogService& log) : log_(log) {}
 
+  // open nvs, create defaults and count the boot
   bool begin();
   
   
+  // current values and load status
   DeviceConfig config() const;
   uint32_t bootCount() const { return boot_count_; }
   bool defaultsWritten() const { return defaults_written_; }
 
+  // setters that persist and bump the revision
   bool setUser(const char* value);
   bool setDevice(const char* value);
   bool setPlayMode(uint8_t value);
@@ -73,16 +80,19 @@ class ConfigStore {
   
   
   
+  // web pin handling
   bool pinIsDefault() const;
   bool verifyPin(const String& candidate) const;
   bool setPin(const String& value);
 
   
+  // free form probe value
   bool setProbe(const char* value);
   String probe();
 
   
-  const NetworkConfig& network() const { return network_; }
+  // network settings (copies so the web task never aliases a live buffer)
+  NetworkConfig network() const;
   bool saveNetwork(const NetworkConfig& cfg);
   
   bool clearNetwork();
@@ -91,29 +101,37 @@ class ConfigStore {
   
   
   
+  // clear every namespace and reset in-memory settings
   bool factoryResetAll();
   static const char* const* factoryResetNamespaces(size_t& count);
 
   
-  const MqttConfig& mqtt() const { return mqtt_; }
+  // mqtt settings (copies so the web task never aliases a live buffer)
+  MqttConfig mqtt() const;
   bool saveMqtt(const MqttConfig& cfg);
 
   
   
+  // bumped on every successful change
   uint32_t revision() const { return revision_; }
 
+  // log the loaded settings
   void logSummary() const;
 
  private:
-  bool loadExisting();
+  // load and default helpers
+  void loadExisting();
   bool writeDefaults();
   
   
   
+  // copy settings from the old namespace
   bool migrateLegacyNamespace();
+  // load the network and mqtt settings
   bool loadNetwork();
   bool loadMqtt();
 
+  // stored settings and nvs handle
   LogService& log_;
   Preferences prefs_;
   DeviceConfig config_;
