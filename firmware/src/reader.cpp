@@ -38,10 +38,15 @@ constexpr uint32_t TAG_HOLD_MS = 1500;
 
 
 
-// poll timings and the target cap
+// poll timings and the target caps
 constexpr uint32_t RESPONSE_WAIT_MS = 600;
 constexpr uint32_t ACK_WAIT_MS = 10;
+// single-target polls are materially faster on this controller; a periodic
+// full scan keeps a second tag refreshed inside the 1500 ms hold
+constexpr uint8_t FAST_TARGETS = 1;
+constexpr uint8_t FULL_TARGETS = 2;
 constexpr uint8_t MAX_TARGETS = 2;
+constexpr uint32_t FULL_SCAN_MS = 800;
 
 // check for the fixed ack frame
 bool isAck(const uint8_t* buffer) {
@@ -87,9 +92,10 @@ void ReaderService::begin(SlotStore* slots) {
   next_init_ms_ = millis() + 5000;
   if (initialized_) {
     log_.info("READER", "PN532 ready on SPI (SCK %u MOSI %u MISO %u CS %u, 1 MHz "
-                        "mode 0, MaxTg %u, continuous poll, response window %lu "
-                        "ms, hold %lu ms)",
-              kPinSck, kPinMosi, kPinMiso, kPinCs, MAX_TARGETS,
+                        "mode 0, fast MaxTg %u with MaxTg %u full scan every %lu "
+                        "ms, response window %lu ms, hold %lu ms)",
+              kPinSck, kPinMosi, kPinMiso, kPinCs, FAST_TARGETS, FULL_TARGETS,
+              static_cast<unsigned long>(FULL_SCAN_MS),
               static_cast<unsigned long>(RESPONSE_WAIT_MS),
               static_cast<unsigned long>(TAG_HOLD_MS));
   } else {
@@ -432,13 +438,32 @@ void ReaderService::startPoll() {
   observed_.clear();
   poll_start_ms_ = millis();
   retried_ = false;
+  poll_timed_out_ = false;
+  poll_targets_ = choosePollTargets();
+  if (poll_targets_ == FULL_TARGETS) {
+    full_scan_next_ = false;
+    ++full_scans_;
+  }
   beginCommand();
+}
+
+// pick a fast single-target poll or a periodic full scan
+uint8_t ReaderService::choosePollTargets() {
+  // a detection or a failed full scan asks for a full scan next
+  if (full_scan_next_) {
+    return FULL_TARGETS;
+  }
+  // refresh a possible second tag inside the presence hold
+  if (millis() - last_full_scan_ms_ >= FULL_SCAN_MS) {
+    return FULL_TARGETS;
+  }
+  return FAST_TARGETS;
 }
 
 // build and send the in list passive target command
 void ReaderService::beginCommand() {
-  
-  const uint8_t data[] = {MAX_TARGETS, 0x00};
+
+  const uint8_t data[] = {poll_targets_, 0x00};
   uint8_t frame[16];
   const uint8_t len = static_cast<uint8_t>(2 + sizeof(data));
   frame[0] = PN532_PREAMBLE;
@@ -503,13 +528,25 @@ void ReaderService::finishPoll(bool ok) {
   poll_ms_ = static_cast<float>(millis() - poll_start_ms_);
   applyDebounce(ok ? observed_ : std::vector<String>{});
   publish();
-  // report newly seen tags
+  // a full scan keeps a second tag refreshed; remember when it completed
+  if (poll_targets_ == FULL_TARGETS) {
+    last_full_scan_ms_ = millis();
+    // retry promptly when a full scan did not answer
+    if (poll_timed_out_ || !ok) {
+      full_scan_next_ = true;
+    }
+  }
+  // report newly seen tags, and look for a second tag on the next poll
+  const bool saw_new = !newly_seen_.empty();
   for (const String& uid : newly_seen_) {
     if (sighting_callback_ != nullptr) {
       sighting_callback_(uid, sighting_context_);
     }
   }
   newly_seen_.clear();
+  if (saw_new) {
+    full_scan_next_ = true;
+  }
   // tell the slot store a tag was read
   if (published_count_ > 0) {
     slots_->noteTagRead();
@@ -694,11 +731,11 @@ void ReaderService::loop() {
       } else if (static_cast<int32_t>(now - state_deadline_ms_) >= 0) {
         // a timeout still counts as an empty poll
         ++response_timeouts_;
-        
-        
-        
-        
-        
+
+
+
+
+        poll_timed_out_ = true;
         observed_.clear();
         finishPoll(true);
       }
@@ -722,7 +759,6 @@ bool ReaderService::parseTargets(const uint8_t* response, size_t response_len) {
   const uint8_t targets = response[0];
   size_t pos = 1;
   for (uint8_t i = 0; i < targets && i < MAX_TARGETS; ++i) {
-    
     // skip the target header fields
     if (pos + 5 > response_len) {
       log_.warn("READER", "Truncated target block at offset %u",

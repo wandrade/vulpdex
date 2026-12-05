@@ -47,6 +47,8 @@ class ReaderService {
   int count() const { return published_count_; }
   float pollMs() const { return poll_ms_; }
   uint32_t polls() const { return polls_; }
+  // full MaxTg=2 scans issued by the single-target fast path
+  uint32_t fullScans() const { return full_scans_; }
   
   
   
@@ -134,6 +136,7 @@ class ReaderService {
   
   // poll lifecycle
   void startPoll();
+  uint8_t choosePollTargets();
   void beginCommand();
   void failPoll();
   void finishPoll(bool ok);
@@ -164,6 +167,12 @@ class ReaderService {
   uint32_t next_poll_ms_ = 0;
   uint32_t poll_start_ms_ = 0;
   uint32_t state_deadline_ms_ = 0;
+  // fast single-target poll with periodic MaxTg=2 full scans
+  uint8_t poll_targets_ = 2;
+  uint32_t last_full_scan_ms_ = 0;
+  bool full_scan_next_ = false;
+  bool poll_timed_out_ = false;
+  uint32_t full_scans_ = 0;
   
   
   
