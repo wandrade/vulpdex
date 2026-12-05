@@ -1593,7 +1593,7 @@ void handleUsersPut() {
     sendError(400, error.c_str());
     return;
   }
-  // account labels changed; re-read the selected user token
+  // account labels and tokens may have changed; re-read the selected token
   playback.pokeUserToken();
   // report each entry
   String body;
@@ -1837,11 +1837,8 @@ void processSpotifyAuthorization() {
     Log.warn("SPOT", "authorization exchange failed");
     return;
   }
-  // match the account to a user slot
+  // match the account to a user slot; never take over by display name
   int slot = registries.userIndexForSpotifyAccount(result.account);
-  if (slot == 0) {
-    slot = registries.userIndexForLabel(result.display_name);
-  }
   String user_error;
   if (slot > 0) {
     if (!registries.setSpotifyUserIdentity(slot, result.account,
@@ -2285,6 +2282,9 @@ bool applySettingsValues(const SettingsValues& values) {
   if (values.has_web_pin_enabled) {
     ok = config.setWebPinEnabled(values.web_pin_enabled) && ok;
   }
+  // a settings write may point at a slot that no longer exists
+  registries.healUserSelection("settings");
+  registries.healDeviceSelection("settings");
   return ok;
 }
 
@@ -3094,6 +3094,9 @@ void handleConfigImport() {
     return;
   }
   registries.healUserSelection("import");
+  registries.healDeviceSelection("import");
+  // imported users start with no per-slot spotify tokens
+  playback.pokeUserToken();
 
   // count what was imported
   int slot_count = 0;
@@ -3734,8 +3737,9 @@ void handleDebugHeal() {
   if (!requirePin()) {
     return;
   }
-  // repair the stored selection
+  // repair the stored selections
   registries.healUserSelection("debug");
+  registries.healDeviceSelection("debug");
   String body = "{\"ok\":true,\"selection\":{\"user\":\"";
   body += jsonEscape(selections.user().c_str());
   body += "\",\"device\":\"";

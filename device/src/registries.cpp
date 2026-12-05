@@ -123,6 +123,20 @@ void copyTo(char* dst, size_t cap, const String& value) {
   dst[cap - 1] = '\0';
 }
 
+// fit a provider name into the stored 128 byte field on a utf-8 boundary
+String fitDeviceName(const String& input) {
+  if (input.length() <= 128) {
+    return input;
+  }
+  size_t limit = 128;
+  // never split a multi-byte sequence
+  while (limit > 0 &&
+         (static_cast<unsigned char>(input[limit]) & 0xC0) == 0x80) {
+    --limit;
+  }
+  return input.substring(0, limit);
+}
+
 // treat placeholder names as empty
 bool isBlank(const String& value) {
   return value.length() == 0 || value == "unknown" || value == "unavailable" ||
@@ -1275,38 +1289,74 @@ bool Registries::setSpotifyUserIdentity(int user, const String& account,
   return true;
 }
 
-// store or remove a trimmed token
+// store or remove a trimmed token, bound to the slot's current account
 bool Registries::setUserRefreshToken(int user, const String& token) {
   StateGuard guard(__FILE__, __LINE__);
   if (!token_nvs_ || user < 1 || user > kUserCount) {
     return false;
   }
   char key[4];
-  snprintf(key, sizeof(key), "t%02d", user);
+  char account_key[4];
+  tokenKey(user, key, sizeof(key));
+  tokenAccountKey(user, account_key, sizeof(account_key));
   String value = token;
   value.trim();
-  // drop the token when empty
+  // drop the token and its binding when empty
   if (value.length() == 0) {
     token_prefs_.remove(key);
+    token_prefs_.remove(account_key);
     return true;
   }
-  return token_prefs_.putString(key, value) == value.length();
+  // record which account the token was issued for
+  const String account = String(users_[user - 1].account);
+  if (token_prefs_.putString(key, value) != value.length()) {
+    return false;
+  }
+  if (token_prefs_.putString(account_key, account) != account.length()) {
+    token_prefs_.remove(key);
+    token_prefs_.remove(account_key);
+    return false;
+  }
+  return true;
 }
 
-// read the stored token
+// read the stored token, rejecting one that does not match the slot
 String Registries::userRefreshToken(int user) {
   StateGuard guard(__FILE__, __LINE__);
   if (!token_nvs_ || user < 1 || user > kUserCount) {
     return String();
   }
   char key[4];
-  snprintf(key, sizeof(key), "t%02d", user);
-  return token_prefs_.getString(key, "");
+  char account_key[4];
+  tokenKey(user, key, sizeof(key));
+  tokenAccountKey(user, account_key, sizeof(account_key));
+  const String token = token_prefs_.getString(key, "");
+  if (token.length() == 0) {
+    return String();
+  }
+  const String stored_account = token_prefs_.getString(account_key, "");
+  const String slot_account = String(users_[user - 1].account);
+  if (stored_account.length() == 0 || stored_account != slot_account) {
+    // a reused or re-keyed slot must never play as the previous account
+    token_prefs_.remove(key);
+    token_prefs_.remove(account_key);
+    log_->warn("REG", "dropped spotify token for user %02d: account mismatch",
+               user);
+    return String();
+  }
+  return token;
 }
 
-// clear the token
+// clear the token and its account binding
 void Registries::clearUserRefreshToken(int user) {
   setUserRefreshToken(user, "");
+}
+
+// clear every per-user token after a whole-table import
+void Registries::wipeUserTokens() {
+  for (int user = 1; user <= kUserCount; ++user) {
+    clearUserRefreshToken(user);
+  }
 }
 
 // match normalized accounts
@@ -1476,14 +1526,15 @@ bool Registries::putDevices(const JsonValue* devicesObject,
   std::vector<String> norms;
   bool have_union = buildUnion(raw, norms);
 
-  // apply each accepted change
+  // apply each accepted change, then store the batch atomically
+  int touched[kDeviceCount];
+  int touched_count = 0;
   for (const Change& change : changes) {
     int index = change.index - 1;
     // clear the slot and any selection
     if (change.clear) {
       bool was_selected = selections_->device() == twoDigit(change.index);
       devices_[index] = DeviceRecord();
-      saveDevice(index);
       if (was_selected) {
         selections_->clearDevice();
         notifications_->emit("registry.device_selection_cleared");
@@ -1493,6 +1544,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
       result.field = "source";
       result.value = "";
       applied.push_back(result);
+      touched[touched_count++] = index;
       continue;
     }
 
@@ -1520,7 +1572,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
       copyTo(devices_[index].alias, sizeof(devices_[index].alias),
              change.alias);
     }
-    saveDevice(index);
+    touched[touched_count++] = index;
 
     // report the applied fields
     if (change.has_source) {
@@ -1539,6 +1591,11 @@ bool Registries::putDevices(const JsonValue* devicesObject,
     }
   }
 
+  if (!persistDevices(touched, touched_count)) {
+    error = "failed to persist the device table";
+    return false;
+  }
+  healDeviceSelection("put devices");
   log_->info("REG", "devices written, %d entries now", deviceCount());
   return true;
 }
@@ -1560,12 +1617,18 @@ bool Registries::removeDevice(int device, bool& ok, String& message) {
   // clear the slot and any selection
   String name = devices_[device - 1].source;
   bool selected = selections_->device() == twoDigit(device);
+  const DeviceRecord previous = devices_[device - 1];
   devices_[device - 1] = DeviceRecord();
-  saveDevice(device - 1);
+  if (!saveDevice(device - 1)) {
+    devices_[device - 1] = previous;
+    message = "device storage write failed";
+    return false;
+  }
   if (selected) {
     selections_->clearDevice();
     notifications_->emit("registry.device_selection_cleared");
   }
+  healDeviceSelection("remove device");
   ok = true;
   message = "device removed";
   notifications_->emit("device.removed", device, name.c_str());
@@ -1649,19 +1712,32 @@ bool Registries::refreshDevices(bool force, int& added,
   std::vector<String> raw;
   std::vector<String> norms;
   buildUnion(raw, norms);
+  // compare online state against the form nvs will actually hold
+  for (size_t i = 0; i < raw.size(); ++i) {
+    norms[i] = normalizeDeviceName(fitDeviceName(raw[i]));
+  }
 
-  // collect sources that have no slot
+  // collect sources that have no slot, keyed by the normalized stored form
   std::vector<String> new_names;
   std::vector<String> new_norms;
   for (size_t i = 0; i < raw.size(); ++i) {
-    const String& norm = norms[i];
+    String stored = fitDeviceName(raw[i]);
+    if (stored.length() < raw[i].length()) {
+      log_->warn("REG", "device name truncated to 128 bytes: '%s'",
+                 raw[i].c_str());
+    }
+    // dedupe and register on what nvs will actually hold
+    const String norm = norms[i];
+    if (norm.length() == 0) {
+      continue;
+    }
     if (normalizedRegistered(norm)) {
       continue;
     }
     if (std::find(new_norms.begin(), new_norms.end(), norm) != new_norms.end()) {
       continue;
     }
-    new_names.push_back(raw[i]);
+    new_names.push_back(stored);
     new_norms.push_back(norm);
   }
 
@@ -1710,6 +1786,10 @@ bool Registries::refreshDevices(bool force, int& added,
     notifications_->emit("registry.device_full", list.c_str());
   }
 
+  // a new device may be the only selectable target
+  if (added > 0) {
+    healDeviceSelection("refresh");
+  }
   // record the successful refresh
   status = "refreshed";
   Counters.inc("refreshes");
@@ -1738,6 +1818,10 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
   std::vector<String> raw;
   std::vector<String> norms;
   buildUnion(raw, norms);
+  // compare online state against the form nvs will actually hold
+  for (size_t i = 0; i < raw.size(); ++i) {
+    norms[i] = normalizeDeviceName(fitDeviceName(raw[i]));
+  }
   uint32_t today = todayUtcDay();
 
   // keep online slots fresh and expire stale ones
@@ -1775,6 +1859,8 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
     }
   }
 
+  // a prune can empty the selected device
+  healDeviceSelection("prune");
   // record the prune run
   last_prune_day_ = today;
   status = "pruned";
@@ -1827,12 +1913,17 @@ void Registries::loop() {
     gmtime_r(&now_t, &tmv);
     uint32_t today = todayUtcDay();
     const bool at_prune_hour = force_prune_hour_ || tmv.tm_hour == 3;
-    if (at_prune_hour && last_prune_attempt_day_ != today) {
-      last_prune_attempt_day_ = today;
+    if (at_prune_hour && last_prune_attempt_day_ != today &&
+        static_cast<int32_t>(now - prune_retry_at_ms_) >= 0) {
+      // a suspended prune must not consume the day; retry every minute
       ++prune_attempts_;
       int pruned = 0;
       String status;
-      pruneDevices(false, pruned, status);
+      if (pruneDevices(false, pruned, status)) {
+        last_prune_attempt_day_ = today;
+      } else {
+        prune_retry_at_ms_ = now + 60000;
+      }
     }
   }
 }

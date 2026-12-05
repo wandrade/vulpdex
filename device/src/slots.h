@@ -51,6 +51,8 @@ class SlotStore {
   bool slotEmpty(int index) const;
 
   bool findByUid(const String& uid, int& index) const;
+  // verify a uid against the stored (nvs) slot records
+  bool findByStoredUid(const String& uid, int& index);
   int freeRfidSlot() const;
   int usedRfidCount() const;
   bool bootWindow() const { return millis() < kBootWriteWindowMs; }
@@ -120,8 +122,13 @@ class SlotStore {
 
   // internal record and nvs helpers
   void load();
-  void persistSlot(int index);
-  void persistField(int index, int field);
+  bool persistSlot(int index);
+  bool persistField(int index, int field);
+  // journaled multi-slot write
+  bool persistRecords(const int* indices, int count);
+  bool recoverJournal();
+  bool writePrimary(int index);
+  void clearJournal();
   void setField(int index, int field, const String& value);
   String fieldKey(int index, int field) const;
   void canonicaliseAll();

@@ -220,6 +220,32 @@ bool TagHandler::present(const String& uid) const {
   return uid.length() > 0 && reader_->isPresent(uid);
 }
 
+// start the green ack pulse and remember the tag that earned it
+void TagHandler::acknowledgeFor(const String& uid, uint32_t now) {
+  led_->acknowledge();
+  ack_uid_ = uid;
+  ack_tracking_ = true;
+  ack_presence_ = present(uid);
+  ack_deadline_ = now + kAckFallbackMs;
+}
+
+// clear the acknowledgement once its tag leaves or the fallback expires
+void TagHandler::clearAckIfDone(uint32_t now) {
+  if (!ack_tracking_) {
+    return;
+  }
+  const bool expired =
+      static_cast<int32_t>(now - ack_deadline_) >= 0;
+  const bool gone = ack_presence_ && !present(ack_uid_);
+  if (!expired && !gone) {
+    return;
+  }
+  ack_tracking_ = false;
+  ack_uid_ = "";
+  ack_presence_ = false;
+  led_->clearTagFeedback();
+}
+
 // true when the reader is enabled and ready
 bool TagHandler::readerAvailable() const {
   StateGuard guard(__FILE__, __LINE__);
@@ -327,6 +353,7 @@ void TagHandler::loop() {
 
   // reconcile presence then run pending actions
   reconcile(now);
+  clearAckIfDone(now);
   processPair(now);
   processRemoval(now);
   processFollow(now);
@@ -508,7 +535,7 @@ void TagHandler::processIndividual(const String& uid, Kind kind,
 
 // apply a paired command once it settles
 void TagHandler::processPair(uint32_t now) {
-  if (!pair_.active || now < pair_.due) {
+  if (!pair_.active || static_cast<int32_t>(now - pair_.due) < 0) {
     return;
   }
   pair_.active = false;
@@ -542,7 +569,8 @@ void TagHandler::processPair(uint32_t now) {
 // clear tag state when a tag leaves
 void TagHandler::onRemoval(const String& uid, uint32_t now) {
   ++removals_;
-  
+  // only a cartridge we started should auto-pause
+  const bool had_mapping = last_tag_.length() > 0;
   // clear the last tag and random pick
   last_tag_ = "";
   clearRandomPick();
@@ -557,29 +585,28 @@ void TagHandler::onRemoval(const String& uid, uint32_t now) {
     return;
   }
 
-  // pause playback after a settle delay
+  // pause the player that is actually playing after a settle delay
   String player;
-  if (playback_->playingToSelectedDevice(player)) {
+  if (had_mapping && playback_->realPlaying(player)) {
     removal_pending_ = true;
     removal_player_ = player;
     removal_due_ = now + kRemovalSettleMs;
     removal_retry_at_ = 0;
     removal_deadline_ = now + kRemovalSettleMs + kRemovalTimeoutMs;
-    log_->info("TAGS", "removal: '%s' playing to the selected device; pause in "
-                       "%lu ms",
+    log_->info("TAGS", "removal: '%s' is really playing; pause in %lu ms",
                player.c_str(),
                static_cast<unsigned long>(kRemovalSettleMs));
   } else {
     // nothing to pause
     removal_pending_ = false;
     removal_player_ = "";
-    log_->info("TAGS", "removal: nothing is playing to the selected device");
+    log_->info("TAGS", "removal: nothing started by a tag is playing");
   }
 }
 
 // pause after the removal settle, retrying while the request slot is busy
 void TagHandler::processRemoval(uint32_t now) {
-  if (!removal_pending_ || now < removal_due_) {
+  if (!removal_pending_ || static_cast<int32_t>(now - removal_due_) < 0) {
     return;
   }
   // cancel if a cartridge returned
@@ -589,7 +616,7 @@ void TagHandler::processRemoval(uint32_t now) {
     log_->info("TAGS", "auto-pause cancelled: a playback cartridge returned");
     return;
   }
-  if (now < removal_retry_at_) {
+  if (static_cast<int32_t>(now - removal_retry_at_) < 0) {
     return;
   }
   // pause the player that removed the tag
@@ -721,7 +748,7 @@ bool TagHandler::applyUserCommand(const String& arg, bool pair,
   // store the selection and acknowledge it
   selections_->setUser(SelectionStore::canonical(user));
   clearRandomPick();
-  led_->acknowledge();
+  acknowledgeFor(trigger, millis());
   ++user_commands_;
   // a paired command only sets the selection
   if (pair) {
@@ -748,7 +775,7 @@ bool TagHandler::applyDeviceCommand(const String& arg, bool pair,
   // store the selection and acknowledge it
   selections_->setDevice(SelectionStore::canonical(device));
   clearRandomPick();
-  led_->acknowledge();
+  acknowledgeFor(trigger, millis());
   ++device_commands_;
   // a paired command only sets the selection
   if (pair) {
@@ -1020,11 +1047,13 @@ void TagHandler::processFollow(uint32_t now) {
                device.c_str(), static_cast<unsigned long>(kFollowSettleMs));
   }
   // run each follow when its settle ends
-  if (user_follow_pending_ && now >= user_follow_due_) {
+  if (user_follow_pending_ &&
+      static_cast<int32_t>(now - user_follow_due_) >= 0) {
     user_follow_pending_ = false;
     followUser();
   }
-  if (device_follow_pending_ && now >= device_follow_due_) {
+  if (device_follow_pending_ &&
+      static_cast<int32_t>(now - device_follow_due_) >= 0) {
     device_follow_pending_ = false;
     followDevice();
   }
@@ -1044,9 +1073,9 @@ bool TagHandler::playStop(String& message, bool& playing) {
   }
 
   
-  // pause if audio goes to the selected device
+  // pause whatever is actually playing, not only the selected device
   String player;
-  if (playback_->playingToSelectedDevice(player)) {
+  if (playback_->realPlaying(player)) {
     String pause_message;
     if (!playback_->pauseDeviceByName(player, pause_message)) {
       // do not report a pause the device refused

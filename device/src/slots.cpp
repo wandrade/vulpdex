@@ -36,6 +36,25 @@ void slotBlobKey(int index, char* out, size_t cap) {
   snprintf(out, cap, "b%02d", index + 1);
 }
 
+// journal magic, version and keys for atomic multi-slot writes
+constexpr uint32_t kSlotJournalMagic = 0x4A534A31UL;
+constexpr uint8_t kSlotJournalVersion = 1;
+
+// commit record lists the slots staged before the commit
+struct __attribute__((packed)) SlotJournal {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t count;
+  uint8_t indices[SlotStore::kCount];
+};
+
+// staged copies use j keys, the commit record uses jm
+void slotJournalKey(int index, char* out, size_t cap) {
+  snprintf(out, cap, "j%02d", index + 1);
+}
+
+constexpr const char* kSlotJournalKey = "jm";
+
 // copy a slot record into its blob form
 void fillSlotBlob(const SlotRecord& record, SlotBlob& blob) {
   memset(&blob, 0, sizeof(blob));
@@ -284,6 +303,8 @@ void SlotStore::load() {
     log_->warn("SLOTS", "cannot open NVS namespace 'slots'; running in RAM");
     return;
   }
+  // finish any multi-slot write interrupted by a power cut
+  recoverJournal();
   // load each slot from its atomic blob
   for (int i = 0; i < kCount; ++i) {
     char key[4];
@@ -343,34 +364,167 @@ void SlotStore::load() {
   }
 }
 
-void SlotStore::persistField(int index, int field) {
-  
-  
-  
-  
-  // write the whole record, the field argument is kept for callers
-  (void)field;
-  ++revision_;
+// write one slot record to its primary key
+bool SlotStore::writePrimary(int index) {
   if (!nvs_open_) {
-    return;
+    return false;
   }
   char key[4];
   slotBlobKey(index, key, sizeof(key));
   if (slotRecordEmpty(slots_[index])) {
     prefs_.remove(key);
-    return;
+    return true;
   }
   SlotBlob blob;
   fillSlotBlob(slots_[index], blob);
-  if (prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+  return prefs_.putBytes(key, &blob, sizeof(blob)) == sizeof(blob);
+}
+
+// write one whole record and report whether it reached nvs
+bool SlotStore::persistField(int index, int field) {
+  // write the whole record, the field argument is kept for callers
+  (void)field;
+  ++revision_;
+  if (!nvs_open_) {
+    return false;
+  }
+  if (!writePrimary(index)) {
     log_->error("SLOTS", "failed writing atomic record for slot %02d",
                 index + 1);
+    return false;
   }
+  return true;
 }
 
 // persist a slot through its rfid field
-void SlotStore::persistSlot(int index) {
-  persistField(index, kRfid);
+bool SlotStore::persistSlot(int index) {
+  return persistField(index, kRfid);
+}
+
+// drop the commit record and any staged copies
+void SlotStore::clearJournal() {
+  if (!nvs_open_) {
+    return;
+  }
+  prefs_.remove(kSlotJournalKey);
+  for (int i = 0; i < kCount; ++i) {
+    char key[4];
+    slotJournalKey(i, key, sizeof(key));
+    prefs_.remove(key);
+  }
+}
+
+// finish a journal committed before a power cut
+bool SlotStore::recoverJournal() {
+  if (!nvs_open_) {
+    return false;
+  }
+  SlotJournal journal;
+  size_t len = prefs_.getBytes(kSlotJournalKey, &journal, sizeof(journal));
+  const bool valid = len == sizeof(journal) &&
+                     journal.magic == kSlotJournalMagic &&
+                     journal.version == kSlotJournalVersion &&
+                     journal.count <= kCount;
+  if (!valid) {
+    if (len > 0) {
+      prefs_.remove(kSlotJournalKey);
+    }
+    // staged copies without a commit are harmless
+    for (int i = 0; i < kCount; ++i) {
+      char key[4];
+      slotJournalKey(i, key, sizeof(key));
+      prefs_.remove(key);
+    }
+    return true;
+  }
+  bool ok = true;
+  for (int i = 0; i < journal.count; ++i) {
+    const int index = journal.indices[i];
+    if (index >= kCount) {
+      continue;
+    }
+    char key[4];
+    slotJournalKey(index, key, sizeof(key));
+    SlotBlob blob;
+    const size_t blob_len = prefs_.getBytes(key, &blob, sizeof(blob));
+    if (blob_len != sizeof(blob) || blob.magic != kSlotBlobMagic ||
+        blob.version != kSlotBlobVersion) {
+      ok = false;
+      continue;
+    }
+    char primary[4];
+    slotBlobKey(index, primary, sizeof(primary));
+    if (prefs_.putBytes(primary, &blob, sizeof(blob)) != sizeof(blob)) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    clearJournal();
+    log_->info("SLOTS", "slot journal recovered after a power cut");
+  } else {
+    log_->error("SLOTS", "slot journal recovery incomplete; retrying at boot");
+  }
+  return ok;
+}
+
+// stage, commit and apply a set of slots atomically
+bool SlotStore::persistRecords(const int* indices, int count) {
+  StateGuard guard(__FILE__, __LINE__);
+  ++revision_;
+  if (!nvs_open_) {
+    return false;
+  }
+  if (count <= 0) {
+    return true;
+  }
+  if (!recoverJournal()) {
+    return false;
+  }
+  // stage every new record before the commit record
+  for (int i = 0; i < count; ++i) {
+    const int index = indices[i];
+    if (index < 0 || index >= kCount) {
+      continue;
+    }
+    SlotBlob blob;
+    fillSlotBlob(slots_[index], blob);
+    char key[4];
+    slotJournalKey(index, key, sizeof(key));
+    if (prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+      log_->error("SLOTS", "slot journal stage failed for slot %02d",
+                  index + 1);
+      clearJournal();
+      return false;
+    }
+  }
+  // the commit record is the single write that makes the batch real
+  SlotJournal journal;
+  memset(&journal, 0, sizeof(journal));
+  journal.magic = kSlotJournalMagic;
+  journal.version = kSlotJournalVersion;
+  journal.count = static_cast<uint8_t>(count);
+  for (int i = 0; i < count; ++i) {
+    journal.indices[i] = static_cast<uint8_t>(indices[i]);
+  }
+  if (prefs_.putBytes(kSlotJournalKey, &journal, sizeof(journal)) !=
+      sizeof(journal)) {
+    log_->error("SLOTS", "slot journal commit failed");
+    clearJournal();
+    return false;
+  }
+  // apply the staged records; boot recovery repeats this if interrupted
+  bool ok = true;
+  for (int i = 0; i < count; ++i) {
+    if (!writePrimary(indices[i])) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    clearJournal();
+  } else {
+    log_->error("SLOTS", "slot journal left pending for boot recovery");
+  }
+  return ok;
 }
 
 // copy a value into the matching record field
@@ -644,11 +798,16 @@ void SlotStore::runRepack() {
     target[p] = occupied_target;
   }
 
-  // persist only the slots that moved
+  // persist the moved slots as one journaled generation
+  int moved[kCount];
+  int moved_count = 0;
   for (int i = 0; i < kCount; ++i) {
     if (changed[i]) {
-      persistSlot(i);
+      moved[moved_count++] = i;
     }
+  }
+  if (moved_count > 0) {
+    persistRecords(moved, moved_count);
   }
   packing_ = false;
   ++repack_count_;
@@ -672,8 +831,10 @@ void SlotStore::loop() {
     return;
   }
   last_repack_check_ = now;
-  if (repack_due_ != 0 && now >= repack_due_ && now >= tag_read_until_ &&
-      !internal_ && !packing_) {
+  if (repack_due_ != 0 &&
+      static_cast<int32_t>(now - repack_due_) >= 0 &&
+      static_cast<int32_t>(now - tag_read_until_) >= 0 && !internal_ &&
+      !packing_) {
     last_repack_delay_ms_ = now - last_schedule_ms_;
     repack_due_ = 0;
     runRepack();
@@ -850,7 +1011,42 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
 
   // one rejected field discards the whole batch
   if (!rejected.empty()) {
-    
+
+    applied.clear();
+    return true;
+  }
+
+  // reject a batch that would leave two slots with the same rfid
+  String final_rfid[kCount];
+  for (int i = 0; i < kCount; ++i) {
+    final_rfid[i] = slots_[i].rfid;
+  }
+  for (const Change& change : changes) {
+    if (change.field == kRfid) {
+      final_rfid[change.slot - 1] = change.canonical;
+    }
+  }
+  for (int i = 0; i < kCount; ++i) {
+    if (final_rfid[i].length() == 0) {
+      continue;
+    }
+    for (int j = i + 1; j < kCount; ++j) {
+      if (final_rfid[j] == final_rfid[i]) {
+        SlotFieldResult result;
+        result.slot = j + 1;
+        result.field = kRfid;
+        result.value = final_rfid[j];
+        String other = String(i + 1);
+        if (i + 1 < 10) {
+          other = String("0") + other;
+        }
+        result.reason = String("duplicate RFID (also in slot ") + other + ")";
+        rejected.push_back(result);
+        warnOnce(j, kRfid, result.reason.c_str());
+      }
+    }
+  }
+  if (!rejected.empty()) {
     applied.clear();
     return true;
   }
@@ -877,13 +1073,19 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
       wrote = true;
     }
   }
-  // persist every touched slot
+  // persist every touched slot as one journaled generation
+  int touched_indices[kCount];
+  int touched_count = 0;
   for (int i = 0; i < kCount; ++i) {
     if (touched[i]) {
-      persistSlot(i);
+      touched_indices[touched_count++] = i;
     }
   }
   internal_ = false;
+  if (touched_count > 0 && !persistRecords(touched_indices, touched_count)) {
+    error = "failed to persist the slot table";
+    return false;
+  }
   // re-pack once the batch is stored
   if (wrote) {
     scheduleRepack();
@@ -900,13 +1102,18 @@ bool SlotStore::replaceAll(const std::vector<SlotRecord>& records) {
   internal_ = true;
   for (int i = 0; i < kCount; ++i) {
     slots_[i] = records[i];
-    persistSlot(i);
   }
+  // the whole table is one journaled generation
+  int indices[kCount];
+  for (int i = 0; i < kCount; ++i) {
+    indices[i] = i;
+  }
+  const bool stored = persistRecords(indices, kCount);
   internal_ = false;
   scheduleRepack();
   log_->info("SLOTS", "replaced table from import, %d rfid slots used",
              usedRfidCount());
-  return true;
+  return stored;
 }
 
 // clear a slot and notify listeners
@@ -928,8 +1135,12 @@ bool SlotStore::removeSlot(int slot, bool& ok, String& message) {
   setField(slot - 1, kRfid, "");
   setField(slot - 1, kName, "");
   setField(slot - 1, kPlaylist, "");
-  persistSlot(slot - 1);
+  const bool stored = persistSlot(slot - 1);
   internal_ = false;
+  if (!stored) {
+    message = "slot storage write failed";
+    return false;
+  }
   scheduleRepack();
   ok = true;
   message = "slot removed";
@@ -969,9 +1180,14 @@ bool SlotStore::moveSlot(int from, int to, bool& ok, String& message) {
   SlotRecord destination = slots_[to - 1];
   slots_[to - 1] = source;
   slots_[from - 1] = occupied ? destination : SlotRecord();
-  persistSlot(from - 1);
-  persistSlot(to - 1);
+  // the pair is one journaled generation
+  int indices[2] = {from - 1, to - 1};
+  const bool stored = persistRecords(indices, 2);
   internal_ = false;
+  if (!stored) {
+    message = "slot storage write failed";
+    return false;
+  }
   scheduleRepack();
   ok = true;
   message = occupied ? "swapped" : "moved";
@@ -998,7 +1214,14 @@ bool SlotStore::addTagToFreeSlot(const String& uid, int& slot) {
   }
   internal_ = true;
   setField(index, kRfid, uid);
-  persistField(index, kRfid);
+  const bool stored = persistField(index, kRfid);
+  if (!stored) {
+    // never report an add that did not reach nvs
+    setField(index, kRfid, "");
+    internal_ = false;
+    log_->error("SLOTS", "unknown tag %s could not be persisted", uid.c_str());
+    return false;
+  }
   internal_ = false;
   slot = index + 1;
   scheduleRepack();
@@ -1015,6 +1238,30 @@ bool SlotStore::readRfid(int slot, String& out) const {
   }
   out = slots_[slot - 1].rfid;
   return true;
+}
+
+// scan the primary nvs records for a uid, independent of ram order
+bool SlotStore::findByStoredUid(const String& uid, int& index) {
+  StateGuard guard(__FILE__, __LINE__);
+  index = -1;
+  if (!nvs_open_ || uid.length() == 0) {
+    return false;
+  }
+  for (int i = 0; i < kCount; ++i) {
+    char key[4];
+    slotBlobKey(i, key, sizeof(key));
+    SlotBlob blob;
+    const size_t blob_len = prefs_.getBytes(key, &blob, sizeof(blob));
+    if (blob_len != sizeof(blob) || blob.magic != kSlotBlobMagic ||
+        blob.version != kSlotBlobVersion) {
+      continue;
+    }
+    if (uid == blob.rfid) {
+      index = i;
+      return true;
+    }
+  }
+  return false;
 }
 
 // validate an incoming write without applying it
@@ -1095,7 +1342,10 @@ bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
   }
 
   setField(index, field, trimmed);
-  persistField(index, field);
+  if (!persistField(index, field)) {
+    reason = "storage write failed";
+    return false;
+  }
   scheduleRepack();
   return true;
 }
@@ -1107,7 +1357,9 @@ bool SlotStore::setRawField(int slot, int field, const String& value) {
     return false;
   }
   setField(slot - 1, field, value);
-  persistField(slot - 1, field);
+  if (!persistField(slot - 1, field)) {
+    return false;
+  }
   log_->warn("SLOTS", "raw test write slot %02d %s='%s'", slot, fieldName(field),
              value.c_str());
   return true;
@@ -1117,7 +1369,8 @@ bool SlotStore::setRawField(int slot, int field, const String& value) {
 void SlotStore::repairPending() {
   uint32_t now = millis();
   for (Repair& repair : repairs_) {
-    if (!repair.active || now < repair.due) {
+    if (!repair.active ||
+        static_cast<int32_t>(now - repair.due) < 0) {
       continue;
     }
     repair.active = false;

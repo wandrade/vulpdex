@@ -115,15 +115,20 @@ void CounterStore::loop() {
     }
   }
 
-  // write the snapshot outside the lock
+  // write the snapshot outside the lock and remember which writes landed
+  bool written[kMax];
   for (int i = 0; i < pending_count; ++i) {
-    prefs_.putUInt(pending[i].key, pending[i].value);
+    written[i] = prefs_.putUInt(pending[i].key, pending[i].value) > 0;
   }
 
   if (pending_count > 0) {
     StateGuard guard(__FILE__, __LINE__);
-    // mark the flushed values as persisted
+    // only a successful write may mark a value as persisted
     for (int i = 0; i < pending_count; ++i) {
+      if (!written[i]) {
+        dirty_ = true;
+        continue;
+      }
       for (int e = 0; e < count_; ++e) {
         if (strcmp(entries_[e].key, pending[i].key) != 0) {
           continue;

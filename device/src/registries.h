@@ -247,6 +247,7 @@ class Registries {
   
   
   uint32_t last_prune_attempt_day_ = 0;
+  uint32_t prune_retry_at_ms_ = 0;
   uint32_t prune_attempts_ = 0;
   bool force_prune_hour_ = false;
   bool boot_prune_done_ = false;

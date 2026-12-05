@@ -29,6 +29,8 @@ class TagHandler : public PlayStopHandler {
   static constexpr uint32_t kPairSettleMs = 500;
   static constexpr uint32_t kPairOtherAgeMs = 3000;
   static constexpr uint32_t kFollowSettleMs = 1000;
+  // bounded fallback for a tag acknowledgement that never leaves
+  static constexpr uint32_t kAckFallbackMs = 30000;
 
   // wire up the services
   void begin(LogService& log, ReaderService& reader, SlotStore& slots,
@@ -123,6 +125,9 @@ class TagHandler : public PlayStopHandler {
   void clearRandomPick();
   void setRandomPick(const String& name);
   bool present(const String& uid) const;
+  // start the green ack pulse and remember the tag that earned it
+  void acknowledgeFor(const String& uid, uint32_t now);
+  void clearAckIfDone(uint32_t now);
 
   // name and selection helpers
   static String trimCopy(const String& value);
@@ -149,6 +154,11 @@ class TagHandler : public PlayStopHandler {
   Presence presence_[2];
   String last_tag_;
   String random_pick_;
+  // tag whose acknowledgement is currently lit
+  String ack_uid_;
+  bool ack_tracking_ = false;
+  bool ack_presence_ = false;
+  uint32_t ack_deadline_ = 0;
 
   // pending pair and removal
   PairPending pair_;
