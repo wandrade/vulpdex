@@ -49,6 +49,7 @@ class ReaderService {
   uint32_t polls() const { return polls_; }
   // full MaxTg=2 scans issued by the single-target fast path
   uint32_t fullScans() const { return full_scans_; }
+  uint32_t fastPolls() const { return fast_polls_; }
   
   
   
@@ -172,7 +173,9 @@ class ReaderService {
   uint32_t last_full_scan_ms_ = 0;
   bool full_scan_next_ = false;
   bool poll_timed_out_ = false;
+  uint8_t full_scan_retries_ = 0;
   uint32_t full_scans_ = 0;
+  uint32_t fast_polls_ = 0;
   
   
   

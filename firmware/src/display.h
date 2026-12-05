@@ -2,6 +2,7 @@
 
 #include <Arduino.h>
 
+#include <atomic>
 #include <vector>
 
 class LogService;
@@ -56,6 +57,9 @@ class DisplayService {
              SelectionStore& selections, ReaderService& reader,
              TagService& tag_service, const char* ap_password);
   void loop();
+
+  // ask the main-loop tick to render soon; safe from any task
+  void requestRefresh() { refresh_requested_.store(true, std::memory_order_relaxed); }
 
   
   
@@ -148,10 +152,125 @@ class DisplayService {
   };
 
  private:
+  // snapshot of cross-task inputs, captured under the state lock
+  struct RenderInputs {
+    bool network_connected = false;
+    bool network_ever_connected = false;
+    bool network_portal_open = false;
+    bool network_time_synced = false;
+    bool link_down = false;
+    String ssid;
+    String ip;
+    String reject_tag;
+    uint32_t reject_until = 0;
+    bool held_splash = false;
+    bool menu_open = false;
+    bool menu_device = false;
+    bool menu_dirty = false;
+    int menu_index = -1;
+    int menu_start = -1;
+    MenuModel menu;
+    bool cart_present = false;
+    String cart_tag;
+    int cart_slot = 0;
+    String cart_playlist;
+    String cart_name;
+    bool user_valid = false;
+    String user_label;
+    bool device_valid = false;
+    bool device_offline = false;
+    String device_label;
+    String now_playing;
+    String random_pick;
+    String resume_context;
+    String playback_state = "stopped";
+    String tag_mode = "auto";
+    String tag_override;
+    String playlist_override;
+    String cart_presence_mode = "auto";
+    int cart_slide_override = -999;
+    int cart_kind_override = -1;
+    bool tray_enabled = true;
+    uint8_t warning_code = 0;
+    uint32_t warning_until = 0;
+    uint32_t brightness_until = 0;
+    uint32_t volume_until = 0;
+    bool volume_ramp = false;
+    uint32_t splash_until = 0;
+    bool splash_shown = false;
+    uint32_t debug_reject_until = 0;
+    String debug_reject_tag;
+    uint32_t debug_state_until[kStateCount] = {0};
+    bool debug_link_down = false;
+    bool spotify_unreachable = false;
+    bool spotify_token_present = false;
+    uint32_t spotify_unreachable_since = 0;
+    uint8_t led_brightness = 100;
+    float stored_volume = 0.5f;
+    uint8_t play_mode = 0;
+    uint8_t repeat = 0;
+    uint32_t reader_revision = 0;
+    uint32_t reader_change_ms = 0;
+  };
+
+  // frame outputs published for the mirror after a render
+  struct MirrorFrame {
+    State state = State::Status;
+    const char* state_reason = "status";
+    String active_tag;
+    int active_slot = 0;
+    String active_playlist;
+    String l1_text;
+    String l1_mode;
+    int l1_width = 0;
+    int l1_x = 0;
+    bool l1_scrollable = false;
+    bool l1_offline = false;
+    String l2_text;
+    String l2_mode;
+    int l2_x = 0;
+    int l2_offset = 0;
+    String l3_user;
+    int l3_user_x = 0;
+    bool l3_user_clipped = false;
+    String l3_device;
+    int l3_device_x = 0;
+    bool l3_device_right = false;
+    bool l3_device_offline = false;
+    bool l3_device_clipped = false;
+    MenuModel menu;
+    bool icon_present = false;
+    bool icon_visible = false;
+    int icon_oy = 0;
+    float icon_t = 1.0f;
+    int icon_dir = 0;
+    int icon_kind = 0;
+    int icon_transport = 2;
+    int icon_shuffle = 0;
+    int icon_repeat = 0;
+    bool tray_drawn = true;
+    String playback_state;
+    String now_playing;
+    long playback_progress_ms = 0;
+    long playback_duration_ms = 0;
+    uint32_t renders = 0;
+    uint32_t last_refresh_ms = 0;
+    uint32_t tag_visible_ms = 0;
+    uint8_t framebuffer[1024] = {0};
+  };
+
   // scanning and state resolution
   void scanBus();
   void updateSplashTrigger();
-  State resolveState(const char** reason) const;
+  // capture cross-task inputs under the state lock
+  void captureInputs(uint32_t now);
+  // publish render outputs and the framebuffer under the state lock
+  void publishFrame();
+  // detect a visible change that needs an immediate frame
+  bool pollChanges(uint32_t now);
+  // true when a link or service change needs a frame
+  bool linkSignatureChanged();
+  State resolveState(const RenderInputs& inputs, const char** reason) const;
   // frame dispatch and per-screen renderers
   void render(uint32_t now);
   void renderProvisioning();
@@ -220,6 +339,16 @@ class DisplayService {
   // tag-to-visible instrumentation
   uint32_t measured_rev_ = 0;
   uint32_t tag_visible_ms_ = 0;
+  // on-demand render state
+  std::atomic<bool> refresh_requested_{false};
+  RenderInputs inputs_;
+  MirrorFrame mirror_;
+  uint32_t last_seen_reader_rev_ = 0;
+  uint32_t last_seen_slots_rev_ = 0;
+  uint32_t last_seen_selections_rev_ = 0;
+  uint32_t last_seen_config_rev_ = 0;
+  uint32_t last_seen_registries_rev_ = 0;
+  bool last_link_sig_[4] = {false, false, false, false};
 
   // current screen state
   State state_ = State::Status;

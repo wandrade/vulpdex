@@ -3411,6 +3411,8 @@ void handleDebugReader() {
   body += static_cast<unsigned long>(reader.polls());
   body += ",\"full_scans\":";
   body += static_cast<unsigned long>(reader.fullScans());
+  body += ",\"fast_polls\":";
+  body += static_cast<unsigned long>(reader.fastPolls());
   body += ",\"failures\":";
   body += static_cast<unsigned long>(reader.failures());
   body += ",\"consecutive_failures\":";

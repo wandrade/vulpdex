@@ -443,6 +443,8 @@ void ReaderService::startPoll() {
   if (poll_targets_ == FULL_TARGETS) {
     full_scan_next_ = false;
     ++full_scans_;
+  } else {
+    ++fast_polls_;
   }
   beginCommand();
 }
@@ -531,9 +533,14 @@ void ReaderService::finishPoll(bool ok) {
   // a full scan keeps a second tag refreshed; remember when it completed
   if (poll_targets_ == FULL_TARGETS) {
     last_full_scan_ms_ = millis();
-    // retry promptly when a full scan did not answer
-    if (poll_timed_out_ || !ok) {
+    // retry a failed scan promptly while a tag is held, but bounded so the
+    // fast single-target polls still run
+    if ((poll_timed_out_ || !ok) && published_count_ > 0 &&
+        full_scan_retries_ < 2) {
+      ++full_scan_retries_;
       full_scan_next_ = true;
+    } else if (!poll_timed_out_ && ok) {
+      full_scan_retries_ = 0;
     }
   }
   // report newly seen tags, and look for a second tag on the next poll
@@ -546,6 +553,7 @@ void ReaderService::finishPoll(bool ok) {
   newly_seen_.clear();
   if (saw_new) {
     full_scan_next_ = true;
+    full_scan_retries_ = 0;
   }
   // tell the slot store a tag was read
   if (published_count_ > 0) {
