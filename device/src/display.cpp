@@ -1555,10 +1555,13 @@ void DisplayService::renderStatus(uint32_t now) {
   
   
   // like indicator
-  // the heart only belongs to an inserted cartridge
-  l3_like_visible_ = present && now_playing_.length() > 0;
-  l3_liked_ = like_liked_;
-  // show the heart while a cartridge is present and a track plays
+  // only a cartridge, a real track and confirmed playback may show the heart
+  const bool track_playing = playback_state_ == "playing";
+  const bool spotify_stale = spotify_unreachable_ || debug_link_down_;
+  l3_like_visible_ = present && track_playing && like_known_ &&
+                     now_playing_.length() > 0 && !spotify_stale;
+  l3_liked_ = l3_like_visible_ && like_liked_;
+  // show the heart only while a cartridge plays a valid track
   if (l3_like_visible_) {
     l3_like_x_ = (128 - kMdiSmallWidth) / 2;
     l3_like_y_ = 24;

@@ -20,6 +20,14 @@ namespace {
 const char kApiHost[] = "api.spotify.com";
 const char kAccountsHost[] = "accounts.spotify.com";
 
+// detect a tls allocation failure so it can be reported clearly
+bool isAllocError(const String& error) {
+  return error.indexOf("Memory allocation") >= 0 ||
+         error.indexOf("memory allocation") >= 0 ||
+         error.indexOf("alloc failed") >= 0 ||
+         error.indexOf("no mem") >= 0;
+}
+
 // accept success responses with or without a body
 bool statusOk(int status) {
   return status == 200 || status == 202 || status == 204;
@@ -817,14 +825,48 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   body += "&client_id=" + urlEncode(cid);
   body += "&client_secret=" + urlEncode(csec);
   body += "&code_verifier=" + urlEncode(verifier);
+
+  // the accounts host needs a fresh tls session; releasing the api keep-alive
+  // and its header buffers buys the allocation room for the handshake
+  api_http_.end();
+  api_client_.stop();
+  accounts_http_.end();
+  accounts_client_.stop();
+  log_->info("SPOT",
+             "authorize: api transport released, heap=%lu max_block=%lu",
+             static_cast<unsigned long>(ESP.getFreeHeap()),
+             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
   Result token = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
                            body, "application/x-www-form-urlencoded", nullptr,
                            nullptr, false);
   accounts_client_.stop();
+  // one retry after freeing everything when the handshake ran out of memory
+  if (!token.transport && (isAllocError(token.error) ||
+                           token.error.indexOf("TLS") >= 0)) {
+    api_http_.end();
+    api_client_.stop();
+    accounts_http_.end();
+    accounts_client_.stop();
+    log_->warn("SPOT",
+               "authorize: tls retry after release, heap=%lu max_block=%lu",
+               static_cast<unsigned long>(ESP.getFreeHeap()),
+               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    token = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
+                      body, "application/x-www-form-urlencoded", nullptr,
+                      nullptr, false);
+    accounts_client_.stop();
+  }
   // report a failed exchange
   if (!token.transport || token.status != 200) {
-    out.error = token.transport ? String("token exchange HTTP ") + token.status
-                                : token.error;
+    if (!token.transport && isAllocError(token.error)) {
+      out.error = "insufficient memory, reboot and retry";
+    } else {
+      out.error = token.transport ? String("token exchange HTTP ") + token.status
+                                  : token.error;
+    }
+    lockState();
+    last_error_ = out.error;
+    unlockState();
     log_->warn("SPOT", "authorization token exchange failed: %s",
                out.error.c_str());
     return false;

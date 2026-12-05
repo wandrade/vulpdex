@@ -30,6 +30,11 @@ section.active{display:block}
 /* card panels */
 .card{background:var(--card);border:1px solid var(--black);border-radius:10px;padding:14px;margin:0 0 14px}
 .card h2{font-size:1rem;margin:0 0 10px;color:var(--accent)}
+/* plain device log view */
+.log-scroll{max-height:62vh;overflow:auto;background:var(--soft);border:1px solid var(--black);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.log-line{white-space:pre-wrap;overflow-wrap:anywhere}
+.log-foot{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}
+#log-jump{padding:5px 9px;font-size:.85rem}
 /* collapsible sections */
 details.collapsible>summary{cursor:pointer;list-style:none;font-weight:650;font-size:1rem;display:flex;align-items:center;gap:8px;flex-wrap:wrap;color:var(--accent)}
 details.collapsible>summary::-webkit-details-marker{display:none}
@@ -208,6 +213,7 @@ a{color:var(--accent)}
 <button data-tab="cartridges">Cartridges</button>
 <button data-tab="spotify">Spotify</button>
 <button data-tab="devices">Devices</button>
+<button data-tab="log">Log</button>
 <button data-tab="settings" id="settings-tab" class="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
 </nav>
 </header>
@@ -313,6 +319,15 @@ Exact string match, no trailing slash.</li>
 <p id="device-refresh-msg" class="msg"></p>
 <p class="hint">Name is the display alias. Leave it empty to use the Spotify source. Source is read-only so matching, refresh and pruning stay by the real Spotify name. Use the bin to remove a device; the confirmation asks first.</p>
 <p id="device-msg" class="msg"></p>
+</div>
+</section>
+
+<!-- device log panel -->
+<section id="panel-log">
+<div class="card"><h2>Device log</h2>
+<p class="hint">Every line the device is keeping in its 8 KB log ring, oldest first. New lines follow automatically while this tab is open. Older lines rotate out when the ring is full.</p>
+<div id="log-scroll" class="log-scroll" role="log" aria-live="off"><pre id="log-lines" style="margin:0;font:inherit;white-space:pre-wrap"></pre></div>
+<div class="log-foot"><p id="log-note" class="hint" style="margin:0"></p><button id="log-jump" class="hidden" type="button">Jump to latest</button></div>
 </div>
 </section>
 
@@ -1889,8 +1904,76 @@ const loaders = {
   cartridges: loadCartridges,
   spotify: () => { loadUsers(); loadSpotify(); },
   devices: loadDevices,
+  log: loadLog,
   settings: () => showSettingsSub(settingsSub)
 };
+// device log state and helpers
+let logCursor = 0;
+let logLoaded = false;
+let logFollow = true;
+let logTimer = null;
+function setLogNote(text) { $('log-note').textContent = text || ''; }
+function logAtBottom(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 24; }
+// append a poll without re-rendering the buffer
+function appendLogLines(lines) {
+  if (!lines.length) return;
+  const pre = $('log-lines');
+  const frag = document.createDocumentFragment();
+  lines.forEach(entry => {
+    const line = document.createElement('div');
+    line.className = 'log-line';
+    line.textContent = entry.line;
+    frag.appendChild(line);
+  });
+  pre.appendChild(frag);
+  if (logFollow) {
+    const box = $('log-scroll');
+    box.scrollTop = box.scrollHeight;
+  }
+}
+// fetch all lines, or everything after the cursor
+async function fetchLog(reset) {
+  if (reset) {
+    logCursor = 0;
+    logFollow = true;
+    $('log-lines').textContent = '';
+    setLogNote('');
+    $('log-jump').classList.add('hidden');
+  }
+  const expected = logCursor + 1;
+  const j = await api('/api/log?since=' + logCursor);
+  const lines = j.lines || [];
+  if (lines.length && lines[0].seq > expected) {
+    const missing = lines[0].seq - expected;
+    setLogNote('The 8 KB ring wrapped: ' + missing + ' earlier line(s) were dropped.');
+  }
+  appendLogLines(lines);
+  if (typeof j.next === 'number') logCursor = j.next;
+}
+// keep following while the log tab is open
+function stopLogPolling() {
+  if (logTimer) { clearTimeout(logTimer); logTimer = null; }
+}
+function scheduleLogPoll() {
+  stopLogPolling();
+  if (!started || activeTab !== 'log') return;
+  const delay = document.visibilityState === 'hidden' ? 3500 : 1500;
+  logTimer = setTimeout(async () => {
+    logTimer = null;
+    if (!started || activeTab !== 'log') return;
+    try { await fetchLog(false); } catch (e) { setLogNote('Could not read the log: ' + e.message); }
+    scheduleLogPoll();
+  }, delay);
+}
+async function loadLog() {
+  try {
+    if (!logLoaded) { logLoaded = true; await fetchLog(true); }
+    else { await fetchLog(false); }
+  } catch (e) {
+    setLogNote('Could not read the log: ' + e.message);
+  }
+  scheduleLogPoll();
+}
 // switch tabs
 function showTab(name) {
 // confirm before leaving dirty edits
@@ -1900,6 +1983,7 @@ function showTab(name) {
     }
   }
   activeTab = name;
+  if (name !== 'log') stopLogPolling();
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'panel-' + name));
   const fn = loaders[name];
@@ -2005,6 +2089,7 @@ function startApp() {
         loadStatusFast();
       }
       scheduleStatusPoll();
+      if (activeTab === 'log') scheduleLogPoll();
     });
     setInterval(() => pollNotifications(false), 2500);
     setInterval(() => {
@@ -2189,6 +2274,18 @@ $('import-btn').addEventListener('click', importConfig);
 $('ota-btn').addEventListener('click', uploadOta);
 // settings sub tabs
 document.querySelectorAll('#settings-tabs button').forEach(b => b.addEventListener('click', () => showSettingsSub(b.dataset.stab)));
+// device log controls
+$('log-scroll').addEventListener('scroll', () => {
+  const atBottom = logAtBottom($('log-scroll'));
+  logFollow = atBottom;
+  $('log-jump').classList.toggle('hidden', atBottom);
+});
+$('log-jump').addEventListener('click', () => {
+  const box = $('log-scroll');
+  box.scrollTop = box.scrollHeight;
+  logFollow = true;
+  $('log-jump').classList.add('hidden');
+});
 // notification controls
 $('notify-refresh').addEventListener('click', () => pollNotifications(false));
 $('notify-logout').addEventListener('click', () => { if (webPinEnabled) lockGate('Web UI locked.'); });
