@@ -76,23 +76,17 @@ void LogService::setLowMemoryOverride(bool on) {
   forced_low_ = on;
   if (on) {
     low_state_ = true;
-    // next line announces the ON edge
-    last_log_low_ = false;
-  } else {
-    // a forced-low episode is not a real low event: classify against the real
-    // enter floor so the OFF edge is emitted when the heap is healthy
-    const uint32_t free_now = static_cast<uint32_t>(ESP.getFreeHeap());
-    const uint32_t largest_now = static_cast<uint32_t>(
-        heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
-    low_free_ = free_now;
-    low_largest_ = largest_now;
-    low_sample_ms_ = millis();
-    low_sampled_ = true;
-    low_state_ =
-        free_now < kLowFreeBytes || largest_now < kLowLargestBytes;
-    // next line announces the OFF edge when low_state_ flipped to false
-    last_log_low_ = true;
+    return;
   }
+  // release the override against the real enter floor
+  const uint32_t free_now = static_cast<uint32_t>(ESP.getFreeHeap());
+  const uint32_t largest_now = static_cast<uint32_t>(
+      heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  low_free_ = free_now;
+  low_largest_ = largest_now;
+  low_sample_ms_ = millis();
+  low_sampled_ = true;
+  low_state_ = free_now < kLowFreeBytes || largest_now < kLowLargestBytes;
 }
 
 // format one line and send it to the live buffer and serial
@@ -138,32 +132,8 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
     }
   };
 
-  // announce the low-memory log mode at most once per episode and at most
-  // once per minute; pair the OFF edge with the announced ON edge
+  // low-memory policy is silent; only the heap monitor reports pressure
   const bool low_now = lowMemoryMode();
-  if (low_now != last_log_low_) {
-    last_log_low_ = low_now;
-    char note[160];
-    snprintf(note, sizeof(note),
-             "low-memory log mode %s free=%lu largest=%lu; DEBUG/INFO "
-             "suppressed, WARN/ERROR limited to one per %u s",
-             low_now ? "ON" : "OFF",
-             static_cast<unsigned long>(low_free_),
-             static_cast<unsigned long>(low_largest_),
-             static_cast<unsigned>(kRateLimitMs / 1000));
-    if (low_now) {
-      const uint32_t now = millis();
-      low_on_announced_ =
-          last_low_on_ms_ == 0 || now - last_low_on_ms_ >= 60000;
-      if (low_on_announced_) {
-        last_low_on_ms_ = now;
-        emit(LogLevel::Warn, "MEM", note);
-      }
-    } else if (low_on_announced_) {
-      low_on_announced_ = false;
-      emit(LogLevel::Info, "MEM", note);
-    }
-  }
 
   // suppress at the source under pressure
   if (low_now && (level == LogLevel::Debug || level == LogLevel::Info)) {

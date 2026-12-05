@@ -63,11 +63,6 @@ void begin(LogService& log) {
   g_min_largest = g_largest;
   g_last_sample_ms = millis();
   g_sampled = true;
-  log.info("MEM", "heap floor monitor: free=%lu largest=%lu floor=%lu/%lu",
-           static_cast<unsigned long>(g_free),
-           static_cast<unsigned long>(g_largest),
-           static_cast<unsigned long>(kLowFreeBytes),
-           static_cast<unsigned long>(kLowLargestBytes));
 }
 
 void loop() {
@@ -89,18 +84,14 @@ void loop() {
   if (!g_low && (g_free < kLowFreeBytes || g_largest < kLowLargestBytes)) {
     g_low = true;
     ++g_low_entries;
-    // one LOW HEAP line per episode, and never more than once a minute
+    // one terse pressure line per episode, never more than once a minute
     const uint32_t now_ms = millis();
     if (g_log != nullptr &&
         (g_last_low_log_ms == 0 || now_ms - g_last_low_log_ms >= 60000UL)) {
       g_last_low_log_ms = now_ms;
-      g_log->warn("MEM",
-                  "LOW HEAP free=%lu largest=%lu (floor %lu/%lu); dropping "
-                  "caches and deferring non-essential polls",
-                  static_cast<unsigned long>(g_free),
-                  static_cast<unsigned long>(g_largest),
-                  static_cast<unsigned long>(kLowFreeBytes),
-                  static_cast<unsigned long>(kLowLargestBytes));
+      g_log->warn("MEM", "low memory: %lu KB free, %lu KB block",
+                  static_cast<unsigned long>(g_free / 1024UL),
+                  static_cast<unsigned long>(g_largest / 1024UL));
     }
     runEvictions();
     return;
@@ -110,12 +101,7 @@ void loop() {
       g_largest >= kRecoverLargestBytes) {
     g_low = false;
     if (g_log != nullptr) {
-      // the LogService also reports the OFF edge; this detail line is debug
-      g_log->debug("MEM",
-                   "heap recovered free=%lu largest=%lu; caches and polls "
-                   "resume",
-                   static_cast<unsigned long>(g_free),
-                   static_cast<unsigned long>(g_largest));
+      g_log->info("MEM", "memory recovered");
     }
   }
 }

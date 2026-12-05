@@ -1951,8 +1951,13 @@ bool Registries::refreshDevices(bool force, int& added,
   }
   status = "refreshed";
   Counters.inc("refreshes");
-  log_->info("REG", "device refresh: %d added, %d unmapped, %d registered",
-             added, static_cast<int>(unmapped.size()), deviceCount());
+  if (added > 0) {
+    log_->info("REG", "device refresh: %d added, %d registered", added,
+               deviceCount());
+  } else {
+    log_->debug("REG", "device refresh: no changes, %d registered",
+                deviceCount());
+  }
   return true;
 }
 

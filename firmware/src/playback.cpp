@@ -313,7 +313,7 @@ void PlaybackController::noteRateLimit(int retry_after) {
   next_allowed_ms_ = millis() + seconds * 1000UL;
   ++rate_limit_events_;
   last_error_ = String("rate limited for ") + seconds + " s";
-  log_->warn("PLAY", "Spotify 429: pausing requests for %lu s",
+  log_->warn("PLAY", "Spotify rate limited (%lu s)",
              static_cast<unsigned long>(seconds));
   if (!rate_limit_notified_) {
     rate_limit_notified_ = true;
@@ -656,11 +656,10 @@ void PlaybackController::detectTargetChange() {
   shuffle_no_target_retry_ms_ = 0;
   shuffle_no_target_logged_ = false;
   if (target_.found) {
-    log_->info("PLAY", "target -> '%s' (%s, %s, id %s)", target_.name.c_str(),
-               target_.source.c_str(), target_.online ? "online" : "offline",
-               target_.id.length() > 0 ? "set" : "none");
+    log_->info("PLAY", "target %s (%s)", target_.name.c_str(),
+               target_.online ? "online" : "offline");
   } else {
-    log_->info("PLAY", "target -> none");
+    log_->info("PLAY", "target none");
   }
   if (targetOnline()) {
     // adopt the selected device's reported volume; there is no engage push
@@ -843,7 +842,7 @@ void PlaybackController::maybeHealth() {
     transport_ok_ = true;
   } else {
     if (transport_ok_) {
-      log_->warn("PLAY", "Spotify unreachable; link-down timer started");
+      log_->warn("PLAY", "Spotify unreachable");
     }
     transport_ok_ = false;
   }
@@ -911,9 +910,8 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     } else {
       if (record_confirmed_ms_ == 0) {
         record_confirmed_ms_ = now;
-        log_->info("PLAY", "last-played: '%s' confirmed playing, waiting %lu s",
-                   record_device_name_.c_str(),
-                   static_cast<unsigned long>(kRecordPlayingMs / 1000));
+        log_->debug("PLAY", "last-played '%s' confirmed",
+                    record_device_name_.c_str());
       }
       if (!record_done_ &&
           (now - record_confirmed_ms_) >= kRecordPlayingMs) {
@@ -992,9 +990,8 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
       if (static_cast<int32_t>(millis() - job_.deadline) >= 0) {
         notifications_->emit("play.start_failed", job_.target_name.c_str());
         last_error_ = String("play did not start on ") + job_.target_name;
-        log_->warn("PLAY", "playback did not start on '%s' within %lu s",
-                   job_.target_name.c_str(),
-                   static_cast<unsigned long>(kPlayingWaitMs / 1000));
+        log_->warn("PLAY", "playback did not start on '%s'",
+                   job_.target_name.c_str());
         finishJob();
         return;
       }
@@ -1190,10 +1187,6 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
 // track the transport failure streak and arm the next poll
 void PlaybackController::onTransportResult(bool ok) {
   if (ok) {
-    if (transport_fail_streak_ > 0) {
-      log_->info("PLAY", "Spotify transport recovered after %lu failures",
-                 static_cast<unsigned long>(transport_fail_streak_));
-    }
     transport_fail_streak_ = 0;
     next_poll_ms_ = 0;
     return;
@@ -1242,9 +1235,8 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
         job_.step = JobStep::WaitSource;
         job_.deadline = millis() + kSourceWaitMs;
         job_.next_ms = millis() + 1000;
-        log_->info("PLAY", "transfer sent to '%s'; waiting up to %lu s",
-                   job_.source_name.c_str(),
-                   static_cast<unsigned long>(kSourceWaitMs / 1000));
+        log_->info("PLAY", "transfer sent to '%s'",
+                   job_.source_name.c_str());
       } else if (job_.ghost) {
         log_->warn("PLAY",
                    "ghost transfer to '%s' returned an error (%s); still "
@@ -1550,9 +1542,8 @@ void PlaybackController::tickJobs() {
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
         notifications_->emit("play.start_failed", job_.target_name.c_str());
         last_error_ = String("play did not start on ") + job_.target_name;
-        log_->warn("PLAY", "playback did not start on '%s' within %lu s",
-                   job_.target_name.c_str(),
-                   static_cast<unsigned long>(kPlayingWaitMs / 1000));
+        log_->warn("PLAY", "playback did not start on '%s'",
+                   job_.target_name.c_str());
         finishJob();
         return;
       }
@@ -1605,9 +1596,8 @@ void PlaybackController::tickJobs() {
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
         notifications_->emit("play.start_failed", job_.target_name.c_str());
         last_error_ = String("play did not start on ") + job_.target_name;
-        log_->warn("PLAY", "playback did not start on '%s' within %lu s",
-                   job_.target_name.c_str(),
-                   static_cast<unsigned long>(kPlayingWaitMs / 1000));
+        log_->warn("PLAY", "playback did not start on '%s'",
+                   job_.target_name.c_str());
         finishJob();
         return;
       }
@@ -1629,9 +1619,8 @@ void PlaybackController::failSource() {
   notifications_->emit("play.source_unavailable", job_.source_name.c_str());
   display_->showWarning(1);
   last_error_ = String("source unavailable: ") + job_.source_name;
-  log_->warn("PLAY", "source '%s' did not take the session within %lu s",
-             job_.source_name.c_str(),
-             static_cast<unsigned long>(kSourceWaitMs / 1000));
+  log_->warn("PLAY", "source '%s' did not take the session",
+             job_.source_name.c_str());
   finishJob();
 }
 

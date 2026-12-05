@@ -82,9 +82,8 @@ void TagService::loop() {
       Counters.inc("adds");
       notifications_->emit("add.new_cartridge", pending.uid.c_str(),
                            stored + 1);
-      log_->info("TAGS", "verified tag %s in stored slot %02d after %lu ms",
-                 pending.uid.c_str(), stored + 1,
-                 static_cast<unsigned long>(kVerifyDelayMs));
+      log_->info("TAGS", "verified tag %s in slot %02d",
+                 pending.uid.c_str(), stored + 1);
     } else {
       // reject a missing or mismatched stored readback
       ++verify_failed_;
@@ -163,6 +162,6 @@ void TagService::onSighted(const String& uid) {
       break;
     }
   }
-  log_->info("TAGS", "unknown tag %s written to slot %02d, verifying in %lu ms",
-             uid.c_str(), slot, static_cast<unsigned long>(kVerifyDelayMs));
+  log_->info("TAGS", "unknown tag %s written to slot %02d",
+             uid.c_str(), slot);
 }

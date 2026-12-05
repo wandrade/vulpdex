@@ -103,12 +103,9 @@ class LogService {
   mutable uint32_t low_sample_ms_ = 0;
   mutable uint32_t low_free_ = 0;
   mutable uint32_t low_largest_ = 0;
-  bool last_log_low_ = false;
-  bool low_on_announced_ = false;
-  uint32_t last_low_on_ms_ = 0;
   // repeated-line suppression: a small history catches identical lines even
   // when other lines appear between them
-  static constexpr uint8_t kRateSlots = 4;
+  static constexpr uint8_t kRateSlots = 8;
   struct RateEntry {
     uint32_t ms = 0;
     uint8_t level = 0;

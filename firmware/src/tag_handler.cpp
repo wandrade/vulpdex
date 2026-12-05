@@ -416,10 +416,7 @@ void TagHandler::reconcile(uint32_t now) {
 void TagHandler::onAddition(const String& uid, uint32_t now,
                             const String& other_uid, uint32_t other_since) {
   ++additions_;
-  log_->info("TAGS", "tag %s placed (other '%s' age %lu ms)", uid.c_str(),
-             other_uid.length() > 0 ? other_uid.c_str() : "none",
-             static_cast<unsigned long>(
-                 other_uid.length() > 0 ? now - other_since : 0));
+  log_->info("TAGS", "tag %s placed", uid.c_str());
 
   // ignore a repeat of the current mapping
   if (uid == last_tag_) {
@@ -584,9 +581,7 @@ void TagHandler::onRemoval(const String& uid, uint32_t now) {
     removal_due_ = now + kRemovalSettleMs;
     removal_retry_at_ = 0;
     removal_deadline_ = now + kRemovalSettleMs + kRemovalTimeoutMs;
-    log_->info("TAGS", "removal: '%s' is really playing; pause in %lu ms",
-               player.c_str(),
-               static_cast<unsigned long>(kRemovalSettleMs));
+    log_->info("TAGS", "removal: pausing '%s'", player.c_str());
   } else {
     // nothing to pause
     removal_pending_ = false;
@@ -623,10 +618,8 @@ void TagHandler::processRemoval(uint32_t now) {
   // keep the intent and retry; a transient busy slot must not lose it
   if (static_cast<int32_t>(now - removal_deadline_) >= 0) {
     removal_pending_ = false;
-    log_->warn("TAGS", "auto-pause gave up for '%s' after %lu s: %s",
-               removal_player_.c_str(),
-               static_cast<unsigned long>(kRemovalTimeoutMs / 1000),
-               message.c_str());
+    log_->warn("TAGS", "auto-pause failed for '%s': %s",
+               removal_player_.c_str(), message.c_str());
     notifications_->emit("play.refused", removal_player_.c_str());
     removal_player_ = "";
     return;
@@ -933,7 +926,7 @@ void TagHandler::followUser() {
   // a selected device is the only target; do not move playback to a user
   // player while one is selected
   if (playback_->deviceSelected()) {
-    log_->info("TAGS", "follow user skipped: a device is selected (target is "
+    log_->debug("TAGS", "follow user skipped: a device is selected (target is "
                        "that device only)");
     return;
   }
@@ -941,13 +934,13 @@ void TagHandler::followUser() {
   String media_uid;
   // need a media cartridge present
   if (!presentMediaPlaylist(playlist, media_uid)) {
-    log_->info("TAGS", "follow user skipped: no media cartridge present");
+    log_->debug("TAGS", "follow user skipped: no media cartridge present");
     return;
   }
   String playing;
   // and something currently playing
   if (!playback_->realPlaying(playing)) {
-    log_->info("TAGS", "follow user skipped: nothing is playing");
+    log_->debug("TAGS", "follow user skipped: nothing is playing");
     return;
   }
   String new_player;
@@ -963,7 +956,7 @@ void TagHandler::followUser() {
   // skip when it is the same player
   if (Registries::normalizeDeviceName(new_player) ==
       Registries::normalizeDeviceName(playing)) {
-    log_->info("TAGS", "follow user: same player '%s', no-op",
+    log_->debug("TAGS", "follow user: same player '%s', no-op",
                new_player.c_str());
     return;
   }
@@ -987,25 +980,25 @@ void TagHandler::followDevice() {
   String source;
   // need a valid selected device
   if (!playback_->selectedDeviceSource(source)) {
-    log_->info("TAGS", "follow device skipped: no valid device selected");
+    log_->debug("TAGS", "follow device skipped: no valid device selected");
     return;
   }
   String playing;
   // and something currently playing
   if (!playback_->realPlaying(playing)) {
-    log_->info("TAGS", "follow device skipped: nothing is playing");
+    log_->debug("TAGS", "follow device skipped: nothing is playing");
     return;
   }
   // the current user's player must be playing
   if (!playback_->userPlayerPlaying()) {
-    log_->info("TAGS", "follow device skipped: the selected user's player is "
+    log_->debug("TAGS", "follow device skipped: the selected user's player is "
                        "not playing");
     return;
   }
   // skip when it is the same player
   if (Registries::normalizeDeviceName(source) ==
       Registries::normalizeDeviceName(playing)) {
-    log_->info("TAGS", "follow device: same player '%s', no-op", source.c_str());
+    log_->debug("TAGS", "follow device: same player '%s', no-op", source.c_str());
     return;
   }
   if (!playback_->deviceAvailable(source)) {
@@ -1037,14 +1030,14 @@ void TagHandler::processFollow(uint32_t now) {
     last_user_value_ = user;
     user_follow_pending_ = true;
     user_follow_due_ = now + kFollowSettleMs;
-    log_->info("TAGS", "user change to '%s'; follow settles in %lu ms",
+    log_->debug("TAGS", "user change to '%s'; follow settles in %lu ms",
                user.c_str(), static_cast<unsigned long>(kFollowSettleMs));
   }
   if (device != last_device_value_) {
     last_device_value_ = device;
     device_follow_pending_ = true;
     device_follow_due_ = now + kFollowSettleMs;
-    log_->info("TAGS", "device change to '%s'; follow settles in %lu ms",
+    log_->debug("TAGS", "device change to '%s'; follow settles in %lu ms",
                device.c_str(), static_cast<unsigned long>(kFollowSettleMs));
   }
   // run each follow when its settle ends

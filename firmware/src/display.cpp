@@ -546,7 +546,7 @@ void DisplayService::setDebugLinkDown(bool down) {
   StateGuard guard(__FILE__, __LINE__);
   debug_link_down_ = down;
   requestRefresh();
-  log_->info("DISP", "debug link-down %s", down ? "on" : "off");
+  log_->debug("DISP", "debug link-down %s", down ? "on" : "off");
 }
 
 // track spotify reachability with a timer
@@ -562,7 +562,7 @@ void DisplayService::setSpotifyUnreachable(bool unreachable,
     spotify_unreachable_since_ = 0;
   }
   requestRefresh();
-  log_->info("DISP", "debug spotify unreachable=%s token=%s",
+  log_->debug("DISP", "debug spotify unreachable=%s token=%s",
              unreachable ? "yes" : "no", token_present ? "yes" : "no");
 }
 
@@ -575,7 +575,7 @@ void DisplayService::backdateSpotifyUnreachable(uint32_t seconds) {
   // push the start past the link down threshold
   spotify_unreachable_since_ = millis() - (60000UL + seconds * 1000UL);
   requestRefresh();
-  log_->info("DISP", "debug spotify unreachable backdated %lu s",
+  log_->debug("DISP", "debug spotify unreachable backdated %lu s",
              static_cast<unsigned long>(seconds));
 }
 
@@ -593,7 +593,7 @@ void DisplayService::debugActivate(State state, uint32_t duration_ms) {
   }
   debug_state_until_[index] = millis() + duration_ms;
   requestRefresh();
-  log_->info("DISP", "debug activate %s for %lu ms", stateName(state),
+  log_->debug("DISP", "debug activate %s for %lu ms", stateName(state),
              static_cast<unsigned long>(duration_ms));
 }
 
@@ -604,7 +604,7 @@ void DisplayService::debugClearStates() {
     debug_state_until_[i] = 0;
   }
   requestRefresh();
-  log_->info("DISP", "debug states cleared");
+  log_->debug("DISP", "debug states cleared");
 }
 
 void DisplayService::debugSetRejection(const String& tag, uint32_t duration_ms) {
@@ -612,7 +612,7 @@ void DisplayService::debugSetRejection(const String& tag, uint32_t duration_ms) 
   debug_reject_tag_ = tag;
   debug_reject_until_ = millis() + (duration_ms == 0 ? 3000 : duration_ms);
   requestRefresh();
-  log_->info("DISP", "debug rejection '%s' for %lu ms", tag.c_str(),
+  log_->debug("DISP", "debug rejection '%s' for %lu ms", tag.c_str(),
              static_cast<unsigned long>(duration_ms));
 }
 
@@ -628,7 +628,7 @@ void DisplayService::debugSetTagMode(const String& mode, const String& uid) {
   tag_mode_ = mode;
   tag_override_ = uid;
   requestRefresh();
-  log_->info("DISP", "debug tag mode '%s' uid '%s'", mode.c_str(),
+  log_->debug("DISP", "debug tag mode '%s' uid '%s'", mode.c_str(),
              uid.c_str());
 }
 
@@ -642,7 +642,7 @@ void DisplayService::debugSetCartridgePresence(const String& mode) {
   StateGuard guard(__FILE__, __LINE__);
   cart_presence_mode_ = mode;
   requestRefresh();
-  log_->info("DISP", "debug cartridge presence '%s'", mode.c_str());
+  log_->debug("DISP", "debug cartridge presence '%s'", mode.c_str());
 }
 
 void DisplayService::debugSetCartridgeSlide(int offset) {
@@ -661,7 +661,7 @@ void DisplayService::debugSetTrayVisible(bool visible) {
   StateGuard guard(__FILE__, __LINE__);
   tray_enabled_ = visible;
   requestRefresh();
-  log_->info("DISP", "debug tray %s", visible ? "on" : "off");
+  log_->debug("DISP", "debug tray %s", visible ? "on" : "off");
 }
 
 // store the random pick for the status line
@@ -718,7 +718,7 @@ void DisplayService::showWarning(int code, bool force) {
   // rate limit repeats unless forced
   if (!force && warning_seen_[code] &&
       now - warning_last_ms_[code] < 30000UL) {
-    log_->info("DISP", "warning %d suppressed (%lu ms since last)", code,
+    log_->debug("DISP", "warning %d suppressed (%lu ms since last)", code,
                static_cast<unsigned long>(now - warning_last_ms_[code]));
     return;
   }
@@ -728,7 +728,7 @@ void DisplayService::showWarning(int code, bool force) {
   warning_seen_[code] = true;
   warning_last_ms_[code] = now;
   requestRefresh();
-  log_->info("DISP", "warning %d '%s' for 4000 ms", code,
+  log_->debug("DISP", "warning %d '%s' for 4000 ms", code,
              code == 0 ? "No device selected" : "Device unavailable");
 }
 
@@ -736,7 +736,7 @@ void DisplayService::dismissWarning() {
   StateGuard guard(__FILE__, __LINE__);
   warning_until_ = 0;
   requestRefresh();
-  log_->info("DISP", "warning dismissed");
+  log_->debug("DISP", "warning dismissed");
 }
 
 bool DisplayService::warningActive() const {

@@ -473,11 +473,11 @@ void LedService::logTransition(uint8_t kind, bool on,
   const uint32_t solid_at =
       kPulseHalfMs * 2U * static_cast<uint32_t>(kPulseCount);
   if (on && elapsed >= solid_at) {
-    log_->info("LED", "%s solid %s at %lu ms", name,
+    log_->debug("LED", "%s solid %s at %lu ms", name,
                kind == 2 ? "red" : "green",
                static_cast<unsigned long>(elapsed));
   } else {
-    log_->info("LED", "%s %s at %lu ms", name, on ? "on" : "off",
+    log_->debug("LED", "%s %s at %lu ms", name, on ? "on" : "off",
                static_cast<unsigned long>(elapsed));
   }
 }

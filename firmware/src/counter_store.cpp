@@ -31,7 +31,7 @@ void CounterStore::begin(LogService& log) {
     entry.persisted = entry.value;
     entry.used = true;
   }
-  log_->info("COUNT", "counters loaded: adds=%lu rejects=%lu repacks=%lu",
+  log_->debug("COUNT", "counters loaded: adds=%lu rejects=%lu repacks=%lu",
              static_cast<unsigned long>(get("adds")),
              static_cast<unsigned long>(get("rejects")),
              static_cast<unsigned long>(get("repacks")));

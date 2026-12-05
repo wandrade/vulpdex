@@ -468,7 +468,7 @@ bool MqttBridge::resolveBroker(const MqttConfig& cfg) {
   snprintf(broker_host_, sizeof(broker_host_), "%s", cfg.host);
   broker_port_ = cfg.port;
   broker_resolved_ms_ = millis();
-  log_->info("MQTT", "DNS %s -> %s (%lu ms, heap %lu)", cfg.host,
+  log_->debug("MQTT", "DNS %s -> %s (%lu ms, heap %lu)", cfg.host,
              address.toString().c_str(),
              static_cast<unsigned long>(millis() - started),
              static_cast<unsigned long>(ESP.getFreeHeap()));
@@ -516,9 +516,8 @@ bool MqttBridge::attemptConnect(const MqttConfig& cfg) {
     setLastError(String("connect failed rc=") + rc);
     // resolve again on the next attempt in case the address changed
     broker_ip_valid_ = false;
-    log_->warn("MQTT", "connect to %s:%u failed (rc %d), retry in %lu ms",
-               cfg.host, static_cast<unsigned>(cfg.port), client_->state(),
-               static_cast<unsigned long>(backoff_ms_));
+    log_->warn("MQTT", "connect to %s:%u failed (rc %d)", cfg.host,
+               static_cast<unsigned>(cfg.port), client_->state());
     setState(State::Backoff);
     scheduleRetry(millis());
     return false;

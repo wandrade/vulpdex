@@ -1556,10 +1556,10 @@ async function waitForNetworkOutcome(ssid) {
         const ip = s.ip || '';
         const mdns = s.hostname ? s.hostname + '.local' : '';
         if (location.hostname === '192.168.4.1') {
-          setMsg('wifi-msg', 'Connected to ' + ssid + ' at http://' + ip + '/. Switch your phone to ' + ssid + ', then open http://' + ip + '/' + (mdns ? ' or http://' + mdns + '/' : '') + '. The setup AP stays open for the handoff.', false);
+          setMsg('wifi-msg', 'Connected. Open http://' + ip + '/.', false);
           showWifiHandoff(s);
         } else {
-          setMsg('wifi-msg', 'Connected to ' + ssid + ' at http://' + ip + '/. The SSID and Save stay here.', false);
+          setMsg('wifi-msg', 'Connected.', false);
         }
         await loadNetwork();
         return;
@@ -1708,7 +1708,7 @@ async function importConfig() {
       return;
     }
     const a = j.applied || {};
-    setMsg('import-msg', 'Imported: ' + (a.slots || 0) + ' slots, ' + (a.users || 0) + ' users, ' + (a.devices || 0) + ' devices' + (a.settings ? ', settings applied' : '') + '.', false);
+    setMsg('import-msg', 'Imported.', false);
     await Promise.all([loadCartridges(), loadUsers(), loadDevices(), loadSettings()]);  } catch (e) { setMsg('import-msg', e.message, true); }
 }
 
@@ -1717,7 +1717,7 @@ function otaProgress(pct) { $('ota-bar').style.width = Math.max(0, Math.min(100,
 // wait for the device to return
 async function waitForVersion() {
   const before = $('devid').textContent;
-  setMsg('ota-msg', 'Upload accepted. Waiting for the device to reboot...', false);
+  setMsg('ota-msg', 'Waiting for reboot.', false);
 // poll for the new version
   for (let i = 0; i < 60; i++) {
     await new Promise(r => setTimeout(r, 1500));
@@ -1728,12 +1728,12 @@ async function waitForVersion() {
       const changed = j.version !== otaBaselineVersion || j.boot_count !== otaBaselineBoot;
       if (!changed) continue;
       $('devid').textContent = j.id || before;
-      setMsg('ota-msg', 'Device is back: version ' + j.version + ', boot ' + j.boot_count + '.', false);
+      setMsg('ota-msg', 'Device is back: version ' + j.version + '.', false);
       otaProgress(100);
       return;
     } catch (e) {}
   }
-  setMsg('ota-msg', 'The device did not answer after the upload. Check the serial log; the previous firmware may still be running.', true);
+  setMsg('ota-msg', 'No answer after upload.', true);
 }
 // upload firmware
 async function uploadOta() {
@@ -1741,7 +1741,7 @@ async function uploadOta() {
 // check the chosen file
   if (!file) { setMsg('ota-msg', 'Choose a firmware .bin first.', true); return; }
   if (file.size < 100000 || file.size > 1664 * 1024) {
-    setMsg('ota-msg', 'That file is not a plausible firmware image (' + file.size + ' bytes).', true);
+    setMsg('ota-msg', 'Not a firmware image.', true);
     return;
   }
   try {
@@ -1771,10 +1771,10 @@ async function uploadOta() {
   };
   xhr.onerror = () => {
     if (xhr.upload && xhr.upload.progress === undefined) {}
-    setMsg('ota-msg', 'Connection lost during upload. If the bar reached 100%, the device may be rebooting; waiting...', false);
+    setMsg('ota-msg', 'Connection lost; waiting.', false);
     waitForVersion();
   };
-  setMsg('ota-msg', 'Uploading ' + file.name + ' (' + file.size + ' bytes)...', false);
+  setMsg('ota-msg', 'Uploading...', false);
   otaProgress(0);
   xhr.send(file);
 }
@@ -1811,9 +1811,7 @@ async function saveSpotify() {
   try {
     const j = await api('/api/spotify', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     await loadSpotify();
-    const msg = j.queued
-      ? 'Saved. The connection test is queued; its result appears below and in Last error.'
-      : 'Saved. The connection test could not be queued: ' + (j.error || 'busy');
+    const msg = j.queued ? 'Saved. Testing connection.' : ('Saved. Test failed: ' + (j.error || 'busy'));
     setMsg('spotify-msg', msg, !j.queued);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
@@ -1822,9 +1820,7 @@ async function testSpotify() {
   try {
     const j = await api('/api/spotify/test', {method: 'POST'});
     await loadSpotify();
-    setMsg('spotify-msg', j.queued
-      ? 'Test queued; the worker reports the account and any error on the next poll.'
-      : ('Test could not be queued: ' + (j.error || 'busy')), !j.queued);
+    setMsg('spotify-msg', j.queued ? 'Test queued.' : ('Test failed: ' + (j.error || 'busy')), !j.queued);
   } catch (e) { setMsg('spotify-msg', e.message, true); }
 }
 // load firmware info
@@ -1989,7 +1985,7 @@ function pollSpotifyLogin(attempt) {
     loadSpotify();
     const result = j.login_result || '';
     if (result.startsWith('ok:')) {
-      setMsg('spotify-login-msg', 'Spotify user registered in slot ' + result.substring(3) + '.', false);
+      setMsg('spotify-login-msg', 'Spotify user added.', false);
     } else if (result.startsWith('error:')) {
       setMsg('spotify-login-msg', 'Spotify login failed (' + result.substring(6) + '). Try again.', true);
     } else {
@@ -2009,7 +2005,7 @@ function handleSpotifyHash() {
     setMsg('spotify-login-msg', 'Completing Spotify sign-in...', false);
     pollSpotifyLogin(0);
   } else if (login === 'ok') {
-    setMsg('spotify-login-msg', 'Spotify user registered in slot ' + (params.get('slot') || '') + '.', false);
+    setMsg('spotify-login-msg', 'Spotify user added.', false);
     loadSpotify();
   } else if (login === 'error') {
     setMsg('spotify-login-msg', 'Spotify login failed (' + (params.get('code') || 'unknown') + '). Try again.', true);
@@ -2199,7 +2195,7 @@ $('spotify-copy-redirect').addEventListener('click', async () => {
     await navigator.clipboard.writeText(text);
     setMsg('spotify-msg', 'Redirect URI copied.', false);
   } catch (e) {
-    setMsg('spotify-msg', 'Copy failed. Select the URI in the code block and copy it manually.', true);
+    setMsg('spotify-msg', 'Copy failed.', true);
   }
 });
 $('spotify-add-user').addEventListener('click', async () => {

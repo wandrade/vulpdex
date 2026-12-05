@@ -294,8 +294,6 @@ void SpotifyClient::applyCachesDrop() {
   accounts_cache_.valid = false;
   caches_dropped_ = true;
   unlockState();
-  // the LOW HEAP line already reports this episode; no separate drop line
-  log_->debug("SPOT", "caches dropped: TLS clients, HTTP buffers and DNS");
 }
 
 // close both keep-alive transports and free their header buffers. The next
@@ -303,14 +301,11 @@ void SpotifyClient::applyCachesDrop() {
 // handshake because a live api.spotify.com TLS session fragments the heap at
 // exactly the moment the token refresh needs a contiguous allocation.
 void SpotifyClient::releaseTransports(const char* reason) {
+  (void)reason;
   api_http_.end();
   api_client_.stop();
   accounts_http_.end();
   accounts_client_.stop();
-  log_->info("SPOT", "%s: transports released, free=%lu largest=%lu",
-             reason != nullptr ? reason : "release",
-             static_cast<unsigned long>(ESP.getFreeHeap()),
-             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
 }
 
 // take the single client state lock
@@ -1934,8 +1929,7 @@ bool SpotifyClient::refreshToken(String& error) {
     unlockState();
     // log only the first failure in a streak
     if (first_failure) {
-      log_->error("SPOT", "token refresh failed: %s; retry in %lu s",
-                  detail.c_str(), static_cast<unsigned long>(retry_ms / 1000));
+      log_->error("SPOT", "token refresh failed: %s", detail.c_str());
     }
     publishSnapshot();
     return false;
@@ -1949,8 +1943,7 @@ bool SpotifyClient::refreshToken(String& error) {
     token_retry_at_ms_ = millis() + kNetworkRetryMs;
     last_error_ = error;
     unlockState();
-    log_->error("SPOT", "%s; retry in %lu s", error.c_str(),
-                static_cast<unsigned long>(kNetworkRetryMs / 1000));
+    log_->error("SPOT", "token refresh failed: %s", error.c_str());
     return false;
   }
 
@@ -1961,18 +1954,8 @@ bool SpotifyClient::refreshToken(String& error) {
   auth_rejected_ = false;
   token_retry_at_ms_ = 0;
   last_error_.clear();
-  const uint32_t expires_in_s = static_cast<uint32_t>(
-      (static_cast<int32_t>(expires_at_ms_ - millis()) + 999) / 1000);
-  const unsigned scope_len = static_cast<unsigned>(scopes_.length());
-  const bool scopes_known = scopes_known_;
-  const String granted = scopes_known ? scopes_ : String("(unknown)");
   unlockState();
-  // log the granted scope state once per refresh so it survives the ring
-  log_->info("SPOT",
-             "token refreshed (expires in %lu s); scopes_known=%s "
-             "scope_chars=%u granted=[%s]",
-             static_cast<unsigned long>(expires_in_s),
-             scopes_known ? "yes" : "no", scope_len, granted.c_str());
+  log_->info("SPOT", "token refreshed");
   publishSnapshot();
   return true;
 }
@@ -2156,12 +2139,10 @@ bool SpotifyClient::test(String& error, String& account, String& scopes) {
   account_ = display.length() > 0 ? display : id;
   account = account_;
   scopes = scopes_;
-  const unsigned scope_len = static_cast<unsigned>(scopes_.length());
   const bool have_account = account_.length() > 0;
   unlockState();
-  log_->info("SPOT", "account check ok (%s), scope %u chars",
-             display.length() > 0 ? "display name present" : "id only",
-             scope_len);
+  log_->info("SPOT", "account check ok (%s)",
+             display.length() > 0 ? "display name present" : "id only");
   return have_account;
 }
 
