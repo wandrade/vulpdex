@@ -106,12 +106,17 @@ class LogService {
   bool last_log_low_ = false;
   bool low_on_announced_ = false;
   uint32_t last_low_on_ms_ = 0;
-  // repeated WARN/ERROR suppression (one per 5 s in low mode)
-  LogLevel rate_level_ = LogLevel::Info;
-  char rate_tag_[16] = {0};
-  char rate_msg_[160] = {0};
-  uint32_t rate_ms_ = 0;
-  bool rate_valid_ = false;
+  // repeated-line suppression: a small history catches identical lines even
+  // when other lines appear between them
+  static constexpr uint8_t kRateSlots = 4;
+  struct RateEntry {
+    uint32_t ms = 0;
+    uint8_t level = 0;
+    char tag[16] = {0};
+    char msg[160] = {0};
+  };
+  RateEntry rate_[kRateSlots];
+  uint8_t rate_next_ = 0;
   uint32_t repeated_dropped_ = 0;
 };
 

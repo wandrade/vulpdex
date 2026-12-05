@@ -39,8 +39,6 @@ class PlaybackController : public DeviceSourceProvider,
   static constexpr uint32_t kSourceWaitMs = 10000;
   static constexpr uint32_t kPlayingWaitMs = 30000;
   static constexpr uint32_t kRecordPlayingMs = 30000;
-  static constexpr uint32_t kExternalGuardMs = 1500;
-  static constexpr float kExternalThreshold = 0.02f;
 
   // wire up the controller with its services
   void begin(LogService& log, NotificationService& notifications,
@@ -174,7 +172,6 @@ class PlaybackController : public DeviceSourceProvider,
   bool userIntentPending() const;
   void onTransportResult(bool ok);
   uint32_t pollIntervalMs() const;
-  void maybeAdoptVolume();
   void flushDeferredWrites();
 
   // periodic work driven by loop
@@ -184,7 +181,6 @@ class PlaybackController : public DeviceSourceProvider,
   void maybeRefreshDevices();
   void maybePoll();
   void maybeSendVolumeStep();
-  void maybePushVolume();
   void maybePushRepeat();
   void maybePushShuffle();
   void maybeAuthNotice();
@@ -323,15 +319,10 @@ class PlaybackController : public DeviceSourceProvider,
   uint32_t last_recorded_ms_ = 0;
 
   // pending volume, repeat and shuffle pushes
-  bool volume_push_pending_ = false;
-  bool volume_push_wait_notified_ = false;
-  uint32_t last_volume_command_ms_ = 0;
-  uint32_t volume_push_retry_ms_ = 0;
   bool volume_step_pending_ = false;
   uint32_t volume_step_retry_ms_ = 0;
   int volume_step_percent_ = 0;
   bool volume_inflight_step_ = false;
-  bool volume_inflight_push_ = false;
   bool repeat_push_pending_ = false;
   uint32_t repeat_push_retry_ms_ = 0;
   bool shuffle_push_pending_ = false;
@@ -339,9 +330,6 @@ class PlaybackController : public DeviceSourceProvider,
   uint8_t shuffle_pending_mode_ = 0;
   uint32_t shuffle_retry_ms_ = 0;
   // per-episode backoff and one-shot logging while no target is available
-  uint8_t volume_push_no_target_stage_ = 0;
-  uint32_t volume_push_no_target_retry_ms_ = 0;
-  bool volume_push_no_target_logged_ = false;
   uint8_t repeat_push_no_target_stage_ = 0;
   uint32_t repeat_push_no_target_retry_ms_ = 0;
   bool repeat_push_no_target_logged_ = false;

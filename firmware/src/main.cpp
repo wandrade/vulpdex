@@ -1585,6 +1585,28 @@ void handleDebugLogPressure() {
     return;
   }
   const bool enabled = jsonBool(doc.root()->get("enabled"), true);
+  // diagnostic line generator for the cache and suppression checks
+  const String emit_level = jsonString(doc.root()->get("level"), "");
+  long emit_count = jsonLong(doc.root()->get("count"), 0);
+  if (emit_level.length() > 0 && emit_count > 0) {
+    if (emit_count > 20) {
+      emit_count = 20;
+    }
+    LogLevel level = LogLevel::Info;
+    if (emit_level == "warn") {
+      level = LogLevel::Warn;
+    } else if (emit_level == "error") {
+      level = LogLevel::Error;
+    }
+    for (long i = 0; i < emit_count; ++i) {
+      Log.logf(level, "LOGTEST", "%s test %ld", emit_level.c_str(), i);
+    }
+    String body = "{\"ok\":true,\"emitted\":";
+    body += static_cast<unsigned long>(emit_count);
+    body += "}";
+    sendJson(200, body);
+    return;
+  }
   Log.setLowMemoryOverride(enabled);
   if (enabled) {
     // the transition WARN is emitted, then DEBUG/INFO are suppressed and the

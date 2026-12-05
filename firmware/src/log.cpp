@@ -143,7 +143,6 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   const bool low_now = lowMemoryMode();
   if (low_now != last_log_low_) {
     last_log_low_ = low_now;
-    rate_valid_ = false;
     char note[160];
     snprintf(note, sizeof(note),
              "low-memory log mode %s free=%lu largest=%lu; DEBUG/INFO "
@@ -173,18 +172,22 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   // remove repeated identical lines at every level; a distinct line is always
   // kept, and the first line of any repeat is always shown
   const uint32_t now = millis();
-  if (rate_valid_ && level == rate_level_ &&
-      strncmp(tag, rate_tag_, sizeof(rate_tag_)) == 0 &&
-      strncmp(msg, rate_msg_, sizeof(rate_msg_)) == 0 &&
-      now - rate_ms_ < kRateLimitMs) {
-    ++repeated_dropped_;
-    return;
+  for (uint8_t i = 0; i < kRateSlots; ++i) {
+    const RateEntry& entry = rate_[i];
+    if (entry.ms != 0 && entry.level == static_cast<uint8_t>(level) &&
+        strncmp(tag, entry.tag, sizeof(entry.tag)) == 0 &&
+        strncmp(msg, entry.msg, sizeof(entry.msg)) == 0 &&
+        now - entry.ms < kRateLimitMs) {
+      ++repeated_dropped_;
+      return;
+    }
   }
-  rate_valid_ = true;
-  rate_level_ = level;
-  rate_ms_ = now;
-  snprintf(rate_tag_, sizeof(rate_tag_), "%s", tag);
-  snprintf(rate_msg_, sizeof(rate_msg_), "%s", msg);
+  RateEntry& slot = rate_[rate_next_];
+  slot.ms = now;
+  slot.level = static_cast<uint8_t>(level);
+  snprintf(slot.tag, sizeof(slot.tag), "%s", tag);
+  snprintf(slot.msg, sizeof(slot.msg), "%s", msg);
+  rate_next_ = static_cast<uint8_t>((rate_next_ + 1) % kRateSlots);
 
   emit(level, tag, msg);
 }

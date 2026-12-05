@@ -207,9 +207,10 @@ class SpotifyClient {
   static constexpr uint32_t kAuthRetryMs = 60000;
   static constexpr uint32_t kNetworkRetryMs = 30000;
   static constexpr uint32_t kHostCacheMs = 600000;
-  // release the api keep-alive after this much worker idle time so its TLS
-  // buffers return to the heap between polls and user commands
-  static constexpr uint32_t kApiIdleCloseMs = 1500;
+  // release the api keep-alive only after a long idle gap: keeping one session
+  // across the playing poll interval avoids repeated TLS handshakes that
+  // fragment the largest free block. A token refresh releases it explicitly.
+  static constexpr uint32_t kApiIdleCloseMs = 10000;
 
   // raw http result
   struct Result {
