@@ -88,6 +88,8 @@ class ReaderService {
   
   // bumped whenever the published tags change
   uint32_t revision() const { return revision_; }
+  // uptime of the last published tag change, for latency instrumentation
+  uint32_t lastChangeMs() const { return last_change_ms_; }
 
   
   
@@ -209,6 +211,7 @@ class ReaderService {
   String published_kind2_ = "none";
   int published_count_ = 0;
   uint32_t revision_ = 0;
+  volatile uint32_t last_change_ms_ = 0;
 
   // sighting callback
   SightingCallback sighting_callback_ = nullptr;

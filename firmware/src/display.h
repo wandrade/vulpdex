@@ -217,6 +217,9 @@ class DisplayService {
   bool i2c_found_ = false;
   uint32_t last_refresh_ms_ = 0;
   uint32_t renders_ = 0;
+  // tag-to-visible instrumentation
+  uint32_t measured_rev_ = 0;
+  uint32_t tag_visible_ms_ = 0;
 
   // current screen state
   State state_ = State::Status;

@@ -229,6 +229,8 @@ void DisplayService::scanBus() {
 // periodic display update
 void DisplayService::loop() {
   const uint32_t now = millis();
+  uint32_t rev_at_capture = 0;
+  uint32_t publish_ms = 0;
   {
     // compose the frame and mirror fields under the shared state lock
     StateGuard guard(__FILE__, __LINE__);
@@ -238,6 +240,9 @@ void DisplayService::loop() {
       return;
     }
     last_refresh_ms_ = now;
+    // remember the tag revision this frame will show
+    rev_at_capture = reader_->revision();
+    publish_ms = reader_->lastChangeMs();
     // draw and count the frame
     render(now);
     ++renders_;
@@ -245,6 +250,15 @@ void DisplayService::loop() {
   // flush the completed buffer outside the lock; mirror only reads it
   if (ready_) {
     g_display.sendBuffer();
+  }
+  // record how long the tag change took to become visible
+  if (rev_at_capture != measured_rev_) {
+    const uint32_t age = millis() - publish_ms;
+    StateGuard guard(__FILE__, __LINE__);
+    measured_rev_ = rev_at_capture;
+    if (publish_ms != 0 && age <= 5000) {
+      tag_visible_ms_ = age;
+    }
   }
 }
 
@@ -2165,6 +2179,8 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(renders_);
   out += ",\"last_ms\":";
   out += String(last_refresh_ms_);
+  out += ",\"tag_visible_ms\":";
+  out += String(tag_visible_ms_);
   out += '}';
 
   // optional framebuffer dump

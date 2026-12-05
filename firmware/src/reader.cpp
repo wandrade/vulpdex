@@ -927,6 +927,7 @@ void ReaderService::publish() {
       published_kind1_ != old_kind1 || published_kind2_ != old_kind2 ||
       published_count_ != old_count) {
     ++revision_;
+    last_change_ms_ = millis();
   }
 
   // log when the tag count changes
