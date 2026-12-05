@@ -5374,4 +5374,34 @@ the earlier simplified style.
 
 ### Verification
 
-- PENDING device flash and live checks in this section.
+- Flashed over USB serial (the OTA port 3232 invitation timed out on the weak
+  link): final image 1,688,592 bytes written at 0x20000, under the 1,703,936
+  byte app partition. `/api/version` reports `0.16.0`, id `vulpdex-60`.
+- Reader healthy on the final build: 195 polls, 0 failures, 0 recoveries.
+  Tag injection raised the published count from 1 to 2 with a physical media
+  tag present and produced `TAGS: ... placed`, a device-command pair and
+  `pair applied: command only, no start or pause`. LED ack was active while
+  the command tag was held and cleared after it left.
+- Display mirror: 25-40 rapid fetches all parsed and returned a 1024-byte
+  framebuffer. Held Play showed `state=splash reason=held held_splash=true`
+  at 1.0 s and 2.5 s, then `state=status held_splash=false` after release with
+  no Play tap (taps stayed 0). Forced splash framebuffer extents: host
+  x 17-110, URL x 4-122, version x 47-79, all inside 0-127.
+- Like heart: with debug-forced display state, `visible=true` only for
+  present + playing + valid track + fresh Spotify; it was false for paused,
+  no valid track, no cartridge, stale Spotify and the idle baseline.
+- SPA: 126,817 bytes, HTTP 200, contains the Log tab/panel and UI build
+  `2026-12-05.7`; zero `notif*`/`toast` matches. `/api/log?since=N` follow
+  returned the new like and tag lines. The firmware `/api/notifications`
+  endpoint still serves its ring.
+- Spotify authorize: freeing the api.spotify.com transport logged
+  `heap=103436 max_block=38900`; the accounts.spotify.com TLS session
+  connected at heap 65,608 and the invalid probe code returned HTTP 400 in
+  104 ms. No TLS allocation failure. The failed exchange did not change the
+  user table. A real browser Add User login is **PENDING USER** (it needs the
+  owner's Spotify account interaction and would add a user).
+- The stored-volume deferral spam is gone: 0 deferral lines in the final log
+  ring. No unexpected reboots after the final flash.
+- VBUS loss / power-cut recovery remains **PENDING**: remote power removal
+  cannot be simulated here. The journaled multi-slot writes are covered by
+  boot recovery code but the physical cut is untested.

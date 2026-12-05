@@ -1833,8 +1833,12 @@ void processSpotifyAuthorization() {
   spotify.clearAuthorization();
   spotify_login_pending = false;
   if (!result.ok) {
-    setSpotifyLoginResult("error:exchange_failed");
-    Log.warn("SPOT", "authorization exchange failed");
+    // keep the specific authorize error visible in the login result
+    setSpotifyLoginResult(String("error:") +
+                          (result.error.length() > 0 ? result.error
+                                                     : String("exchange_failed")));
+    Log.warn("SPOT", "authorization exchange failed: %s",
+             result.error.c_str());
     return;
   }
   // match the account to a user slot; never take over by display name
