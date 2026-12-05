@@ -228,7 +228,7 @@ The owner chose Authorization Code + PKCE with a GitHub Pages bounce page.
 - The selected user's refresh token becomes the worker's active token for
   device refresh, transfer, play, transport and volume. An empty per-user
   token falls back to the app credential's refresh token. Follow-user switches
-  the active token and forces a device/player refresh.
+  the active token and forces a firmware/player refresh.
 - The bounce page is **shared project infrastructure**, not per-device data.
   Each installer registers the same URI in their own Spotify app. To self-host,
   copy the single `docs/spotify-callback.html` file to any HTTPS static host,
@@ -329,7 +329,7 @@ and NTP sync. The display mirror reports `held_splash`.
 ## Repository layout
 
 ```
-device/
+firmware/
   platformio.ini          build and OTA environments
   partitions.csv          plan 1.6 exactly
   secrets.h               local, gitignored (WiFi, OTA, AP passwords)
@@ -353,18 +353,18 @@ convention.
   (PlatformIO 6.2.0, ESP32 Arduino 2.x). The image keeps its original name.
 - The device on `/dev/ttyACM0` for serial work. OTA needs no USB, but
   `tools/ota.sh` uses the port for its keepalive.
-- `device/secrets.h`, copied from `secrets.example.h` and filled in:
+- `firmware/secrets.h`, copied from `secrets.example.h` and filled in:
   `WIFI_SSID`, `WIFI_PASSWORD`, `OTA_PASSWORD`, `AP_PASSWORD`.
 - Host and device on the same LAN for OTA and the web UI.
 
-Every PlatformIO command goes through `device/tools/pio.sh`. It runs the
+Every PlatformIO command goes through `firmware/tools/pio.sh`. It runs the
 build in the tool container with the USB device, host networking, the
 persistent PlatformIO cache, and the OTA password read from `secrets.h`.
 
 ## Build
 
 ```sh
-device/tools/pio.sh run
+firmware/tools/pio.sh run
 ```
 
 The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.16 image is
@@ -381,9 +381,9 @@ Serial is only needed for the first install, a partition change, or a
 recovery. After that, use OTA.
 
 ```sh
-device/tools/pio.sh run -t erase
-device/tools/pio.sh run -t buildfs      # first install only
-device/tools/pio.sh run -t upload
+firmware/tools/pio.sh run -t erase
+firmware/tools/pio.sh run -t buildfs      # first install only
+firmware/tools/pio.sh run -t upload
 ```
 
 Notes from the original bring-up:
@@ -401,14 +401,14 @@ Notes from the original bring-up:
 Preferred:
 
 ```sh
-VULPDEX_OTA_HOST=10.55.41.176 device/tools/ota.sh
+VULPDEX_OTA_HOST=10.55.41.176 firmware/tools/ota.sh
 ```
 
 If the keepalive container resets the board mid-transfer (observed at about
 87 percent), use the direct PlatformIO OTA environment:
 
 ```sh
-VULPDEX_OTA_HOST=10.55.41.176 device/tools/pio.sh run -e ota -t upload
+VULPDEX_OTA_HOST=10.55.41.176 firmware/tools/pio.sh run -e ota -t upload
 ```
 
 Web OTA: open the SPA, go to Firmware update, choose the `.bin`, upload. The
@@ -630,11 +630,11 @@ flags a reboot, a heap below 30 KB, an HTTP or web-code failure, a decoded SPA
 shorter than 40 KB, or new reader recoveries.
 
 ```sh
-# start (default output device/soak-YYYYMMDD.csv)
-SOAK_OUT=/path/to/soak.csv device/tools/soak.sh
+# start (default output firmware/soak-YYYYMMDD.csv)
+SOAK_OUT=/path/to/soak.csv firmware/tools/soak.sh
 
 # read the result when 24 hours have passed
-device/tools/soak.sh report /path/to/soak.csv
+firmware/tools/soak.sh report /path/to/soak.csv
 ```
 
 The current schema appends `web_encoding` and `web_wire_size` to the older

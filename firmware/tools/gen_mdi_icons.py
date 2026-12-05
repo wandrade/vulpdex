@@ -7,7 +7,7 @@ so this script renders the same glyphs from the bundled TTF and writes 20x20
 
 Run on the host (Pillow is required):
 
-    python3 -I device/tools/gen_mdi_icons.py
+    python3 -I firmware/tools/gen_mdi_icons.py
 
 The generated header is checked in so builds do not need Pillow. tools/pio.sh
 regenerates it when Pillow is available.

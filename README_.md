@@ -6,20 +6,20 @@ runs on a Spotify Connect device. The box owns its web interface, display, LED
 strip, buttons and configuration. Home Assistant is optional through MQTT.
 
 The original ESPHome plus Home Assistant implementation has been removed. The
-active firmware and its documentation live in `device/`.
+active firmware and its documentation live in `firmware/`.
 
 ## Repository
 
 | Path | Contents |
 |---|---|
-| `device/` | PlatformIO firmware, tools, `README_.md`, `STEPLOG_.md` |
+| `firmware/` | PlatformIO firmware, tools, `README_.md`, `STEPLOG_.md` |
 | `docs/` | Architecture and implementation plan |
 | `hardware/` | Wiring, bill of materials, 3D models |
 | `backups/` | Saved device configuration |
 
 ## Start here
 
-Read [`device/README_.md`](device/README_.md) for the build, first flash, OTA,
+Read [`firmware/README_.md`](firmware/README_.md) for the build, first flash, OTA,
 first login, Spotify setup, network provisioning and recovery. The device serves
 its configuration page at `http://<device-ip>/`.
 

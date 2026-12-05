@@ -127,7 +127,7 @@ covers the tables (about 17 KiB raw), their update copies and NVS overhead.
 ### 1.7 Repository
 
 ```
-device/
+firmware/
   platformio.ini
   partitions.csv
   data/                      SPA assets
@@ -470,14 +470,14 @@ rejects without partial writes.
 ## 8. Phases
 
 Each phase lists work, tests and a gate. Tests run on the physical device.
-Evidence goes in `device/STEPLOG_.md`. OTA is the flashing method after
+Evidence goes in `firmware/STEPLOG_.md`. OTA is the flashing method after
 Phase 0's first serial install.
 
 ### Phase 0: skeleton, storage, OTA
 
 Work: PlatformIO project, partition table from 1.6, `Identity`, `ConfigStore`,
 `LogService`, minimal HTTP with `/api/version`, LittleFS, WiFi seeded from
-`device/secrets.h` (copied from `secrets.example.h`, gitignored; the project has no dependency on the ESPHome tree), ArduinoOTA with password.
+`firmware/secrets.h` (copied from `secrets.example.h`, gitignored; the project has no dependency on the ESPHome tree), ArduinoOTA with password.
 
 Tests:
 1. Build under 1664 KiB, size recorded.

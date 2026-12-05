@@ -38,7 +38,7 @@ podman run --rm --name "$KEEPALIVE" \
   --userns=keep-id \
   --security-opt label=disable \
   --device "$PORT" \
-  -v "$ROOT/device/tools/serial_keepalive.py:/keepalive.py:ro" \
+  -v "$ROOT/firmware/tools/serial_keepalive.py:/keepalive.py:ro" \
   localhost/jukeslot-tools:latest \
   /tmp/esphome-venv/bin/python /keepalive.py "$PORT" "$KEEPALIVE_SECONDS" \
   >/dev/null 2>&1 &
@@ -54,19 +54,19 @@ sleep 12
 
 
 # build the ota firmware locally
-VULPDEX_OTA_HOST="$HOST" "$ROOT/device/tools/pio.sh" run -e ota
+VULPDEX_OTA_HOST="$HOST" "$ROOT/firmware/tools/pio.sh" run -e ota
 
 # read the ota password from secrets
-PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+/ {print $2; exit}' "$ROOT/device/secrets.h")"
+PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+/ {print $2; exit}' "$ROOT/firmware/secrets.h")"
 [[ -n "$PASSWORD" ]] || {
-  printf 'ota.sh: OTA_PASSWORD not found in device/secrets.h\n' >&2
+  printf 'ota.sh: OTA_PASSWORD not found in firmware/secrets.h\n' >&2
   exit 1
 }
 
 # upload the firmware image
-python3 "$ROOT/device/tools/espota_long.py" \
+python3 "$ROOT/firmware/tools/espota_long.py" \
   -i "$HOST" \
   -p 3232 \
   -P "${VULPDEX_OTA_HOST_PORT:-54322}" \
   -a "$PASSWORD" \
-  -f "$ROOT/device/.pio/build/ota/firmware.bin" "$@"
+  -f "$ROOT/firmware/.pio/build/ota/firmware.bin" "$@"

@@ -290,14 +290,14 @@ Phasing:
 | Spotify rate limits | Single request in flight, honour `Retry-After`, poll slowly. |
 | PN532 lock-ups | The PN532 handles its own collision; keep a watchdog that resets the reader state and reports. A power switch on the module remains the last resort. |
 | Web UI security | PIN plus LAN-only. Never expose the device page to the internet; the refresh token and client secret live in NVS. |
-| Losing the working box | The Vulpdex firmware is self-contained in `device/`. The legacy ESPHome project was used as the reference during the port and has since been removed. |
+| Losing the working box | The Vulpdex firmware is self-contained in `firmware/`. The legacy ESPHome project was used as the reference during the port and has since been removed. |
 
 ---
 
 ## 11. Recommendation
 
 Build it as a separate PlatformIO project in this repository, for example
-`device/`. The screens and rules were ported from the original implementation,
+`firmware/`. The screens and rules were ported from the original implementation,
 which served as the specification. Start with the skeleton and the reader, then
 Spotify by refresh token, then the screens, and add MQTT last.
 

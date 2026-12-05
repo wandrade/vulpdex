@@ -7,7 +7,7 @@ compression otherwise.
 
 PlatformIO runs this as a `pre:` extra script. It is also safe to run by hand:
 
-    python3 -I device/tools/gen_web_spa.py
+    python3 -I firmware/tools/gen_web_spa.py
 
 The generated header is a build artifact (see .gitignore). The script writes
 only when the content changes so SCons does not rebuild on every invocation.

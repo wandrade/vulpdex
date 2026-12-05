@@ -5375,9 +5375,9 @@ the earlier simplified style.
 ### Verification
 
 - Flashed over USB serial (the OTA port 3232 invitation timed out on the weak
-  link): final image 1,688,592 bytes written at 0x20000, under the 1,703,936
+  link): final image 1,688,720 bytes written at 0x20000, under the 1,703,936
   byte app partition. `/api/version` reports `0.16.0`, id `vulpdex-60`.
-- Reader healthy on the final build: 195 polls, 0 failures, 0 recoveries.
+- Reader healthy on the final build: 195+ polls, 0 failures, 0 recoveries.
   Tag injection raised the published count from 1 to 2 with a physical media
   tag present and produced `TAGS: ... placed`, a device-command pair and
   `pair applied: command only, no start or pause`. LED ack was active while
@@ -5389,11 +5389,14 @@ the earlier simplified style.
   x 17-110, URL x 4-122, version x 47-79, all inside 0-127.
 - Like heart: with debug-forced display state, `visible=true` only for
   present + playing + valid track + fresh Spotify; it was false for paused,
-  no valid track, no cartridge, stale Spotify and the idle baseline.
+  no valid track, no cartridge, stale Spotify and the idle baseline. Live
+  check while the owner's `Fast Lane` played on bazzite with a cartridge
+  present: `line3.like.visible=true`.
 - SPA: 126,817 bytes, HTTP 200, contains the Log tab/panel and UI build
   `2026-12-05.7`; zero `notif*`/`toast` matches. `/api/log?since=N` follow
   returned the new like and tag lines. The firmware `/api/notifications`
-  endpoint still serves its ring.
+  endpoint still serves its ring. With the 8 KB ring full, `/api/log?since=0`
+  began at seq 24, so the tab's wrap note has the gap data it needs.
 - Spotify authorize: freeing the api.spotify.com transport logged
   `heap=103436 max_block=38900`; the accounts.spotify.com TLS session
   connected at heap 65,608 and the invalid probe code returned HTTP 400 in

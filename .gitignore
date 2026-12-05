@@ -1,5 +1,5 @@
 # Local secrets
-device/secrets.h
+firmware/secrets.h
 
 # Build output
 **/.pio/
