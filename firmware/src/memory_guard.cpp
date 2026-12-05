@@ -7,10 +7,9 @@
 
 namespace {
 
-// floor chosen from the 0.19.0 measured range: 35 KB during TLS work,
-// 88 KB idle. 24 KB free or 16 KB largest block means the next TLS/wifi/web
-// allocation is at risk. Recovery needs headroom above the floor to avoid
-// flapping.
+// floor chosen from measured TLS work: below this free/largest pair the next
+// TLS, wifi or web allocation is at risk. Recovery needs headroom above the
+// floor to avoid flapping.
 constexpr uint32_t kLowFreeBytes = 24576;
 constexpr uint32_t kLowLargestBytes = 16384;
 constexpr uint32_t kRecoverFreeBytes = 32768;
@@ -26,6 +25,7 @@ uint32_t g_largest = 0;
 uint32_t g_min_free = 0xFFFFFFFFUL;
 uint32_t g_min_largest = 0xFFFFFFFFUL;
 uint32_t g_low_entries = 0;
+uint32_t g_last_low_log_ms = 0;
 uint32_t g_polls_deferred = 0;
 struct Eviction {
   void (*callback)();
@@ -89,7 +89,11 @@ void loop() {
   if (!g_low && (g_free < kLowFreeBytes || g_largest < kLowLargestBytes)) {
     g_low = true;
     ++g_low_entries;
-    if (g_log != nullptr) {
+    // one LOW HEAP line per episode, and never more than once a minute
+    const uint32_t now_ms = millis();
+    if (g_log != nullptr &&
+        (g_last_low_log_ms == 0 || now_ms - g_last_low_log_ms >= 60000UL)) {
+      g_last_low_log_ms = now_ms;
       g_log->warn("MEM",
                   "LOW HEAP free=%lu largest=%lu (floor %lu/%lu); dropping "
                   "caches and deferring non-essential polls",
@@ -106,11 +110,12 @@ void loop() {
       g_largest >= kRecoverLargestBytes) {
     g_low = false;
     if (g_log != nullptr) {
-      g_log->info("MEM",
-                  "heap recovered free=%lu largest=%lu; caches and polls "
-                  "resume",
-                  static_cast<unsigned long>(g_free),
-                  static_cast<unsigned long>(g_largest));
+      // the LogService also reports the OFF edge; this detail line is debug
+      g_log->debug("MEM",
+                   "heap recovered free=%lu largest=%lu; caches and polls "
+                   "resume",
+                   static_cast<unsigned long>(g_free),
+                   static_cast<unsigned long>(g_largest));
     }
   }
 }

@@ -24,7 +24,6 @@ class DeviceSourceProvider {
 
 
 
-// test double with a settable device list
 class TestDeviceSourceProvider : public DeviceSourceProvider {
  public:
   bool available() const override { return available_; }
@@ -82,12 +81,10 @@ class Registries {
   // wire up services and load both tables from nvs
   void begin(LogService& log, NotificationService& notifications,
              SelectionStore& selections);
-  // run scheduled refresh and prune work
   void loop();
   void setProvider(DeviceSourceProvider* provider) { provider_ = provider; }
   DeviceSourceProvider* provider() { return provider_; }
 
-  // report whether a player source is reachable
   bool anyPlayerAvailable() const;
 
   
@@ -180,7 +177,6 @@ class Registries {
                       String& status);
   
   
-  // drop devices unseen past the retention window
   bool pruneDevices(bool force, int& pruned, String& status);
 
   
@@ -220,7 +216,6 @@ class Registries {
   void clearUserJournal();
   void clearDeviceJournal();
   void wipeUserTokens();
-  // collect unique normalized source names
   bool buildUnion(std::vector<String>& raw, std::vector<String>& norms) const;
   // find the first empty slot
   int lowestFreeUser() const;

@@ -38,11 +38,9 @@ class TagHandler : public PlayStopHandler {
              PlaybackController& playback, ConfigStore& config,
              NotificationService& notifications, DisplayService& display,
              LedService& led);
-  // run pending tag actions
   void loop();
 
   
-  // handle a play or pause tap
   bool playStop(String& message, bool& playing) override;
 
   
@@ -51,7 +49,6 @@ class TagHandler : public PlayStopHandler {
   
   
   
-  // dispatch a tag command
   bool command(const String& op, const String& arg, String& message,
                const String& source);
 

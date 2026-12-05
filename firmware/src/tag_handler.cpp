@@ -58,7 +58,6 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
-// format a small number with two digits
 String twoDigit(int number) {
   char value[4];
   snprintf(value, sizeof(value), "%02d", number);
@@ -83,7 +82,6 @@ void TagHandler::begin(LogService& log, ReaderService& reader, SlotStore& slots,
   notifications_ = &notifications;
   display_ = &display;
   led_ = &led;
-  // start the registration helper
   registration.begin(log, notifications, registries, playback);
   last_user_value_ = selections.user();
   last_device_value_ = selections.device();
@@ -93,7 +91,6 @@ void TagHandler::begin(LogService& log, ReaderService& reader, SlotStore& slots,
              last_device_value_.c_str());
 }
 
-// copy and trim a string
 String TagHandler::trimCopy(const String& value) {
   String out = value;
   out.trim();
@@ -260,7 +257,6 @@ String TagHandler::firstPublishedTag() const {
   return reader_->tag2();
 }
 
-// find any present media cartridge
 bool TagHandler::presentMediaPlaylist(String& playlist) const {
   String ignored;
   return presentMediaPlaylist(playlist, ignored);
@@ -270,7 +266,6 @@ bool TagHandler::presentMediaPlaylist(String& playlist) const {
 bool TagHandler::presentMediaPlaylist(String& playlist, String& uid) const {
   playlist = "";
   uid = "";
-  // check both published tags
   const String tags[2] = {reader_->tag1(), reader_->tag2()};
   for (const String& tag : tags) {
     if (tag.length() == 0) {
@@ -303,7 +298,6 @@ bool TagHandler::presentPlaybackCartridge() const {
   return false;
 }
 
-// remember and show the random pick
 void TagHandler::setRandomPick(const String& name) {
   random_pick_ = trimCopy(name);
   display_->setRandomPick(random_pick_);
@@ -364,7 +358,6 @@ void TagHandler::reconcile(uint32_t now) {
   String pub[2] = {reader_->tag1(), reader_->tag2()};
 
   
-  // remove tags that are no longer published
   for (int i = 0; i < 2; ++i) {
     if (presence_[i].uid.length() == 0) {
       continue;
@@ -378,7 +371,6 @@ void TagHandler::reconcile(uint32_t now) {
   }
 
   
-  // handle tags that appeared
   for (int p = 0; p < 2; ++p) {
     const String& uid = pub[p];
     if (uid.length() == 0) {
@@ -395,7 +387,6 @@ void TagHandler::reconcile(uint32_t now) {
       continue;
     }
 
-    // find the other tag still present
     String other;
     uint32_t other_since = 0;
     for (int i = 0; i < 2; ++i) {
@@ -454,7 +445,6 @@ void TagHandler::onAddition(const String& uid, uint32_t now,
   
   
   
-  // register a person tag read
   if (kind == Kind::UserCommand) {
     int cartridge_user = resolveUser(playlist.substring(5), *registries_);
     registration.onPersonTagRead(uid, cartridge_user, slot);
@@ -493,7 +483,6 @@ void TagHandler::onAddition(const String& uid, uint32_t now,
   processIndividual(uid, kind, playlist, slot);
 }
 
-// run a single tag by its kind
 void TagHandler::processIndividual(const String& uid, Kind kind,
                                    const String& playlist, int slot) {
   switch (kind) {
@@ -536,7 +525,6 @@ void TagHandler::processIndividual(const String& uid, Kind kind,
   }
 }
 
-// apply a paired command once it settles
 void TagHandler::processPair(uint32_t now) {
   if (!pair_.active || static_cast<int32_t>(now - pair_.due) < 0) {
     return;
@@ -736,11 +724,9 @@ int TagHandler::resolveDevice(const String& input, Registries& registries) {
   return 0;
 }
 
-// resolve and apply a user selection
 bool TagHandler::applyUserCommand(const String& arg, bool pair,
                                   const String& trigger) {
   int user = resolveUser(arg, *registries_);
-  // report an unknown user
   if (user == 0) {
     notifications_->emit(pair ? "cmd.unknown_user_tag" : "cmd.unknown_user",
                          pair ? trigger.c_str() : arg.c_str());
@@ -748,7 +734,6 @@ bool TagHandler::applyUserCommand(const String& arg, bool pair,
                pair ? " from the paired command tag" : "");
     return false;
   }
-  // store the selection and acknowledge it
   selections_->setUser(SelectionStore::canonical(user), nullptr, "user-tag");
   clearRandomPick();
   acknowledgeFor(trigger, millis());
@@ -763,11 +748,9 @@ bool TagHandler::applyUserCommand(const String& arg, bool pair,
   return true;
 }
 
-// resolve and apply a device selection
 bool TagHandler::applyDeviceCommand(const String& arg, bool pair,
                                     const String& trigger) {
   int device = resolveDevice(arg, *registries_);
-  // report an unknown device
   if (device == 0) {
     notifications_->emit(pair ? "cmd.unknown_device_tag" : "cmd.unknown_device",
                          pair ? trigger.c_str() : arg.c_str());
@@ -775,7 +758,6 @@ bool TagHandler::applyDeviceCommand(const String& arg, bool pair,
                pair ? " from the paired command tag" : "");
     return false;
   }
-  // store the selection and acknowledge it
   selections_->setDevice(SelectionStore::canonical(device), nullptr,
                          "device-tag");
   clearRandomPick();
@@ -839,10 +821,8 @@ bool TagHandler::handleResume(const String& uid) {
   return true;
 }
 
-// start a random media cartridge
 bool TagHandler::handleRandom(const String& uid) {
   clearRandomPick();
-  // collect media cartridges with a tag
   std::vector<int> candidates;
   candidates.reserve(slots_->count());
   for (int i = 0; i < slots_->count(); ++i) {
@@ -860,7 +840,6 @@ bool TagHandler::handleRandom(const String& uid) {
     log_->info("TAGS", "random refused: no qualifying music cartridge");
     return false;
   }
-  // pick one at random
   uint32_t pick = esp_random() % static_cast<uint32_t>(candidates.size());
   int index = candidates[pick];
   String playlist = trimCopy(String(slots_->at(index).playlist));
@@ -872,7 +851,6 @@ bool TagHandler::handleRandom(const String& uid) {
   log_->info("TAGS", "random picked slot %02d '%s' (%s) of %u candidates",
              index + 1, name.c_str(), playlist.c_str(),
              static_cast<unsigned>(candidates.size()));
-  // start the pick as a media cartridge
   if (!startMedia(uid, playlist, name, true)) {
     log_->warn("TAGS", "random pick %02d could not start", index + 1);
     return false;
@@ -881,17 +859,14 @@ bool TagHandler::handleRandom(const String& uid) {
   return true;
 }
 
-// start playback for a media cartridge
 bool TagHandler::startMedia(const String& uid, const String& playlist,
                             const String& name, bool random) {
-  // refuse an empty playlist
   if (playlist.length() == 0) {
     notifications_->emit("play.refused", name.length() > 0 ? name.c_str()
                                                           : "empty slot");
     log_->warn("TAGS", "media tag %s has an empty playlist", uid.c_str());
     return false;
   }
-  // require a valid current user
   int user = 0;
   bool repaired = false;
   if (!SelectionStore::parseNumber(selections_->user(),
@@ -925,7 +900,6 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
       source = "";
     }
   }
-  // start playback and report refusals
   String message;
   if (!playback_->playContext(playlistUri(playlist), source,
                               config_->config().play_mode, message)) {
@@ -993,7 +967,6 @@ void TagHandler::followUser() {
                new_player.c_str());
     return;
   }
-  // restart the cartridge on the new player
   String message;
   if (!playback_->playContext(playlistUri(playlist), new_player,
                               config_->config().play_mode, message)) {
@@ -1035,7 +1008,6 @@ void TagHandler::followDevice() {
     log_->info("TAGS", "follow device: same player '%s', no-op", source.c_str());
     return;
   }
-  // refuse an unavailable device
   if (!playback_->deviceAvailable(source)) {
     ++follow_refusals_;
     display_->showWarning(1);
@@ -1061,7 +1033,6 @@ void TagHandler::followDevice() {
 void TagHandler::processFollow(uint32_t now) {
   String user = selections_->user();
   String device = selections_->device();
-  // detect a user change
   if (user != last_user_value_) {
     last_user_value_ = user;
     user_follow_pending_ = true;
@@ -1069,7 +1040,6 @@ void TagHandler::processFollow(uint32_t now) {
     log_->info("TAGS", "user change to '%s'; follow settles in %lu ms",
                user.c_str(), static_cast<unsigned long>(kFollowSettleMs));
   }
-  // detect a device change
   if (device != last_device_value_) {
     last_device_value_ = device;
     device_follow_pending_ = true;
@@ -1090,7 +1060,6 @@ void TagHandler::processFollow(uint32_t now) {
   }
 }
 
-// handle a play or pause tap
 bool TagHandler::playStop(String& message, bool& playing) {
   StateGuard guard(__FILE__, __LINE__);
   message = "";
@@ -1170,7 +1139,6 @@ bool TagHandler::debugCommand(const String& op, const String& arg,
   return command(op, arg, message, "debug");
 }
 
-// dispatch a tag command by name
 bool TagHandler::command(const String& op, const String& arg, String& message,
                          const String& source) {
   StateGuard guard(__FILE__, __LINE__);
@@ -1201,7 +1169,6 @@ bool TagHandler::command(const String& op, const String& arg, String& message,
     message = "ok";
     return true;
   }
-  // reject an unknown op
   message = String("unknown op '") + op + "'";
   return false;
 }

@@ -119,6 +119,9 @@ class SpotifyClient {
 
   uint32_t workerStackFree() const;
   uint32_t workerStackSize() const { return 8192; }
+  // debug: whether a TLS session is currently held on the heap
+  bool apiTlsConnected() { return api_client_.connected() != 0; }
+  bool accountsTlsConnected() { return accounts_client_.connected() != 0; }
   // last worker operation duration and cancelled periodic polls
   uint32_t lastOpMs() const { return last_op_ms_; }
   uint32_t pollsCancelled() const { return polls_cancelled_; }
@@ -132,7 +135,6 @@ class SpotifyClient {
   // ask the worker to drop a queued periodic poll for a user command
   void cancelPendingPoll() { cancel_poll_ = true; }
 
-  // load saved app credentials
   bool loadCredentials();
   
   
@@ -178,7 +180,6 @@ class SpotifyClient {
   // login callback redirect
   static constexpr const char* kRedirectUri =
       "https://wandrade.github.io/vulpdex/spotify-callback.html";
-  // start and validate the authorization code flow
   bool beginAuthorization(const String& device_url, String& url, String& error);
   bool validateAuthorizationState(const String& state, String& device_url,
                                   String& error);
@@ -206,6 +207,9 @@ class SpotifyClient {
   static constexpr uint32_t kAuthRetryMs = 60000;
   static constexpr uint32_t kNetworkRetryMs = 30000;
   static constexpr uint32_t kHostCacheMs = 600000;
+  // release the api keep-alive after this much worker idle time so its TLS
+  // buffers return to the heap between polls and user commands
+  static constexpr uint32_t kApiIdleCloseMs = 1500;
 
   // raw http result
   struct Result {
@@ -367,6 +371,7 @@ class SpotifyClient {
   int last_status_ = 0;
   int last_retry_after_ = 0;
   uint32_t last_request_ms_ = 0;
+  uint32_t last_api_activity_ms_ = 0;
   volatile int forced_429_seconds_ = 0;
   volatile int forced_5xx_code_ = 0;
   volatile bool drop_caches_requested_ = false;

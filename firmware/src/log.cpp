@@ -13,8 +13,7 @@ LogService Log;
 namespace {
 
 // same floors and hysteresis as the heap monitor in memory_guard.cpp. The
-// secondary-buffer floor is the heap floor agreed for 0.21.0; the TLS path
-// itself is protected by releasing the api keep-alive before the accounts
+// TLS path is protected by releasing the api keep-alive before the accounts
 // handshake (the measured failure was largest=19,444 with that session live).
 constexpr uint32_t kLowFreeBytes = 32768;
 constexpr uint32_t kLowLargestBytes = 16384;
@@ -26,7 +25,6 @@ constexpr uint32_t kSampleMs = 250;
 }  // namespace
 
 void LogService::begin(unsigned long baud) {
-  // start the usb serial port
   Serial.begin(baud);
 
   // never block the loop on a missing host
@@ -140,7 +138,8 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
     }
   };
 
-  // announce the low-memory log mode once on each edge
+  // announce the low-memory log mode at most once per episode and at most
+  // once per minute; pair the OFF edge with the announced ON edge
   const bool low_now = lowMemoryMode();
   if (low_now != last_log_low_) {
     last_log_low_ = low_now;
@@ -153,29 +152,39 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
              static_cast<unsigned long>(low_free_),
              static_cast<unsigned long>(low_largest_),
              static_cast<unsigned>(kRateLimitMs / 1000));
-    emit(low_now ? LogLevel::Warn : LogLevel::Info, "MEM", note);
+    if (low_now) {
+      const uint32_t now = millis();
+      low_on_announced_ =
+          last_low_on_ms_ == 0 || now - last_low_on_ms_ >= 60000;
+      if (low_on_announced_) {
+        last_low_on_ms_ = now;
+        emit(LogLevel::Warn, "MEM", note);
+      }
+    } else if (low_on_announced_) {
+      low_on_announced_ = false;
+      emit(LogLevel::Info, "MEM", note);
+    }
   }
 
-  if (low_now) {
-    // suppress at the source: nothing is cached, buffered or sent
-    if (level == LogLevel::Debug || level == LogLevel::Info) {
-      return;
-    }
-    // one repeated WARN/ERROR per window
-    const uint32_t now = millis();
-    if (rate_valid_ && level == rate_level_ &&
-        strncmp(tag, rate_tag_, sizeof(rate_tag_)) == 0 &&
-        strncmp(msg, rate_msg_, sizeof(rate_msg_)) == 0 &&
-        now - rate_ms_ < kRateLimitMs) {
-      ++repeated_dropped_;
-      return;
-    }
-    rate_valid_ = true;
-    rate_level_ = level;
-    rate_ms_ = now;
-    snprintf(rate_tag_, sizeof(rate_tag_), "%s", tag);
-    snprintf(rate_msg_, sizeof(rate_msg_), "%s", msg);
+  // suppress at the source under pressure
+  if (low_now && (level == LogLevel::Debug || level == LogLevel::Info)) {
+    return;
   }
+  // remove repeated identical lines at every level; a distinct line is always
+  // kept, and the first line of any repeat is always shown
+  const uint32_t now = millis();
+  if (rate_valid_ && level == rate_level_ &&
+      strncmp(tag, rate_tag_, sizeof(rate_tag_)) == 0 &&
+      strncmp(msg, rate_msg_, sizeof(rate_msg_)) == 0 &&
+      now - rate_ms_ < kRateLimitMs) {
+    ++repeated_dropped_;
+    return;
+  }
+  rate_valid_ = true;
+  rate_level_ = level;
+  rate_ms_ = now;
+  snprintf(rate_tag_, sizeof(rate_tag_), "%s", tag);
+  snprintf(rate_msg_, sizeof(rate_msg_), "%s", msg);
 
   emit(level, tag, msg);
 }
@@ -188,12 +197,14 @@ void LogService::logf(LogLevel level, const char* tag, const char* fmt, ...) {
   va_end(ap);
 }
 
+#ifdef VULPDEX_DEBUG_LOGS
 void LogService::debug(const char* tag, const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
   vlogf(LogLevel::Debug, tag, fmt, ap);
   va_end(ap);
 }
+#endif
 
 void LogService::info(const char* tag, const char* fmt, ...) {
   va_list ap;

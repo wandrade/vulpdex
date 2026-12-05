@@ -122,17 +122,14 @@ class ConfigStore {
   // bumped on every successful change
   uint32_t revision() const { return revision_; }
 
-  // log the loaded settings
   void logSummary() const;
 
  private:
-  // load and default helpers
   void loadExisting();
   bool writeDefaults();
   
   
   
-  // copy settings from the old namespace
   bool migrateLegacyNamespace();
   // load the network and mqtt settings
   bool loadNetwork();

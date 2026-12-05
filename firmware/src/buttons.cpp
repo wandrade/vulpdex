@@ -31,7 +31,6 @@ constexpr uint32_t kBrightnessHoldMs = 3600000UL;
 // safety release for injected holds without a release
 constexpr uint32_t kInjectSafetyMs = 30000UL;
 
-// format a number as two digits
 String twoDigit(int value) {
   char buffer[8];
   snprintf(buffer, sizeof(buffer), "%02d", value);
@@ -75,7 +74,6 @@ const char* buttonName(ButtonId button) {
   return kNames[index];
 }
 
-// parse a button name and its aliases
 bool buttonFromName(const String& name, ButtonId& out) {
   String value = name;
   value.trim();
@@ -176,7 +174,6 @@ void ButtonService::loop() {
   }
   const uint32_t now = millis();
 
-  // apply any scheduled synthetic edges
   processEdges(now);
 
   // sample raw levels and debounce changes
@@ -213,7 +210,6 @@ void ButtonService::loop() {
     }
   }
 
-  // advance any active ramps
   tickVolumeRamp(now);
   tickBrightnessRamp(now);
 
@@ -253,7 +249,6 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   if (button == ButtonId::Forward || button == ButtonId::Backward) {
     
     
-    // remember taps that began during led configure
     in.led_tap_block = led_configure_ || repeat_press_active_;
   }
 
@@ -490,7 +485,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
   }
 }
 
-// toggle playback with an optimistic display window
 void ButtonService::tapPlay(uint32_t now) {
   Input& in = inputs_[static_cast<int>(ButtonId::Play)];
   in.taps++;
@@ -553,7 +547,6 @@ void ButtonService::noteRealPlayback(bool playing) {
              playing ? "playing" : "paused");
 }
 
-// run the tap action for each button
 void ButtonService::fireTap(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   switch (button) {
@@ -624,7 +617,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
   }
 }
 
-// begin a volume ramp from a hold
 void ButtonService::startVolumeRamp(int direction, uint32_t now) {
   Input& in = inputs_[static_cast<int>(direction > 0 ? ButtonId::Forward
                                                      : ButtonId::Backward)];
@@ -832,7 +824,6 @@ void ButtonService::processEdges(uint32_t now) {
   }
 }
 
-// schedule synthetic events from the debug endpoint
 bool ButtonService::inject(const String& button, const String& event,
                            long press_ms, bool has_press_ms, int repeat,
                            long gap_ms, String& message) {

@@ -259,7 +259,6 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
   if (cut >= 0) {
     ident = ident.substring(0, cut);
   }
-  // reject empty ids and stray slashes
   if (ident.length() == 0) {
     reason = "Spotify id is empty";
     return false;
@@ -282,7 +281,6 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
 void SlotStore::begin(LogService& log, NotificationService& notifications) {
   log_ = &log;
   notifications_ = &notifications;
-  // start from an empty table
   for (int i = 0; i < kCount; ++i) {
     slots_[i] = SlotRecord();
   }

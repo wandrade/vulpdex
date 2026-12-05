@@ -16,13 +16,11 @@ enum class NotifyLevel : uint8_t { Info = 0, Warn = 1, Error = 2 };
 
 
 
-// catalogue-backed ring of notification messages
+// catalogue-backed notification dispatcher. The removed notification UI
+// needs no stored ring; only a count is kept for the status API.
 class NotificationService {
  public:
-  // ring capacity
-  static constexpr size_t kMax = 32;
-
-  // one catalogue entry
+  // one catalogue entry (flash-resident)
   struct Definition {
     const char* code;
     const char* title;
@@ -34,45 +32,23 @@ class NotificationService {
     const char* demo;
   };
 
-  
-  // emit a notification by code
   void emit(const char* code, ...) __attribute__((format(printf, 2, 3)));
-  
-  
-  // emit the sample text for a code
   bool emitDemo(const char* code);
   // catalogue lookup and export
   static const Definition* find(const char* code);
   static size_t catalogueCount();
   static String catalogueJson();
 
-  // ring contents as json
+  // total events emitted; no entries are retained in RAM
   uint32_t count() const { return total_; }
   String json() const;
-  
   String lastJson() const;
 
-  // one stored notification
-  struct Entry {
-    uint32_t seq = 0;
-    uint32_t ms = 0;
-    NotifyLevel level = NotifyLevel::Info;
-    String code;
-    bool persistent = false;
-    String title;
-    String message;
-  };
-
  private:
-  // append to the ring
   void add(NotifyLevel level, const char* title, const char* code,
            bool persistent, const char* fmt, va_list ap);
   void addFormatted(NotifyLevel level, const char* title, const char* code,
                     bool persistent, const char* message);
 
-  // ring buffer state
-  Entry entries_[kMax];
-  size_t next_ = 0;
-  size_t size_ = 0;
   uint32_t total_ = 0;
 };

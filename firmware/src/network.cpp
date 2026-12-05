@@ -30,7 +30,6 @@ void copyStr(char* dst, size_t cap, const char* src) {
   snprintf(dst, cap, "%s", src ? src : "");
 }
 
-// parse a dotted ip, empty means unset
 bool parseIp(const char* text, IPAddress& out) {
   if (text == nullptr || text[0] == '\0') {
     return false;
@@ -86,7 +85,6 @@ int NetworkService::rssi() const {
   return connected() ? WiFi.RSSI() : 0;
 }
 
-// compare ssid and password pairs
 bool NetworkService::sameIdentity(const char* a_ssid, const char* a_pass,
                                   const char* b_ssid, const char* b_pass) {
   return strcmp(a_ssid ? a_ssid : "", b_ssid ? b_ssid : "") == 0 &&
@@ -132,7 +130,6 @@ void NetworkService::chooseInitialSource() {
   }
 }
 
-// apply a credential source and join
 void NetworkService::connectWith(Source source) {
   source_ = source;
 
@@ -194,7 +191,6 @@ int NetworkService::stationStatus() const {
   return static_cast<int>(WiFi.status());
 }
 
-// scan and dedupe networks by strongest signal
 bool NetworkService::scanNetworks(std::vector<ScanEntry>& out, String& error) {
   out.clear();
   error = "";
@@ -375,7 +371,6 @@ void NetworkService::setForcedDownFor(uint32_t hold_ms) {
   was_connected_ = false;
 }
 
-// test hook to restore the station link
 void NetworkService::setForcedDown(bool down) {
   if (down) {
     setForcedDownFor(0);
@@ -392,7 +387,6 @@ void NetworkService::setForcedDown(bool down) {
   station_down_since_ms_ = millis();
 }
 
-// start the setup ap
 void NetworkService::openPortal(bool manual) {
   if (manual) {
     portal_manual_ = true;
@@ -458,7 +452,6 @@ void NetworkService::closePortal() {
             WiFi.softAPIP().toString().c_str());
 }
 
-// start sntp with public servers
 void NetworkService::startNtp() {
   configTime(0, 0, "pool.ntp.org", "time.cloudflare.com", "time.google.com");
   ntp_started_ = true;
@@ -636,7 +629,6 @@ void NetworkService::loop() {
   
   
   
-  // disable an ap that outlived the portal
   if (!portal_open_ && (WiFi.getMode() & WIFI_MODE_AP) != 0 &&
       millis() - last_ap_off_ms_ >= 2000) {
     last_ap_off_ms_ = millis();
@@ -650,7 +642,6 @@ void NetworkService::loop() {
     openPortal(true);
   }
 
-  // dispatch to the connected or disconnected handler
   const bool connected_now = connected();
 
   if (connected_now) {

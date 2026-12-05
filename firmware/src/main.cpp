@@ -8,6 +8,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <esp_ota_ops.h>
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <esp_task_wdt.h>
 #include <sdkconfig.h>
@@ -48,6 +49,10 @@
 #include "../secrets.h"
 #else
 #error "Missing device/secrets.h. Copy device/secrets.example.h to device/secrets.h and fill it in."
+#endif
+
+#ifndef CONFIG_ARDUINO_LOOP_STACK_SIZE
+#define CONFIG_ARDUINO_LOOP_STACK_SIZE 8192
 #endif
 
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
@@ -203,7 +208,7 @@ constexpr UBaseType_t kLedTaskPriority = 0;
 
 constexpr UBaseType_t kSpotifyTaskPriority = 1;
 // stack sizing rule: measured worst-case high-water plus at least
-// max(2 KB, 25 percent of that high-water). Measured use at 0.20.0:
+// max(2 KB, 25 percent of that high-water). Measured use:
 // reader ~3.3 KB, web ~6.3 KB, spotify ~5.5 KB, led ~2.1 KB.
 // reader 6144 -> ~2.8 KB headroom; web 9216 -> ~2.9 KB; spotify 8192 -> ~2.6 KB;
 // led 4608 -> ~2.5 KB. These keep a real reserve instead of trimming to the
@@ -515,6 +520,20 @@ void sendJson(int code, const String& body) {
   }
 }
 
+// send a caller-owned buffer without first copying it into a heap String.
+// Used by the frequently polled version endpoint to avoid a transient
+// allocation on every dashboard tick.
+void sendJsonBuffer(int code, const char* body, size_t length) {
+  server.setContentLength(length);
+  server.send(code, "application/json", "");
+  if (length > 0) {
+    server.sendContent(body, length);
+  }
+  if (code == 200) {
+    ++http_requests_ok;
+  }
+}
+
 void sendError(int code, const char* message) {
   String body = "{\"ok\":false,\"error\":\"";
   body += jsonEscape(message);
@@ -766,7 +785,7 @@ void handleVersion() {
            static_cast<unsigned long>(supervisor_spotify_attempts),
            boolJson(ota_valid_marked),
            static_cast<unsigned long>(ota_health_since_ms));
-  sendJson(200, body);
+  sendJsonBuffer(200, body, strnlen(body, sizeof(body)));
 }
 
 void handleStatus() {
@@ -931,15 +950,11 @@ void handleStatus() {
   body += ",\"tag_handler\":";
   body += tag_handler.statusJson();
 
-  // notifications
+  // notifications: no stored ring since the notification UI was removed
   body += ",\"notifications\":{\"count\":";
   body += static_cast<unsigned long>(notifications.count());
-  body += ",\"ring\":";
-  body += static_cast<unsigned long>(NotificationService::kMax);
   body += ",\"catalogue\":";
   body += static_cast<unsigned long>(NotificationService::catalogueCount());
-  body += ",\"last\":";
-  body += notifications.lastJson();
   body += "}";
 
   body += ',';
@@ -1114,7 +1129,6 @@ void handleNetworkPut() {
   // keep dns2 in step with dns1
   snprintf(nc.dns2, sizeof(nc.dns2), "%s", nc.dns1);
 
-  // persist and reconnect
   if (!config.saveNetwork(nc)) {
     sendError(500, "failed to save network settings");
     return;
@@ -1268,7 +1282,6 @@ void handleMqttPut() {
   if (!requirePin()) {
     return;
   }
-  // parse the request body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -1385,7 +1398,6 @@ void handleMqttPut() {
     sendError(400, "host is required when MQTT is enabled");
     return;
   }
-  // save and reconnect
   if (!config.saveMqtt(cfg)) {
     sendError(500, "failed to save MQTT settings");
     return;
@@ -1409,10 +1421,8 @@ void handleDebugNetworkLink() {
     sendError(400, error.c_str());
     return;
   }
-  // read the requested action
   String action = jsonString(doc.root()->get("action"), "");
   long hold = jsonLong(doc.root()->get("hold_ms"), 45000);
-  // drop the link for a bounded time
   if (action == "drop" || action == "down") {
     if (hold < 5000) {
       hold = 5000;
@@ -1433,7 +1443,6 @@ void handleDebugNetworkLink() {
     sendError(400, "action must be drop or restore");
     return;
   }
-  // report what was scheduled
   String body = "{\"ok\":true,\"scheduled\":\"";
   body += link_action_down ? "drop" : "restore";
   body += "\",\"hold_ms\":";
@@ -1453,6 +1462,114 @@ void handleLog() {
     since = static_cast<uint32_t>(strtoul(server.arg("since").c_str(), nullptr, 10));
   }
   server.send(200, "application/json", Log.json(since));
+}
+
+// debug: honest split between RAM and flash consumers
+void handleDebugMemoryGet() {
+  if (!requirePin()) {
+    return;
+  }
+  const unsigned reader_free =
+      reader_task != nullptr ? uxTaskGetStackHighWaterMark(reader_task) : 0;
+  const unsigned web_free =
+      web_task != nullptr ? uxTaskGetStackHighWaterMark(web_task) : 0;
+  const unsigned led_free =
+      led_task != nullptr ? uxTaskGetStackHighWaterMark(led_task) : 0;
+  const unsigned spotify_free = spotify.workerStackFree();
+  const unsigned main_free = uxTaskGetStackHighWaterMark(nullptr);
+  const unsigned long main_size =
+      static_cast<unsigned long>(CONFIG_ARDUINO_LOOP_STACK_SIZE);
+  String body;
+  body.reserve(1800);
+  body += "{\"heap\":{\"free\":";
+  body += static_cast<unsigned long>(ESP.getFreeHeap());
+  body += ",\"largest\":";
+  body += static_cast<unsigned long>(
+      heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  body += ",\"api_tls\":";
+  body += boolJson(spotify.apiTlsConnected());
+  body += ",\"accounts_tls\":";
+  body += boolJson(spotify.accountsTlsConnected());
+  body += "},\"tasks\":{\"reader\":{\"size\":";
+  body += static_cast<unsigned long>(kReaderTaskStack);
+  body += ",\"free\":";
+  body += reader_free;
+  body += ",\"used\":";
+  body += static_cast<unsigned long>(kReaderTaskStack - reader_free);
+  body += "},\"web\":{\"size\":";
+  body += static_cast<unsigned long>(kWebTaskStack);
+  body += ",\"free\":";
+  body += web_free;
+  body += ",\"used\":";
+  body += static_cast<unsigned long>(kWebTaskStack - web_free);
+  body += "},\"led\":{\"size\":";
+  body += static_cast<unsigned long>(kLedTaskStack);
+  body += ",\"free\":";
+  body += led_free;
+  body += ",\"used\":";
+  body += static_cast<unsigned long>(kLedTaskStack - led_free);
+  body += "},\"spotify\":{\"size\":";
+  body += static_cast<unsigned long>(spotify.workerStackSize());
+  body += ",\"free\":";
+  body += spotify_free;
+  body += ",\"used\":";
+  body += static_cast<unsigned long>(spotify.workerStackSize() - spotify_free);
+  body += "},\"main\":{\"size\":";
+  body += main_size;
+  body += ",\"free\":";
+  body += main_free;
+  body += ",\"used\":";
+  body += static_cast<unsigned long>(main_size - main_free);
+  body += "}},\"static_ram\":{\"log_service\":";
+  body += static_cast<unsigned long>(sizeof(LogService));
+  body += ",\"log_buffers\":";
+  body += static_cast<unsigned long>(LogService::staticBytes());
+  body += ",\"notifications\":";
+  body += static_cast<unsigned long>(sizeof(NotificationService));
+  body += ",\"slots\":";
+  body += static_cast<unsigned long>(sizeof(SlotStore));
+  body += ",\"registries\":";
+  body += static_cast<unsigned long>(sizeof(Registries));
+  body += ",\"selections\":";
+  body += static_cast<unsigned long>(sizeof(SelectionStore));
+  body += ",\"config\":";
+  body += static_cast<unsigned long>(sizeof(ConfigStore));
+  body += ",\"spotify\":";
+  body += static_cast<unsigned long>(sizeof(SpotifyClient));
+  body += ",\"playback\":";
+  body += static_cast<unsigned long>(sizeof(PlaybackController));
+  body += ",\"display\":";
+  body += static_cast<unsigned long>(sizeof(DisplayService));
+  body += ",\"led\":";
+  body += static_cast<unsigned long>(sizeof(LedService));
+  body += ",\"buttons\":";
+  body += static_cast<unsigned long>(sizeof(ButtonService));
+  body += ",\"network\":";
+  body += static_cast<unsigned long>(sizeof(NetworkService));
+  body += ",\"reader\":";
+  body += static_cast<unsigned long>(sizeof(ReaderService));
+  body += ",\"tag_handler\":";
+  body += static_cast<unsigned long>(sizeof(TagHandler));
+  body += ",\"mqtt\":";
+  body += static_cast<unsigned long>(sizeof(MqttBridge));
+  body += "},\"flash\":{\"spa_plain\":";
+  body += static_cast<unsigned long>(kSpaPageLen);
+  body += ",\"spa_gzip\":";
+  body += static_cast<unsigned long>(kSpaPageGzLen);
+  body += ",\"app\":";
+  body += static_cast<unsigned long>(ESP.getSketchSize());
+  body += "},\"log\":{\"live\":";
+  body += static_cast<unsigned long>(LogService::kLiveSize);
+  body += ",\"live_low\":";
+  body += static_cast<unsigned long>(LogService::kLiveLowSize);
+  body += ",\"warn_cache\":";
+  body += static_cast<unsigned long>(LogService::kCacheCount *
+                                     LogService::kCacheLine);
+  body += ",\"error_cache\":";
+  body += static_cast<unsigned long>(LogService::kCacheCount *
+                                     LogService::kCacheLine);
+  body += "}}";
+  sendJson(200, body);
 }
 
 // deterministic low-memory log policy test: enable the throttle, emit lines
@@ -1754,7 +1871,6 @@ void handleRestart() {
 
 bool readJsonObject(JsonDoc& doc, String& error) {
   error = "";
-  // reject missing, oversized or malformed bodies
   if (!server.hasArg("plain")) {
     error = "JSON body required";
     return false;
@@ -1915,14 +2031,12 @@ void handleSlotRemove() {
   if (!requirePin()) {
     return;
   }
-  // read the remove request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // remove and report
   int slot = static_cast<int>(jsonLong(doc.root()->get("slot"), 0));
   bool ok = false;
   String message;
@@ -1939,7 +2053,6 @@ void handleSlotMove() {
   if (!requirePin()) {
     return;
   }
-  // read the move request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -1971,14 +2084,12 @@ void handleUsersPut() {
   if (!requirePin()) {
     return;
   }
-  // apply a batch of user entries
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // collect accepted and rejected entries
   std::vector<RegistryFieldResult> applied;
   std::vector<RegistryFieldResult> rejected;
   if (!registries.putUsers(doc.root()->get("users"), applied, rejected, error)) {
@@ -1987,7 +2098,6 @@ void handleUsersPut() {
   }
   // account labels and tokens may have changed; re-read the selected token
   playback.pokeUserToken();
-  // report each entry
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
   body += "{\"ok\":";
@@ -2006,14 +2116,12 @@ void handleUserRemove() {
   if (!requirePin()) {
     return;
   }
-  // read the remove request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // remove and report
   int user = static_cast<int>(jsonLong(doc.root()->get("user"), 0));
   bool ok = false;
   String message;
@@ -2045,14 +2153,12 @@ void handleDevicesPut() {
   if (!requirePin()) {
     return;
   }
-  // apply a batch of device entries
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // collect accepted and rejected entries
   std::vector<RegistryFieldResult> applied;
   std::vector<RegistryFieldResult> rejected;
   if (!registries.putDevices(doc.root()->get("devices"), applied, rejected,
@@ -2060,7 +2166,6 @@ void handleDevicesPut() {
     sendError(400, error.c_str());
     return;
   }
-  // report each entry
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
   body += "{\"ok\":";
@@ -2081,7 +2186,6 @@ void handleDebugPruneHour() {
   if (!requirePin()) {
     return;
   }
-  // toggle the forced prune hour
   bool enabled = true;
   if (server.hasArg("enabled")) {
     enabled = server.arg("enabled") != "0";
@@ -2099,14 +2203,12 @@ void handleDeviceRemove() {
   if (!requirePin()) {
     return;
   }
-  // read the remove request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // remove and report
   int device = static_cast<int>(jsonLong(doc.root()->get("device"), 0));
   bool ok = false;
   String message;
@@ -2132,7 +2234,6 @@ void handleDevicesRefresh() {
   std::vector<String> unmapped;
   String status;
   bool ok = registries.refreshDevices(true, added, unmapped, status);
-  // report new and unmapped devices
   String body = "{\"ok\":";
   body += boolJson(ok);
   body += ",\"status\":\"";
@@ -2188,7 +2289,6 @@ void handleSpotifyLogin() {
   }
   String url;
   String error;
-  // start the authorization flow
   if (!spotify.beginAuthorization(spotifyDeviceBase(), url, error)) {
     sendError(400, error.c_str());
     return;
@@ -2335,7 +2435,6 @@ void handleSpotifyPut() {
     sendError(400, error.c_str());
     return;
   }
-  // read the credentials
   const JsonValue* root = doc.root();
   String client_id = jsonString(root->get("client_id"), "");
   String client_secret = jsonString(root->get("client_secret"), "");
@@ -2387,14 +2486,12 @@ void handleDebugPlaybackPost() {
   if (!requirePin()) {
     return;
   }
-  // parse the command
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // run it and report
   String message;
   bool ok = playback.debugCommand(doc.root(), message);
   String body = "{\"ok\":";
@@ -2707,7 +2804,6 @@ void handleSettingsPut() {
   if (!requirePin()) {
     return;
   }
-  // parse the body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -2727,7 +2823,6 @@ void handleSettingsPut() {
   SettingsValues values;
   String field;
   String reason;
-  // validate and apply
   if (!parseSettingsValues(node, values, field, reason)) {
     String message = field.length() > 0 ? field + ": " + reason : reason;
     sendError(400, message.c_str());
@@ -2738,7 +2833,6 @@ void handleSettingsPut() {
     return;
   }
 
-  // report what changed
   String body = "{\"ok\":true,\"applied\":{";
   bool first = true;
   if (values.has_user) {
@@ -2897,7 +2991,6 @@ void handleDebugNotification() {
   if (!requirePin()) {
     return;
   }
-  // read the notification code
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -2909,7 +3002,6 @@ void handleDebugNotification() {
     sendError(400, "code must be a string");
     return;
   }
-  // emit a demo notification
   if (!notifications.emitDemo(code->text.c_str())) {
     sendError(404, "unknown notification code");
     return;
@@ -2940,7 +3032,6 @@ void appendIsoTime(String& out) {
 
 String buildConfigDocument() {
   const DeviceConfig& cfg = config.config();
-  // build an exportable config document
   String out;
   out.reserve(14000);
   out += "{\"format\":\"vulpdex-config\",\"version\":1,\"captured_at\":\"";
@@ -2970,7 +3061,6 @@ String buildConfigDocument() {
 
   out += "},\"users\":{";
   first = true;
-  // collect used users
   for (int i = 0; i < Registries::kUserCount; ++i) {
     const UserRecord& record = registries.userAt(i);
     if (!record.used()) {
@@ -2991,7 +3081,6 @@ String buildConfigDocument() {
 
   out += "},\"devices\":{";
   first = true;
-  // collect used devices
   for (int i = 0; i < Registries::kDeviceCount; ++i) {
     const DeviceRecord& record = registries.deviceAt(i);
     if (!record.used()) {
@@ -3012,7 +3101,6 @@ String buildConfigDocument() {
     out += '}';
   }
 
-  // copy the settings
   out += "},\"settings\":{\"user\":\"";
   out += jsonEscape(selections.user().c_str());
   out += "\",\"device\":\"";
@@ -3037,7 +3125,11 @@ void handleConfigExport() {
   if (!requirePin()) {
     return;
   }
-  // send the config as a download
+  // do not build the multi-kilobyte export String under memory pressure
+  if (MemoryGuard::low()) {
+    sendError(503, "low memory; retry");
+    return;
+  }
   String body = buildConfigDocument();
   server.sendHeader("Content-Disposition",
                     "attachment; filename=vulpdex-config.json");
@@ -3137,7 +3229,6 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
       }
     }
 
-    // copy the name
     const JsonValue* name = fields->get("name");
     if (name != nullptr) {
       if (!name->isString()) {
@@ -3157,7 +3248,6 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
       }
     }
 
-    // copy and normalize the playlist
     const JsonValue* playlist = fields->get("playlist");
     if (playlist != nullptr) {
       if (!playlist->isString()) {
@@ -3211,14 +3301,12 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
 
 void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
                  std::vector<ImportReject>& rejects) {
-  // start from an empty user table
   out.assign(Registries::kUserCount, UserRecord());
   if (node == nullptr || !node->isObject()) {
     addImportReject(rejects, "users", "-", "-", "",
                     "users must be an object");
     return;
   }
-  // read each user key
   for (const auto& member : node->members) {
     int user = 0;
     if (!parseImportKey(member.first, Registries::kUserCount, user)) {
@@ -3289,14 +3377,12 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
 
 void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
                    std::vector<ImportReject>& rejects) {
-  // start from an empty device table
   out.assign(Registries::kDeviceCount, DeviceRecord());
   if (node == nullptr || !node->isObject()) {
     addImportReject(rejects, "devices", "-", "-", "",
                     "devices must be an object");
     return;
   }
-  // read each device key
   for (const auto& member : node->members) {
     int device = 0;
     if (!parseImportKey(member.first, Registries::kDeviceCount, device)) {
@@ -3390,7 +3476,6 @@ void handleConfigImport() {
   if (!requirePin()) {
     return;
   }
-  // parse the document
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3451,7 +3536,6 @@ void handleConfigImport() {
     return;
   }
 
-  // apply everything at once
   if (!slots.replaceAll(next_slots) ||
       !registries.replaceUsers(next_users) ||
       !registries.replaceDevices(next_devices)) {
@@ -3467,7 +3551,6 @@ void handleConfigImport() {
   // imported users start with no per-slot spotify tokens
   playback.pokeUserToken();
 
-  // count what was imported
   int slot_count = 0;
   for (const SlotRecord& record : next_slots) {
     if (record.rfid[0] != '\0' || record.name[0] != '\0' ||
@@ -3488,7 +3571,6 @@ void handleConfigImport() {
     }
   }
 
-  // report the result
   String body = "{\"ok\":true,\"applied\":{\"slots\":";
   body += slot_count;
   body += ",\"users\":";
@@ -3561,9 +3643,7 @@ void handleOtaRaw() {
   
   
   HTTPRaw& raw = server.raw();
-  // handle each raw body phase
   switch (raw.status) {
-    // start: authorize and check the size
     case RAW_START: {
       resetOtaState();
       String message;
@@ -3577,7 +3657,6 @@ void handleOtaRaw() {
         return;
       }
       size_t total = static_cast<size_t>(server.clientContentLength());
-      // reject sizes the update cannot hold
       if (total == 0 || total > 0x1A0000UL) {
         ota_state = OtaState::Denied;
         ota_error = "invalid firmware size";
@@ -3635,7 +3714,6 @@ void handleOtaRaw() {
                   static_cast<unsigned long>(ota_total));
         return;
       }
-      // finalize the image
       if (!Update.end(true)) {
         ota_error = updateErrorMessage();
         ota_state = OtaState::Failed;
@@ -3663,7 +3741,6 @@ void handleOtaRaw() {
 }
 
 void handleOta() {
-  // reject multipart uploads
   if (ota_multipart) {
     resetOtaState();
     sendError(400,
@@ -3896,21 +3973,18 @@ void handleDebugReaderInject() {
   if (!requirePin()) {
     return;
   }
-  // parse the injection request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // clear any injected tag
   const JsonValue* clear = doc.root()->get("clear");
   if (clear != nullptr && clear->type == JsonValue::kBool && clear->boolean) {
     reader.clearInjected();
     sendJson(200, "{\"ok\":true,\"injected\":false}");
     return;
   }
-  // require a tag to inject
   const JsonValue* tag = doc.root()->get("tag");
   if (tag == nullptr || !tag->isString() || tag->text.length() == 0) {
     sendError(400, "tag required (or clear=true)");
@@ -3955,7 +4029,6 @@ void handleDebugTagsPost() {
   if (!requirePin()) {
     return;
   }
-  // parse the command
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3969,7 +4042,6 @@ void handleDebugTagsPost() {
   }
   String arg = jsonString(doc.root()->get("arg"), "");
   String message;
-  // run it and report
   bool ok = tag_handler.debugCommand(op, arg, message);
   String body = "{\"ok\":";
   body += boolJson(ok);
@@ -3985,14 +4057,12 @@ void handleDebugProvider() {
   if (!requirePin()) {
     return;
   }
-  // parse the request
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // clear the fake provider
   const JsonValue* clear = doc.root()->get("clear");
   if (clear != nullptr && clear->type == JsonValue::kBool && clear->boolean) {
     test_provider.clear();
@@ -4002,7 +4072,6 @@ void handleDebugProvider() {
     sendJson(200, "{\"ok\":true,\"available\":false,\"sources\":[]}");
     return;
   }
-  // read availability and sources
   const JsonValue* available_node = doc.root()->get("available");
   bool available = true;
   if (available_node != nullptr && available_node->type == JsonValue::kBool) {
@@ -4045,7 +4114,6 @@ void handleDebugAgeDevice() {
   if (!requirePin()) {
     return;
   }
-  // read device and days
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -4143,7 +4211,6 @@ void handleDebugAppendUser() {
   if (!requirePin()) {
     return;
   }
-  // read account and label
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -4194,7 +4261,6 @@ void handleDebugSlotWrite() {
   if (!requirePin()) {
     return;
   }
-  // parse the write
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -4229,7 +4295,6 @@ void handleDebugSlotWrite() {
   body += ",\"reason\":\"";
   body += jsonEscape(reason.c_str());
   body += "\",\"value\":\"";
-  // read the value back
   String readback;
   if (field == SlotStore::kRfid) {
     slots.readRfid(slot, readback);
@@ -4275,7 +4340,6 @@ void handleDebugRawSlot() {
   if (!requirePin()) {
     return;
   }
-  // parse the write
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -4302,7 +4366,6 @@ void handleDebugRawSlot() {
     sendError(400, "field must be rfid, name or playlist");
     return;
   }
-  // store the raw value
   bool ok = slots.setRawField(slot, field, value_node->text);
   sendJson(ok ? 200 : 400,
            ok ? "{\"ok\":true,\"message\":\"raw value stored; reboot to test "
@@ -4318,7 +4381,6 @@ void handleDebugDisplayGet() {
 }
 
 bool jsonBoolMember(const JsonValue* root, const char* key, bool& out) {
-  // read an optional boolean member
   const JsonValue* node = root->get(key);
   if (node == nullptr || node->type != JsonValue::kBool) {
     return false;
@@ -4331,7 +4393,6 @@ void handleDebugDisplayPost() {
   if (!requirePin()) {
     return;
   }
-  // parse the command body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -4340,7 +4401,6 @@ void handleDebugDisplayPost() {
   }
   const JsonValue* root = doc.root();
 
-  // clamp the activation window
   long ms = jsonLong(root->get("ms"), 4000);
   if (ms <= 0) {
     ms = 4000;
@@ -4470,7 +4530,6 @@ void handleDebugDisplayPost() {
     display.backdateSpotifyUnreachable(static_cast<uint32_t>(backdate));
   }
 
-  // set now playing and random pick
   const JsonValue* now_playing = root->get("now_playing");
   if (now_playing != nullptr && now_playing->isString()) {
     display.setNowPlaying(now_playing->text);
@@ -4520,7 +4579,6 @@ void handleDebugDisplayPost() {
     display.debugSetTrayVisible(flag);
   }
 
-  // report what changed
   String body = "{\"ok\":true,\"activated\":";
   body += activated;
   body += ",\"menu_opened\":";
@@ -4555,7 +4613,6 @@ void handleDebugButtonsPost() {
     return;
   }
   const JsonValue* root = doc.root();
-  // read the injected event
   const String name = jsonString(root->get("button"));
   const String event = jsonString(root->get("event"));
   if (name.length() == 0 || event.length() == 0) {
@@ -4609,7 +4666,6 @@ void handleDebugLedPost() {
   if (!requirePin()) {
     return;
   }
-  // parse the command body
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -4676,7 +4732,6 @@ void handleDebugLedPost() {
     acted = true;
   }
 
-  // set brightness
   const JsonValue* brightness_node = root->get("brightness");
   if (brightness_node != nullptr) {
     bool brightness_ok = false;
@@ -4690,7 +4745,6 @@ void handleDebugLedPost() {
     acted = true;
   }
 
-  // set play mode
   const JsonValue* mode_node = root->get("play_mode");
   if (mode_node != nullptr) {
     bool mode_ok = false;
@@ -4703,7 +4757,6 @@ void handleDebugLedPost() {
     acted = true;
   }
 
-  // require at least one action
   if (!acted) {
     sendError(400, "no LED action supplied");
     return;
@@ -4880,7 +4933,6 @@ void checkFactoryResetHold() {
     return;
   }
 
-  // wait for a sustained hold
   Log.warn("BTN",
            "Random held at boot; keep it for 10 s for a FULL factory reset "
            "(all settings, tables and the PIN)");
@@ -5088,8 +5140,8 @@ void maybeMarkImageValid() {
   if (now - ota_health_since_ms < kOtaHealthStableMs) {
     return;
   }
-  Log.info("OTA", "health stable for %lu ms; marking running image valid",
-           static_cast<unsigned long>(now - ota_health_since_ms));
+  // one line per validation outcome: the stable-health gate itself is already
+  // logged when it opens, and the result line below carries the duration
   const esp_err_t rollback = esp_ota_mark_app_valid_cancel_rollback();
   if (rollback == ESP_OK) {
     Log.info("OTA",
@@ -5140,7 +5192,6 @@ void startNetworkServicesOnce() {
   ArduinoOTA.onError([](ota_error_t error) {
     Log.error("OTA", "error %u", static_cast<unsigned>(error));
   });
-  // mark network services ready
   ArduinoOTA.begin();
 
   Log.info("OTA", "ArduinoOTA ready on port 3232, hostname %s",
@@ -5206,7 +5257,6 @@ void setup() {
               "buttons and LED are not started");
   }
 
-  // load identity and stored config
   identity.begin(Log);
 
   if (!config.begin()) {
@@ -5251,7 +5301,6 @@ void setup() {
 
   
   
-  // start the display and led services
   display.begin(Log, identity, config, network, slots, registries, selections,
                 reader, tag_service, AP_PASSWORD);
 
@@ -5271,7 +5320,6 @@ void setup() {
 
   
   
-  // start the button service
   buttons.begin(Log, config, display, registries, notifications, playback);
   buttons.setLedService(&led);
   playback.setButtonService(&buttons);
@@ -5280,7 +5328,6 @@ void setup() {
   
   
   
-  // start the tag handler
   tag_handler.begin(Log, reader, slots, registries, selections, playback, config,
                     notifications, display, led);
   buttons.setPlayStopHandler(&tag_handler);
@@ -5407,6 +5454,7 @@ void setup() {
   server.on("/api/debug/nvs/corrupt", HTTP_POST, handleNvsCorrupt);
   server.on("/api/debug/nvs/schema", HTTP_POST, handleNvsSchema);
   server.on("/api/debug/log/pressure", HTTP_POST, handleDebugLogPressure);
+  server.on("/api/debug/memory", HTTP_GET, handleDebugMemoryGet);
   
   
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
@@ -5422,7 +5470,6 @@ void setup() {
   
   server.on("/api/debug/led", HTTP_GET, handleDebugLedGet);
   server.on("/api/debug/led", HTTP_POST, handleDebugLedPost);
-  // restart and fallback routes
   server.on("/api/restart", HTTP_POST, handleRestart);
   server.on("/api/debug/boot/safe-mode", HTTP_POST, handleDebugSafeMode);
   server.on("/api/debug/wdt/stall", HTTP_POST, handleDebugWdtStall);
@@ -5432,7 +5479,6 @@ void setup() {
   const char* header_keys[] = {"X-Vulpdex-Pin", "X-Jukeslot-Pin",
                                "Content-Type", "Accept-Encoding"};
   server.collectHeaders(header_keys, 4);
-  // start the server
   server.begin();
 
   
@@ -5516,7 +5562,6 @@ void loop() {
     maybeMarkImageValid();
   }
 
-  // start network services once connected
   if (!services_started && network.connected()) {
     startNetworkServicesOnce();
   }
@@ -5524,7 +5569,6 @@ void loop() {
   // service arduino ota
   ArduinoOTA.handle();
 
-  // apply scheduled link changes
   if (link_action_pending &&
       static_cast<int32_t>(millis() - link_action_at_ms) >= 0) {
     link_action_pending = false;
@@ -5535,10 +5579,8 @@ void loop() {
     }
   }
 
-  // apply scheduled network changes
   if ((net_apply_pending || net_reset_pending) &&
       static_cast<int32_t>(millis() - net_action_at_ms) >= 0) {
-    // reset or apply the stored network config
     const bool reset = net_reset_pending;
     net_apply_pending = false;
     net_reset_pending = false;

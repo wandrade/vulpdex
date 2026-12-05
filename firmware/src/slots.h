@@ -81,7 +81,6 @@ class SlotStore {
   String tableJson() const;
   bool putSlots(const JsonValue* slotsObject, std::vector<SlotFieldResult>& applied,
                 std::vector<SlotFieldResult>& rejected, String& error);
-  // remove, move and import helpers
   bool removeSlot(int slot, bool& ok, String& message);
   bool moveSlot(int from, int to, bool& ok, String& message);
   

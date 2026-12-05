@@ -7,10 +7,8 @@
 
 void Identity::begin(LogService& log) {
   uint8_t mac[6] = {0};
-  // read the station mac address
   esp_read_mac(mac, ESP_MAC_WIFI_STA);
 
-  // format the mac as uppercase hex
   snprintf(mac_, sizeof(mac_), "%02X:%02X:%02X:%02X:%02X:%02X",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
@@ -25,7 +23,6 @@ void Identity::begin(LogService& log) {
   snprintf(suffixUpper_, sizeof(suffixUpper_), "%02X", mac[5]);
 #endif
 
-  // build the lowercase suffix
   for (size_t i = 0; suffixUpper_[i] != '\0' && i < sizeof(suffixLower_) - 1; ++i) {
     char c = suffixUpper_[i];
     if (c >= 'A' && c <= 'Z') {

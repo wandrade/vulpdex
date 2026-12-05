@@ -8,7 +8,6 @@
 
 namespace {
 
-// log-friendly name for a toast level
 const char* levelName(NotifyLevel level) {
   switch (level) {
     case NotifyLevel::Warn:
@@ -255,32 +254,18 @@ const NotificationService::Definition* NotificationService::find(
 // expose the catalogue size
 size_t NotificationService::catalogueCount() { return kCatalogueCount; }
 
-// store one entry and log it
 void NotificationService::addFormatted(NotifyLevel level, const char* title,
                                        const char* code, bool persistent,
                                        const char* message) {
-  Entry& entry = entries_[next_];
-  entry.seq = ++total_;
-  entry.ms = millis();
-  entry.level = level;
-  entry.code = code != nullptr ? code : kUnknownCode;
-  entry.persistent = persistent;
-  entry.title = title != nullptr ? title : "";
-  entry.message = message != nullptr ? message : "";
-  next_ = (next_ + 1) % kMax;
-  if (size_ < kMax) {
-    ++size_;
-  }
-
-  // mirror the entry to the log at the matching level
-  Log.logf(level == NotifyLevel::Info
-               ? LogLevel::Info
-               : (level == NotifyLevel::Warn ? LogLevel::Warn : LogLevel::Error),
-           "NOTIFY", "%s: %s [%s]", entry.title.c_str(), entry.message.c_str(),
-           entry.code.c_str());
+  (void)level;
+  (void)persistent;
+  ++total_;
+  // the owning service logs the event once; this is a debug mirror only
+  Log.debug("NOTIFY", "%s: %s [%s]", title != nullptr ? title : "",
+            message != nullptr ? message : "",
+            code != nullptr ? code : kUnknownCode);
 }
 
-// format a message and store it
 void NotificationService::add(NotifyLevel level, const char* title,
                               const char* code, bool persistent,
                               const char* fmt, va_list ap) {
@@ -289,7 +274,6 @@ void NotificationService::add(NotifyLevel level, const char* title,
   addFormatted(level, title, code, persistent, message);
 }
 
-// emit a notification by code
 void NotificationService::emit(const char* code, ...) {
   StateGuard guard(__FILE__, __LINE__);
   const Definition* def = find(code);
@@ -310,7 +294,6 @@ void NotificationService::emit(const char* code, ...) {
   va_end(ap);
 }
 
-// emit the sample text for a code
 bool NotificationService::emitDemo(const char* code) {
   StateGuard guard(__FILE__, __LINE__);
   const Definition* def = find(code);
@@ -321,56 +304,19 @@ bool NotificationService::emitDemo(const char* code) {
   return true;
 }
 
-// append one entry as json
-void appendEntryJson(String& out, const NotificationService::Entry& entry) {
-  out += "{\"seq\":";
-  out += static_cast<unsigned long>(entry.seq);
-  out += ",\"ms\":";
-  out += static_cast<unsigned long>(entry.ms);
-  out += ",\"level\":\"";
-  out += levelName(entry.level);
-  out += "\",\"code\":\"";
-  appendEscaped(out, entry.code);
-  out += "\",\"persistent\":";
-  out += entry.persistent ? "true" : "false";
-  out += ",\"title\":\"";
-  appendEscaped(out, entry.title);
-  out += "\",\"message\":\"";
-  appendEscaped(out, entry.message);
-  out += "\"}";
-}
-
-// serialise the ring oldest first
+// the ring was removed with the notification UI; keep the API shape
 String NotificationService::json() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
-  out.reserve(128 + size_ * 220);
+  out.reserve(64);
   out += "{\"count\":";
   out += static_cast<unsigned long>(total_);
-  out += ",\"items\":[";
-  
-  for (size_t i = 0; i < size_; ++i) {
-    size_t index = (next_ + kMax - size_ + i) % kMax;
-    if (i != 0) {
-      out += ',';
-    }
-    appendEntryJson(out, entries_[index]);
-  }
-  out += "]}";
+  out += ",\"items\":[]}";
   return out;
 }
 
-// serialise the newest entry
 String NotificationService::lastJson() const {
-  StateGuard guard(__FILE__, __LINE__);
-  if (size_ == 0) {
-    return "null";
-  }
-  size_t index = (next_ + kMax - 1) % kMax;
-  String out;
-  out.reserve(260);
-  appendEntryJson(out, entries_[index]);
-  return out;
+  return "null";
 }
 
 // serialise the full catalogue

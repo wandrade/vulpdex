@@ -120,7 +120,6 @@ bool ConfigStore::begin() {
   if (!exists) {
     
     
-    // copy settings from the old namespace once
     if (migrateLegacyNamespace()) {
       exists = true;
     }
@@ -178,7 +177,6 @@ bool ConfigStore::begin() {
   return true;
 }
 
-// copy settings from the old namespace
 bool ConfigStore::migrateLegacyNamespace() {
   Preferences legacy;
   if (!legacy.begin(kLegacyNamespace, true)) {
@@ -192,7 +190,6 @@ bool ConfigStore::migrateLegacyNamespace() {
   bool ok = true;
   unsigned copied = 0;
 
-  // copy the numeric keys
   
   if (legacy.isKey("schema")) {
     ok = prefs_.putUShort("schema", legacy.getUShort("schema", kSchemaVersion)) && ok;
@@ -229,7 +226,6 @@ bool ConfigStore::migrateLegacyNamespace() {
     ++copied;
   }
 
-  // copy the string keys
   
   const char* const kStringKeys[] = {"user", "device", "pin", "version",
                                      "probe"};
@@ -262,7 +258,6 @@ bool ConfigStore::migrateLegacyNamespace() {
   return true;
 }
 
-// read settings and clamp bad values
 void ConfigStore::loadExisting() {
   config_.schema = prefs_.getUShort("schema", kSchemaVersion);
   copyString(config_.user, sizeof(config_.user), prefs_.getString("user", ""));
@@ -278,7 +273,6 @@ void ConfigStore::loadExisting() {
     snprintf(pin_, sizeof(pin_), "000000");
   }
 
-  // clamp values that fall outside their range
   if (config_.led_brightness > 100) {
     config_.led_brightness = 100;
   }
@@ -333,7 +327,6 @@ bool ConfigStore::writeDefaults() {
   return ok;
 }
 
-// persist a setting and bump the revision
 bool ConfigStore::setUser(const char* value) {
   StateGuard guard(__FILE__, __LINE__);
   copyString(config_.user, sizeof(config_.user), String(value));
@@ -501,7 +494,6 @@ String ConfigStore::probe() {
   return prefs_.getString("probe", "");
 }
 
-// read network settings
 bool ConfigStore::loadNetwork() {
   network_ = NetworkConfig();
 
@@ -528,7 +520,6 @@ bool ConfigStore::loadNetwork() {
   return true;
 }
 
-// write network settings
 bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
   Preferences net;
   if (!net.begin(kNetworkNamespace, false)) {
@@ -729,7 +720,6 @@ bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
   return true;
 }
 
-// log the loaded settings
 void ConfigStore::logSummary() const {
   log_.info("NVS",
             "schema=%u user='%s' device='%s' play=%u bright=%u volume=%.2f "

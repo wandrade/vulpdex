@@ -83,7 +83,6 @@ size_t utf8Next(const String& text, size_t index) {
   return i;
 }
 
-// format a number with two digits
 String twoDigit(int value) {
   char buffer[4];
   snprintf(buffer, sizeof(buffer), "%02d", value);
@@ -164,7 +163,6 @@ void DisplayService::begin(LogService& log, const Identity& identity,
   snprintf(ap_password_, sizeof(ap_password_), "%s",
            ap_password != nullptr ? ap_password : "");
 
-  // report the bus configuration
   log.info("DISP", "I2C SDA=GPIO4 SCL=GPIO5 400 kHz, SSD1306 0x%02X",
            kDisplayAddress);
 
@@ -220,7 +218,6 @@ void DisplayService::scanBus() {
       }
     }
   }
-  // report what answered
   if (found.length() == 0) {
     log_->warn("DISP", "I2C scan: no devices responded");
   } else {
@@ -464,7 +461,6 @@ void DisplayService::updateSplashTrigger() {
   if (splash_shown_) {
     return;
   }
-  // wait for wifi and time sync
   if (!network_->connected() || !network_->timeSynced()) {
     return;
   }
@@ -528,7 +524,6 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   return State::Status;
 }
 
-// report whether the link is down
 bool DisplayService::linkDown() const {
   StateGuard guard(__FILE__, __LINE__);
   // wifi dropped after a connection
@@ -560,18 +555,15 @@ void DisplayService::setDebugLinkDown(bool down) {
 void DisplayService::setSpotifyUnreachable(bool unreachable,
                                            bool token_present) {
   StateGuard guard(__FILE__, __LINE__);
-  // restart the outage timer on change
   if (unreachable && (!spotify_unreachable_ || token_present != spotify_token_present_)) {
     spotify_unreachable_since_ = millis();
   }
   spotify_unreachable_ = unreachable;
   spotify_token_present_ = token_present;
-  // clear the timer on recovery
   if (!unreachable) {
     spotify_unreachable_since_ = 0;
   }
   requestRefresh();
-  // log the new reachability
   log_->info("DISP", "debug spotify unreachable=%s token=%s",
              unreachable ? "yes" : "no", token_present ? "yes" : "no");
 }
@@ -784,7 +776,6 @@ void DisplayService::showSplash(uint32_t duration_ms) {
 
 
 
-// parse a stored selection number
 int DisplayService::selectedNumber(const String& value, int max) const {
   int number = 0;
   bool canonical = false;
@@ -794,15 +785,12 @@ int DisplayService::selectedNumber(const String& value, int max) const {
   return number;
 }
 
-// open the user or device menu
 bool DisplayService::openMenu(bool device) {
   StateGuard guard(__FILE__, __LINE__);
   menu_device_ = device;
-  // count entries for this menu type
   const int count = device ? Registries::kDeviceCount : Registries::kUserCount;
   int first = -1;
   int selected = -1;
-  // start from the saved selection
   const String selection = device ? selections_->device() : selections_->user();
   const int number = selectedNumber(selection, count);
   if (number > 0) {
@@ -823,11 +811,10 @@ bool DisplayService::openMenu(bool device) {
       selected_populated = true;
     }
   }
-  // refuse to open an empty menu
   if (first < 0) {
     menu_open_ = false;
     menu_index_ = -1;
-    log_->info("MENU", "%s no entries, not opened", device ? "device" : "user");
+    log_->debug("MENU", "%s no entries, not opened", device ? "device" : "user");
     return false;
   }
 
@@ -840,12 +827,11 @@ bool DisplayService::openMenu(bool device) {
   } else {
     menu_index_ = selected_populated ? selected : first;
   }
-  // mark the menu as open
   menu_start_ = menu_index_;
   menu_dirty_ = false;
   menu_open_ = true;
   requestRefresh();
-  log_->info("MENU", "%s open start=%d", device ? "device" : "user",
+  log_->debug("MENU", "%s open start=%d", device ? "device" : "user",
              menu_index_ >= 0 ? menu_index_ + 1 : 0);
   return true;
 }
@@ -856,7 +842,6 @@ bool DisplayService::scrollMenu(int direction) {
   if (!menu_open_ || direction == 0) {
     return false;
   }
-  // count entries for this menu
   const int count = menu_device_ ? Registries::kDeviceCount
                                  : Registries::kUserCount;
   const int from = menu_index_;
@@ -891,14 +876,13 @@ bool DisplayService::scrollMenu(int direction) {
     menu_index_ = index;
     menu_dirty_ = menu_index_ != menu_start_;
     requestRefresh();
-    log_->info("MENU", "%s move %d", menu_device_ ? "device" : "user",
+    log_->debug("MENU", "%s move %d", menu_device_ ? "device" : "user",
                index + 1);
     return true;
   }
   return false;
 }
 
-// confirm the current selection
 bool DisplayService::commitMenu() {
   StateGuard guard(__FILE__, __LINE__);
   if (!menu_open_) {
@@ -914,24 +898,23 @@ bool DisplayService::commitMenu() {
   const int count = device ? Registries::kDeviceCount : Registries::kUserCount;
   // ignore unchanged or invalid selections
   if (!dirty || index < 0 || index >= count) {
-    log_->info("MENU", "%s no commit", device ? "device" : "user");
+    log_->debug("MENU", "%s no commit", device ? "device" : "user");
     return false;
   }
   // skip empty entries
   const bool used = device ? registries_->deviceAt(index).used()
                            : registries_->userAt(index).used();
   if (!used) {
-    log_->info("MENU", "%s no commit (empty entry)", device ? "device" : "user");
+    log_->debug("MENU", "%s no commit (empty entry)", device ? "device" : "user");
     return false;
   }
-  // store the chosen number
   const String value = twoDigit(index + 1);
   if (device) {
     selections_->setDevice(value, nullptr, "menu");
   } else {
     selections_->setUser(value, nullptr, "menu");
   }
-  log_->info("MENU", "%s commit %d", device ? "device" : "user", index + 1);
+  log_->debug("MENU", "%s commit %d", device ? "device" : "user", index + 1);
   return true;
 }
 
@@ -939,7 +922,7 @@ bool DisplayService::commitMenu() {
 void DisplayService::closeMenu() {
   StateGuard guard(__FILE__, __LINE__);
   if (menu_open_) {
-    log_->info("MENU", "%s closed", menu_device_ ? "device" : "user");
+    log_->debug("MENU", "%s closed", menu_device_ ? "device" : "user");
   }
   menu_open_ = false;
   menu_dirty_ = false;
@@ -966,7 +949,6 @@ void DisplayService::buildMenuModel() {
     return;
   }
 
-  // collect the populated entries
   const int count = menu_device_ ? Registries::kDeviceCount
                                  : Registries::kUserCount;
   std::vector<int> populated;
@@ -978,7 +960,6 @@ void DisplayService::buildMenuModel() {
       populated.push_back(i);
     }
   }
-  // report the populated count
   menu_model_.count = static_cast<int>(populated.size());
   if (populated.empty()) {
     return;
@@ -1219,7 +1200,6 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
       }
     }
   }
-  // clear the glyph area in the buffer
   for (int row = 0; row < glyph_height; ++row) {
     for (int col = 0; col < glyph_width; ++col) {
       const int py = glyph_top + row;
@@ -1294,12 +1274,10 @@ void DisplayService::render(uint32_t now) {
   l3_device_offline_ = false;
   l3_device_clipped_ = false;
 
-  // clear and prepare the canvas
   g_display.clearBuffer();
   g_display.setDrawColor(1);
   g_display.setMaxClipWindow();
 
-  // dispatch to the active renderer
   switch (state_) {
     case State::Provisioning:
       renderProvisioning();
@@ -1383,7 +1361,6 @@ void DisplayService::renderMenu() {
       continue;
     }
     textTop(10, item.y, font, twoDigit(item.index));
-    // mark offline entries
     if (item.offline) {
       drawZz(26, item.y, row == 2 ? 0 : 1);
     }
@@ -1424,7 +1401,6 @@ void DisplayService::renderBrightness() {
   g_display.drawLine(0, 13, 127, 13);
   textTopCenter(18, kFont10, "Brightness");
   g_display.drawFrame(8, 34, 112, 14);
-  // clamp the level to a filled bar
   float level = static_cast<float>(inputs_.led_brightness) / 100.0f;
   if (level < 0.0f) {
     level = 0.0f;
@@ -1505,14 +1481,12 @@ void DisplayService::renderLinkDown() {
   }
 }
 
-// resolve the active cartridge
 bool DisplayService::activeCartridge(String& tag, int& slot, String& playlist,
                                      String& name) const {
   tag = "";
   slot = 0;
   playlist = "";
   name = "";
-  // apply the tag mode override
   bool present = false;
   if (tag_mode_ == "none") {
     present = false;
@@ -1533,14 +1507,12 @@ bool DisplayService::activeCartridge(String& tag, int& slot, String& playlist,
     name = slots_->at(index).name;
     playlist = slots_->at(index).playlist;
   }
-  // apply the playlist override
   if (playlist_override_.length() > 0) {
     playlist = playlist_override_;
   }
   return true;
 }
 
-// resolve the selected user label
 String DisplayService::selectedUserLabel(bool& valid) const {
   valid = false;
   const int number = selectedNumber(selections_->user(), Registries::kUserCount);
@@ -1559,7 +1531,6 @@ String DisplayService::selectedUserLabel(bool& valid) const {
   return String(user.account);
 }
 
-// resolve the selected device label
 String DisplayService::selectedDeviceLabel(bool& valid, bool& offline) const {
   valid = false;
   offline = false;
@@ -1578,7 +1549,6 @@ String DisplayService::selectedDeviceLabel(bool& valid, bool& offline) const {
   return String(device.displayName());
 }
 
-// report whether the selected device is offline
 bool DisplayService::selectedDeviceOffline() const {
   bool valid = false;
   bool offline = false;
@@ -1598,7 +1568,6 @@ void DisplayService::renderStatus(uint32_t now) {
   active_slot_ = slot;
   active_playlist_ = playlist;
 
-  // resolve the selected user and device
   const bool user_valid = inputs_.user_valid;
   const bool device_valid = inputs_.device_valid;
   const bool device_offline = inputs_.device_offline;
@@ -1637,7 +1606,6 @@ void DisplayService::renderStatus(uint32_t now) {
     scrollable = true;
   }
 
-  // save line one for the mirror
   l1_text_ = line1;
   l1_scrollable_ = scrollable;
   l1_offline_ = line1_offline;
@@ -1775,7 +1743,6 @@ void DisplayService::renderStatus(uint32_t now) {
   // divider above the icon bar
   g_display.drawLine(0, kDividerY, 127, kDividerY);
 
-  // pick the cartridge icon kind
   int kind = 0;
   if (present) {
     if (inputs_.cart_kind_override >= 0) {
@@ -1801,7 +1768,6 @@ void DisplayService::renderStatus(uint32_t now) {
 // draw the cartridge and mode icons
 void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
                                  int cartridge_kind) {
-  // apply the debug presence override
   bool present = cartridge_present;
   if (inputs_.cart_presence_mode == "present") {
     present = true;
@@ -1810,16 +1776,14 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
   }
   icon_present_ = present;
 
-  // start a slide animation on presence change
   if (present != cart_prev_present_) {
     cart_prev_present_ = present;
     cart_anim_dir_ = present ? 1 : -1;
     cart_anim_start_ms_ = now;
-    log_->info("DISP", "cartridge %s animation start",
+    log_->debug("DISP", "cartridge %s animation start",
                present ? "insert" : "remove");
   }
 
-  // compute the cartridge slide position
   float t = 1.0f;
   int oy = 0;
   bool draw = false;
@@ -1940,7 +1904,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
       g_display.drawLine(cx - 3, cy + 3, cx + 3, cy - 3);
     }
   }
-  // end the cartridge clip
   g_display.setMaxClipWindow();
 
   // transport icon
@@ -1974,7 +1937,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
 // fill a triangle span by span
 void DisplayService::fillTriangle(int x0, int y0, int x1, int y1, int x2,
                                   int y2) {
-  // sort the vertices by height
   if (y0 > y1) {
     int t = x0;
     x0 = x1;

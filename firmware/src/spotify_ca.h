@@ -1,6 +1,6 @@
 #pragma once
 
-// Phase 10 TLS hardening: pinned roots for the two Spotify hosts.
+// Pinned roots for the two Spotify hosts.
 //
 // api.spotify.com chains to DigiCert Global Root G2 (via the
 // "DigiCert Global G2 TLS RSA SHA256 2020 CA1" intermediate the server sends).

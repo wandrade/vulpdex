@@ -43,7 +43,6 @@ class LedService {
     kFamilyWhite = 4,
   };
 
-  // start and drive the service
   void begin(LogService& log, ConfigStore& config);
   void loop();
 
@@ -63,7 +62,6 @@ class LedService {
   
   
   
-  // run tag acknowledgement and rejection pulses
   void acknowledge();
   void reject();
   void clearTagFeedback();

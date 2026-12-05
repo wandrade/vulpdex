@@ -51,7 +51,6 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
-// format a number as two digits
 String twoDigit(int number) {
   char value[4];
   snprintf(value, sizeof(value), "%02d", number);
@@ -142,7 +141,6 @@ void PlaybackController::begin(LogService& log, NotificationService& notificatio
                                ConfigStore& config, Registries& registries,
                                SelectionStore& selections, DisplayService& display,
                                LedService& led, SpotifyClient& spotify) {
-  // remember every service and restore saved settings
   log_ = &log;
   notifications_ = &notifications;
   config_ = &config;
@@ -253,7 +251,6 @@ bool PlaybackController::available() const {
   return devices_valid_ && !devices_.empty();
 }
 
-// report every known device name
 void PlaybackController::sources(std::vector<String>& out) const {
   StateGuard guard(__FILE__, __LINE__);
   out.clear();
@@ -274,7 +271,6 @@ bool PlaybackController::targetOnline() const {
          target_.id.length() > 0;
 }
 
-// report the target name or a placeholder
 String PlaybackController::targetName() const {
   StateGuard guard(__FILE__, __LINE__);
   return target_.found ? target_.name : String("none");
@@ -309,7 +305,6 @@ bool PlaybackController::deferPushWithoutTarget(const char* label,
   return true;
 }
 
-// remember a 429 and notify once
 void PlaybackController::noteRateLimit(int retry_after) {
   uint32_t seconds = retry_after > 0 ? static_cast<uint32_t>(retry_after) : 1;
   if (seconds > 300) {
@@ -345,7 +340,6 @@ void PlaybackController::rememberDevice(const SpotifyDeviceInfo& device) {
   id_cache_.push_back(entry);
 }
 
-// find a device by normalized name
 bool PlaybackController::deviceByName(const String& name, SpotifyDeviceInfo& out,
                                       bool* online) const {
   String norm = Registries::normalizeDeviceName(name);
@@ -1035,7 +1029,6 @@ void PlaybackController::flushDeferredWrites() {
 }
 
 void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) {
-  // advance a running play job
   if (job_.kind == JobKind::Play) {
     if (job_.step == JobStep::PauseOthersResult) {
       if (state.valid && state.playing && state.device_id.length() > 0 &&
@@ -1066,7 +1059,6 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
       }
       return;
     }
-    // confirm playback on the target
     if (job_.step == JobStep::WaitPlayingResult) {
       if (static_cast<int32_t>(millis() - job_.deadline) >= 0) {
         notifications_->emit("play.start_failed", job_.target_name.c_str());
@@ -1107,7 +1099,6 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
 
 void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
   StateGuard guard(__FILE__, __LINE__);
-  // record the result and note rate limits
   request_pending_ = false;
   poll_cancel_logged_ = false;
   last_result_op_ = result.op;
@@ -1228,7 +1219,12 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
     }
     devices_error_ = result.error;
     last_error_ = String("device refresh: ") + result.error;
-    log_->warn("PLAY", "device refresh failed: %s", result.error.c_str());
+    if (result.error.indexOf("superseded") >= 0) {
+      // a user command overtook the periodic poll: expected, no line
+      log_->debug("PLAY", "device refresh failed: %s", result.error.c_str());
+    } else {
+      log_->warn("PLAY", "device refresh failed: %s", result.error.c_str());
+    }
     return;
   }
   onTransportResult(true);
@@ -1247,9 +1243,9 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
     }
     names += device.name;
   }
-  log_->info("PLAY", "device refresh: %u available (%s)",
-             static_cast<unsigned>(devices_.size()),
-             names.length() > 0 ? names.c_str() : "none");
+  log_->debug("PLAY", "device refresh: %u available (%s)",
+              static_cast<unsigned>(devices_.size()),
+              names.length() > 0 ? names.c_str() : "none");
   last_error_.clear();
 }
 
@@ -1262,7 +1258,11 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
     }
     poll_error_ = result.error;
     last_error_ = String("player poll: ") + result.error;
-    log_->debug("PLAY", "player poll failed: %s", result.error.c_str());
+    if (result.error.indexOf("superseded") >= 0) {
+      log_->debug("PLAY", "player poll failed: %s", result.error.c_str());
+    } else {
+      log_->warn("PLAY", "player poll failed: %s", result.error.c_str());
+    }
     return;
   }
   onTransportResult(true);
@@ -1302,7 +1302,6 @@ void PlaybackController::onTransportResult(bool ok) {
 }
 
 void PlaybackController::onCommand(const SpotifyResult& result) {
-  // log the result and notify refused commands
   if (result.ok) {
     log_->info("PLAY", "%s command ok", opName(result.op));
     return;
@@ -1438,7 +1437,6 @@ bool PlaybackController::requestPlayer() {
   return true;
 }
 
-// start requests for changing the active player
 bool PlaybackController::requestTransfer(const String& device_id, bool play) {
   if (request_pending_ || spotify_->busy()) {
     return false;
@@ -1652,7 +1650,6 @@ void PlaybackController::tickJobs() {
         }
       }
       return;
-    // apply shuffle unless the mode says otherwise
     case JobStep::StartShuffle:
       if (job_.mode == 2) {
         log_->info("PLAY", "shuffle skipped (Random Enhanced)");
@@ -1726,7 +1723,6 @@ void PlaybackController::failSource() {
   finishJob();
 }
 
-// clear the job and log completion
 void PlaybackController::finishJob() {
   ++state_revision_;
   if (job_.kind == JobKind::None) {
@@ -1737,7 +1733,6 @@ void PlaybackController::finishJob() {
   job_ = Job();
 }
 
-// drop the current job
 void PlaybackController::cancelJob(const char* reason) {
   StateGuard guard(__FILE__, __LINE__);
   if (job_.kind == JobKind::None) {
@@ -1768,7 +1763,7 @@ void PlaybackController::maybeSendUserCommands() {
     if (!poll_cancel_logged_) {
       poll_cancel_logged_ = true;
       ++poll_cancels_;
-      log_->info("PLAY", "periodic poll cancelled for a user command");
+      log_->debug("PLAY", "periodic poll cancelled for a user command");
     }
     return;
   }
@@ -2012,7 +2007,6 @@ bool PlaybackController::playContext(const String& playlist_uri,
   const uint32_t tag_origin = tag_origin_ms_;
   tag_origin_ms_ = 0;
   message = "";
-  // reject empty, unconfigured or rate limited requests
   if (playlist_uri.length() == 0) {
     message = "playlist is empty";
     return false;
@@ -2301,7 +2295,6 @@ bool PlaybackController::pauseDeviceByName(const String& name,
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
-  // reject empty names and rate limited requests
   String trimmed = name;
   trimmed.trim();
   if (trimmed.length() == 0) {

@@ -115,7 +115,6 @@ String trimCopy(const String& input) {
   return value;
 }
 
-// copy a string into a fixed buffer
 void copyTo(char* dst, size_t cap, const String& value) {
   if (cap == 0) {
     return;
@@ -287,7 +286,6 @@ bool Registries::timeValid() {
   return time(nullptr) > static_cast<time_t>(kUnixEpochFloor);
 }
 
-// return the current utc day number
 uint32_t Registries::todayUtcDay() {
   if (!timeValid()) {
     return 0;
@@ -313,7 +311,6 @@ DeviceRecord Registries::deviceAt(int index) const {
   return devices_[index];
 }
 
-// report whether the player source is up
 bool Registries::anyPlayerAvailable() const {
   StateGuard guard(__FILE__, __LINE__);
   return provider_ != nullptr && provider_->available();
@@ -345,12 +342,10 @@ void Registries::begin(LogService& log, NotificationService& notifications,
   // repair the selected user and device slots
   healUserSelection("boot");
   healDeviceSelection("boot");
-  // report readiness
   log_->info("REG", "registries ready, users=%d devices=%d", userCount(),
              deviceCount());
 }
 
-// open the user namespace
 void Registries::loadUsers() {
   user_nvs_ = user_prefs_.begin("users", false);
   if (!user_nvs_) {
@@ -366,7 +361,6 @@ void Registries::loadUsers() {
     userBlobKey(i, key, sizeof(key));
     UserBlob blob;
     size_t len = user_prefs_.getBytes(key, &blob, sizeof(blob));
-    // load a current record
     if (len == sizeof(blob) && blob.magic == kUserBlobMagic &&
         blob.version == kRegistryBlobVersion) {
       copyTo(users_[i].account, sizeof(users_[i].account), String(blob.account));
@@ -413,7 +407,6 @@ void Registries::loadUsers() {
   }
 }
 
-// open the device namespace
 void Registries::loadDevices() {
   device_nvs_ = device_prefs_.begin("devices", false);
   if (!device_nvs_) {
@@ -429,7 +422,6 @@ void Registries::loadDevices() {
     deviceBlobKey(i, key, sizeof(key));
     DeviceBlob blob;
     size_t len = device_prefs_.getBytes(key, &blob, sizeof(blob));
-    // load a current record
     if (len == sizeof(blob) && blob.magic == kDeviceBlobMagic &&
         blob.version == kDeviceBlobVersion) {
       copyTo(devices_[i].source, sizeof(devices_[i].source),
@@ -534,7 +526,6 @@ bool Registries::writeUserPrimary(int index) {
   return true;
 }
 
-// write one packed user record
 bool Registries::saveUser(int index) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
@@ -570,7 +561,6 @@ bool Registries::writeDevicePrimary(int index) {
   return device_prefs_.putBytes(key, &blob, sizeof(blob)) == sizeof(blob);
 }
 
-// write one packed device record
 bool Registries::saveDevice(int index) {
   ++revision_;
   if (!device_nvs_) {
@@ -1190,7 +1180,6 @@ bool Registries::putUsers(const JsonValue* usersObject,
                           std::vector<RegistryFieldResult>& rejected,
                           String& error) {
   StateGuard guard(__FILE__, __LINE__);
-  // reset the result lists
   applied.clear();
   rejected.clear();
   error = "";
@@ -1207,7 +1196,6 @@ bool Registries::putUsers(const JsonValue* usersObject,
   };
   std::vector<Change> changes;
 
-  // validate each requested user entry
   for (const auto& member : usersObject->members) {
     int index = 0;
     if (!parseIntKey(member.first, kUserCount, index)) {
@@ -1290,7 +1278,6 @@ bool Registries::putUsers(const JsonValue* usersObject,
       result.value = "";
       applied.push_back(result);
     } else {
-      // store the new account and label
       copyTo(users_[index].account, sizeof(users_[index].account),
              change.account);
       copyTo(users_[index].label, sizeof(users_[index].label), change.label);
@@ -1378,7 +1365,6 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
                                                     : trimmed_account.c_str());
     return false;
   }
-  // store the new account and label
   int index = free - 1;
   copyTo(users_[index].account, sizeof(users_[index].account), trimmed_account);
   copyTo(users_[index].label, sizeof(users_[index].label), trimmed_label);
@@ -1399,7 +1385,6 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
   return true;
 }
 
-// match the exact account
 int Registries::userIndexForSpotifyAccount(const String& id) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = id;
@@ -1419,7 +1404,6 @@ int Registries::userIndexForSpotifyAccount(const String& id) const {
   return 0;
 }
 
-// match normalized labels
 int Registries::userIndexForLabel(const String& label) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = normalizeDeviceName(label);
@@ -1544,7 +1528,6 @@ void Registries::wipeUserTokens() {
   }
 }
 
-// match normalized accounts
 int Registries::userIndexForAccount(const String& account) const {
   StateGuard guard(__FILE__, __LINE__);
   String target = normalizeDeviceName(account);
@@ -1596,7 +1579,6 @@ bool Registries::refreshUserLabel(int user, const String& label,
   if (trimmed == users_[user - 1].label) {
     return true;
   }
-  // store a changed label
   copyTo(users_[user - 1].label, sizeof(users_[user - 1].label), trimmed);
   saveUser(user - 1);
   changed = true;
@@ -1610,7 +1592,6 @@ bool Registries::putDevices(const JsonValue* devicesObject,
                             std::vector<RegistryFieldResult>& rejected,
                             String& error) {
   StateGuard guard(__FILE__, __LINE__);
-  // reset the result lists
   applied.clear();
   rejected.clear();
   error = "";
@@ -1629,7 +1610,6 @@ bool Registries::putDevices(const JsonValue* devicesObject,
   };
   std::vector<Change> changes;
 
-  // validate each requested device entry
   for (const auto& member : devicesObject->members) {
     int index = 0;
     if (!parseIntKey(member.first, kDeviceCount, index)) {
@@ -1706,7 +1686,6 @@ bool Registries::putDevices(const JsonValue* devicesObject,
     return true;
   }
 
-  // resolve the current online sources
   std::vector<String> raw;
   std::vector<String> norms;
   bool have_union = buildUnion(raw, norms);
@@ -1752,7 +1731,6 @@ bool Registries::putDevices(const JsonValue* devicesObject,
         }
       }
     }
-    // write the alias
     if (change.has_alias) {
       copyTo(devices_[index].alias, sizeof(devices_[index].alias),
              change.alias);
@@ -1832,7 +1810,6 @@ bool Registries::buildUnion(std::vector<String>& raw,
   std::vector<String> sources;
   provider_->sources(sources);
   std::vector<std::pair<String, String>> unique;
-  // drop blank and duplicate names
   for (const String& source : sources) {
     String trimmed = trimCopy(source);
     if (isBlank(trimmed)) {
@@ -1853,7 +1830,6 @@ bool Registries::buildUnion(std::vector<String>& raw,
       unique.emplace_back(trimmed, norm);
     }
   }
-  // sort the survivors
   std::sort(unique.begin(), unique.end(),
             [](const std::pair<String, String>& a,
                const std::pair<String, String>& b) {
@@ -1893,7 +1869,6 @@ bool Registries::refreshDevices(bool force, int& added,
     return false;
   }
 
-  // gather the current sources
   std::vector<String> raw;
   std::vector<String> norms;
   buildUnion(raw, norms);
@@ -1959,7 +1934,6 @@ bool Registries::refreshDevices(bool force, int& added,
     }
   }
 
-  // report names that did not fit
   if (!unmapped.empty()) {
     String list;
     for (const String& name : unmapped) {
@@ -1975,7 +1949,6 @@ bool Registries::refreshDevices(bool force, int& added,
   if (added > 0) {
     healDeviceSelection("refresh");
   }
-  // record the successful refresh
   status = "refreshed";
   Counters.inc("refreshes");
   log_->info("REG", "device refresh: %d added, %d unmapped, %d registered",
@@ -1999,7 +1972,6 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
     return false;
   }
 
-  // gather the current sources
   std::vector<String> raw;
   std::vector<String> norms;
   buildUnion(raw, norms);
@@ -2046,7 +2018,6 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
 
   // a prune can empty the selected device
   healDeviceSelection("prune");
-  // record the prune run
   last_prune_day_ = today;
   status = "pruned";
   Counters.inc("prunes");
@@ -2055,7 +2026,6 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
   return true;
 }
 
-// run the scheduled refresh and prune work
 void Registries::loop() {
   StateGuard guard(__FILE__, __LINE__);
   uint32_t now = millis();

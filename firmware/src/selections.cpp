@@ -8,7 +8,6 @@
 
 namespace {
 
-// copy and trim a stored value
 String trimCopy(const String& input) {
   String value = input;
   value.trim();
@@ -17,7 +16,6 @@ String trimCopy(const String& input) {
 
 }  
 
-// parse one- or two-digit selection numbers
 bool SelectionStore::parseNumber(const String& input, int max, int& out,
                                  bool& needs_canonical) {
   needs_canonical = false;
@@ -41,18 +39,15 @@ bool SelectionStore::parseNumber(const String& input, int max, int& out,
   } else {
     return false;
   }
-  // reject numbers outside the allowed range
   if (out < 1 || out > max) {
     return false;
   }
   char canonical[4];
-  // compare against the two-digit form
   snprintf(canonical, sizeof(canonical), "%02d", out);
   needs_canonical = value != canonical;
   return true;
 }
 
-// format a number as two digits
 String SelectionStore::canonical(int number) {
   char value[4];
   snprintf(value, sizeof(value), "%02d", number);
@@ -73,7 +68,6 @@ String SelectionStore::device() const {
 
 void SelectionStore::begin(LogService& log) {
   log_ = &log;
-  // open the selections namespace
   nvs_open_ = prefs_.begin("sel", false);
   if (!nvs_open_) {
     NvsGuard::logOpenFailure(*log_, "sel", false);
@@ -88,31 +82,26 @@ void SelectionStore::begin(LogService& log) {
   // repair stored values on boot
   if (user.length() > 0 && parseNumber(user, 12, number, repaired)) {
     user_ = canonical(number);
-    // persist the repaired value
     if (user_ != user) {
       save("user", user_);
       log_->warn("SEL", "repaired stored user '%s' to '%s'", user.c_str(),
                  user_.c_str());
     }
   } else if (user.length() > 0) {
-    // drop an invalid stored user
     log_->warn("SEL", "stored user '%s' is invalid; clearing", user.c_str());
     prefs_.remove("user");
   }
   if (device.length() > 0 && parseNumber(device, 24, number, repaired)) {
     device_ = canonical(number);
-    // persist the repaired value
     if (device_ != device) {
       save("device", device_);
       log_->warn("SEL", "repaired stored device '%s' to '%s'", device.c_str(),
                  device_.c_str());
     }
   } else if (device.length() > 0) {
-    // drop an invalid stored device
     log_->warn("SEL", "stored device '%s' is invalid; clearing", device.c_str());
     prefs_.remove("device");
   }
-  // report the loaded selections
   log_->info("SEL", "selections user='%s' device='%s'", user_.c_str(),
              device_.c_str());
 }
@@ -126,7 +115,6 @@ bool SelectionStore::save(const char* key, const String& value) {
     prefs_.remove(key);
     return true;
   }
-  // persist the value
   if (!NvsGuard::allowWrite(*log_, "sel", key)) {
     return false;
   }
@@ -153,13 +141,11 @@ bool SelectionStore::setUser(const String& value, bool* repaired,
   }
   int number = 0;
   bool needs = false;
-  // reject invalid numbers
   if (!parseNumber(trimmed, 12, number, needs)) {
     log_->warn("SEL", "%s: ignoring invalid user number '%s'", writer,
                trimmed.c_str());
     return false;
   }
-  // store and persist the canonical value
   user_ = canonical(number);
   save("user", user_);
   if (repaired != nullptr) {
@@ -186,13 +172,11 @@ bool SelectionStore::setDevice(const String& value, bool* repaired,
   }
   int number = 0;
   bool needs = false;
-  // reject invalid numbers
   if (!parseNumber(trimmed, 24, number, needs)) {
     log_->warn("SEL", "%s: ignoring invalid device number '%s'", writer,
                trimmed.c_str());
     return false;
   }
-  // store and persist the canonical value
   device_ = canonical(number);
   save("device", device_);
   if (repaired != nullptr) {
@@ -204,7 +188,6 @@ bool SelectionStore::setDevice(const String& value, bool* repaired,
   return true;
 }
 
-// clear the stored user
 void SelectionStore::clearUser(const char* writer) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
@@ -213,7 +196,6 @@ void SelectionStore::clearUser(const char* writer) {
   log_->info("SEL", "%s: user selection cleared", writer);
 }
 
-// clear the stored device
 void SelectionStore::clearDevice(const char* writer) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;

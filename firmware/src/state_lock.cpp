@@ -36,7 +36,6 @@ const char* baseName(const char* path) {
 
 }  
 
-// create the recursive mutex once
 void stateLockBegin() {
   if (g_mutex != nullptr) {
     return;
@@ -59,7 +58,6 @@ void stateLock() {
     return;
   }
   const uint32_t waited = nowUs() - start;
-  // record the longest wait
   if (waited > g_wait_max_us) {
     g_wait_max_us = waited;
   }

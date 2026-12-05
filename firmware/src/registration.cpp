@@ -7,7 +7,6 @@
 
 namespace {
 
-// copy and trim a label
 String trimCopy(const String& input) {
   String value = input;
   value.trim();
@@ -64,7 +63,6 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
 
 
 
-  // require a valid cartridge user command
   int user = 0;
   if (cartridge_user >= 1 && cartridge_user <= Registries::kUserCount &&
       registries_->userUsed(cartridge_user)) {
@@ -131,7 +129,6 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
   String friendly = resolved ? trimCopy(player_name) : String();
   String tail = accountTail(account);
 
-  // pick a label from the strongest source
   String label = caller;
   const char* source = "caller name";
   if (label.length() == 0) {

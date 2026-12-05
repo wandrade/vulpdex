@@ -181,18 +181,15 @@ normal log line.
   `POST /api/network/portal/close` before navigating, and the 90 s grace closes
   the AP if that request is lost. A failed join keeps the AP and the saved
   fields.
-- **Guided Spotify onboarding**: the **App credentials** card is always
-  visible and never collapsible. Its "Spotify app setup" instructions sit in
-  the same card as the Client ID/Secret/Refresh token fields: two columns on a
-  wide screen (instructions left, fields right) and stacked instructions above
-  the fields on a phone. The three owner steps, the developer dashboard link
-  and the exact redirect URI in a copyable code block are visible at the same
-  time as the inputs, without a click. **Users** is the only collapsible
-  section: it auto-opens when credentials are configured and no users exist,
-  collapses when users exist, and can be toggled by hand. The summary badges
-  show the configured state and user count. A footer shows the firmware
-  version from `/api/version` and the UI build, so a stale page is visible
-  after an OTA. Secrets are never shown in clear. The API flags are
+- **Guided Spotify onboarding**: the **App credentials** card holds the three
+  owner steps, the developer dashboard link and the exact redirect URI in a
+  copyable code block next to the Client ID/Secret/Refresh token fields.
+  **Users** is the only collapsible section. The page shows a one-line pointer
+  to `docs/spotify-setup_.md`; the full manual stays in the repository docs.
+  After credentials and one user exist, the page continues to Cartridges once.
+  The summary badges show the configured state and user count. A footer shows
+  the firmware version from `/api/version` and the UI build, so a stale page is
+  visible after an OTA. Secrets are never shown in clear. The API flags are
   `credentials_configured`, `users_count`, `user_slots_free` and
   `provisioning`, available on `/api/spotify` and under `onboarding` on
   `/api/status`.

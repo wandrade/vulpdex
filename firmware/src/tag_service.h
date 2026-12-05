@@ -12,7 +12,6 @@ class SlotStore;
 
 
 
-// add unknown tags and verify the write
 class TagService {
  public:
   // wire up the services
@@ -23,11 +22,9 @@ class TagService {
   // attach the led feedback
   void setLedService(LedService* led) { led_ = led; }
 
-  // run pending readback checks
   void loop();
 
   
-  // handle a newly sighted tag
   void onSighted(const String& uid);
 
   // activity counters

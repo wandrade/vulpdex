@@ -202,7 +202,7 @@ a{color:var(--accent)}
 </nav>
 </header>
 <!-- safe-mode banner shown from /api/version -->
-<div id="safe-banner" class="hidden" style="background:#5a1f1a;color:#fff;padding:10px 16px;font-weight:600;border-bottom:2px solid #D9A39C">SAFE MODE: firmware recovery boot. Reader, Spotify, MQTT, buttons and LED are disabled. Check the Log tab, then flash a known-good image or power-cycle.</div>
+<div id="safe-banner" class="hidden" style="background:#5a1f1a;color:#fff;padding:10px 16px;font-weight:600;border-bottom:2px solid #D9A39C">SAFE MODE: recovery boot. Reader, Spotify, MQTT, buttons and LED are off. Check Log, then flash a good image or power-cycle.</div>
 <!-- main content -->
 <main>
 <!-- dashboard panel -->
@@ -219,7 +219,7 @@ a{color:var(--accent)}
 <label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
 </div>
 <div class="row"><button id="settings-save" class="primary" disabled>Save playback settings</button></div>
-<p class="hint">LED brightness, play mode and volume are used during normal operation. Network, MQTT, Spotify, the web PIN and maintenance live under the gear.</p>
+<p class="hint">Network, MQTT, Spotify, PIN and maintenance are under the gear.</p>
 <p id="settings-msg" class="msg"></p>
 </div>
 <!-- advanced status -->
@@ -234,11 +234,11 @@ a{color:var(--accent)}
 <div class="card"><h2>Cartridges</h2>
 <!-- cartridge header and save -->
 <div class="table-head">
-<p class="hint" id="cart-instruction"><span id="cart-instruction-text">To register a new cartridge or configure a token, place it on the reader.</span> <span id="cart-reader-state" class="muted"></span></p>
+<p class="hint" id="cart-instruction"><span id="cart-instruction-text">Place a tag on the reader to add a cartridge.</span> <span id="cart-reader-state" class="muted"></span></p>
 <button id="cart-save" class="primary" disabled>Save cartridges</button>
 </div>
 <div id="cart-table"><span class="muted">loading...</span></div>
-<p class="hint">Only configured cartridges are listed. Every field is edited on its row: name, playlist and (for a new entry) RFID save when you press Enter or leave the field. The RFID of an existing cartridge is fixed, so use the bin to remove it first. Place an unknown tag on the reader to create a cartridge in the lowest free RFID slot. Music is grouped first, then other cartridges after the thick divider.</p>
+<p class="hint">Place a tag on the reader to add a cartridge. RFID is fixed; remove with the bin.</p>
 <p id="cart-msg" class="msg"></p>
 </div>
 </section>
@@ -253,7 +253,7 @@ a{color:var(--accent)}
 <!-- user actions -->
 <div class="users-actions"><button id="spotify-add-user" class="primary">Add User with Spotify</button><button id="user-save" class="primary" disabled>Save users</button><span id="spotify-user-count" class="muted"></span></div>
 </div>
-<p class="hint" id="spotify-users-hint">Click Add User, sign in with that person's Spotify account, and approve. The device stores their own refresh token in the user slot and shows the account in this table. Label and account are inline-editable, and the bin asks first.</p>
+<p class="hint" id="spotify-users-hint">Each user signs in with their own Spotify account.</p>
 <div id="user-table"><span class="muted">loading...</span></div>
 <p id="user-msg" class="msg"></p>
 </div>
@@ -264,16 +264,15 @@ a{color:var(--accent)}
 <div class="spotify-app-grid">
 <!-- setup instructions -->
 <div class="spotify-setup" id="spotify-setup">
-<h3>Spotify app setup</h3>
+<h3>Spotify setup</h3>
 <ol>
-<li>Open <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com/dashboard</a> and select the app whose client ID is already on the box.</li>
-<li>Edit <b>Settings -&gt; Redirect URIs</b>, add exactly:
+<li>Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">developer.spotify.com/dashboard</a>, add this redirect URI, copy the Client ID and secret:
 <div class="copyrow"><code id="spotify-redirect-uri">https://wandrade.github.io/vulpdex/spotify-callback.html</code><button id="spotify-copy-redirect" type="button">Copy</button></div>
-Exact string match, no trailing slash.</li>
-<li>Save.</li>
+</li>
+<li>Paste the Client ID and secret here, Save, Test.</li>
+<li>Add User with Spotify for each person, then continue to Cartridges.</li>
 </ol>
-<p class="hint">The same redirect URI must also be live on GitHub Pages from the project <code>docs/</code> folder.</p>
-@@SPOTIFY_SETUP@@
+<p class="hint">Full setup: <code>docs/spotify-setup_.md</code>.</p>
 </div>
 <!-- credential inputs -->
 <div class="spotify-fields">
@@ -282,7 +281,7 @@ Exact string match, no trailing slash.</li>
 <div class="row"><label class="grow">Client secret<input id="spotify-client-secret" type="password" maxlength="256" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><label class="grow">Refresh token<input id="spotify-refresh-token" type="password" maxlength="512" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><button id="spotify-save" class="primary">Save credentials</button><button id="spotify-test">Test connection</button></div>
-<p class="hint">The page never displays the secret or refresh token in clear, only whether they are stored. An empty field keeps the stored value. Saving tests the connection immediately and reports the account, scopes and last error.</p>
+<p class="hint">Secrets are never shown; an empty field keeps the stored value.</p>
 <p id="spotify-msg" class="msg"></p>
 </div>
 </div>
@@ -295,7 +294,7 @@ Exact string match, no trailing slash.</li>
 <div class="card"><h2>Devices</h2><div id="device-table"><span class="muted">loading...</span></div>
 <div class="row"><button id="device-refresh">Refresh from player source</button><button id="device-save" class="primary" disabled>Save aliases</button></div>
 <p id="device-refresh-msg" class="msg"></p>
-<p class="hint">Name is the display alias. Leave it empty to use the Spotify source. Source is read-only so matching, refresh and pruning stay by the real Spotify name. Use the bin to remove a device; the confirmation asks first.</p>
+<p class="hint">Name is an alias. Source is read-only. Remove with the bin.</p>
 <p id="device-msg" class="msg"></p>
 </div>
 </section>
@@ -303,7 +302,7 @@ Exact string match, no trailing slash.</li>
 <!-- device log panel -->
 <section id="panel-log">
 <div class="card"><h2>Device log</h2>
-<p class="hint">Every line the device is keeping in its 8 KB log ring, oldest first. New lines follow automatically while this tab is open. Older lines rotate out when the ring is full.</p>
+<p class="hint">New lines appear while this tab is open.</p>
 <div id="log-scroll" class="log-scroll" role="log" aria-live="off"><pre id="log-lines" style="margin:0;font:inherit;white-space:pre-wrap"></pre></div>
 <div class="log-foot"><p id="log-note" class="hint" style="margin:0"></p><button id="log-jump" class="hidden" type="button">Jump to latest</button></div>
 </div>
@@ -331,7 +330,7 @@ Exact string match, no trailing slash.</li>
 <label class="grow">Password<input id="wifi-password" type="password" maxlength="63" placeholder="blank keeps the stored one" autocomplete="new-password"></label>
 </div>
 <div class="row"><button id="wifi-save" class="primary">Save and connect</button><button id="wifi-scan">Scan networks</button></div>
-<p class="hint" id="wifi-pw-hint">Leave the password blank to keep the stored one. The fields and Save stay here after a successful or failed join.</p>
+<p class="hint" id="wifi-pw-hint">Leave the password blank to keep the stored one.</p>
 <div id="scan-msg" class="msg"></div>
 <!-- scanned networks -->
 <div id="wifi-scan-list" class="scan-list"></div>
@@ -356,9 +355,9 @@ Exact string match, no trailing slash.</li>
 <!-- provisioning controls -->
 <div class="card" id="network-maintenance-card"><h2>Provisioning</h2>
 <div class="row"><a href="/network">Open the provisioning page</a><button id="net-portal">Open setup AP</button><button id="net-refresh">Refresh</button></div>
-<p class="hint">The setup AP is <code id="ap-ssid-label">vulpdex</code> at <code>http://192.168.4.1/</code>. Its password is shown on the OLED provisioning screen. The AP, /api/network and /api/network/* are reachable without the PIN.</p>
+<p class="hint">Setup AP: <code id="ap-ssid-label">vulpdex</code> at <code>http://192.168.4.1/</code>. The password is on the OLED. These routes need no PIN.</p>
 <div class="row"><button id="net-only-reset" class="danger">Clear network settings only</button></div>
-<p class="hint"><b>Clear network settings only</b> forgets the Wi-Fi credentials and reconnects with the compiled ones. Cartridges, users, devices, Spotify, MQTT and the PIN are kept.</p>
+<p class="hint">Clears Wi-Fi only; everything else is kept.</p>
 <p id="net-msg" class="msg"></p>
 <p id="net-reset-msg" class="msg"></p>
 </div>
@@ -386,7 +385,7 @@ Exact string match, no trailing slash.</li>
 <label class="grow"><input id="mqtt-discovery" type="checkbox"> Home Assistant discovery</label>
 </div>
 <div class="row"><button id="mqtt-save" class="primary">Save MQTT settings</button><button id="mqtt-refresh">Refresh</button></div>
-<p class="hint">Off by default. When enabled the device publishes vulpdex/&lt;id&gt;/state and the slots, users and devices tables, retained, plus availability with a last will. Commands are cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device and cmd/slot.</p>
+<p class="hint">Publishes vulpdex/&lt;id&gt;/state, slots, users and devices, retained. Commands: cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device, cmd/slot.</p>
 <p id="mqtt-msg" class="msg"></p>
 </div>
 </div>
@@ -397,7 +396,7 @@ Exact string match, no trailing slash.</li>
 <div class="card"><h2>Web PIN</h2>
 <div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="set-pin-enabled" type="checkbox"> Require a web PIN (off by default)</label></div>
 <div class="row"><button id="pin-save" class="primary">Save PIN gate</button><button id="set-pin-change" disabled>Change PIN</button></div>
-<p class="hint">With the web PIN off, the page opens straight to Main and every API route is open, with no login or forced change. When it is on, the page asks for the six-digit PIN and the factory PIN <code>000000</code> must be changed on first login.</p>
+<p class="hint">With the PIN off, the page and API are open. The factory PIN <code>000000</code> must be changed when enabled.</p>
 <p id="pin-msg" class="msg"></p>
 </div>
 </div>
@@ -434,9 +433,8 @@ Exact string match, no trailing slash.</li>
 <div class="settings-pane" id="settings-pane-factory">
 <!-- full factory reset -->
 <div class="card"><h2>Factory reset</h2>
-<p class="hint">This is separate from the network-only reset because it erases every table, credential and setting.</p>
 <div class="row"><button id="factory-reset" class="danger">Fully factory reset EVERYTHING</button></div>
-<p class="hint"><b>Fully factory reset EVERYTHING</b> erases every table and setting, including Spotify and MQTT credentials, and resets the PIN to <code>000000</code>; the web PIN gate stays off until it is enabled again. The device reboots and does not rejoin the saved Wi-Fi; it uses the compiled credentials. Holding Random for 10 s at boot does the same reset. The button asks twice before it calls the endpoint.</p>
+<p class="hint">Erases all tables and settings, resets the PIN to <code>000000</code>, and reboots to compiled Wi-Fi. Holding Random for 10 s at boot does the same.</p>
 <p id="factory-msg" class="msg"></p>
 </div>
 </div>
@@ -813,7 +811,7 @@ function renderCartridges(preserveFocus) {
 // render rows or an empty hint
   $('cart-table').innerHTML = keys.length
     ? '<div class="scroll"><table class="cart-table"><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th><th>RFID</th><th class="cart-act"></th></tr></thead><tbody>' + body + '</tbody></table></div>'
-    : '<p class="muted">No cartridges configured. To register a new cartridge or configure a token, place it on the reader.</p>';
+    : '<p class="muted">No cartridges</p>';
   const newScroll = document.querySelector('#cart-table .scroll');
   if (newScroll) newScroll.scrollLeft = left;
   restoreInputFocus(focus);
@@ -862,7 +860,7 @@ async function saveCartridges() {
 // report rejected fields
     if (j.rejected && j.rejected.length) {
       for (const x of j.rejected) cartSetError(String(x.slot), x.field, x.reason);
-      setMsg('cart-msg', 'Not saved: fix the highlighted fields. Nothing was written.', true);
+      setMsg('cart-msg', 'Fix the highlighted fields.', true);
       return;
     }
 // apply saved values
@@ -938,7 +936,7 @@ async function loadCartridges() {
     updateCartSaveState();
     const conflicts = Object.keys(cartDirty).filter(k => !slotsCache[k]);
     if (conflicts.length) {
-      setMsg('cart-msg', 'Slot(s) ' + conflicts.join(', ') + ' were removed elsewhere. Your edits are kept. Save to re-apply or clear them.', true);
+      setMsg('cart-msg', 'Removed elsewhere: slots ' + conflicts.join(', ') + '. Re-apply to save.', true);
     }
   } catch (e) {
     $('cart-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
@@ -983,7 +981,7 @@ function renderUsers(preserveFocus) {
   }
   $('user-table').innerHTML = any
     ? '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-    : '<p class="muted">No users registered.</p>';
+    : '<p class="muted">No users</p>';
   restoreInputFocus(focus);
 }
 // update the user save button
@@ -1018,7 +1016,7 @@ async function saveUsers() {
     if (Object.prototype.hasOwnProperty.call(userDirty[key], 'account') &&
         userDirty[key].account === '' && (server.account || server.label)) {
       userSetError(key, 'account', 'Use the bin to remove this user.');
-      setMsg('user-msg', 'Not saved: use the bin to remove a user. Nothing was written.', true);
+      setMsg('user-msg', 'Remove the user with the bin first.', true);
       return;
     }
   }
@@ -1031,7 +1029,7 @@ async function saveUsers() {
     const j = await api('/api/users', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (j.rejected && j.rejected.length) {
       for (const x of j.rejected) userSetError(String(x.entry), x.field, x.reason);
-      setMsg('user-msg', 'Not saved: fix the highlighted fields. Nothing was written.', true);
+      setMsg('user-msg', 'Fix the highlighted fields.', true);
       return;
     }
     for (const x of (j.applied || [])) {
@@ -1078,6 +1076,15 @@ async function deleteUser(key) {
 // spotify onboarding state
 let spotifyCredentialsConfigured = false;
 let spotifyOnboardingKey = '';
+let onboardingMovedToCartridges = false;
+// continue to Cartridges once when setup is complete
+function maybeContinueToCartridges(configured, users) {
+  if (onboardingMovedToCartridges) return;
+  if (!configured || users < 1) return;
+  onboardingMovedToCartridges = true;
+  if (location.hash !== '#cartridges') history.replaceState(null, '', '#cartridges');
+  showTab('cartridges');
+}
 // decide which spotify sections show
 function spotifySectionState(flags) {
   const configured = !!flags.credentials_configured;
@@ -1102,6 +1109,7 @@ function applySpotifyOnboarding(flags) {
   const usersHint = $('spotify-users-hint');
   if (usersHint) usersHint.classList.toggle('hidden', users > 0);
   updateSpotifyAddUser();
+  maybeContinueToCartridges(configured, users);
 }
 // update the add user button
 function updateSpotifyAddUser() {
@@ -1138,7 +1146,7 @@ async function loadUsers() {
       return !server.account && !server.label;
     });
     if (conflicts.length) {
-      setMsg('user-msg', 'User(s) ' + conflicts.join(', ') + ' were removed elsewhere. Your edits are kept.', true);
+      setMsg('user-msg', 'Removed elsewhere: users ' + conflicts.join(', ') + '. Re-apply to save.', true);
     }
   } catch (e) { $('user-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
@@ -1196,7 +1204,7 @@ function renderDevices(preserveFocus) {
   }
   $('device-table').innerHTML = any
     ? '<div class="scroll"><table><thead><tr><th>Device</th><th>Name</th><th>Source</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-    : '<p class="muted">No devices registered.</p>';
+    : '<p class="muted">No devices</p>';
   restoreInputFocus(focus);
 }
 // update the device save button
@@ -1232,7 +1240,7 @@ async function saveDevices() {
     const j = await api('/api/devices', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (j.rejected && j.rejected.length) {
       for (const x of j.rejected) deviceSetError(String(x.entry), x.field + ': ' + x.reason);
-      setMsg('device-msg', 'Not saved: fix the highlighted aliases. Nothing was written.', true);
+      setMsg('device-msg', 'Fix the highlighted aliases.', true);
       return;
     }
     for (const x of (j.applied || [])) {
@@ -1284,7 +1292,7 @@ async function loadDevices() {
     updateDeviceSaveState();
     const conflicts = Object.keys(deviceDirty).filter(k => !(devicesCache[k] || {}).source);
     if (conflicts.length) {
-      setMsg('device-msg', 'Device(s) ' + conflicts.join(', ') + ' were removed elsewhere. Your edits are kept.', true);
+      setMsg('device-msg', 'Removed elsewhere: devices ' + conflicts.join(', ') + '. Re-apply to save.', true);
     }
   } catch (e) { $('device-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
@@ -1557,12 +1565,12 @@ async function waitForNetworkOutcome(ssid) {
         return;
       }
       if (i >= 5 && s.provisioning) {
-        setMsg('wifi-msg', 'Could not join ' + ssid + ' (' + stationStatusText(s.station_status) + '). The setup AP is still open at http://192.168.4.1/. Check the password and press Save again.', true);
+        setMsg('wifi-msg', 'Join failed (' + stationStatusText(s.station_status) + '). Check the password and press Save.', true);
         await loadNetwork();
         return;
       }
     } catch (e) {
-      setMsg('wifi-msg', 'Connection lost while joining ' + ssid + '. If it did not join, reconnect to the setup AP at http://192.168.4.1/ and try again. The SSID and Save are still on the device.', true);
+      setMsg('wifi-msg', 'Connection lost. Reconnect to http://192.168.4.1/ and press Save.', true);
       return;
     }
   }
@@ -1588,7 +1596,7 @@ async function saveWifi() {
     setMsg('wifi-msg', 'Saved. Joining ' + ssid + '...', false);
     await waitForNetworkOutcome(ssid);
   } catch (e) {
-    setMsg('wifi-msg', 'Save request failed: ' + e.message + '. If the station link dropped, reconnect to the setup AP at http://192.168.4.1/ and press Save again. The SSID and Save are still here.', true);
+    setMsg('wifi-msg', 'Save failed: ' + e.message + '. Reconnect to http://192.168.4.1/ and retry.', true);
   }
 }
 // wifi lock and open icons
@@ -1688,7 +1696,7 @@ async function exportConfig() {  try {
 // import a configuration
 async function importConfig() {
   const file = $('import-file').files[0];
-  if (!file) { setMsg('import-msg', 'Choose a JSON file first.', true); return; }
+  if (!file) { setMsg('import-msg', 'Choose a JSON file.', true); return; }
   $('import-report').innerHTML = '';
   try {
     const text = await file.text();
@@ -1696,7 +1704,7 @@ async function importConfig() {
     if (!j.ok) {
       const items = (j.rejected || []).map(x => '<li>' + esc([x.table, x.entry, x.field].filter(Boolean).join(' / ')) + ': ' + esc(x.reason) + '</li>').join('');
       $('import-report').innerHTML = '<ul class="rejects">' + items + '</ul>';
-      setMsg('import-msg', j.message || 'Document rejected; nothing was applied.', true);
+      setMsg('import-msg', j.message || 'Rejected.', true);
       return;
     }
     const a = j.applied || {};
@@ -1894,24 +1902,15 @@ async function fetchLog(reset) {
   const previous = logCursor;
   const j = await api('/api/log?since=' + logCursor);
   const lines = j.lines || [];
-  if (j.seeded) {
-    const seeded = (j.warnings || 0) + (j.errors || 0);
-    setLogNote(seeded > 0
-      ? 'Seeded the last ' + (j.warnings || 0) + ' warning(s) and ' + (j.errors || 0) + ' error(s). New lines follow live.'
-      : '');
-  } else if (j.gap) {
-    setLogNote(j.note || 'Lines were dropped from the live buffer; continuing from here.');
-  } else if (j.truncated) {
-    setLogNote(j.note || 'The live log buffer was truncated under memory pressure.');
+  if (previous > 0 && typeof j.next === 'number' && j.next < previous) {
+    setLogNote('log restarted');
   } else if (lines.length && lines[0].seq > expected) {
-    const missing = lines[0].seq - expected;
-    setLogNote(missing + ' earlier line(s) were dropped.');
+    setLogNote((lines[0].seq - expected) + ' earlier lines dropped');
+  } else if (j.gap) {
+    setLogNote('earlier lines dropped');
   }
   appendLogLines(lines);
   if (typeof j.next === 'number') {
-    if (!j.seeded && previous > 0 && j.next < previous) {
-      setLogNote('The log restarted; earlier lines are gone.');
-    }
     logCursor = j.next;
   }
 }
@@ -2011,6 +2010,7 @@ function handleSpotifyHash() {
     pollSpotifyLogin(0);
   } else if (login === 'ok') {
     setMsg('spotify-login-msg', 'Spotify user registered in slot ' + (params.get('slot') || '') + '.', false);
+    loadSpotify();
   } else if (login === 'error') {
     setMsg('spotify-login-msg', 'Spotify login failed (' + (params.get('code') || 'unknown') + '). Try again.', true);
   }

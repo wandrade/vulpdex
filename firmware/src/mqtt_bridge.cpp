@@ -70,7 +70,6 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
-// return a trimmed copy of a string
 String trimmed(const String& value) {
   String out = value;
   out.trim();
@@ -85,7 +84,6 @@ void MqttBridge::begin(LogService& log, ConfigStore& config,
                        SlotStore& slots, Registries& registries,
                        SelectionStore& selections, PlaybackController& playback,
                        TagHandler& tag_handler, LedService& led) {
-  // store service dependencies
   log_ = &log;
   config_ = &config;
   network_ = &network;
@@ -172,7 +170,6 @@ void MqttBridge::taskLoop() {
       continue;
     }
 
-    // apply configuration changes outside the main loop
     const uint32_t revision = config_->revision();
     if (cfg_dirty_ || revision != last_config_rev_seen_) {
       cfg_dirty_ = false;
@@ -527,7 +524,6 @@ bool MqttBridge::attemptConnect(const MqttConfig& cfg) {
     return false;
   }
 
-  // mark the connection healthy
   ++connects_;
   if (connects_ > 1) {
     ++reconnects_;
@@ -631,21 +627,18 @@ void MqttBridge::handleMessage(char* topic_name, uint8_t* payload,
   if (topic_name == nullptr) {
     return;
   }
-  // reject topics outside the command prefix
   String full(topic_name);
   String base = topic("cmd/");
   if (!full.startsWith(base)) {
     return;
   }
   String command = full.substring(base.length());
-  // copy the payload into a string
   String body;
   body.reserve(length);
   for (unsigned int i = 0; i < length; ++i) {
     body += static_cast<char>(payload[i]);
   }
 
-  // run the command and log the result
   String message;
   const bool ok = handleCommand(command, body, message);
   ++commands_;
@@ -661,7 +654,6 @@ void MqttBridge::handleMessage(char* topic_name, uint8_t* payload,
 
 bool MqttBridge::handleCommand(const String& command, const String& payload,
                                String& message) {
-  // dispatch each command to its handler
   message = "";
   const String value = trimmed(payload);
 
@@ -689,7 +681,6 @@ bool MqttBridge::handleCommand(const String& command, const String& payload,
     return true;
   }
   if (command == "volume") {
-    // parse the volume as a strict percentage
     if (value.length() == 0) {
       message = "volume requires 0-100";
       return false;
@@ -717,7 +708,6 @@ bool MqttBridge::handleCommand(const String& command, const String& payload,
     return handleSlotCommand(payload, message);
   }
 
-  // report an unknown command
   message = String("unknown command '") + command + "'";
   return false;
 }
@@ -781,7 +771,6 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
     message = error_out.length() > 0 ? error_out : "slot write refused";
     return false;
   }
-  // report the applied or rejected change
   if (!rejected.empty()) {
     message = rejected[0].reason;
     return false;
@@ -822,7 +811,6 @@ String MqttBridge::stateJson() {
   out += ",\"poll_ms\":";
   out += poll;
 
-  // report user and device selections
   out += ",\"selections\":{\"user\":\"";
   appendEscaped(out, selections_->user());
   out += "\",\"device\":\"";
@@ -840,7 +828,6 @@ String MqttBridge::stateJson() {
   out += ",\"led\":";
   out += led_->statusJson();
 
-  // report the current settings
   out += ",\"settings\":{\"play_mode\":";
   out += static_cast<unsigned>(cfg.play_mode);
   out += ",\"shuffle\":";
@@ -973,7 +960,6 @@ void MqttBridge::publishTables() {
 }
 
 void MqttBridge::publishAll() {
-  // publish every retained topic
   publishState();
   publishSlots();
   publishTables();
@@ -1163,7 +1149,6 @@ void MqttBridge::publishDiscovery() {
                                     {"Pause", "pause"},
                                     {"Next", "next"},
                                     {"Previous", "previous"}};
-  // publish a button for each transport command
   for (const Button& button : kButtons) {
     String t = String("homeassistant/button/") + node + "/" + button.command +
                "/config";
@@ -1184,7 +1169,6 @@ void MqttBridge::publishDiscovery() {
   }
 
   {
-    // publish the volume control
     String t = String("homeassistant/number/") + node + "/volume/config";
     String p = "{\"name\":\"Volume\",\"uniq_id\":\"";
     p += node;
@@ -1199,7 +1183,6 @@ void MqttBridge::publishDiscovery() {
   }
 
   {
-    // publish the tag count sensor
     String t = String("homeassistant/sensor/") + node + "/tags/config";
     String p = "{\"name\":\"Tag count\",\"uniq_id\":\"";
     p += node;
@@ -1212,7 +1195,6 @@ void MqttBridge::publishDiscovery() {
   }
 
   {
-    // publish the playing sensor
     String t = String("homeassistant/sensor/") + node + "/playing/config";
     String p = "{\"name\":\"Playing\",\"uniq_id\":\"";
     p += node;
@@ -1226,7 +1208,6 @@ void MqttBridge::publishDiscovery() {
 }
 
 void MqttBridge::clearDiscovery() {
-  // remove every discovery entity
   const String node = String("vulpdex_") + identity_->suffixLower();
   static const char* kPaths[] = {"button/x/play",   "button/x/pause",
                                  "button/x/next",   "button/x/previous",

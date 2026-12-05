@@ -35,7 +35,6 @@ class MqttBridge {
   static constexpr uint32_t kTaskStack = 8192;
   static constexpr UBaseType_t kTaskPriority = 1;
 
-  // start and drive the bridge
   void begin(LogService& log, ConfigStore& config, NetworkService& network,
              Identity& identity, NotificationService& notifications,
              ReaderService& reader, SlotStore& slots, Registries& registries,
@@ -50,7 +49,6 @@ class MqttBridge {
   // react to settings changes without blocking the caller
   void onConfigChanged();
 
-  // report bridge status
   String statusJson();
 
  private:

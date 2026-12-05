@@ -30,7 +30,18 @@ class LogService {
   void vlogf(LogLevel level, const char* tag, const char* fmt, va_list ap);
   void logf(LogLevel level, const char* tag, const char* fmt, ...)
       __attribute__((format(printf, 4, 5)));
-  void debug(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
+#ifdef VULPDEX_DEBUG_LOGS
+  void debug(const char* tag, const char* fmt, ...)
+      __attribute__((format(printf, 3, 4)));
+#else
+  // release builds compile DEBUG out entirely; enable with
+  // -DVULPDEX_DEBUG_LOGS for a diagnostic build only
+  void debug(const char* tag, const char* fmt, ...)
+      __attribute__((format(printf, 3, 4))) {
+    (void)tag;
+    (void)fmt;
+  }
+#endif
   void info(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void warn(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void error(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
@@ -93,6 +104,8 @@ class LogService {
   mutable uint32_t low_free_ = 0;
   mutable uint32_t low_largest_ = 0;
   bool last_log_low_ = false;
+  bool low_on_announced_ = false;
+  uint32_t last_low_on_ms_ = 0;
   // repeated WARN/ERROR suppression (one per 5 s in low mode)
   LogLevel rate_level_ = LogLevel::Info;
   char rate_tag_[16] = {0};

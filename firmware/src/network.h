@@ -124,7 +124,6 @@ class NetworkService {
     String security;
     bool secure = true;
   };
-  // scan and dedupe visible networks
   bool scanNetworks(std::vector<ScanEntry>& out, String& error);
 
  private:

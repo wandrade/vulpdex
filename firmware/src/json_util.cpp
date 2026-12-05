@@ -35,7 +35,6 @@ const JsonValue* JsonValue::at(size_t index) const {
 }
 
 String JsonValue::asString(const String& fallback) const {
-  // return the fallback for non-strings
   return type == kString ? text : fallback;
 }
 
@@ -49,7 +48,6 @@ class Parser {
  public:
   explicit Parser(const String& input) : s_(input) {}
 
-  // parse one value and reject trailing input
   JsonValue* parse(String& error) {
     skipWhitespace();
     JsonValue* value = parseValue(0, error);
@@ -122,7 +120,6 @@ class Parser {
     return nullptr;
   }
 
-  // parse an object and its members
   JsonValue* parseObject(int depth, String& error) {
     JsonValue* value = new JsonValue();
     value->type = JsonValue::kObject;
@@ -133,7 +130,6 @@ class Parser {
       ++pos_;
       return value;
     }
-    // read a key, colon and value
     while (true) {
       skipWhitespace();
       if (pos_ >= s_.length() || s_[pos_] != '"') {
@@ -176,7 +172,6 @@ class Parser {
     }
   }
 
-  // parse an array and its items
   JsonValue* parseArray(int depth, String& error) {
     JsonValue* value = new JsonValue();
     value->type = JsonValue::kArray;
@@ -210,7 +205,6 @@ class Parser {
     }
   }
 
-  // parse a quoted string
   JsonValue* parseString(String& error) {
     ++pos_;  
     JsonValue* value = new JsonValue();
@@ -222,7 +216,6 @@ class Parser {
     return value;
   }
 
-  // encode a code point as utf-8
   static void appendUtf8(String& out, uint32_t cp) {
     if (cp <= 0x7F) {
       out += static_cast<char>(cp);
@@ -241,7 +234,6 @@ class Parser {
     }
   }
 
-  // convert one hex digit
   static int hexDigit(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
@@ -249,7 +241,6 @@ class Parser {
     return -1;
   }
 
-  // read four hex digits
   bool parseHex4(uint32_t& out) {
     if (pos_ + 4 > s_.length()) {
       return false;
@@ -265,7 +256,6 @@ class Parser {
     return true;
   }
 
-  // copy the string body and decode escapes
   bool parseStringBody(String& out, String& error) {
     out = "";
     while (pos_ < s_.length()) {
@@ -281,7 +271,6 @@ class Parser {
         error = "unterminated escape in string";
         return false;
       }
-      // decode the escape sequence
       char escape = s_[pos_++];
       switch (escape) {
         case '"':
@@ -339,7 +328,6 @@ class Parser {
     return false;
   }
 
-  // parse true, false or null
   JsonValue* parseLiteral(String& error) {
     JsonValue* value = new JsonValue();
     if (s_.startsWith("true", pos_)) {
@@ -404,7 +392,6 @@ bool JsonDoc::parse(const String& input, String& error) {
   return root_ != nullptr;
 }
 
-// return a string node or the fallback
 String jsonString(const JsonValue* node, const String& fallback) {
   if (node == nullptr || node->type != JsonValue::kString) {
     return fallback;

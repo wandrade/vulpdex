@@ -122,7 +122,6 @@ void LedService::tick(uint32_t now) {
     updateDerived();
   }
 
-  // clear the optimistic family once it expires
   if (optimistic_active_ &&
       static_cast<int32_t>(now - optimistic_until_ms_) >= 0) {
     optimistic_active_ = false;
@@ -259,7 +258,6 @@ void LedService::clearOptimistic() {
 void LedService::acknowledge() {
   StateGuard guard(__FILE__, __LINE__);
   const uint32_t now = millis();
-  // start the green acknowledgement pulse
   ack_active_ = true;
   ack_start_ms_ = now;
   ack_last_on_ = false;
@@ -277,7 +275,6 @@ void LedService::acknowledge() {
 void LedService::reject() {
   StateGuard guard(__FILE__, __LINE__);
   const uint32_t now = millis();
-  // start the red rejection pulse
   reject_active_ = true;
   reject_start_ms_ = now;
   reject_last_on_ = false;
@@ -293,7 +290,6 @@ void LedService::reject() {
 
 void LedService::clearTagFeedback() {
   StateGuard guard(__FILE__, __LINE__);
-  // cancel any running tag feedback
   const bool was_active = ack_active_ || reject_active_;
   ack_active_ = false;
   reject_active_ = false;
@@ -456,7 +452,6 @@ void LedService::resetTransitions() {
 }
 
 void LedService::recordTransition(uint8_t kind, bool on, uint32_t elapsed) {
-  // copy the edge into the log
   Transition entry;
   entry.elapsed_ms = elapsed;
   entry.kind = kind;
@@ -489,7 +484,6 @@ void LedService::logTransition(uint8_t kind, bool on,
 
 String LedService::statusJson() const {
   StateGuard guard(__FILE__, __LINE__);
-  // build the led status response
   const uint8_t family = effectiveFamily();
   String out;
   out.reserve(260);
@@ -522,7 +516,6 @@ String LedService::statusJson() const {
 
 String LedService::debugJson() const {
   StateGuard guard(__FILE__, __LINE__);
-  // build the detailed led debug response
   const uint32_t now = millis();
   const uint8_t family = effectiveFamily();
   const uint8_t brightness = config_->config().led_brightness;
@@ -570,7 +563,6 @@ String LedService::debugJson() const {
   out += familyName(family);
   out += '"';
 
-  // report the optimistic family window
   out += ",\"optimistic\":{\"active\":";
   out += optimisticValid() ? "true" : "false";
   out += ",\"playing\":";
