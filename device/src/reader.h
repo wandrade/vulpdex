@@ -57,6 +57,15 @@ class ReaderService {
   // whether a failure came from the ACK phase, the response timeout or frame
   // parsing, and record the worst observed latencies.
   bool transactionActive() const { return state_ != State::Idle; }
+  // True once after each completed poll. The reader task runs the tag layer
+  // in that window, then starts the next continuous poll.
+  bool takePollFinished() {
+    if (!poll_finished_) {
+      return false;
+    }
+    poll_finished_ = false;
+    return true;
+  }
   uint32_t ackFailures() const { return ack_failures_; }
   uint32_t responseTimeouts() const { return response_timeouts_; }
   uint32_t parseFailures() const { return parse_failures_; }
@@ -137,6 +146,7 @@ class ReaderService {
   // it is running the RF command delayed or lost the InListPassiveTarget
   // response on the 0.13 reader task.
   uint32_t next_status_ms_ = 0;
+  volatile bool poll_finished_ = false;
   uint32_t retry_at_ms_ = 0;
   uint32_t ack_deadline_ms_ = 0;
   uint8_t ack_attempt_ = 0;

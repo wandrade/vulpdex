@@ -28,14 +28,13 @@ constexpr uint8_t PN532_COMMAND_IN_LIST_PASSIVE_TARGET = 0x4A;
 constexpr uint8_t PN532_RESPONSE_IN_LIST_PASSIVE_TARGET = 0x4B;
 
 constexpr uint32_t TAG_HOLD_MS = 1500;
-constexpr uint32_t POLL_INTERVAL_MS = 200;
 // 0.13.28 tested MxRtyPassiveActivation=1. This controller still ACKed and
 // then returned no frame at rest, so the finite-retry parameter does not make
 // the empty-field poll return NbTg=0 here. Per the coordinator's fallback, the
 // command keeps its proven two-byte form and silence is treated as a
-// zero-target read. 400 ms is the shortest window that caught the observed
-// 147-360 ms single-tag responses in 0.13.25/0.13.26.
-constexpr uint32_t RESPONSE_WAIT_MS = 400;
+// zero-target read. 0.13.32 polls continuously and allows 600 ms, which covers
+// the observed 147-335 ms tag responses with room for a tag placed mid-window.
+constexpr uint32_t RESPONSE_WAIT_MS = 600;
 constexpr uint32_t ACK_WAIT_MS = 10;
 constexpr uint8_t MAX_TARGETS = 2;
 
@@ -77,9 +76,10 @@ void ReaderService::begin(SlotStore* slots) {
   next_init_ms_ = millis() + 5000;
   if (initialized_) {
     log_.info("READER", "PN532 ready on SPI (SCK %u MOSI %u MISO %u CS %u, 1 MHz "
-                        "mode 0, MaxTg %u, poll %lu ms, hold %lu ms)",
+                        "mode 0, MaxTg %u, continuous poll, response window %lu "
+                        "ms, hold %lu ms)",
               kPinSck, kPinMosi, kPinMiso, kPinCs, MAX_TARGETS,
-              static_cast<unsigned long>(POLL_INTERVAL_MS),
+              static_cast<unsigned long>(RESPONSE_WAIT_MS),
               static_cast<unsigned long>(TAG_HOLD_MS));
   } else {
     log_.error("READER", "PN532 not responding; will retry every 5 s");
@@ -440,6 +440,7 @@ void ReaderService::forcePollFailures(uint32_t count) {
 }
 
 void ReaderService::finishPoll(bool ok) {
+  poll_finished_ = true;
   ++polls_;
   Counters.inc("polls");
   if (!ok) {
@@ -473,12 +474,12 @@ void ReaderService::finishPoll(bool ok) {
     return;
   }
 
-  // Poll every 200 ms. If one transaction overran the interval, start the next
-  // shortly after returning to the loop instead of bursting.
-  next_poll_ms_ = poll_start_ms_ + POLL_INTERVAL_MS;
-  if (static_cast<int32_t>(next_poll_ms_ - millis()) < 0) {
-    next_poll_ms_ = millis() + 10;
-  }
+  // Continuous polling: no inter-poll gap once a poll completes. A true
+  // transport/parse failure gets a 10 ms breather so a wedged controller
+  // cannot busy-loop; empty-field silence is a success and starts the next
+  // poll immediately. A no-tag poll spends the 600 ms window waiting, not
+  // spinning, because the task still delays 1 ms per pass.
+  next_poll_ms_ = millis() + (ok ? 0 : 10);
   state_ = State::Idle;
 }
 

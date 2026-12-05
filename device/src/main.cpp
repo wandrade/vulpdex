@@ -98,7 +98,15 @@ void readerTaskThunk(void*) {
     // between the command send and its ACK/response deadlines. The tag layer
     // runs in the idle window after each poll, at 10 ms granularity.
     reader.loop();
-    if (!reader.transactionActive()) {
+    if (reader.takePollFinished()) {
+      // Run the tag layer in the post-poll window, then start the next
+      // continuous poll in the same pass. The tag layer never sits between a
+      // command send and its ACK/response deadlines.
+      tag_service.loop();
+      tag_handler.loop();
+      last_tag_ms = millis();
+      reader.loop();
+    } else if (!reader.transactionActive()) {
       const uint32_t now = millis();
       if (static_cast<int32_t>(now - last_tag_ms) >= 10) {
         last_tag_ms = now;
@@ -526,8 +534,12 @@ void handleStatus() {
   if (!requirePin()) {
     return;
   }
+  // The Dashboard's fast poll only needs the live tag/player/like state. The
+  // full registries, Spotify, button, LED and counter blocks are left for the
+  // periodic full refresh, which keeps the single-client WebServer snappy.
+  const bool fast = server.hasArg("fast");
   String body;
-  body.reserve(4600);
+  body.reserve(fast ? 2600 : 4600);
   body += "{\"version\":\"";
   body += VULPDEX_VERSION;
   body += "\",\"id\":\"";
@@ -585,6 +597,20 @@ void handleStatus() {
   body += ",\"boot_window_ms\":";
   body += slots.bootWindow() ? static_cast<unsigned long>(5000 - millis()) : 0UL;
   body += "}";
+
+  if (fast) {
+    body += ",\"tag_handler\":";
+    body += tag_handler.statusJson();
+    body += ",\"notifications\":{\"count\":";
+    body += static_cast<unsigned long>(notifications.count());
+    body += "},\"mqtt\":";
+    body += mqtt.statusJson();
+    body += ",\"playback\":";
+    body += playback.statusJson();
+    body += '}';
+    sendJson(200, body);
+    return;
+  }
 
   body += ",\"registries\":{\"users\":";
   body += registries.usersSummaryJson();

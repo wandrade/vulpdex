@@ -1113,16 +1113,24 @@ SpotifyClient::Result SpotifyClient::doRequest(
   HostCache& cache = (host == kAccountsHost) ? accounts_cache_ : api_cache_;
   String connect_error;
   if (!connectHost(client, host, cache, connect_error)) {
-    result.transport = false;
-    result.status = 0;
-    result.error = connect_error;
-    ++failures_;
-    setError(result.error);
-    if (log_ != nullptr) {
-      log_->warn("SPOT", "HTTP %s %s: %s", method_text.c_str(),
-                 path_prefix.c_str(), connect_error.c_str());
+    // One clean reconnect. The ESP32 TLS stack occasionally fails the first
+    // handshake on a weak link; retrying once recovers most of those without
+    // hiding a persistent failure.
+    client.stop();
+    delay(100);
+    if (!connectHost(client, host, cache, connect_error)) {
+      result.transport = false;
+      result.status = 0;
+      result.error = connect_error;
+      ++failures_;
+      setError(result.error);
+      if (log_ != nullptr) {
+        log_->warn("SPOT", "HTTP %s %s: %s (after retry)",
+                   method_text.c_str(), path_prefix.c_str(),
+                   connect_error.c_str());
+      }
+      return result;
     }
-    return result;
   }
 
   HTTPClient http;
@@ -1229,11 +1237,18 @@ SpotifyClient::Result SpotifyClient::doRequest(
                  static_cast<unsigned long>(last_request_ms_));
     }
   }
+  const String conn_header = http.header("Connection");
   http.end();
   // A failed or refused request can leave a half-drained keep-alive socket.
   // Drop it so the next request starts a clean TLS connection.
   if (code < 0 || (code > 0 && code >= 400)) {
     client.stop();
+  }
+  if (log_ != nullptr) {
+    log_->debug("SPOT", "HTTP %s %s code=%d conn=%s client_after=%d",
+                method_text.c_str(), path_prefix.c_str(), code,
+                conn_header.length() > 0 ? conn_header.c_str() : "none",
+                client.connected() ? 1 : 0);
   }
   return result;
 }

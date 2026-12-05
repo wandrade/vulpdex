@@ -406,6 +406,23 @@ let activeTab = 'status';
 let lastNotifySeq = 0;
 let notifyPrimed = false;
 let timersStarted = false;
+let statusPollTimer = null;
+let fastStatusTicks = 0;
+function scheduleStatusPoll() {
+  if (statusPollTimer) clearTimeout(statusPollTimer);
+  const visible = document.visibilityState !== 'hidden';
+  const delay = visible ? 1200 : 3500;
+  statusPollTimer = setTimeout(async () => {
+    if (started && activeTab === 'dashboard' && (pin || !webPinEnabled)) {
+      fastStatusTicks++;
+      try {
+        if (!visible || fastStatusTicks % 5 === 0) await loadStatus();
+        else await loadStatusFast();
+      } catch (e) {}
+    }
+    scheduleStatusPoll();
+  }, delay);
+}
 let otaBaselineVersion = '';
 let otaBaselineBoot = 0;
 let slotsCache = {}, usersCache = {}, devicesCache = {};
@@ -534,17 +551,34 @@ function lookupDevice(value) {
   return value + (name ? ' - ' + esc(name) : '');
 }
 
+let lastStatusVersion = null;
 async function loadStatus() {
   try {
     const [s, u, d, v] = await Promise.all([api('/api/status'), api('/api/users'), api('/api/devices'), api('/api/version')]);
     usersCache = u.users || {};
     devicesCache = d.devices || {};
+    lastStatusVersion = v;
+    renderStatusData(s, v);
+  } catch (e) {
+    $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+  }
+}
+async function loadStatusFast() {
+  try {
+    const s = await api('/api/status?fast=1');
+    renderStatusData(s, lastStatusVersion);
+  } catch (e) {
+    $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
+  }
+}
+function renderStatusData(s, v) {
+    v = v || {};
     const r = s.reader || {};
     const p = s.playback || {};
     const player = p.player || {};
     const n = s.network || {};
     const mqtt = s.mqtt || {};
-    const h = v.health || {};
+    const h = (v && v.health) || {};
     const playingText = player.valid && player.track
       ? esc(player.track) + (player.artist ? ' — ' + esc(player.artist) : '') + ' on ' + esc(player.device || 'unknown')
       : (p.playing ? 'playing' : 'nothing playing');
@@ -555,7 +589,7 @@ async function loadStatus() {
       '<dt>Now playing</dt><dd>' + playingText + (p.playing ? '' : ' <span class="muted">(paused)</span>') + '</dd>' +
       '<dt>Selected user</dt><dd>' + lookupUser((s.selections || {}).user) + '</dd>' +
       '<dt>Selected device</dt><dd>' + lookupDevice((s.selections || {}).device) + '</dd>';
-    const lfs = v.littlefs || {};
+    const lfs = (v && v.littlefs) || {};
     $('advanced-kv').innerHTML =
       '<dt>Version</dt><dd>' + esc(s.version) + ' <span class="muted">' + esc(s.id) + '</span></dd>' +
       '<dt>Uptime</dt><dd>' + fmtUptime(s.uptime) + '</dd>' +
@@ -596,11 +630,7 @@ async function loadStatus() {
     updateCartStatus(s);
     updateLike(s.playback);
     applyProvisioningMode(!!(s.network && s.network.provisioning) || (location.hostname === '192.168.4.1' && !!(s.network && s.network.portal_open)));
-  } catch (e) {
-    $('status-reader').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
-  }
 }
-
 function initAdvancedStatus() {
   let on = false;
   try { on = localStorage.getItem('vulpdex_advanced_status') === '1'; } catch (e) {}
@@ -1675,7 +1705,7 @@ function startApp() {
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
-  const UI_BUILD = '2026-12-05.1';
+  const UI_BUILD = '2026-12-05.2';
   const footerUi = $('footer-ui');
   if (footerUi) footerUi.textContent = 'UI build ' + UI_BUILD;
   api('/api/version').then(v => {
@@ -1697,7 +1727,13 @@ function startApp() {
   pollNotifications(true);
   if (!timersStarted) {
     timersStarted = true;
-    setInterval(() => { if (activeTab === 'dashboard' && (pin || !webPinEnabled)) loadStatus(); }, 3500);
+    scheduleStatusPoll();
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && started && activeTab === 'dashboard') {
+        loadStatusFast();
+      }
+      scheduleStatusPoll();
+    });
     setInterval(() => pollNotifications(false), 2500);
     setInterval(() => {
       if (!started) return;
