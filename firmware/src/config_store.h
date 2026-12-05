@@ -92,6 +92,9 @@ class ConfigStore {
   
   // free form probe value
   bool setProbe(const char* value);
+  // fault test: write an unsupported schema so the next boot exercises the
+  // defaults+backup path
+  bool debugSetSchema(uint16_t schema);
   String probe();
 
   

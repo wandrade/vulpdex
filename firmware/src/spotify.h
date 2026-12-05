@@ -70,6 +70,8 @@ struct SpotifyResult {
   bool attempted = false;
   int status = 0;
   int retry_after = 0;
+  // wall time spent in the worker for this operation
+  uint32_t duration_ms = 0;
   // generation of the authorize request this result belongs to
   uint32_t seq = 0;
   String error;
@@ -116,6 +118,18 @@ class SpotifyClient {
   int lastStatus() const;
 
   uint32_t workerStackFree() const;
+  // last worker operation duration and cancelled periodic polls
+  uint32_t lastOpMs() const { return last_op_ms_; }
+  uint32_t pollsCancelled() const { return polls_cancelled_; }
+  // supervisor hooks: true when a job has exceeded its bounded run time
+  bool workerStalled(uint32_t now_ms) const;
+  bool workerRecover(const char* reason);
+  // ask the worker (never the caller) to release TLS clients, HTTP buffers
+  // and DNS caches under memory pressure
+  void requestDropCaches();
+  bool cachesDropped() const { return caches_dropped_; }
+  // ask the worker to drop a queued periodic poll for a user command
+  void cancelPendingPoll() { cancel_poll_ = true; }
 
   // load saved app credentials
   bool loadCredentials();
@@ -178,6 +192,10 @@ class SpotifyClient {
   // debug helpers for auth and network failures
   void debugExpireToken();
   void debugForceRateLimit(int seconds);
+  // synthetic server error for the 5xx fault test (one request)
+  void debugForceServerError(int code);
+  // fault test: hold the next job past the supervisor stall bound
+  void debugForceWorkerStall(uint32_t ms);
   bool debugSetHostIp(const String& host, const String& ip);
   void resetAuthFailure();
 
@@ -248,6 +266,7 @@ class SpotifyClient {
 
   // worker task and job execution
   static void workerThunk(void* arg);
+  void applyCachesDrop();
   void workerLoop();
   void executeJob(const Job& job, SpotifyResult& result);
   void publishSnapshot();
@@ -345,6 +364,13 @@ class SpotifyClient {
   int last_retry_after_ = 0;
   uint32_t last_request_ms_ = 0;
   volatile int forced_429_seconds_ = 0;
+  volatile int forced_5xx_code_ = 0;
+  volatile bool drop_caches_requested_ = false;
+  volatile bool caches_dropped_ = false;
+  volatile uint32_t debug_stall_job_ms_ = 0;
+  // supervisor heartbeat: a job that runs past the bound is treated as stalled
+  volatile uint32_t job_started_ms_ = 0;
+  volatile bool job_active_ = false;
 
   // tls clients and host caches
   WiFiClientSecure api_client_;
@@ -363,6 +389,10 @@ class SpotifyClient {
   SemaphoreHandle_t auth_sem_ = nullptr;
   TaskHandle_t worker_ = nullptr;
   volatile bool busy_ = false;
+  // periodic polls can be dropped when a user command is waiting
+  volatile bool cancel_poll_ = false;
+  volatile uint32_t last_op_ms_ = 0;
+  volatile uint32_t polls_cancelled_ = 0;
   SpotifyResult result_;
   SpotifyResult auth_result_;
   Snapshot snapshot_;

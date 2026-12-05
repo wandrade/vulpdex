@@ -70,6 +70,8 @@ class PlaybackController : public DeviceSourceProvider,
   bool playContext(const String& playlist_uri, const String& source_name,
                    uint8_t mode, String& message, long position_ms = 0);
   bool resumeSession(String& message);
+  // record the tag publish time for latency counters
+  void setTagLatencyOrigin(uint32_t ms) { tag_origin_ms_ = ms; }
   bool transferTo(const String& source_name, bool ghost_allowed,
                   String& message);
   bool pausePlayback(String& message);
@@ -82,6 +84,8 @@ class PlaybackController : public DeviceSourceProvider,
   void setLastPlayed(const String& player, const String& playlist);
   // force the selected per-user token to be re-read after a login
   void pokeUserToken();
+  // clear a request that was lost when the Spotify worker was recreated
+  void workerRecovered();
 
   
   
@@ -141,6 +145,14 @@ class PlaybackController : public DeviceSourceProvider,
     uint32_t deadline = 0;
     uint32_t next_ms = 0;
     bool ghost = false;
+    // one-call play fast path and its latency marks
+    bool fast = false;
+    bool fast_fallback = false;
+    bool play_sent = false;
+    bool shuffle_sent = false;
+    uint32_t tag_ms = 0;
+    uint32_t command_ms = 0;
+    uint32_t result_ms = 0;
   };
 
   // resolved target player
@@ -207,6 +219,12 @@ class PlaybackController : public DeviceSourceProvider,
   bool deviceByName(const String& name, SpotifyDeviceInfo& out,
                     bool* online = nullptr) const;
   bool deviceIdByName(const String& name, String& id) const;
+  // device id to use for transport commands: active player when it matches
+  String transportDeviceId() const;
+  // record the latency counters for the current intent
+  void noteTagCommand(uint32_t tag_ms);
+  void noteCommandResult(uint32_t result_ms);
+  void noteTagPlaying(uint32_t tag_ms);
   bool userDevice(const String& account, const String& label,
                   SpotifyDeviceInfo& out) const;
   void rememberDevice(const SpotifyDeviceInfo& device);
@@ -353,4 +371,13 @@ class PlaybackController : public DeviceSourceProvider,
   uint32_t rate_limit_events_ = 0;
   uint32_t last_job_started_ms_ = 0;
   uint32_t state_revision_ = 0;
+  // latency instrumentation raised by the tag path
+  uint32_t tag_origin_ms_ = 0;
+  uint32_t pending_resume_tag_ms_ = 0;
+  uint32_t last_tag_to_command_ms_ = 0;
+  uint32_t last_command_to_result_ms_ = 0;
+  uint32_t last_tag_to_playing_ms_ = 0;
+  uint32_t latency_samples_ = 0;
+  uint32_t poll_cancels_ = 0;
+  bool poll_cancel_logged_ = false;
 };

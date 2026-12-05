@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "nvs_guard.h"
 #include "state_lock.h"
 #include "version.h"
 
@@ -98,6 +99,9 @@ bool ConfigStore::begin() {
     // probe for an existing schema before opening
     Preferences probe;
     bool opened = probe.begin(kNamespace, true);
+    if (!opened) {
+      NvsGuard::logOpenFailure(log_, kNamespace, false);
+    }
     if (opened) {
       exists = probe.isKey("schema");
       raw_boot = probe.getULong("boot", 0);
@@ -109,7 +113,7 @@ bool ConfigStore::begin() {
   }
 
   if (!prefs_.begin(kNamespace, false)) {
-    log_.error("NVS", "cannot open namespace %s", kNamespace);
+    NvsGuard::logOpenFailure(log_, kNamespace, false);
     return false;
   }
 
@@ -138,6 +142,9 @@ bool ConfigStore::begin() {
     log_.warn("NVS", "schema %u differs from %u, rewriting defaults",
               static_cast<unsigned>(config_.schema),
               static_cast<unsigned>(kSchemaVersion));
+    // keep a compact backup of the rejected namespace in the log before the
+    // defaults overwrite it
+    NvsGuard::logNamespaceBackup(log_, kNamespace);
     if (!writeDefaults()) {
       return false;
     }
@@ -146,8 +153,17 @@ bool ConfigStore::begin() {
 
   // count this boot and store the version
   boot_count_ = prefs_.getULong("boot", 0) + 1;
-  size_t boot_written = prefs_.putULong("boot", boot_count_);
-  prefs_.putString("version", VULPDEX_VERSION);
+  size_t boot_written = 0;
+  if (NvsGuard::allowWrite(log_, kNamespace, "boot")) {
+    boot_written = prefs_.putULong("boot", boot_count_);
+    if (boot_written != sizeof(uint32_t)) {
+      NvsGuard::logWriteFailure(log_, kNamespace, "boot", sizeof(uint32_t),
+                                boot_written);
+    }
+    prefs_.putString("version", VULPDEX_VERSION);
+  } else {
+    log_.warn("NVS", "boot counter not persisted; continuing in RAM");
+  }
   log_.info("NVS", "boot counter %lu (raw %lu, stored %u bytes)",
             static_cast<unsigned long>(boot_count_),
             static_cast<unsigned long>(raw_boot),
@@ -291,6 +307,10 @@ bool ConfigStore::writeDefaults() {
   config_ = DeviceConfig();
   config_.schema = kSchemaVersion;
 
+  if (!NvsGuard::allowWrite(log_, kNamespace, "defaults")) {
+    log_.error("NVS", "defaults not written; keeping the previous namespace");
+    return false;
+  }
   prefs_.clear();
   bool ok = true;
   ok = prefs_.putUShort("schema", config_.schema) && ok;
@@ -308,7 +328,7 @@ bool ConfigStore::writeDefaults() {
   snprintf(pin_, sizeof(pin_), "%s", kept_pin);
 
   if (!ok) {
-    log_.error("NVS", "failed writing defaults");
+    NvsGuard::logWriteFailure(log_, kNamespace, "defaults", 1, 0);
   }
   return ok;
 }
@@ -318,14 +338,16 @@ bool ConfigStore::setUser(const char* value) {
   StateGuard guard(__FILE__, __LINE__);
   copyString(config_.user, sizeof(config_.user), String(value));
   ++revision_;
-  return ready_ && putOptionalString(prefs_, "user", config_.user);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "user") &&
+         putOptionalString(prefs_, "user", config_.user);
 }
 
 bool ConfigStore::setDevice(const char* value) {
   StateGuard guard(__FILE__, __LINE__);
   copyString(config_.device, sizeof(config_.device), String(value));
   ++revision_;
-  return ready_ && putOptionalString(prefs_, "device", config_.device);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "device") &&
+         putOptionalString(prefs_, "device", config_.device);
 }
 
 bool ConfigStore::setPlayMode(uint8_t value) {
@@ -335,7 +357,8 @@ bool ConfigStore::setPlayMode(uint8_t value) {
   }
   config_.play_mode = value;
   ++revision_;
-  return ready_ && prefs_.putUChar("play_mode", value);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "play_mode") &&
+         prefs_.putUChar("play_mode", value);
 }
 
 bool ConfigStore::setLedBrightness(uint8_t value) {
@@ -345,7 +368,8 @@ bool ConfigStore::setLedBrightness(uint8_t value) {
   }
   config_.led_brightness = value;
   ++revision_;
-  return ready_ && prefs_.putUChar("led_brightness", value);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "led_brightness") &&
+         prefs_.putUChar("led_brightness", value);
 }
 
 bool ConfigStore::setStoredVolume(float value) {
@@ -355,7 +379,8 @@ bool ConfigStore::setStoredVolume(float value) {
   }
   config_.stored_volume = value;
   ++revision_;
-  return ready_ && prefs_.putFloat("stored_volume", value);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "stored_volume") &&
+         prefs_.putFloat("stored_volume", value);
 }
 
 // update brightness without an nvs write during a ramp
@@ -382,7 +407,8 @@ bool ConfigStore::setShuffle(bool value) {
   StateGuard guard(__FILE__, __LINE__);
   config_.shuffle = value;
   ++revision_;
-  return ready_ && prefs_.putBool("shuffle", value);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "shuffle") &&
+         prefs_.putBool("shuffle", value);
 }
 
 bool ConfigStore::setRepeat(uint8_t value) {
@@ -392,14 +418,16 @@ bool ConfigStore::setRepeat(uint8_t value) {
   }
   config_.repeat = value;
   ++revision_;
-  return ready_ && prefs_.putUChar("repeat", value);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "repeat") &&
+         prefs_.putUChar("repeat", value);
 }
 
 bool ConfigStore::setWebPinEnabled(bool value) {
   StateGuard guard(__FILE__, __LINE__);
   config_.web_pin_enabled = value;
   ++revision_;
-  return ready_ && prefs_.putBool("web_pin_enabled", value);
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "web_pin_enabled") &&
+         prefs_.putBool("web_pin_enabled", value);
 }
 
 // web pin handling
@@ -432,6 +460,10 @@ bool ConfigStore::setPin(const String& value) {
   copyString(pin_, sizeof(pin_), value);
   bool ok = true;
   if (ready_) {
+    if (!NvsGuard::allowWrite(log_, kNamespace, "pin")) {
+      log_.error("NVS", "web PIN not persisted; RAM value still updated");
+      return false;
+    }
     if (value == "000000") {
       
       
@@ -450,7 +482,19 @@ bool ConfigStore::setPin(const String& value) {
 
 // free form probe value
 bool ConfigStore::setProbe(const char* value) {
-  return ready_ && putOptionalString(prefs_, "probe", value ? value : "");
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "probe") &&
+         putOptionalString(prefs_, "probe", value ? value : "");
+}
+
+bool ConfigStore::debugSetSchema(uint16_t schema) {
+  if (!ready_) {
+    return false;
+  }
+  const bool ok = prefs_.putUShort("schema", schema) == sizeof(uint16_t);
+  if (!ok) {
+    NvsGuard::logWriteFailure(log_, kNamespace, "schema", sizeof(uint16_t), 0);
+  }
+  return ok;
 }
 
 String ConfigStore::probe() {
@@ -488,10 +532,14 @@ bool ConfigStore::loadNetwork() {
 bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
   Preferences net;
   if (!net.begin(kNetworkNamespace, false)) {
-    log_.error("NVS", "cannot open namespace %s", kNetworkNamespace);
+    NvsGuard::logOpenFailure(log_, kNetworkNamespace, false);
     return false;
   }
 
+  if (!NvsGuard::allowWrite(log_, kNetworkNamespace, "network")) {
+    net.end();
+    return false;
+  }
   bool ok = true;
   ok = putOptionalString(net, "ssid", cfg.ssid) && ok;
   ok = putOptionalString(net, "password", cfg.password) && ok;
@@ -524,7 +572,11 @@ bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
 bool ConfigStore::clearNetwork() {
   Preferences net;
   if (!net.begin(kNetworkNamespace, false)) {
-    log_.error("NVS", "cannot open namespace %s", kNetworkNamespace);
+    NvsGuard::logOpenFailure(log_, kNetworkNamespace, false);
+    return false;
+  }
+  if (!NvsGuard::allowWrite(log_, kNetworkNamespace, "clear")) {
+    net.end();
     return false;
   }
   bool ok = net.clear();
@@ -635,10 +687,14 @@ bool ConfigStore::loadMqtt() {
 bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
   Preferences prefs;
   if (!prefs.begin(kMqttNamespace, false)) {
-    log_.error("NVS", "cannot open namespace %s", kMqttNamespace);
+    NvsGuard::logOpenFailure(log_, kMqttNamespace, false);
     return false;
   }
 
+  if (!NvsGuard::allowWrite(log_, kMqttNamespace, "mqtt")) {
+    prefs.end();
+    return false;
+  }
   bool ok = true;
   ok = prefs.putBool("enabled", cfg.enabled) && ok;
   ok = putOptionalString(prefs, "host", cfg.host) && ok;

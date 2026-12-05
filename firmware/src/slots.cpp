@@ -7,6 +7,7 @@
 
 #include "counter_store.h"
 #include "log.h"
+#include "nvs_guard.h"
 #include "state_lock.h"
 #include "notification.h"
 
@@ -300,7 +301,8 @@ void SlotStore::begin(LogService& log, NotificationService& notifications) {
 void SlotStore::load() {
   nvs_open_ = prefs_.begin("slots", false);
   if (!nvs_open_) {
-    log_->warn("SLOTS", "cannot open NVS namespace 'slots'; running in RAM");
+    NvsGuard::logOpenFailure(*log_, "slots", false);
+    log_->warn("SLOTS", "running in RAM without persistence");
     return;
   }
   // finish any multi-slot write interrupted by a power cut
@@ -325,6 +327,9 @@ void SlotStore::load() {
 
     // report a blob that does not match the current format
     if (blob_len > 0) {
+      NvsGuard::logCorruptRecord(*log_, "slots", key,
+                                 reinterpret_cast<const uint8_t*>(&blob),
+                                 blob_len);
       log_->warn("SLOTS",
                  "slot %02d record is not a valid v%u blob (%u bytes); "
                  "falling back to legacy keys",
@@ -375,9 +380,17 @@ bool SlotStore::writePrimary(int index) {
     prefs_.remove(key);
     return true;
   }
+  if (!NvsGuard::allowWrite(*log_, "slots", key)) {
+    return false;
+  }
   SlotBlob blob;
   fillSlotBlob(slots_[index], blob);
-  return prefs_.putBytes(key, &blob, sizeof(blob)) == sizeof(blob);
+  const size_t written = prefs_.putBytes(key, &blob, sizeof(blob));
+  if (written != sizeof(blob)) {
+    NvsGuard::logWriteFailure(*log_, "slots", key, sizeof(blob), written);
+    return false;
+  }
+  return true;
 }
 
 // write one whole record and report whether it reached nvs
@@ -427,6 +440,9 @@ bool SlotStore::recoverJournal() {
                      journal.count <= kCount;
   if (!valid) {
     if (len > 0) {
+      NvsGuard::logCorruptRecord(*log_, "slots", kSlotJournalKey,
+                                 reinterpret_cast<const uint8_t*>(&journal),
+                                 len);
       prefs_.remove(kSlotJournalKey);
     }
     // staged copies without a commit are harmless
@@ -467,6 +483,60 @@ bool SlotStore::recoverJournal() {
   return ok;
 }
 
+// fault test: write a journal commit record directly
+bool SlotStore::debugInjectTornJournal(bool complete) {
+  if (!nvs_open_) {
+    return false;
+  }
+  const int indices[2] = {0, 1};
+  if (complete) {
+    for (int i = 0; i < 2; ++i) {
+      char key[4];
+      slotJournalKey(indices[i], key, sizeof(key));
+      SlotBlob blob;
+      fillSlotBlob(slots_[indices[i]], blob);
+      if (prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+        return false;
+      }
+    }
+  } else {
+    // torn: the commit lands but the staged copies are gone
+    for (int i = 0; i < 2; ++i) {
+      char key[4];
+      slotJournalKey(indices[i], key, sizeof(key));
+      prefs_.remove(key);
+    }
+  }
+  SlotJournal journal;
+  memset(&journal, 0, sizeof(journal));
+  journal.magic = kSlotJournalMagic;
+  journal.version = kSlotJournalVersion;
+  journal.count = 2;
+  journal.indices[0] = 0;
+  journal.indices[1] = 1;
+  const size_t written =
+      prefs_.putBytes(kSlotJournalKey, &journal, sizeof(journal));
+  log_->warn("SLOTS", "fault test: %s journal injected (%u bytes)",
+             complete ? "complete" : "torn",
+             static_cast<unsigned>(written));
+  return written == sizeof(journal);
+}
+
+void SlotStore::debugClearJournal() { clearJournal(); }
+
+bool SlotStore::debugCorruptRecord(int index) {
+  if (!nvs_open_ || index < 0 || index >= kCount) {
+    return false;
+  }
+  char key[4];
+  slotBlobKey(index, key, sizeof(key));
+  const uint8_t junk[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33};
+  const size_t written = prefs_.putBytes(key, junk, sizeof(junk));
+  log_->warn("SLOTS", "fault test: corrupt record injected in slot %02d (%u bytes)",
+             index + 1, static_cast<unsigned>(written));
+  return written == sizeof(junk);
+}
+
 // stage, commit and apply a set of slots atomically
 bool SlotStore::persistRecords(const int* indices, int count) {
   StateGuard guard(__FILE__, __LINE__);
@@ -490,7 +560,13 @@ bool SlotStore::persistRecords(const int* indices, int count) {
     fillSlotBlob(slots_[index], blob);
     char key[4];
     slotJournalKey(index, key, sizeof(key));
-    if (prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+    if (!NvsGuard::allowWrite(*log_, "slots", key)) {
+      clearJournal();
+      return false;
+    }
+    const size_t staged = prefs_.putBytes(key, &blob, sizeof(blob));
+    if (staged != sizeof(blob)) {
+      NvsGuard::logWriteFailure(*log_, "slots", key, sizeof(blob), staged);
       log_->error("SLOTS", "slot journal stage failed for slot %02d",
                   index + 1);
       clearJournal();
@@ -506,8 +582,15 @@ bool SlotStore::persistRecords(const int* indices, int count) {
   for (int i = 0; i < count; ++i) {
     journal.indices[i] = static_cast<uint8_t>(indices[i]);
   }
-  if (prefs_.putBytes(kSlotJournalKey, &journal, sizeof(journal)) !=
-      sizeof(journal)) {
+  if (!NvsGuard::allowWrite(*log_, "slots", kSlotJournalKey)) {
+    clearJournal();
+    return false;
+  }
+  const size_t committed =
+      prefs_.putBytes(kSlotJournalKey, &journal, sizeof(journal));
+  if (committed != sizeof(journal)) {
+    NvsGuard::logWriteFailure(*log_, "slots", kSlotJournalKey, sizeof(journal),
+                              committed);
     log_->error("SLOTS", "slot journal commit failed");
     clearJournal();
     return false;

@@ -201,6 +201,8 @@ a{color:var(--accent)}
 <button data-tab="settings" id="settings-tab" class="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
 </nav>
 </header>
+<!-- safe-mode banner shown from /api/version -->
+<div id="safe-banner" class="hidden" style="background:#5a1f1a;color:#fff;padding:10px 16px;font-weight:600;border-bottom:2px solid #D9A39C">SAFE MODE: firmware recovery boot. Reader, Spotify, MQTT, buttons and LED are disabled. Check the Log tab, then flash a known-good image or power-cycle.</div>
 <!-- main content -->
 <main>
 <!-- dashboard panel -->
@@ -486,7 +488,7 @@ function scheduleStatusPoll() {
   if (statusPollTimer) clearTimeout(statusPollTimer);
 // poll faster while the page is visible
   const visible = document.visibilityState !== 'hidden';
-  const delay = visible ? 1200 : 3500;
+  const delay = visible ? 500 : 3500;
   statusPollTimer = setTimeout(async () => {
 // only poll on the dashboard
     if (started && activeTab === 'dashboard' && (pin || !webPinEnabled)) {
@@ -880,12 +882,28 @@ async function deleteCartridge(key) {
   const name = r.name || r.rfid || 'empty slot';
 // confirm removal
   if (!confirm('Remove cartridge ' + key + ' - ' + name + '?')) return;
+// drop the row immediately, restore it only if the request fails
+  const saved = Object.assign({}, r);
+  delete slotsCache[key];
+  delete cartDirty[key];
+  updateCartSaveState();
+  renderCartridges(true);
+  setMsg('cart-msg', 'Removing slot ' + key + '...', false);
   try {
     const j = await api('/api/slots/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({slot: Number(key)})});
-    delete cartDirty[key];
-    updateCartSaveState();
-    setMsg('cart-msg', j.message || (j.ok ? 'Removed slot ' + key : 'Not removed'), !j.ok);
-    await loadCartridges();  } catch (e) { setMsg('cart-msg', e.message, true); }
+    if (!j.ok) {
+      slotsCache[key] = saved;
+      renderCartridges(true);
+      setMsg('cart-msg', j.message || ('Not removed slot ' + key), true);
+      return;
+    }
+    setMsg('cart-msg', j.message || ('Removed slot ' + key), false);
+    await loadCartridges();
+  } catch (e) {
+    slotsCache[key] = saved;
+    renderCartridges(true);
+    setMsg('cart-msg', e.message, true);
+  }
 }
 // update the reader hint
 function updateCartStatus(s) {
@@ -1033,13 +1051,29 @@ async function deleteUser(key) {
   const u = usersCache[key] || {};
   const name = u.label || u.account || 'empty slot';
   if (!confirm('Remove user ' + key + ' - ' + name + '?')) return;
+// drop the row immediately, restore it only if the request fails
+  const saved = Object.assign({}, u);
+  delete usersCache[key];
+  delete userDirty[key];
+  updateUserSaveState();
+  renderUsers(true);
+  setMsg('user-msg', 'Removing user ' + key + '...', false);
   try {
     const j = await api('/api/users/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: Number(key)})});
-    delete userDirty[key];
-    updateUserSaveState();
-    setMsg('user-msg', j.message || (j.ok ? 'Removed user ' + key : 'Not removed'), !j.ok);
+    if (!j.ok) {
+      usersCache[key] = saved;
+      renderUsers(true);
+      setMsg('user-msg', j.message || ('Not removed user ' + key), true);
+      return;
+    }
+    setMsg('user-msg', j.message || ('Removed user ' + key), false);
     await loadUsers();
-    await loadSpotify();  } catch (e) { setMsg('user-msg', e.message, true); }
+    await loadSpotify();
+  } catch (e) {
+    usersCache[key] = saved;
+    renderUsers(true);
+    setMsg('user-msg', e.message, true);
+  }
 }
 // spotify onboarding state
 let spotifyCredentialsConfigured = false;
@@ -1218,12 +1252,28 @@ async function deleteDevice(key) {
   const d = devicesCache[key] || {};
   const name = d.alias || d.source || d.name || 'empty slot';
   if (!confirm('Remove device ' + key + ' - ' + name + '?')) return;
+// drop the row immediately, restore it only if the request fails
+  const saved = Object.assign({}, d);
+  delete devicesCache[key];
+  delete deviceDirty[key];
+  updateDeviceSaveState();
+  renderDevices(true);
+  setMsg('device-msg', 'Removing device ' + key + '...', false);
   try {
     const j = await api('/api/devices/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({device: Number(key)})});
-    delete deviceDirty[key];
-    updateDeviceSaveState();
-    setMsg('device-msg', j.message || (j.ok ? 'Removed device ' + key : 'Not removed'), !j.ok);
-    await loadDevices();  } catch (e) { setMsg('device-msg', e.message, true); }
+    if (!j.ok) {
+      devicesCache[key] = saved;
+      renderDevices(true);
+      setMsg('device-msg', j.message || ('Not removed device ' + key), true);
+      return;
+    }
+    setMsg('device-msg', j.message || ('Removed device ' + key), false);
+    await loadDevices();
+  } catch (e) {
+    devicesCache[key] = saved;
+    renderDevices(true);
+    setMsg('device-msg', e.message, true);
+  }
 }
 // load devices
 async function loadDevices() {
@@ -1300,10 +1350,26 @@ function markSettingDirty(key) {
 }
 // save playback settings
 async function saveEverydaySettings() {
+  const next = {
+    led: Number($('set-led').value),
+    mode: String($('set-mode').value),
+    volume: Number($('set-volume').value)
+  };
+// apply the edit optimistically before the request finishes
+  const prev = Object.assign({}, settingsServer);
+  const prevDirty = Object.assign({}, settingsDirty);
+  settingsServer = next;
+  settingsDirty = {led: false, mode: false, volume: false};
+  for (const id of ['set-led', 'set-mode', 'set-volume']) {
+    const el = $(id);
+    if (el) el.classList.remove('dirty');
+  }
+  updateSettingsSaveState();
+  setMsg('settings-msg', 'Saving...', false);
   const body = {settings: {
-    led_brightness: Number($('set-led').value),
-    play_mode: Number($('set-mode').value),
-    stored_volume: Number($('set-volume').value)
+    led_brightness: next.led,
+    play_mode: Number(next.mode),
+    stored_volume: next.volume
   }};
   try {
     const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
@@ -1317,7 +1383,17 @@ async function saveEverydaySettings() {
     }
     updateSettingsSaveState();
     setMsg('settings-msg', 'Saved: LED ' + j.settings.led_brightness + '%, mode ' + j.settings.play_mode + ', volume ' + j.settings.stored_volume + '.', false);
-  } catch (e) { setMsg('settings-msg', e.message, true); }
+  } catch (e) {
+    // restore the server values so the controls reflect the failed save
+    settingsServer = prev;
+    settingsDirty = prevDirty;
+    for (const key of ['led', 'mode', 'volume']) {
+      const el = key === 'led' ? $('set-led') : (key === 'mode' ? $('set-mode') : $('set-volume'));
+      if (el) el.classList.toggle('dirty', !!settingsDirty[key]);
+    }
+    updateSettingsSaveState();
+    setMsg('settings-msg', e.message, true);
+  }
 }
 // save the web pin gate
 async function savePinGate() {
@@ -1837,7 +1913,7 @@ function stopLogPolling() {
 function scheduleLogPoll() {
   stopLogPolling();
   if (!started || activeTab !== 'log') return;
-  const delay = document.visibilityState === 'hidden' ? 3500 : 1500;
+  const delay = document.visibilityState === 'hidden' ? 3500 : 500;
   logTimer = setTimeout(async () => {
     logTimer = null;
     if (!started || activeTab !== 'log') return;
@@ -1938,12 +2014,16 @@ function startApp() {
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
-  const UI_BUILD = '2026-12-05.7';
+  const UI_BUILD = '2026-12-05.9';
   const footerUi = $('footer-ui');
   if (footerUi) footerUi.textContent = 'UI build ' + UI_BUILD;
 // load version and routing
   api('/api/version').then(v => {
     $('devid').textContent = v.id || '';
+    if (v.safe_mode) {
+      const banner = $('safe-banner');
+      if (banner) banner.classList.remove('hidden');
+    }
     const footerFw = $('footer-firmware');
     if (footerFw) footerFw.textContent = 'firmware ' + (v.version || 'unknown');
     if (v.network && (v.network.provisioning || (location.hostname === '192.168.4.1' && v.network.portal_open))) {

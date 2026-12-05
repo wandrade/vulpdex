@@ -8,17 +8,22 @@ time dependency.
 
 Repository: <https://github.com/wandrade/vulpdex>
 
-Current firmware: **0.13.16**. It is built on the proven 0.11.2 reader base
-(the 0.12.2/0.12.3 reader experiments are deliberately absent), keeps the
-Vulpdex identity and NVS migration, and moves the reader/tag path, the web
-server and the LED animation into dedicated FreeRTOS tasks. The protocol bytes
-and timings are unchanged from 0.11.2: `InListPassiveTarget` with `MaxTg=2`
-and no `MxRtyPassiveActivation` byte, the 150 ms response wait, the 64-byte
-read window and the existing retry/recovery path. The 0.13.x line also adds
-the inline Dashboard/Cartridges/Spotify/Devices UI, per-device display
-aliases, the provisioning-only WiFi view and per-user Spotify Authorization
-Code + PKCE login. See "Task model and locking (0.13.16)" and "Phase status"
-below.
+Current firmware: **0.20.0**. It keeps the Vulpdex identity and NVS
+migration, the dedicated reader/tag, web and LED tasks, and the five-button
+model. The 0.19 line added an on-demand display refresh (35 ms coalescing floor
+over the 250 ms animation tick), a single-target PN532 fast path with a
+periodic `MaxTg=2` full scan, a one-call `PUT /v1/me/player/play?device_id=`
+start path, intent-first Spotify dispatch, active-player transport, optimistic
+display/LED/web feedback and a 500 ms visible web poll. Reader frame bytes,
+the 5 ms status cadence, the 600 ms response window, the no-tag silence
+handling and the 1500 ms hold are unchanged.
+
+The 0.20.0 line adds hardening: task-watchdog coverage for the main loop and
+reader task, service supervisors with rate-limited recovery, a persisted
+crash window and safe mode, delayed OTA validation with bootloader rollback,
+explicit NVS failure and corrupt-record handling, a heap-floor monitor, and a
+soak harness that exercises tags, buttons and web polls. See "Hardening
+(0.20.0)" and "Phase status" below.
 
 The release candidate stays below 1.0.0 because the 10-second Random-hold
 factory reset and a true VBUS loss are physical tests that cannot be
@@ -74,6 +79,16 @@ shares the scheduler with the idle task; measured under full reader/web load
 it still ticked and called `strip.show()`, at an effective **~75 ms** update
 interval rather than exactly 50 ms. That jitter is the cost of making it
 strictly lowest priority.
+
+The main loop and the reader task subscribe to the ESP task watchdog and reset
+it every iteration. The timeout is **20 s**, chosen from the measured worst
+main-loop iteration (8,602 ms in the blocking WiFi scan) and worst reader
+iteration (284 ms). A timeout prints the offending task and backtrace through
+the panic handler before resetting. `supervisorLoop()` runs in the main loop:
+it reinitialises the PN532 after 10 s without published polls, recreates the
+reader task if its loop counter freezes, and recreates the Spotify worker if a
+job exceeds 45 s. Recoveries are rate-limited to one per 60 s, and three failed
+cycles request safe mode instead of continuing to loop.
 
 One recursive FreeRTOS mutex with priority inheritance protects shared
 in-RAM state. The lock is only ever taken for a snapshot or a state update.
@@ -271,12 +286,13 @@ The partition table is `partitions.csv`.
 Every input is active low with `INPUT_PULLUP` and a 30 ms debounce. A tap is
 press plus release before 600 ms and fires exactly one action on release. A
 hold is 600 ms and fires exactly one hold. A release after a hold does nothing.
-There is no double-tap detection and no tap lockout: two quick taps produce two
-independent actions.
+There is no general double-tap detection and no tap lockout: two quick taps on
+Backward, Forward or Play produce two independent actions. Repeat and Random
+use a double press only for the splash gesture described below.
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | play/pause only | splash until release (suppressed while a menu is open) |
+| Play/Stop | play/pause only | LED brightness configure, release leaves |
 | Backward | previous (menu scroll on press) | volume down |
 | Forward | next (menu scroll on press) | volume up |
 | Random | cycle Normal/Random | device menu, release commits |
@@ -285,13 +301,17 @@ independent actions.
 A Play tap while any menu is open neither commits the menu nor starts
 playback.
 
-Holding Play at the 600 ms threshold shows the splash immediately and keeps it
-while the button is down, with no expiry. Release restores the previous screen
-and never toggles playback. The held splash is suppressed while a menu is open.
+Play hold and Repeat hold both enter LED brightness configure at the 600 ms
+threshold: the brightness screen appears, Forward/Backward adjust brightness
+at two points per 200 ms, and release returns to the status screen. There is
+no held-splash override. Two taps of **Repeat** or **Random** within a 300 ms
+release-to-press gap show the splash for 4 s instead of repeating the first
+action. The first tap still performs its normal action immediately; the second
+tap is consumed by the double press. A hold is not a tap and does not count.
 The splash itself shows three centred lines: `vulpdex-60.local`, the full URL
 `http://<ip>/`, and `vX.Y.Z`. The URL drops to the smaller font if font 10
 would clip. The boot splash remains a one-shot 4 s screen after the first join
-and NTP sync. The display mirror reports `held_splash`.
+and NTP sync.
 
 ## Repository layout
 
@@ -334,10 +354,12 @@ persistent PlatformIO cache, and the OTA password read from `secrets.h`.
 firmware/tools/pio.sh run
 ```
 
-The app must stay under 1664 KiB (1,703,936 bytes). The 0.13.16 image is
-1,587,488 bytes with 82,868 bytes of static RAM. Free heap on the test unit
-ranged from about 35 KB during Spotify TLS allocations to about 88 KB idle;
-the final idle sample was 87,964 B. The build generates `src/web_spa_generated.h` from
+The app must stay under 1664 KiB (1,703,936 bytes). The 0.20.0 image is
+**1,525,648 bytes**, 178,288 bytes below the slot limit, after `-fno-exceptions`
+and `-Wl,--relax`. Free heap on the test unit ranged from about 30 KB during
+Spotify TLS allocations under a dead MQTT broker to about 90 KB idle; the
+measured largest free block has fallen to 9,204 B under that combined load and
+recovered to 34,804 B after the pressure cleared. The build generates `src/web_spa_generated.h` from
 `src/web_spa.html` and regenerates `src/mdi_icons.h` from the reference MDI
 font when Pillow is available. The linker figure and `firmware.bin` size are
 recorded in `STEPLOG_.md`.
@@ -387,7 +409,22 @@ header, not `?pin=`. With the gate off (the default) it needs no header.
 An interrupted OTA is safe: the image is written to the inactive slot and
 otadata is only switched by `Update.end()`. Killing the sender leaves the
 running firmware and boot slot intact. A partially written inactive slot is
-overwritten by the next OTA.
+overwritten by the next OTA. A corrupt body is rejected by the image magic
+check (`Wrong Magic Byte`) and does not switch slots.
+
+### OTA rollback
+
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is enabled in the framework build.
+The firmware overrides Arduino's weak `verifyRollbackLater()` so `initArduino()`
+does not auto-validate a freshly booted OTA image. The image stays in
+`PENDING_VERIFY` until Wi-Fi is connected, NTP is synced, the reader is
+initialised and the web has served requests for a stable **60 s**. Only then
+does the main loop call `esp_ota_mark_app_valid_cancel_rollback()`. An image
+that never reaches that state is rolled back by the bootloader on the next
+reset. Verified on the device: a web OTA booted with state 1
+(`PENDING_VERIFY`); an immediate restart rolled back from `app1` to `app0`;
+a later OTA logged `running image marked valid after 60022 ms of stable
+health`.
 
 ## First login
 
@@ -485,14 +522,30 @@ enabled again. Network settings are gone, so the device rejoins with the
 compiled credentials (or opens the provisioning AP). This is also the PIN
 recovery path: a lost PIN can always be cleared with the physical hold.
 
+### Safe mode
+
+The `boot` NVS namespace stores the reset reason, boot count, crash count and
+an abnormal-reset count over a five-boot window. Three abnormal resets
+(`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`) inside that window set
+`safe_mode` for the next boot. A safe-mode boot brings up Wi-Fi, the web server
+and the stores only: reader hardware init, the reader/LED tasks and the
+reader/Spotify/MQTT/button/LED loops are skipped. The SPA shows a red safe-mode
+banner from `/api/version`, the log records the reason, and the flag is
+consumed so the following normal reset resumes full operation unless it crashes
+again. This prevents a bad image or a persistent hardware fault from
+bootlooping.
+
 ### Reader polling, empty-field silence and quiet recoveries
 
-The proven `InListPassiveTarget` command is the two-byte form: `MaxTg=2`,
-`BrTy=106k`, `MxRtyPassiveActivation` omitted. On this controller an empty
-antenna ACKs the command and then returns no frame. That is the controller's
-empty-field behavior, not a transport failure. Counting it as a failure and
-re-running SAM made 0.13.23-0.13.27 churn recoveries on a healthy reader. The
-earlier 0.12.x hardware conclusion was the same misreading.
+The `InListPassiveTarget` frame remains the two-byte form with
+`BrTy=106k` and `MxRtyPassiveActivation` omitted. 0.19.0 polls `MaxTg=1` for
+the single-target fast path and issues a `MaxTg=2` full scan every 800 ms and
+after any detection, so a second tag is refreshed inside the 1500 ms hold.
+On this controller an empty antenna ACKs the command and then returns no
+frame. That is the controller's empty-field behavior, not a transport failure.
+Counting it as a failure and re-running SAM made 0.13.23-0.13.27 churn
+recoveries on a healthy reader. The earlier 0.12.x hardware conclusion was the
+same misreading.
 
 0.13.28 changed the accounting. ACK-but-no-response is a zero-target read. It
 increments `response_timeouts` for diagnostics, not `failures`, and never
@@ -576,7 +629,13 @@ It is a diagnostic, not a failure. An injected-tag check also produced
 NVS commits a key atomically: an interrupted write leaves the old entry
 intact. Multi-field records (a slot's RFID/name/playlist, a user's
 account/label, a device's source/last-seen day) are therefore written as one
-packed blob under one key, with a magic and version header. Multi-slot batch
+packed blob under one key, with a magic and version header. A failed open or
+write logs the namespace, key, requested/written size and free/used entries;
+the service continues in RAM with the previous record intact and never resets
+or hangs. A nearly full partition (`free_entries < 8`) is logged as `(LOW)`.
+A record that fails its magic/version check is logged as a bounded hex backup
+and falls back to defaults. An unknown settings schema logs a compact key
+backup and rewrites defaults. Multi-slot batch
 writes (re-pack, move, import, replaceAll) first stage every new record under
 temporary keys, then write one commit record, then apply the primary keys.
 Boot finishes a committed journal before loading the tables, so a power cut
@@ -588,13 +647,21 @@ removal has not been tested (see `STEPLOG_.md`).
 ## Soak
 
 `tools/soak.sh` samples a running device every 5 minutes: HTTP reachability,
-version, boot count, free heap, reader polls/failures/recoveries, playing
-state, tag count, MQTT state and stored volume. It fetches `/api/version`
-once, then `/` once with `--compressed` (as a browser does) and records the
-response code, decoded body size, `Content-Encoding` and wire Content-Length.
-The single fetch avoids racing the one-client WebServer. It writes CSV and
+version, boot count, free heap, largest free block, reset reason, safe mode,
+reader polls/failures/recoveries, playing state, tag count, MQTT state, stored
+volume and the playback target. It fetches `/api/version` and `/api/status`,
+then `/` with `--compressed` (as a browser does), and records the response
+code, decoded body size, `Content-Encoding` and wire Content-Length. The
+sequential fetches avoid racing the one-client WebServer. It writes CSV and
 flags a reboot, a heap below 30 KB, an HTTP or web-code failure, a decoded SPA
-shorter than 40 KB, or new reader recoveries.
+shorter than 40 KB, new reader recoveries, safe mode, or a playback target
+containing Soundbar/Echo/Dot.
+
+Each sample also exercises the device when the playback target is
+`bazzite`/`MSI`: it injects a configured media tag for 2.5 s, clears the
+injection, and sends one synthetic Forward tap. This exercises the tag reader,
+tag handler, playback, buttons and web without moving playback to another
+device.
 
 ```sh
 # start (default output firmware/soak-YYYYMMDD.csv)
@@ -632,6 +699,8 @@ off (the default) and with the factory PIN when the gate is on.
 | 16 | Dirty-save, muted palette, boot-tag hint, selected-device playback target, reader accounting, 0.13.23-0.13.29 | UI/playback PASS in WebKit and on the live tag path. Reader accounting PASS at rest and with a tag: 0 failures, 0 recoveries, empty-field silence is zero targets, and tag `DB-C3-87-FE` held `count=1` with `max_response_ms=335` in the 400 ms window. 0.13.28 MxRty=1 still returned no frame at rest, so 0.13.29 keeps MxRty omitted. The 24 h soak has not been restarted. |
 | 17 | Liked Songs, Like button, OLED/web heart, notifications, 0.13.31 | Removed in 0.17.0. |
 | 18 | Like feature and sixth button removed, 0.17.0 | API, Spotify library calls, OLED heart, Dashboard control, `like.*` notifications, GPIO9 button and user menu removed. Five buttons remain. Reader unaffected. |
+| 19 | On-demand display, PN532 MaxTg=1 fast path, one-call play, intent priority, optimistic feedback, SPA 500 ms, button remap, 0.19.0 | PASS on the device: tag-to-visible median 50 ms (47-79 ms), PN532 MaxTg=1 median 25 ms vs MaxTg=2 median 64 ms with 10% 600 ms stalls, one-call play reached the command in 39-79 ms with no transfer, 100-cycle stress with 0 reboots, 0 reader failures/recoveries, heap floor 45.9 KB, every command/play targeted `bazzite`. Two-tag RF behaviour with two physical tags was measured before the tags left the reader; a fresh two-physical-tag run is PENDING. |
+| 20 | Watchdogs, supervisors, safe mode, OTA rollback, NVS failure handling, heap floor, fault injection, soak actions, 0.20.0 | PASS on the device for watchdog stall (task_wdt + panic log), reader/worker recovery, automatic safe mode, OTA pending-verify and rollback, delayed validation, aborted/corrupt OTA, NVS write failure, torn/complete journals, corrupt records, unknown schema, heap floor and TLS memory pressure. 24 h soak started 2026-12-05T13:52:31Z: **PENDING**. True VBUS loss, physical cable-pull OTA and the physical Random hold remain PENDING. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two

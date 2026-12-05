@@ -9,6 +9,7 @@
 
 #include "counter_store.h"
 #include "log.h"
+#include "nvs_guard.h"
 #include "state_lock.h"
 #include "notification.h"
 
@@ -336,8 +337,8 @@ void Registries::begin(LogService& log, NotificationService& notifications,
   // open the token namespace
   token_nvs_ = token_prefs_.begin("utok", false);
   if (!token_nvs_) {
-    log_->warn("REG", "cannot open NVS namespace 'utok'; per-user Spotify "
-                      "tokens are RAM only");
+    NvsGuard::logOpenFailure(*log_, "utok", false);
+    log_->warn("REG", "per-user Spotify tokens are RAM only");
   }
   
   
@@ -353,7 +354,8 @@ void Registries::begin(LogService& log, NotificationService& notifications,
 void Registries::loadUsers() {
   user_nvs_ = user_prefs_.begin("users", false);
   if (!user_nvs_) {
-    log_->warn("REG", "cannot open NVS namespace 'users'; RAM only");
+    NvsGuard::logOpenFailure(*log_, "users", false);
+    log_->warn("REG", "users table is RAM only");
     return;
   }
   // finish any multi-slot write interrupted by a power cut
@@ -373,6 +375,8 @@ void Registries::loadUsers() {
     }
     // fall back to legacy account and label keys
     if (len > 0) {
+      NvsGuard::logCorruptRecord(*log_, "users", key,
+                                 reinterpret_cast<const uint8_t*>(&blob), len);
       log_->warn("REG", "user %02d record is not a valid blob (%u bytes); "
                         "falling back to legacy keys",
                  i + 1, static_cast<unsigned>(len));
@@ -413,7 +417,8 @@ void Registries::loadUsers() {
 void Registries::loadDevices() {
   device_nvs_ = device_prefs_.begin("devices", false);
   if (!device_nvs_) {
-    log_->warn("REG", "cannot open NVS namespace 'devices'; RAM only");
+    NvsGuard::logOpenFailure(*log_, "devices", false);
+    log_->warn("REG", "devices table is RAM only");
     return;
   }
   // finish any multi-slot write interrupted by a power cut
@@ -462,6 +467,8 @@ void Registries::loadDevices() {
 
     // fall back to legacy source and day keys
     if (len > 0 || old_len > 0) {
+      NvsGuard::logCorruptRecord(*log_, "devices", key,
+                                 reinterpret_cast<const uint8_t*>(&blob), len);
       log_->warn("REG", "device %02d record is not a valid blob (%u bytes); "
                         "falling back to legacy keys",
                  i + 1, static_cast<unsigned>(len));
@@ -510,13 +517,21 @@ bool Registries::writeUserPrimary(int index) {
     user_prefs_.remove(key);
     return true;
   }
+  if (!NvsGuard::allowWrite(*log_, "users", key)) {
+    return false;
+  }
   UserBlob blob;
   memset(&blob, 0, sizeof(blob));
   blob.magic = kUserBlobMagic;
   blob.version = kRegistryBlobVersion;
   snprintf(blob.account, sizeof(blob.account), "%s", users_[index].account);
   snprintf(blob.label, sizeof(blob.label), "%s", users_[index].label);
-  return user_prefs_.putBytes(key, &blob, sizeof(blob)) == sizeof(blob);
+  const size_t written = user_prefs_.putBytes(key, &blob, sizeof(blob));
+  if (written != sizeof(blob)) {
+    NvsGuard::logWriteFailure(*log_, "users", key, sizeof(blob), written);
+    return false;
+  }
+  return true;
 }
 
 // write one packed user record
@@ -608,6 +623,9 @@ bool Registries::recoverUserJournal() {
       journal.count <= kUserCount;
   if (!valid) {
     if (len > 0) {
+      NvsGuard::logCorruptRecord(*log_, "users", kUserJournalKey,
+                                 reinterpret_cast<const uint8_t*>(&journal),
+                                 len);
       user_prefs_.remove(kUserJournalKey);
     }
     // staged copies without a commit are harmless
@@ -662,6 +680,9 @@ bool Registries::recoverDeviceJournal() {
       journal.count <= kDeviceCount;
   if (!valid) {
     if (len > 0) {
+      NvsGuard::logCorruptRecord(*log_, "devices", kDeviceJournalKey,
+                                 reinterpret_cast<const uint8_t*>(&journal),
+                                 len);
       device_prefs_.remove(kDeviceJournalKey);
     }
     for (int i = 0; i < kDeviceCount; ++i) {
@@ -701,6 +722,125 @@ bool Registries::recoverDeviceJournal() {
   return ok;
 }
 
+// fault test: write a user or device journal commit directly
+bool Registries::debugInjectTornJournal(bool users, bool complete) {
+  if (users) {
+    if (!user_nvs_) {
+      return false;
+    }
+    const int indices[2] = {0, 1};
+    if (complete) {
+      for (int i = 0; i < 2; ++i) {
+        char key[4];
+        userJournalKey(indices[i], key, sizeof(key));
+        UserBlob blob;
+        memset(&blob, 0, sizeof(blob));
+        blob.magic = kUserBlobMagic;
+        blob.version = kRegistryBlobVersion;
+        snprintf(blob.account, sizeof(blob.account), "%s",
+                 users_[indices[i]].account);
+        snprintf(blob.label, sizeof(blob.label), "%s",
+                 users_[indices[i]].label);
+        if (user_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+          return false;
+        }
+      }
+    } else {
+      for (int i = 0; i < 2; ++i) {
+        char key[4];
+        userJournalKey(indices[i], key, sizeof(key));
+        user_prefs_.remove(key);
+      }
+    }
+    UserJournal journal;
+    memset(&journal, 0, sizeof(journal));
+    journal.magic = kUserJournalMagic;
+    journal.version = kRegistryJournalVersion;
+    journal.count = 2;
+    journal.indices[0] = 0;
+    journal.indices[1] = 1;
+    const size_t written =
+        user_prefs_.putBytes(kUserJournalKey, &journal, sizeof(journal));
+    log_->warn("REG", "fault test: %s user journal injected (%u bytes)",
+               complete ? "complete" : "torn",
+               static_cast<unsigned>(written));
+    return written == sizeof(journal);
+  }
+
+  if (!device_nvs_) {
+    return false;
+  }
+  const int indices[2] = {0, 1};
+  if (complete) {
+    for (int i = 0; i < 2; ++i) {
+      char key[4];
+      deviceJournalKey(indices[i], key, sizeof(key));
+      DeviceBlob blob;
+      memset(&blob, 0, sizeof(blob));
+      blob.magic = kDeviceBlobMagic;
+      blob.version = kDeviceBlobVersion;
+      snprintf(blob.source, sizeof(blob.source), "%s",
+               devices_[indices[i]].source);
+      snprintf(blob.alias, sizeof(blob.alias), "%s",
+               devices_[indices[i]].alias);
+      blob.last_seen_day = devices_[indices[i]].last_seen_day;
+      if (device_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+        return false;
+      }
+    }
+  } else {
+    for (int i = 0; i < 2; ++i) {
+      char key[4];
+      deviceJournalKey(indices[i], key, sizeof(key));
+      device_prefs_.remove(key);
+    }
+  }
+  DeviceJournal journal;
+  memset(&journal, 0, sizeof(journal));
+  journal.magic = kDeviceJournalMagic;
+  journal.version = kRegistryJournalVersion;
+  journal.count = 2;
+  journal.indices[0] = 0;
+  journal.indices[1] = 1;
+  const size_t written =
+      device_prefs_.putBytes(kDeviceJournalKey, &journal, sizeof(journal));
+  log_->warn("REG", "fault test: %s device journal injected (%u bytes)",
+             complete ? "complete" : "torn",
+             static_cast<unsigned>(written));
+  return written == sizeof(journal);
+}
+
+void Registries::debugClearJournal(bool users) {
+  if (users) {
+    clearUserJournal();
+  } else {
+    clearDeviceJournal();
+  }
+}
+
+bool Registries::debugCorruptRecord(bool users, int index) {
+  const uint8_t junk[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x11, 0x22, 0x33};
+  char key[4];
+  if (users) {
+    if (!user_nvs_ || index < 0 || index >= kUserCount) {
+      return false;
+    }
+    userBlobKey(index, key, sizeof(key));
+    const size_t written = user_prefs_.putBytes(key, junk, sizeof(junk));
+    log_->warn("REG", "fault test: corrupt user record in slot %02d (%u bytes)",
+               index + 1, static_cast<unsigned>(written));
+    return written == sizeof(junk);
+  }
+  if (!device_nvs_ || index < 0 || index >= kDeviceCount) {
+    return false;
+  }
+  deviceBlobKey(index, key, sizeof(key));
+  const size_t written = device_prefs_.putBytes(key, junk, sizeof(junk));
+  log_->warn("REG", "fault test: corrupt device record in slot %02d (%u bytes)",
+             index + 1, static_cast<unsigned>(written));
+  return written == sizeof(junk);
+}
+
 // stage, commit and apply a set of user slots atomically
 bool Registries::persistUsers(const int* indices, int count) {
   StateGuard guard(__FILE__, __LINE__);
@@ -728,7 +868,13 @@ bool Registries::persistUsers(const int* indices, int count) {
     snprintf(blob.label, sizeof(blob.label), "%s", users_[index].label);
     char key[4];
     userJournalKey(index, key, sizeof(key));
-    if (user_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+    if (!NvsGuard::allowWrite(*log_, "users", key)) {
+      clearUserJournal();
+      return false;
+    }
+    const size_t staged = user_prefs_.putBytes(key, &blob, sizeof(blob));
+    if (staged != sizeof(blob)) {
+      NvsGuard::logWriteFailure(*log_, "users", key, sizeof(blob), staged);
       log_->error("REG", "user journal stage failed for slot %02d", index + 1);
       clearUserJournal();
       return false;
@@ -743,8 +889,15 @@ bool Registries::persistUsers(const int* indices, int count) {
   for (int i = 0; i < count; ++i) {
     journal.indices[i] = static_cast<uint8_t>(indices[i]);
   }
-  if (user_prefs_.putBytes(kUserJournalKey, &journal, sizeof(journal)) !=
-      sizeof(journal)) {
+  if (!NvsGuard::allowWrite(*log_, "users", kUserJournalKey)) {
+    clearUserJournal();
+    return false;
+  }
+  const size_t committed =
+      user_prefs_.putBytes(kUserJournalKey, &journal, sizeof(journal));
+  if (committed != sizeof(journal)) {
+    NvsGuard::logWriteFailure(*log_, "users", kUserJournalKey,
+                              sizeof(journal), committed);
     log_->error("REG", "user journal commit failed");
     clearUserJournal();
     return false;
@@ -792,7 +945,13 @@ bool Registries::persistDevices(const int* indices, int count) {
     blob.last_seen_day = devices_[index].last_seen_day;
     char key[4];
     deviceJournalKey(index, key, sizeof(key));
-    if (device_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+    if (!NvsGuard::allowWrite(*log_, "devices", key)) {
+      clearDeviceJournal();
+      return false;
+    }
+    const size_t staged = device_prefs_.putBytes(key, &blob, sizeof(blob));
+    if (staged != sizeof(blob)) {
+      NvsGuard::logWriteFailure(*log_, "devices", key, sizeof(blob), staged);
       log_->error("REG", "device journal stage failed for slot %02d",
                   index + 1);
       clearDeviceJournal();
@@ -808,8 +967,15 @@ bool Registries::persistDevices(const int* indices, int count) {
   for (int i = 0; i < count; ++i) {
     journal.indices[i] = static_cast<uint8_t>(indices[i]);
   }
-  if (device_prefs_.putBytes(kDeviceJournalKey, &journal, sizeof(journal)) !=
-      sizeof(journal)) {
+  if (!NvsGuard::allowWrite(*log_, "devices", kDeviceJournalKey)) {
+    clearDeviceJournal();
+    return false;
+  }
+  const size_t committed =
+      device_prefs_.putBytes(kDeviceJournalKey, &journal, sizeof(journal));
+  if (committed != sizeof(journal)) {
+    NvsGuard::logWriteFailure(*log_, "devices", kDeviceJournalKey,
+                              sizeof(journal), committed);
     log_->error("REG", "device journal commit failed");
     clearDeviceJournal();
     return false;

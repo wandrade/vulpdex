@@ -5430,3 +5430,386 @@ the earlier simplified style.
   response omits `scope`; the last granted string is kept or reported
   unknown. The refresh line logs `scopes_known`, the character count and the
   granted string at info.
+
+## Phase 19 — 0.19.0 latency, on-demand display and button remap
+
+Firmware **0.19.0**, flashed over USB serial to `/dev/ttyACM0`. Built with the
+ESP32-C3 release environment, image 1,687,136 bytes at 0x20000. The device
+answered as `vulpdex-60` at `10.55.41.176`, five buttons, MQTT off.
+
+### On-demand display refresh
+
+- `DisplayService::requestRefresh()` is a lock-free atomic flag callable from
+  any task. The main-loop display tick consumes it, coalesces pending requests
+  to at most one frame per **35 ms**, and keeps the **250 ms** periodic tick for
+  marquee and animation. The owner chose the 35 ms floor.
+- The tick now snapshots cross-task inputs under the shared state lock,
+  releases it, draws the U8g2 frame from the snapshot, then re-acquires the
+  lock briefly to publish the mirror fields and a 1024-byte framebuffer copy.
+  The full-frame I2C `sendBuffer()` stays in the main loop outside the lock.
+  The renderer no longer holds the state lock while drawing.
+- `requestRefresh()` is called by every visible setter and menu operation
+  (now playing, playback state/progress, random pick, resume context, warning,
+  brightness, volume ramp, splash, link/Spotify reachability, debug states,
+  menu open/scroll/commit/close). The display also polls the reader, slots,
+  selection, config and registry revisions plus a link signature, so tag, kind,
+  selection, brightness/volume, LED-family mode and link changes reach the
+  screen without a caller-side push. The reader task never renders or touches
+  the U8g2 buffer.
+- The mirror now reports `render.interval_ms`, `render.ondemand_interval_ms`
+  and `render.tag_visible_ms`. The framebuffer comes from the published copy,
+  not from a live buffer read, so a render cannot tear the mirror.
+
+Measured tag-to-visible, injected tag into an empty reader slot, device-side
+from the reader publish timestamp to the completed I2C flush:
+
+| Build | min | median | mean | max |
+|---|---|---|---|---|
+| 0.17.0 baseline (250 ms tick + render under lock) | 69 ms | 109 ms | 122.6 ms | 219 ms |
+| 0.19.0 (35 ms floor, snapshot then draw) | 47 ms | 50 ms | 54.7 ms | 79 ms |
+
+The 35 ms coalescing floor plus the full-frame 400 kHz I2C flush accounts for
+the remaining spread. The periodic render interval stayed at ~250 ms when idle
+(`interval_ms` 221-251 ms). Lock contention dropped: the 0.17.0 baseline
+reported `lock_wait_max_us=13138`, `lock_hold_max_us=14698` and 5285
+contentions, while 0.19.0 reported `lock_wait_max_us=2367` and
+`lock_hold_max_us=5330` during ordinary operation. The only larger hold seen
+during the run was a pre-existing 188 ms NVS write in `SlotStore::putSlots`
+while editing a cartridge name, not a render hold.
+
+### PN532 MaxTg fast path
+
+Measured on the physical tag(s) present on the antenna before the owner
+removed them, sampling `/api/status` `poll_ms` over 30 s:
+
+| Mode | unique polls | fast median | fast mean | fast max | 600 ms stalls |
+|---|---|---|---|---|---|
+| MaxTg=2 (two physical tags) | 48 | 64 ms | 58.0 ms | 69 ms | 10.4% (5/48, ~603 ms) |
+| MaxTg=1 (two physical tags) | 71 | 25 ms | 28.6 ms | 36 ms | 0% |
+
+MaxTg=1 was materially faster, so 0.19.0 implements the fast path. Normal
+polls use `MaxTg=1`. A `MaxTg=2` full scan runs every **800 ms** and
+immediately after any detection. A failed full scan while a tag is held retries
+at most twice, then returns to the fast polls. The frame bytes, the 5 ms status
+cadence, the 600 ms response window and the no-tag silence handling are
+unchanged. The 1500 ms presence hold is unchanged: an injected second tag
+appeared in 1.06 s and dropped 1.42-2.4 s after the injection ended. Final
+reader counters after the 100-cycle pass were 1,855 polls, **0 failures**,
+**0 recoveries**, 0 ack failures, 0 parse failures, `max_response_ms=163`,
+`full_scans` and `fast_polls` both visible in `/api/debug/reader` (about 15%
+full scans). With no tag present the controller still ages tags out and does
+not count empty-field silence as a failure.
+
+A two-physical-tag RF run after the tags left the reader is **PENDING**. The
+MaxTg=1/2 table above was taken while two physical tags were on the antenna,
+so the comparison itself is physical.
+
+### Playback latency and optimistic feedback
+
+- **One-call play.** A media or resume start on a known target now sends
+  `PUT /v1/me/player/play?device_id=<id>` (context or bare resume) directly.
+  The separate transfer plus wait-for-source poll is gone from this path.
+  Shuffle for mode 1 is sent after the play call, so it never delays the start.
+  The play confirmation poll runs at +400 ms instead of +2500 ms. If the
+  one-call play fails, the job falls back once to the old PauseOthers →
+  transfer → wait-source path and logs the fallback. Transfer-without-play and
+  the ghost/offline transfer keep the old multi-step job. Failure
+  notifications are unchanged.
+- **Intent priority.** User intents are latched and sent before jobs and
+  periodic polls. A queued `GET /v1/me/player` or device poll is dropped when
+  a pause, resume, next, previous or volume intent is waiting. The worker
+  checks the cancel flag before starting a poll. An HTTP poll already in
+  flight cannot be aborted, so a command can still wait for that one response,
+  never for the 2.5 s poll interval. The log line is emitted once per intent,
+  not once per loop.
+- **Active-player transport.** Pause, next, previous and volume use
+  `transportDeviceId()`: the active player when it matches the target, the
+  target otherwise, and the active player when the target id is unknown.
+  Device ids are sent on every endpoint that accepts one.
+- **Cached target.** Device ids and names come from the last devices response
+  and the id cache. The command path does not refresh devices. If the named
+  source has no live entry, the cached id is used, then the active player, and
+  the background loop refreshes the list later.
+- **Optimistic feedback.** A tag read now starts the green LED acknowledgement
+  and writes the optimistic display status/name immediately. Play, Next and
+  Previous taps update the transport icon/status before the HTTP result. The
+  volume ramp updates the stored level live and the volume screen is already
+  active. Real player state replaces all optimistic values.
+- **Latency counters.** `/api/status` `playback.latency` reports
+  `tag_to_command_ms`, `command_to_result_ms`, `tag_to_playing_ms`,
+  `samples` and `cancelled_polls`. The tag origin is consumed once, so a
+  button start cannot inherit an old tag timestamp.
+- **SPA.** The status poll is **500 ms** while visible and **3500 ms** while
+  hidden. The poll chain is one request at a time. The log tab follows at the
+  same cadence while open and stops when the tab changes. Settings save and
+  cartridge/user/device delete apply their result optimistically and restore
+  the previous UI on a failed response.
+
+Measured Spotify path, physical tag re-detected with the reader stop/start
+hook (same physical tag, not a moved tag), selected device 01 `bazzite`:
+
+| Measurement | Result |
+|---|---|
+| tag publish to play command enqueued (clean worker) | 39-79 ms |
+| tag publish to play command enqueued (one poll in flight) | 218 ms |
+| play command to HTTP 204 | 192-237 ms |
+| tag publish to confirmed playing | 1003-1153 ms |
+| pause/next/previous/volume command to HTTP result | 166-477 ms |
+| transfers issued during the fast tag start | 0 |
+
+Every tag start log named `bazzite`. The log contained no transfer command
+and no play/transfer to `Soundbar Q990B` or `Werner's Echo Dot`. The only
+mentions of those names were the device-list refresh line.
+
+### Button remap
+
+- Play hold now enters LED brightness configure, the same path as Repeat hold.
+  Forward/Backward adjust at 2 points per 200 ms and release restores status.
+- Double-pressing Repeat or Random within a 300 ms release-to-press gap shows
+  the 4 s splash. The first tap performs its normal action immediately. The
+  second tap is consumed and does not cycle repeat or toggle the play mode
+  again. A hold clears the double-tap arm and is not a tap.
+- The held-splash override, its display state, mirror field, setter and logs
+  were removed. The boot splash and the double-tap splash remain.
+- No other button gained a double-press gesture. Five buttons remain: Play
+  GPIO0, Backward GPIO1, Forward GPIO2, Random GPIO3, Repeat GPIO8.
+
+### Verification
+
+- **Tag start (physical tag, reader stop/start re-detection):** media tag
+  `04-0C-50-72-B4-6D-81` -> Release Radar on `bazzite`, one-call
+  `PUT /v1/me/player/play` 204, no transfer, no wait-for-source. Latency
+  table above.
+- **Play/pause:** Play tap paused and resumed `bazzite`. Optimistic icon
+  changed before the result.
+- **Next/previous:** Forward and Backward taps changed tracks on `bazzite`.
+- **Volume:** Forward hold 900 ms raised stored volume 0.45 -> 0.47, Backward
+  hold returned it to 0.45. The volume screen was immediate.
+- **Repeat:** tap cycled 1 -> 2. Double tap cycled 2 -> 0 once and showed the
+  splash for 4 s, then returned to status.
+- **Random:** tap toggled play mode 0 -> 1. Double tap toggled 1 -> 0 once and
+  showed the splash for 4 s, then returned to status.
+- **Device menu via buttons:** Random hold opened the device menu at selected
+  slot 01, Forward scrolled to 02, Backward returned to 01, release committed
+  with no change. The selected device stayed `01` (`bazzite`).
+- **Play hold brightness:** Play hold set `led_configure=true` and the
+  brightness screen, Forward hold lowered brightness 100 -> 98, release left
+  configure and restored status. Playback stayed on `bazzite`.
+- **Display:** line1 truncation for a long media name, line1 marquee for a
+  long device label (`mode=marquee`, x changing), line2 marquee for the live
+  track `Checkmate - Hippie Sabotage` (`mode=marquee`, offset changing), and
+  status restored after every action. The cartridge name edit and the device
+  alias edit were restored to their original values.
+- **Web:** served SPA 126,381 bytes, UI build `2026-12-05.8`, status poll
+  `visible ? 500 : 3500`, log poll `hidden ? 3500 : 500`, optimistic settings
+  and delete markers present. No notification UI and no like UI. `like`
+  matches were ordinary setup prose only. `POST /api/like/toggle` is 404. The
+  firmware `/api/notifications` endpoint still exists as documented. `/api/log`
+  returned 160 lines with `next` and `buffered=8179`.
+- **Tables:** a cartridge name edit and a device alias edit round-tripped
+  through the API and were restored. The table endpoints and the SPA optimistic
+  delete path were exercised.
+- **Reliability:** 100 tag/button/web cycles completed with no script errors,
+  no reboot (`boot_count` stayed 137), no reader failures or recoveries, MQTT
+  off, and five buttons. Heap started at 60,940 bytes, minimum 45,908 bytes,
+  ended at 53,004 bytes. The 8 KB log ring wrapped normally with no flood. No
+  transfer or play targeted another device.
+- **Intent priority:** eight forced-poll plus next-command attempts produced
+  the once-per-intent `periodic poll cancelled for a user command` log and no
+  lost commands.
+
+### Pending / not taken
+
+- A **two-physical-tag** RF run after the owner removed the tags is PENDING.
+  The MaxTg comparison and the earlier two-tag ranking were physical while the
+  tags were present.
+- Physical tag **placement-to-detection** latency (moving a tag onto the
+  antenna) cannot be taken without moving tags and is PENDING. The tag-start
+  measurements above use the physical tag re-detected through the reader
+  stop/start hook and are labelled accordingly.
+- A **24 h soak** after 0.19.0 is PENDING.
+- A true **VBUS loss** and the physical Random-hold factory reset remain
+  PENDING as before.
+- An HTTP poll already in flight cannot be aborted by the intent-priority
+  path. The worst tag-to-command measurement with a poll in flight was 218 ms,
+  which is one poll response, not the 2.5 s poll interval.
+
+
+## Phase 20 — 0.20.0 hardening
+
+Firmware **0.20.0**, flashed over USB serial to `/dev/ttyACM0`.
+`firmware.bin` is **1,525,648 bytes** (0x174790) at 0x20000, leaving
+**178,288 bytes** below the 1,664 KiB app-slot limit. Device reports
+`vulpdex-60` at `10.55.41.176`, five buttons, web PIN off. The app partition
+fits with margin after adding `-fno-exceptions` and `-Wl,--relax`; `-flto` was
+rejected because the prebuilt framework libraries need the LTO plugin.
+
+### Watchdogs and recovery
+
+- The main `loopTask` and the `reader` task are subscribed to the ESP task
+  watchdog and reset it every iteration. `esp_task_wdt_init(20, true)` updates
+  the framework's 5 s default. The panic handler prints the offending task and
+  backtrace before the reset.
+- The 20 s budget is measured, not guessed. Worst main-loop iteration was
+  **8,602 ms** (the blocking `WiFi.scanNetworks()` path requested by
+  `/api/network/scan`). Worst reader iteration was **284 ms** (a forced
+  recovery/poll pass; ordinary polls were 6-93 ms). 20 s is 2.3x the measured
+  worst case.
+- A stall test blocked the main loop for 23 s. Serial capture:
+  `E (33938) task_wdt: Task watchdog got triggered ... - loopTask (CPU 0)`,
+  followed by the register dump. Next boot reported
+  `reset reason 6 (task_wdt)`, `crash_count` incremented, `abnormal_count 1/3`.
+- `supervisorLoop()` runs in the main loop. It reinitialises the PN532 (wake +
+  SAM) when `reader.polls()` stops advancing for 10 s, recreates the reader task
+  when its loop counter freezes for 10 s, and recreates the Spotify worker when
+  one job exceeds 45 s. Actions are rate-limited to one per 60 s. Three failed
+  recovery cycles request safe mode and reboot instead of looping.
+- Reader stall test: `POST /api/debug/reader/stall {"ms":25000}` produced
+  `supervisor requested reader recovery: no published polls`, then
+  `reader recovered in place (recovery 1)`; polls resumed, no reboot.
+- Spotify worker stall test: `force_worker_stall 60000` produced
+  `Spotify worker stalled past 45 s; recreating worker`,
+  `worker recreated after job exceeded bound`, and the pending playback
+  request was cleared. No reboot.
+
+### Boot guard and safe mode
+
+- Reset reason, boot count, crash count, abnormal count and a five-boot crash
+  window are persisted in the `boot` NVS namespace. Three abnormal resets
+  (`panic`, `int_wdt`, `task_wdt`, `wdt`, `brownout`) inside five boots set
+  `safe_mode` for the next boot.
+- Safe mode brings up Wi-Fi, the web server and the stores, but skips reader
+  hardware init, the reader/LED tasks, and the reader/Spotify/MQTT/button/LED
+  service loops. The SPA shows a red safe-mode banner from `/api/version`.
+- Verified automatic entry: three consecutive watchdog resets produced
+  `SAFE MODE: 3 abnormal resets in 5 boots`, booted with `safe_mode=true`,
+  `reader_polls=0`, web reachable. The next normal reset consumed the flag and
+  returned to normal (`safe_mode=false`, reader publishing).
+- The first implementation used the NVS key `window_start_boot` (17 chars).
+  NVS keys are limited to 15 characters, so the write silently failed and the
+  window reset every boot. The key is now `win_start`; the three-reset test
+  above is on the corrected key.
+
+### OTA rollback
+
+- The framework's `sdkconfig` already has
+  `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`; boot logs
+  `bootloader rollback support enabled` and the running image state.
+- Arduino's `initArduino()` auto-validates a pending image. 0.20.0 overrides
+  the weak `verifyRollbackLater()` to return true, so validation is controlled
+  by `maybeMarkImageValid()`: Wi-Fi connected, NTP synced, reader initialised,
+  web serving (`http_requests_ok >= 5`) for **60 s**. Only then is
+  `esp_ota_mark_app_valid_cancel_rollback()` called.
+- Successful web OTA to `app1`: boot state was `1` (`PENDING_VERIFY`) and
+  `ota_valid=false`. A restart before validation **rolled back to `app0`** on
+  the next boot (bootloader rollback verified). A second web OTA stayed healthy
+  and logged
+  `running image marked valid after 60022 ms of stable health; rollback
+  cancelled`, with `ota_valid=true`.
+- Aborted web OTA (`curl --limit-rate 20k --max-time 4`): log
+  `web update aborted`, running image and boot count unchanged.
+- Corrupt web OTA (2 KiB random payload): `Wrong Magic Byte`, HTTP 500 body
+  `{"ok":false,"error":"Wrong Magic Byte"}`, running image unchanged.
+
+### NVS and boot robustness
+
+- NVS partition statistics are logged at boot. A nearly full partition
+  (`free_entries < 8`) is reported as `(LOW)`, and failed opens/writes log the
+  namespace, key, requested/written size and free/used entries.
+- Write-failure injection (`POST /api/debug/nvs/fail {"count":1}`) made the
+  next write return HTTP 500, logged
+  `injected write failure ns=vulpdex key=probe ... keeping the previous record`,
+  kept the prior value, and did not reboot or hang.
+- Journal recovery was verified by writing the journal directly and resetting
+  with the serial RTS line before the service loops could recover it in place.
+  Complete journals for slots/users/devices logged
+  `slot journal recovered after a power cut`,
+  `user journal recovered after a power cut`,
+  `device journal recovered after a power cut`. Torn journals (commit present,
+  staged blobs missing) logged
+  `slot journal recovery incomplete; retrying at boot` for all three stores,
+  with data intact and no crash.
+- Corrupt-record injection logged a bounded hex backup for each store, for
+  example `corrupt record backup ns=slots key=b21 len=8
+  hex=DEADBEEF00112233; falling back to defaults`, and booted normally.
+- Unknown schema injection (`schema=99`) logged
+  `schema 99 differs from 1, rewriting defaults` and a compact namespace
+  backup (`namespace backup ns=vulpdex keys=10 [...]`), then wrote defaults.
+  Settings were restored through the normal API afterwards.
+
+### Memory floor
+
+- `MemoryGuard` samples free heap and the largest free block once a second.
+  The floor is 24,576 B free or 16,384 B largest; recovery needs 32,768 B free
+  and 24,576 B largest to avoid flapping.
+- Crossing the floor logs once, requests a Spotify cache drop (TLS clients,
+  HTTP buffers, DNS caches, applied by the worker, never the caller) and
+  defers non-essential Spotify polls in 15 s steps, capped at two minutes so
+  state cannot starve. Recovery logs once when both thresholds clear.
+- Observed under a dead MQTT broker plus a WiFi scan: `LOW HEAP free=32160
+  largest=9204`, `caches dropped`, `polls_deferred` incremented, then
+  `heap recovered free=91988 largest=36852`.
+- TLS failure under the floor:
+  `TLS connect failed under MEMORY PRESSURE for api.spotify.com: free=70160
+  largest=18420 floor=low`, and the HTTP error carried
+  `(low memory: free=70160 largest=18420)`. A later attempt reported
+  `SSL - Memory allocation failed (low memory: ...)`. After the pressure
+  cleared, polls returned 200.
+- The first cache-drop implementation called `api_http_.end()` and
+  `client.stop()` from the main loop while the Spotify worker could be inside
+  TLS. That race is the likely cause of four panic resets seen while a dead
+  MQTT broker pushed the heap to 9,204 B largest block in an earlier build.
+  Cache drops are now queued to the worker and applied between jobs; the same
+  dead-broker + floor test then completed with no reboot.
+
+### Fault-injection results
+
+| Test | Result |
+|---|---|
+| WiFi down 60 s | Link down, then reconnected 3 s after the hold; same IP, NTP synced, no reboot |
+| Dead MQTT broker (10.55.41.99) | Retry backoff 1/2/4/8/16 s, no reboot; disabling freed the 20,480 B buffer |
+| Spotify 429 | `synthetic 429 returned`, poll failed, target stayed `bazzite`, no transfer |
+| Spotify 503 | `synthetic 503 returned`, poll failed, target stayed `bazzite`, no transfer |
+| Spotify timeout / blackhole IP | `TLS connect failed ... ERROR - Generic error`; recovered after clearing the pin |
+| Forced reader failures (6) | In-place recovery, `failures=6`, `recoveries=1`, no reboot |
+| Reader publish stall | Supervisor recovery, polls resumed, no reboot |
+| Spotify worker stall | Worker recreated, pending request cleared, no reboot |
+| NVS write failure | Explicit error, previous record kept, no reboot |
+| Torn / complete journals | Incomplete logged and retried; complete recovered; data intact |
+| Corrupt records | Hex backup logged, defaults used, no crash |
+| Unknown schema | Namespace backup logged, defaults written |
+| Aborted OTA | Running image and boot count unchanged |
+| Corrupt OTA | `Wrong Magic Byte`, running image unchanged |
+| Watchdog stall | Panic log printed, `task_wdt` reset, crash counter incremented |
+| Safe mode | Automatic entry after 3 abnormal resets; web only; one-boot consume |
+
+No test transferred playback to `Soundbar Q990B` or `Werner's Echo Dot`.
+Every observed target was `bazzite` (alias `MSI`).
+
+### Soak
+
+- `tools/soak.sh` now exercises a configured media tag (injected for 2.5 s and
+  cleared), a synthetic Forward tap, and the version/status/SPA web polls on
+  every sample. Actions run only when the playback target is `bazzite`/`MSI`.
+- New CSV columns: `largest`, `reset_reason`, `safe_mode`,
+  `unexpected_transfers`, `target`. The report reads old files that lack them.
+- Start: **2026-12-05T13:52:31Z**, interval 300 s, output
+  `firmware/soak-20261205-0.20.0.csv` and `.log`.
+- First sample: HTTP 200, heap 48,892 B, largest 19,444 B, boot 14, polls
+  3,100, no reader failures/recoveries, target `bazzite`, no unexpected
+  transfers.
+- **Soak verdict: PENDING.** The 24-hour window has not elapsed. Do not claim
+  it early.
+
+### Not tested / still pending
+
+- A true VBUS removal and a physical cable-pull OTA interruption.
+- The physical 10-second Random-hold factory reset.
+- Physically filling the NVS partition; the nearly-full path is logged and
+  unit-injected, but the partition was not exhausted on the live device.
+- A deliberately crashing OTA image was not built. The rollback mechanism was
+  proven by rebooting a healthy but unvalidated `PENDING_VERIFY` image before
+  the 60 s gate, which rolled back from `app1` to `app0`.
+- Two physical tags on the antenna after the owner removed them (the earlier
+  0.19.0 two-tag RF run remains the physical comparison).
+- The 24-hour soak (started above).

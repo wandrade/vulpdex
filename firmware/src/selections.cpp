@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "log.h"
+#include "nvs_guard.h"
 #include "state_lock.h"
 
 namespace {
@@ -75,7 +76,8 @@ void SelectionStore::begin(LogService& log) {
   // open the selections namespace
   nvs_open_ = prefs_.begin("sel", false);
   if (!nvs_open_) {
-    log_->warn("SEL", "cannot open NVS namespace 'sel'; selections are RAM only");
+    NvsGuard::logOpenFailure(*log_, "sel", false);
+    log_->warn("SEL", "selections are RAM only");
     return;
   }
 
@@ -125,7 +127,15 @@ bool SelectionStore::save(const char* key, const String& value) {
     return true;
   }
   // persist the value
-  return prefs_.putString(key, value) > 0;
+  if (!NvsGuard::allowWrite(*log_, "sel", key)) {
+    return false;
+  }
+  const size_t written = prefs_.putString(key, value);
+  if (written == 0) {
+    NvsGuard::logWriteFailure(*log_, "sel", key, value.length(), written);
+    return false;
+  }
+  return true;
 }
 
 bool SelectionStore::setUser(const String& value, bool* repaired) {

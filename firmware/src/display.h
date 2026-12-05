@@ -91,9 +91,6 @@ class DisplayService {
   void showVolume(uint32_t duration_ms);
   void setVolumeRampActive(bool active);
   void showSplash(uint32_t duration_ms);
-  // hold-to-show splash override, used by the Play button
-  void setHeldSplash(bool on);
-  bool heldSplash() const;
 
   
   
@@ -163,7 +160,6 @@ class DisplayService {
     String ip;
     String reject_tag;
     uint32_t reject_until = 0;
-    bool held_splash = false;
     bool menu_open = false;
     bool menu_device = false;
     bool menu_dirty = false;
@@ -256,6 +252,8 @@ class DisplayService {
     uint32_t renders = 0;
     uint32_t last_refresh_ms = 0;
     uint32_t tag_visible_ms = 0;
+    uint32_t interval_ms = 0;
+    uint32_t ondemand_interval_ms = 0;
     uint8_t framebuffer[1024] = {0};
   };
 
@@ -339,6 +337,9 @@ class DisplayService {
   // tag-to-visible instrumentation
   uint32_t measured_rev_ = 0;
   uint32_t tag_visible_ms_ = 0;
+  uint32_t last_interval_ms_ = 0;
+  uint32_t last_ondemand_ms_ = 0;
+  uint32_t ondemand_interval_ms_ = 0;
   // on-demand render state
   std::atomic<bool> refresh_requested_{false};
   RenderInputs inputs_;
@@ -359,10 +360,9 @@ class DisplayService {
   uint32_t debug_state_until_[kStateCount] = {0};
 
   
-  // splash timing and the held Play override
+  // splash timing for the boot and double-tap splash
   bool splash_shown_ = false;
   uint32_t splash_until_ = 0;
-  bool held_splash_ = false;
 
   
   // warning and rejection timing

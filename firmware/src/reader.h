@@ -100,6 +100,12 @@ class ReaderService {
   // test hooks for injected tags and failures
   void inject(const String& tag1, const String& tag2, uint32_t hold_ms);
   void clearInjected();
+
+  // supervisor hook: ask the reader task to re-run wake/SAM safely
+  void requestRecovery(const char* reason);
+  uint32_t recoveryRequests() const { return recovery_requests_; }
+  // fault test: stop starting polls for a bounded window
+  void debugStallPolls(uint32_t ms);
   
   
   void forcePollFailures(uint32_t count);
@@ -199,6 +205,9 @@ class ReaderService {
   uint32_t max_response_ms_ = 0;
   uint32_t command_sent_ms_ = 0;
   uint32_t forced_failures_ = 0;
+  volatile bool recovery_requested_ = false;
+  volatile uint32_t recovery_requests_ = 0;
+  volatile uint32_t debug_stall_until_ = 0;
   float poll_ms_ = 0;
 
   // observations collected this poll

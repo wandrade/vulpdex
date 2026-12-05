@@ -186,6 +186,12 @@ class Registries {
   
   // backdate a device for retention testing
   bool ageDevice(int device, uint32_t days, String& message);
+
+  // fault test: commit a user/device journal for slots 1-2
+  bool debugInjectTornJournal(bool users, bool complete);
+  void debugClearJournal(bool users);
+  // fault test: replace one user/device blob with invalid bytes
+  bool debugCorruptRecord(bool users, int index);
   
   
   // prune trigger flag and attempt counter

@@ -238,6 +238,11 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   in.presses++;
   in.press_start_ms = now;
   in.hold_fired = false;
+  // arm a double tap when the previous tap released within the gap
+  if (button == ButtonId::Repeat || button == ButtonId::Random) {
+    in.double_armed =
+        in.last_was_tap && (now - in.last_tap_release_ms) <= kDoubleTapGapMs;
+  }
   recordEvent(in, "press", now);
 
   display_->dismissWarning();
@@ -287,6 +292,9 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
 void ButtonService::onHold(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   in.hold_fired = true;
+  // a hold is never a tap and does not arm a double tap
+  in.last_was_tap = false;
+  in.double_armed = false;
   in.holds++;
   recordEvent(in, "hold", now);
 
@@ -294,15 +302,27 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play hold shows the splash until release
+    // play hold enters led configure, like Repeat hold
     case ButtonId::Play:
       if (menuOpen()) {
         in.suppressed++;
-        log_->info("BTN", "Play hold splash suppressed: a menu is open");
+        log_->info("BTN", "Play hold suppressed: a menu is open");
         break;
       }
-      display_->setHeldSplash(true);
-      log_->info("BTN", "Play hold shows the splash until release");
+      led_configure_ = true;
+      // entering configure cancels any ramp; keep its final value
+      if (volume_ramp_active_) {
+        config_->setStoredVolume(config_->config().stored_volume);
+      }
+      if (led_ramp_active_) {
+        config_->setLedBrightness(config_->config().led_brightness);
+      }
+      led_ramp_active_ = false;
+      volume_ramp_active_ = false;
+      display_->setVolumeRampActive(false);
+      display_->showBrightness(kBrightnessHoldMs);
+      log_->info("BTN", "Play hold enters LED configure (brightness %u)",
+                 static_cast<unsigned>(config_->config().led_brightness));
       break;
 
     // hold ramps volume or brightness
@@ -370,20 +390,21 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play taps are ignored while a menu is open
+    // play releases leave led configure
     case ButtonId::Play:
-      // a held splash always ends on release, never toggling playback
-      display_->setHeldSplash(false);
+      if (led_configure_) {
+        exitLedConfigure();
+      }
       if (menuOpen()) {
-        
-        
+
+
         in.suppressed++;
         recordEvent(in, "tap_suppressed_menu", now);
         log_->info("BTN", "Play tap suppressed: a menu is open");
         return;
       }
       if (in.hold_fired) {
-        
+
         return;
       }
       tapPlay(now);
@@ -410,9 +431,9 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
 
     // random release commits the device menu
     case ButtonId::Random:
-      
-      
-      
+
+
+
       if (menuOpen() && display_->menuIsDevice()) {
         const bool committed = display_->commitMenu();
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
@@ -423,6 +444,19 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (in.hold_fired) {
         return;
       }
+      // the second tap of a double press only shows the splash
+      if (in.double_armed) {
+        in.double_armed = false;
+        in.last_was_tap = false;
+        display_->showSplash(kDoubleTapSplashMs);
+        recordEvent(in, "double_tap_splash", now);
+        log_->info("BTN", "Random double tap -> splash %lu ms",
+                   static_cast<unsigned long>(kDoubleTapSplashMs));
+        return;
+      }
+      in.double_armed = false;
+      in.last_tap_release_ms = now;
+      in.last_was_tap = true;
       fireTap(ButtonId::Random, now);
       return;
 
@@ -435,6 +469,19 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (in.hold_fired) {
         return;
       }
+      // the second tap of a double press only shows the splash
+      if (in.double_armed) {
+        in.double_armed = false;
+        in.last_was_tap = false;
+        display_->showSplash(kDoubleTapSplashMs);
+        recordEvent(in, "double_tap_splash", now);
+        log_->info("BTN", "Repeat double tap -> splash %lu ms",
+                   static_cast<unsigned long>(kDoubleTapSplashMs));
+        return;
+      }
+      in.double_armed = false;
+      in.last_tap_release_ms = now;
+      in.last_was_tap = true;
       fireTap(ButtonId::Repeat, now);
       return;
 
@@ -534,6 +581,10 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
                                                    : sink_->previous();
       if (!ok) {
         in.refused++;
+      } else {
+        // optimistic status before the Spotify command completes
+        display_->setNowPlaying(button == ButtonId::Forward ? "Next track"
+                                                            : "Previous track");
       }
       log_->info("BTN", "%s tap -> %s%s", buttonName(button),
                  button == ButtonId::Forward ? "next" : "previous",
@@ -641,7 +692,7 @@ void ButtonService::exitLedConfigure() {
   volume_ramp_active_ = false;
   display_->setVolumeRampActive(false);
   display_->showBrightness(0);
-  log_->info("BTN", "Repeat release leaves LED configure, status restored");
+  log_->info("BTN", "LED configure ended, status restored");
 }
 
 // step volume while the ramp is active
@@ -946,6 +997,15 @@ void ButtonService::appendButtonJson(String& body, bool full) {
     body += in.last_event;
     body += "\",\"last_event_ms\":";
     body += static_cast<unsigned long>(in.last_event_ms);
+    // double-tap state is only meaningful for Repeat and Random
+    if (id == ButtonId::Repeat || id == ButtonId::Random) {
+      body += ",\"double_armed\":";
+      body += (in.double_armed ? "true" : "false");
+      body += ",\"last_was_tap\":";
+      body += (in.last_was_tap ? "true" : "false");
+      body += ",\"last_tap_release_ms\":";
+      body += static_cast<unsigned long>(in.last_tap_release_ms);
+    }
     body += '}';
   }
   body += '}';

@@ -9,6 +9,8 @@
 #include <errno.h>
 #include <esp_ota_ops.h>
 #include <esp_system.h>
+#include <esp_task_wdt.h>
+#include <sdkconfig.h>
 #include <lwip/sockets.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/semphr.h>
@@ -16,6 +18,7 @@
 #include <string.h>
 #include <time.h>
 
+#include "boot_guard.h"
 #include "buttons.h"
 #include "config_store.h"
 #include "counter_store.h"
@@ -24,7 +27,9 @@
 #include "json_util.h"
 #include "led.h"
 #include "log.h"
+#include "memory_guard.h"
 #include "mqtt_bridge.h"
+#include "nvs_guard.h"
 #include "network.h"
 #include "notification.h"
 #include "playback.h"
@@ -43,6 +48,14 @@
 #include "../secrets.h"
 #else
 #error "Missing device/secrets.h. Copy device/secrets.example.h to device/secrets.h and fill it in."
+#endif
+
+#ifdef CONFIG_APP_ROLLBACK_ENABLE
+// Arduino's initArduino() marks a pending-verify image valid immediately
+// unless this weak hook says otherwise. We verify Wi-Fi, NTP, the reader and
+// the web first, so the bootloader can roll back an image that never becomes
+// healthy.
+extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
 namespace {
@@ -200,11 +213,32 @@ TaskHandle_t led_task = nullptr;
 volatile uint32_t reader_task_loops = 0;
 volatile uint32_t web_task_loops = 0;
 
+// measured loop and poll bounds. The watchdog timeout is set from the
+// observed worst case, not from a guess. These are updated in place and
+// exposed on /api/version so the final constants stay justifiable.
+volatile uint32_t reader_loop_max_ms = 0;
+uint32_t main_loop_last_ms = 0;
+uint32_t main_loop_max_ms = 0;
+
+// Watchdog budget from the on-device measurement: the worst main-loop
+// iteration was 8.59 s (blocking WiFi scan), the worst reader iteration was
+// 93 ms. 20 s leaves 2.3x headroom over the measured worst case while still
+// catching a genuine stall promptly. The panic handler prints the offending
+// task and backtrace before the reset.
+constexpr uint32_t kTaskWatchdogSeconds = 20;
+
 void httpWatchdog();
+void supervisorLoop();
+void maybeMarkImageValid();
+void memoryEvictionThunk();
 
 void readerTaskThunk(void*) {
+  // subscribe the reader task to the ESP task watchdog and reset it every
+  // iteration; a real poll transaction is bounded by the 600 ms window
+  esp_task_wdt_add(nullptr);
   uint32_t last_tag_ms = 0;
   for (;;) {
+    const uint32_t loop_started = millis();
     // poll the reader
     reader.loop();
     // drive the tag timers on a free-running cadence, independent of the
@@ -215,8 +249,13 @@ void readerTaskThunk(void*) {
       tag_service.loop();
       tag_handler.loop();
     }
+    const uint32_t elapsed = millis() - loop_started;
+    if (elapsed > reader_loop_max_ms) {
+      reader_loop_max_ms = elapsed;
+    }
     // step aside so other tasks get time
     ++reader_task_loops;
+    esp_task_wdt_reset();
     vTaskDelay(1);
   }
 }
@@ -294,6 +333,15 @@ constexpr uint32_t kHttpIdleClientMs = 4000;
 bool http_client_tracked = false;
 uint32_t http_client_last_data_ms = 0;
 uint32_t http_idle_kills = 0;
+// successful JSON responses prove the web task is serving, not just looping
+volatile uint32_t http_requests_ok = 0;
+// supervisor recovery attempts (reported by /api/status)
+uint32_t supervisor_reader_attempts = 0;
+uint32_t supervisor_spotify_attempts = 0;
+bool ota_valid_marked = false;
+uint32_t ota_health_since_ms = 0;
+// fault test: block the main loop until this uptime without a WDT reset
+volatile uint32_t debug_main_stall_until_ms = 0;
 
 // boot button and factory reset constants
 constexpr uint8_t kRandomPin = 3;             
@@ -353,6 +401,13 @@ bool validIpString(const String& text) {
 }
 
 // pull a named string out of a json body
+bool jsonBool(const JsonValue* value, bool fallback) {
+  if (value == nullptr || value->type != JsonValue::kBool) {
+    return fallback;
+  }
+  return value->boolean;
+}
+
 bool jsonExtractString(const String& doc, const char* key, String& out,
                        bool& found) {
   found = false;
@@ -449,6 +504,9 @@ bool jsonExtractBool(const String& doc, const char* key, bool& out, bool& found)
 
 void sendJson(int code, const String& body) {
   server.send(code, "application/json", body);
+  if (code == 200) {
+    ++http_requests_ok;
+  }
 }
 
 void sendError(int code, const char* message) {
@@ -604,7 +662,18 @@ void handleVersion() {
            "\"reader_loops\":%lu,\"web_loops\":%lu,"
            "\"lock_wait_max_us\":%lu,\"lock_hold_max_us\":%lu,"
            "\"lock_contention\":%lu,"
-           "\"lock_hold_file\":\"%s\",\"lock_hold_line\":%lu}}",
+           "\"lock_hold_file\":\"%s\",\"lock_hold_line\":%lu},"
+           "\"safe_mode\":%s,"
+           "\"boot\":{\"reset_reason\":%u,\"reset_reason_name\":\"%s\","
+           "\"crash_count\":%lu,\"abnormal_count\":%lu},"
+           "\"memory\":{\"free\":%lu,\"largest\":%lu,"
+           "\"min_free\":%lu,\"min_largest\":%lu,\"low\":%s,"
+           "\"low_entries\":%lu,\"polls_deferred\":%lu},"
+           "\"watchdog\":{\"timeout_s\":%lu,\"main_max_ms\":%lu,"
+           "\"reader_max_ms\":%lu},"
+           "\"supervisor\":{\"reader_attempts\":%lu,"
+           "\"spotify_attempts\":%lu},"
+           "\"ota_valid\":%s,\"ota_gate_since_ms\":%lu}",
            // firmware and network identity
            VULPDEX_VERSION, identity.deviceName(),
            static_cast<unsigned long>(ESP.getSketchSize()),
@@ -663,7 +732,26 @@ void handleVersion() {
            static_cast<unsigned long>(stateLockHoldMaxUs()),
            static_cast<unsigned long>(stateLockContentionCount()),
            stateLockMaxHoldFile(),
-           static_cast<unsigned long>(stateLockMaxHoldLine()));
+           static_cast<unsigned long>(stateLockMaxHoldLine()),
+           boolJson(BootGuard::safeMode()),
+           static_cast<unsigned>(BootGuard::status().reset_reason),
+           BootGuard::resetReasonName(BootGuard::status().reset_reason),
+           static_cast<unsigned long>(BootGuard::status().crash_count),
+           static_cast<unsigned long>(BootGuard::status().abnormal_count),
+           static_cast<unsigned long>(MemoryGuard::freeHeap()),
+           static_cast<unsigned long>(MemoryGuard::largestBlock()),
+           static_cast<unsigned long>(MemoryGuard::minFreeHeap()),
+           static_cast<unsigned long>(MemoryGuard::minLargestBlock()),
+           boolJson(MemoryGuard::low()),
+           static_cast<unsigned long>(MemoryGuard::lowEntries()),
+           static_cast<unsigned long>(MemoryGuard::pollsDeferred()),
+           static_cast<unsigned long>(kTaskWatchdogSeconds),
+           static_cast<unsigned long>(main_loop_max_ms),
+           static_cast<unsigned long>(reader_loop_max_ms),
+           static_cast<unsigned long>(supervisor_reader_attempts),
+           static_cast<unsigned long>(supervisor_spotify_attempts),
+           boolJson(ota_valid_marked),
+           static_cast<unsigned long>(ota_health_since_ms));
   sendJson(200, body);
 }
 
@@ -689,7 +777,43 @@ void handleStatus() {
   body += networkStateJson();
   body += "}";
 
-  
+  // boot health, heap floor and supervisor counters
+  body += ",\"safe_mode\":";
+  body += boolJson(BootGuard::safeMode());
+  body += ",\"boot\":{\"reset_reason\":";
+  body += static_cast<unsigned>(BootGuard::status().reset_reason);
+  body += ",\"reset_reason_name\":\"";
+  body += BootGuard::resetReasonName(BootGuard::status().reset_reason);
+  body += "\",\"crash_count\":";
+  body += static_cast<unsigned long>(BootGuard::status().crash_count);
+  body += ",\"abnormal_count\":";
+  body += static_cast<unsigned long>(BootGuard::status().abnormal_count);
+  body += "},\"memory\":{\"free\":";
+  body += static_cast<unsigned long>(MemoryGuard::freeHeap());
+  body += ",\"largest\":";
+  body += static_cast<unsigned long>(MemoryGuard::largestBlock());
+  body += ",\"min_free\":";
+  body += static_cast<unsigned long>(MemoryGuard::minFreeHeap());
+  body += ",\"min_largest\":";
+  body += static_cast<unsigned long>(MemoryGuard::minLargestBlock());
+  body += ",\"low\":";
+  body += boolJson(MemoryGuard::low());
+  body += ",\"low_entries\":";
+  body += static_cast<unsigned long>(MemoryGuard::lowEntries());
+  body += ",\"polls_deferred\":";
+  body += static_cast<unsigned long>(MemoryGuard::pollsDeferred());
+  body += "},\"watchdog\":{\"timeout_s\":";
+  body += static_cast<unsigned long>(kTaskWatchdogSeconds);
+  body += ",\"main_max_ms\":";
+  body += static_cast<unsigned long>(main_loop_max_ms);
+  body += ",\"reader_max_ms\":";
+  body += static_cast<unsigned long>(reader_loop_max_ms);
+  body += "},\"supervisor\":{\"reader_attempts\":";
+  body += static_cast<unsigned long>(supervisor_reader_attempts);
+  body += ",\"spotify_attempts\":";
+  body += static_cast<unsigned long>(supervisor_spotify_attempts);
+  body += "}";
+
   // reader state
   body += ",\"reader\":{\"enabled\":";
   body += boolJson(reader.enabled());
@@ -1326,8 +1450,171 @@ void handleNvsGet() {
   }
   String body = "{\"ok\":true,\"key\":\"probe\",\"value\":\"";
   body += jsonEscape(config.probe().c_str());
-  body += "\"}";
+  body += "\",\"stats\":{\"free_entries\":";
+  body += static_cast<unsigned long>(NvsGuard::freeEntries());
+  body += ",\"used_entries\":";
+  body += static_cast<unsigned long>(NvsGuard::usedEntries());
+  body += ",\"total_entries\":";
+  body += static_cast<unsigned long>(NvsGuard::totalEntries());
+  body += ",\"namespaces\":";
+  body += static_cast<unsigned long>(NvsGuard::namespaceCount());
+  body += ",\"full\":";
+  body += boolJson(NvsGuard::partitionFull());
+  body += "},\"fault_injection\":{\"write_failures_armed\":";
+  body += static_cast<unsigned long>(NvsGuard::armedWriteFailures());
+  body += "}}";
   sendJson(200, body);
+}
+
+void handleNvsFail() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  long count = jsonLong(doc.root()->get("count"), 1);
+  if (count < 1) {
+    count = 1;
+  }
+  if (count > 32) {
+    count = 32;
+  }
+  NvsGuard::armWriteFailure(static_cast<uint32_t>(count));
+  String body = "{\"ok\":true,\"write_failures_armed\":";
+  body += static_cast<unsigned long>(NvsGuard::armedWriteFailures());
+  body += '}';
+  sendJson(200, body);
+}
+
+void handleNvsTorn() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  const String store = jsonString(doc.root()->get("store"), "slots");
+  const bool complete = jsonBool(doc.root()->get("complete"), false);
+  const bool reboot = jsonBool(doc.root()->get("reboot"), false);
+  bool ok = false;
+  if (store == "slots") {
+    ok = slots.debugInjectTornJournal(complete);
+  } else if (store == "users") {
+    ok = registries.debugInjectTornJournal(true, complete);
+  } else if (store == "devices") {
+    ok = registries.debugInjectTornJournal(false, complete);
+  } else if (store == "all") {
+    // write all three journals, then reset before the service loops can
+    // recover them in place, so the boot path is what recovers them
+    ok = slots.debugInjectTornJournal(complete);
+    ok = registries.debugInjectTornJournal(true, complete) && ok;
+    ok = registries.debugInjectTornJournal(false, complete) && ok;
+  } else {
+    sendError(400, "store must be slots, users, devices or all");
+    return;
+  }
+  String body = "{\"ok\":";
+  body += boolJson(ok);
+  body += ",\"store\":\"";
+  body += jsonEscape(store.c_str());
+  body += "\",\"complete\":";
+  body += boolJson(complete);
+  body += ",\"reboot_required\":true,\"rebooting\":";
+  body += boolJson(reboot);
+  body += '}';
+  sendJson(ok ? 200 : 500, body);
+  if (reboot) {
+    // give the response a moment, then reset before the main loop runs
+    delay(50);
+    ESP.restart();
+  }
+}
+
+void handleNvsCorrupt() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  const String store = jsonString(doc.root()->get("store"), "slots");
+  const int index = static_cast<int>(jsonLong(doc.root()->get("index"), 0));
+  bool ok = false;
+  if (store == "slots") {
+    ok = slots.debugCorruptRecord(index);
+  } else if (store == "users") {
+    ok = registries.debugCorruptRecord(true, index);
+  } else if (store == "devices") {
+    ok = registries.debugCorruptRecord(false, index);
+  } else {
+    sendError(400, "store must be slots, users or devices");
+    return;
+  }
+  String body = "{\"ok\":";
+  body += boolJson(ok);
+  body += ",\"store\":\"";
+  body += jsonEscape(store.c_str());
+  body += "\",\"index\":";
+  body += index;
+  body += ",\"reboot_required\":true}";
+  sendJson(ok ? 200 : 500, body);
+}
+
+void handleNvsSchema() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  long schema = jsonLong(doc.root()->get("schema"), 99);
+  if (schema < 1 || schema > 65535) {
+    schema = 99;
+  }
+  const bool ok = config.debugSetSchema(static_cast<uint16_t>(schema));
+  String body = "{\"ok\":";
+  body += boolJson(ok);
+  body += ",\"schema\":";
+  body += schema;
+  body += ",\"reboot_required\":true}";
+  sendJson(ok ? 200 : 500, body);
+}
+
+void handleNvsClearJournal() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  const String store = jsonString(doc.root()->get("store"), "slots");
+  if (store == "slots") {
+    slots.debugClearJournal();
+  } else if (store == "users") {
+    registries.debugClearJournal(true);
+  } else if (store == "devices") {
+    registries.debugClearJournal(false);
+  } else {
+    sendError(400, "store must be slots, users or devices");
+    return;
+  }
+  sendJson(200, "{\"ok\":true}");
 }
 
 void handleNvsPost() {
@@ -1343,6 +1630,57 @@ void handleNvsPost() {
     Log.info("NVS", "probe written: %s", server.arg("value").c_str());
   }
   sendJson(ok ? 200 : 500, ok ? "{\"ok\":true}" : "{\"ok\":false}");
+}
+
+void handleDebugSafeMode() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  const bool restart = jsonBool(doc.root()->get("restart"), true);
+  BootGuard::requestSafeMode("debug endpoint");
+  String body = "{\"ok\":true,\"safe_mode_next_boot\":true,\"restart\":";
+  body += boolJson(restart);
+  body += '}';
+  sendJson(200, body);
+  if (restart) {
+    restart_pending = true;
+    restart_at_ms = millis() + 500;
+  }
+}
+
+// deliberately block the main loop without resetting the task watchdog
+void handleDebugWdtStall() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  long ms = jsonLong(doc.root()->get("ms"), 0);
+  if (ms < 1000) {
+    ms = 1000;
+  }
+  if (ms > 90000) {
+    ms = 90000;
+  }
+  Log.error("WDT", "fault test: blocking main loop for %ld ms without reset",
+            ms);
+  // the handler runs on the web task; schedule the stall on the main loop,
+  // which is the task subscribed to the task watchdog
+  debug_main_stall_until_ms = millis() + static_cast<uint32_t>(ms);
+  String body = "{\"ok\":true,\"main_stall_ms\":";
+  body += ms;
+  body += '}';
+  sendJson(200, body);
 }
 
 void handleRestart() {
@@ -3474,6 +3812,24 @@ void handleDebugReaderFail() {
   sendJson(200, body);
 }
 
+void handleDebugReaderStall() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  long ms = jsonLong(doc.root()->get("ms"), 10000);
+  reader.debugStallPolls(static_cast<uint32_t>(ms));
+  String body = "{\"ok\":true,\"stalled_ms\":";
+  body += ms;
+  body += "}";
+  sendJson(200, body);
+}
+
 void handleDebugReaderStart() {
   if (!requirePin()) {
     return;
@@ -4541,17 +4897,164 @@ void httpWatchdog() {
   }
 }
 
-void startNetworkServicesOnce() {
-  // Networking came up, so this image is usable. Cancel any pending rollback
-  // left by OTA. If it never reaches this point the bootloader rolls back to
-  // the previous image on the next reset instead of bricking the device.
-  const esp_err_t rollback = esp_ota_mark_app_valid_cancel_rollback();
-  if (rollback == ESP_OK) {
-    Log.info("OTA", "running image marked valid, rollback cancelled");
-  } else {
-    Log.info("OTA", "rollback mark skipped: %s", esp_err_to_name(rollback));
+// supervisor state: service liveness and the rate limit on recovery
+constexpr uint32_t kReaderPublishStallMs = 10000;
+constexpr uint32_t kReaderTaskStallMs = 10000;
+constexpr uint32_t kSupervisorCooldownMs = 60000;
+constexpr uint32_t kSupervisorMaxAttempts = 3;
+constexpr uint32_t kOtaHealthStableMs = 60000;
+
+uint32_t supervisor_reader_polls = 0;
+uint32_t supervisor_reader_poll_ms = 0;
+uint32_t supervisor_reader_loops = 0;
+uint32_t supervisor_reader_loop_ms = 0;
+uint32_t supervisor_last_action_ms = 0;
+
+void restartReaderTask(const char* reason) {
+  if (reader_task == nullptr) {
+    return;
+  }
+  Log.error("SUP", "reader task stopped advancing (%s); recreating task",
+            reason != nullptr ? reason : "stalled");
+  reader.requestRecovery(reason);
+  vTaskDelete(reader_task);
+  reader_task = nullptr;
+  if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
+                  kReaderTaskPriority, &reader_task) != pdPASS) {
+    reader_task = nullptr;
+    Log.error("SUP", "cannot recreate the reader task");
+  }
+}
+
+void supervisorLoop() {
+  if (BootGuard::safeMode()) {
+    return;
+  }
+  const uint32_t now = millis();
+
+  // the reader task must advance its loop counter
+  if (reader_task != nullptr) {
+    const uint32_t loops = reader_task_loops;
+    if (loops != supervisor_reader_loops) {
+      supervisor_reader_loops = loops;
+      supervisor_reader_loop_ms = now;
+    } else if (now - supervisor_reader_loop_ms >= kReaderTaskStallMs) {
+      if (supervisor_last_action_ms != 0 &&
+          now - supervisor_last_action_ms < kSupervisorCooldownMs) {
+        return;
+      }
+      ++supervisor_reader_attempts;
+      supervisor_last_action_ms = now;
+      supervisor_reader_loop_ms = now;
+      restartReaderTask("loop counter stopped");
+      if (supervisor_reader_attempts >= kSupervisorMaxAttempts) {
+        BootGuard::requestSafeMode("reader task recovery exhausted");
+        restart_pending = true;
+        restart_at_ms = now + 500;
+      }
+    }
   }
 
+  // the reader task must keep publishing polls while the reader is initialized
+  if (reader.initialized() && reader.enabled() && reader_task != nullptr) {
+    const uint32_t polls = reader.polls();
+    if (polls != supervisor_reader_polls) {
+      supervisor_reader_polls = polls;
+      supervisor_reader_poll_ms = now;
+      supervisor_reader_attempts = 0;
+    } else if (now - supervisor_reader_poll_ms >= kReaderPublishStallMs) {
+      if (supervisor_last_action_ms != 0 &&
+          now - supervisor_last_action_ms < kSupervisorCooldownMs) {
+        return;
+      }
+      ++supervisor_reader_attempts;
+      supervisor_last_action_ms = now;
+      supervisor_reader_poll_ms = now;
+      Log.error("SUP",
+                "reader published no polls for %lu ms; reinitialising PN532",
+                static_cast<unsigned long>(kReaderPublishStallMs));
+      reader.requestRecovery("no published polls");
+      if (supervisor_reader_attempts >= kSupervisorMaxAttempts) {
+        BootGuard::requestSafeMode("reader publish recovery exhausted");
+        restart_pending = true;
+        restart_at_ms = now + 500;
+      }
+    }
+  } else {
+    supervisor_reader_polls = reader.polls();
+    supervisor_reader_poll_ms = now;
+    supervisor_reader_attempts = 0;
+  }
+
+  // the Spotify worker must not sit inside one job past its bound
+  if (spotify.workerStalled(now)) {
+    if (supervisor_last_action_ms != 0 &&
+        now - supervisor_last_action_ms < kSupervisorCooldownMs) {
+      return;
+    }
+    ++supervisor_spotify_attempts;
+    supervisor_last_action_ms = now;
+    Log.error("SUP", "Spotify worker stalled past 45 s; recreating worker");
+    if (spotify.workerRecover("job exceeded bound")) {
+      playback.workerRecovered();
+    } else {
+      Log.error("SUP", "Spotify worker recovery was refused");
+    }
+    if (supervisor_spotify_attempts >= kSupervisorMaxAttempts) {
+      BootGuard::requestSafeMode("Spotify worker recovery exhausted");
+      restart_pending = true;
+      restart_at_ms = now + 500;
+    }
+  } else {
+    supervisor_spotify_attempts = 0;
+  }
+}
+
+// cancel the bootloader rollback only after every service has proved healthy
+void maybeMarkImageValid() {
+  if (ota_valid_marked || BootGuard::safeMode()) {
+    return;
+  }
+  const bool healthy = network.connected() && network.timeSynced() &&
+                       reader.initialized() && web_task != nullptr &&
+                       http_requests_ok >= 5;
+  if (!healthy) {
+    ota_health_since_ms = 0;
+    return;
+  }
+  const uint32_t now = millis();
+  if (ota_health_since_ms == 0) {
+    ota_health_since_ms = now;
+    Log.info("OTA",
+             "health gate open (wifi/ntp/reader/web); validating image in "
+             "%lu ms",
+             static_cast<unsigned long>(kOtaHealthStableMs));
+    return;
+  }
+  if (now - ota_health_since_ms < kOtaHealthStableMs) {
+    return;
+  }
+  Log.info("OTA", "health stable for %lu ms; marking running image valid",
+           static_cast<unsigned long>(now - ota_health_since_ms));
+  const esp_err_t rollback = esp_ota_mark_app_valid_cancel_rollback();
+  if (rollback == ESP_OK) {
+    Log.info("OTA",
+             "running image marked valid after %lu ms of stable health; "
+             "rollback cancelled",
+             static_cast<unsigned long>(now - ota_health_since_ms));
+  } else if (rollback == ESP_ERR_INVALID_STATE) {
+    Log.info("OTA",
+             "running image was already valid; no rollback was pending");
+  } else {
+    Log.warn("OTA", "rollback mark skipped: %s", esp_err_to_name(rollback));
+  }
+  ota_valid_marked = true;
+  BootGuard::markHealthy();
+}
+
+void memoryEvictionThunk() { spotify.requestDropCaches(); }
+
+void startNetworkServicesOnce() {
   // announce the device over mdns
   if (MDNS.begin(identity.hostname())) {
     MDNS.addService("http", "tcp", 80);
@@ -4613,7 +5116,41 @@ void setup() {
   }
 
   Log.info("BOOT", "Vulpdex firmware %s", VULPDEX_VERSION);
-  Log.info("BOOT", "reset reason %d", static_cast<int>(esp_reset_reason()));
+
+  // NVS diagnostics, persisted reset reason/crash window and heap floor
+  NvsGuard::begin(Log);
+  BootGuard::begin(Log);
+  MemoryGuard::begin(Log);
+#ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
+  Log.info("OTA", "bootloader rollback support enabled");
+#else
+  Log.warn("OTA", "bootloader rollback support NOT enabled");
+#endif
+  {
+    const esp_partition_t* running = esp_ota_get_running_partition();
+    esp_ota_img_states_t image_state = ESP_OTA_IMG_UNDEFINED;
+    if (running != nullptr &&
+        esp_ota_get_state_partition(running, &image_state) == ESP_OK) {
+      Log.info("OTA", "running image '%s' state=%d", running->label,
+               static_cast<int>(image_state));
+    }
+  }
+
+  // subscribe the main loop task to the ESP task watchdog. The timeout is
+  // measured from the worst observed loop duration. The panic handler prints
+  // the offending task and backtrace before the reset.
+  const esp_err_t wdt_init = esp_task_wdt_init(kTaskWatchdogSeconds, true);
+  const esp_err_t wdt_add = esp_task_wdt_add(nullptr);
+  Log.info("WDT", "task watchdog %lu s init=%s main=%s",
+           static_cast<unsigned long>(kTaskWatchdogSeconds),
+           esp_err_to_name(wdt_init), esp_err_to_name(wdt_add));
+
+  const bool safe_mode = BootGuard::safeMode();
+  if (safe_mode) {
+    Log.error("SAFE",
+              "SAFE MODE boot: Wi-Fi and web UI only; reader, Spotify, MQTT, "
+              "buttons and LED are not started");
+  }
 
   // load identity and stored config
   identity.begin(Log);
@@ -4650,9 +5187,13 @@ void setup() {
   slots.begin(Log, notifications);
   selections.begin(Log);
   registries.begin(Log, notifications, selections);
-  reader.begin(&slots);
-  reader.setSightingCallback(tagSightedThunk, &tag_service);
-  tag_service.begin(Log, reader, slots, notifications);
+  if (!safe_mode) {
+    reader.begin(&slots);
+    reader.setSightingCallback(tagSightedThunk, &tag_service);
+    tag_service.begin(Log, reader, slots, notifications);
+  } else {
+    Log.warn("SAFE", "reader hardware init skipped");
+  }
 
   
   
@@ -4669,6 +5210,7 @@ void setup() {
   
   // start spotify and playback
   spotify.begin(Log);
+  MemoryGuard::registerEviction(memoryEvictionThunk, nullptr);
   playback.begin(Log, notifications, config, registries, selections, display,
                  led, spotify);
   registries.setProvider(&playback);
@@ -4691,16 +5233,20 @@ void setup() {
 
   
   
-  // start the reader and led tasks
-  if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
-                  kReaderTaskPriority, &reader_task) != pdPASS) {
-    reader_task = nullptr;
-    Log.error("SYS", "cannot start the reader/tag task");
-  }
-  if (xTaskCreate(ledTaskThunk, "led", kLedTaskStack, nullptr, kLedTaskPriority,
-                  &led_task) != pdPASS) {
-    led_task = nullptr;
-    Log.error("SYS", "cannot start the LED task");
+  // start the reader and led tasks; safe mode runs none of them
+  if (!safe_mode) {
+    if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
+                    kReaderTaskPriority, &reader_task) != pdPASS) {
+      reader_task = nullptr;
+      Log.error("SYS", "cannot start the reader/tag task");
+    }
+    if (xTaskCreate(ledTaskThunk, "led", kLedTaskStack, nullptr,
+                    kLedTaskPriority, &led_task) != pdPASS) {
+      led_task = nullptr;
+      Log.error("SYS", "cannot start the LED task");
+    }
+  } else {
+    Log.warn("SAFE", "reader and LED tasks skipped");
   }
 
   
@@ -4780,6 +5326,7 @@ void setup() {
   server.on("/api/debug/reader/start", HTTP_POST, handleDebugReaderStart);
   server.on("/api/debug/reader/inject", HTTP_POST, handleDebugReaderInject);
   server.on("/api/debug/reader/fail", HTTP_POST, handleDebugReaderFail);
+  server.on("/api/debug/reader/stall", HTTP_POST, handleDebugReaderStall);
   // notification and tag debug routes
   server.on("/api/debug/notifications", HTTP_GET, handleDebugNotifications);
   server.on("/api/debug/notification", HTTP_POST, handleDebugNotification);
@@ -4801,6 +5348,11 @@ void setup() {
   // nvs probe routes
   server.on("/api/debug/nvs", HTTP_GET, handleNvsGet);
   server.on("/api/debug/nvs", HTTP_POST, handleNvsPost);
+  server.on("/api/debug/nvs/fail", HTTP_POST, handleNvsFail);
+  server.on("/api/debug/nvs/torn", HTTP_POST, handleNvsTorn);
+  server.on("/api/debug/nvs/journal/clear", HTTP_POST, handleNvsClearJournal);
+  server.on("/api/debug/nvs/corrupt", HTTP_POST, handleNvsCorrupt);
+  server.on("/api/debug/nvs/schema", HTTP_POST, handleNvsSchema);
   
   
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
@@ -4818,6 +5370,8 @@ void setup() {
   server.on("/api/debug/led", HTTP_POST, handleDebugLedPost);
   // restart and fallback routes
   server.on("/api/restart", HTTP_POST, handleRestart);
+  server.on("/api/debug/boot/safe-mode", HTTP_POST, handleDebugSafeMode);
+  server.on("/api/debug/wdt/stall", HTTP_POST, handleDebugWdtStall);
   server.onNotFound(handleNotFound);
   
   // headers the pin gate and gzip need
@@ -4842,6 +5396,18 @@ void setup() {
 }
 
 void loop() {
+  const uint32_t loop_started = millis();
+  esp_task_wdt_reset();
+  // fault test: hold the main loop past the watchdog budget without a reset
+  if (debug_main_stall_until_ms != 0 &&
+      static_cast<int32_t>(millis() - debug_main_stall_until_ms) < 0) {
+    while (static_cast<int32_t>(millis() - debug_main_stall_until_ms) < 0) {
+      delay(1);
+    }
+    debug_main_stall_until_ms = 0;
+  }
+  const bool safe_mode = BootGuard::safeMode();
+
   // queued provisioning AP changes run only here, never on the web task
   if (portal_close_pending) {
     portal_close_pending = false;
@@ -4873,27 +5439,28 @@ void loop() {
     }
   }
 
-  // gate spotify on a wall clock and apply finished logins
-  spotify.setTimeSynced(network.timeSynced());
-  processSpotifyAuthorization();
+  if (!safe_mode) {
+    // gate spotify on a wall clock and apply finished logins
+    spotify.setTimeSynced(network.timeSynced());
+    processSpotifyAuthorization();
 
+    // slot maintenance
+    slots.loop();
 
+    // playback, registries and input
+    playback.loop();
+    registries.loop();
+    buttons.loop();
+    Counters.loop();
+    display.loop();
 
+    // run the mqtt bridge
+    mqtt.loop();
 
-  // slot maintenance
-  slots.loop();
-  
-  
-  // playback, registries and input
-  playback.loop();
-  registries.loop();
-  buttons.loop();
-  Counters.loop();
-  display.loop();
-  
-  
-  // run the mqtt bridge
-  mqtt.loop();
+    // service liveness recovery and the OTA rollback gate
+    supervisorLoop();
+    maybeMarkImageValid();
+  }
 
   // start network services once connected
   if (!services_started && network.connected()) {
@@ -4940,6 +5507,17 @@ void loop() {
 
   
   
+  // service the heap floor every second
+  MemoryGuard::loop();
+
+  // record the loop duration for the watchdog budget
+  const uint32_t loop_elapsed = millis() - loop_started;
+  main_loop_last_ms = loop_elapsed;
+  if (loop_elapsed > main_loop_max_ms) {
+    main_loop_max_ms = loop_elapsed;
+  }
+  esp_task_wdt_reset();
+
   // keep the main loop responsive
   delay(2);
 }

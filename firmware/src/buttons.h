@@ -83,6 +83,10 @@ class ButtonService {
   static constexpr float kVolumeStep = 0.02f;
   static constexpr uint8_t kBrightnessStep = 2;
   static constexpr uint32_t kOptimisticMs = 5000;
+  // two taps of Repeat or Random within this release-to-press gap show the
+  // splash instead of repeating the first action
+  static constexpr uint32_t kDoubleTapGapMs = 300;
+  static constexpr uint32_t kDoubleTapSplashMs = 4000;
 
   // wire up the services and prepare the pins
   void begin(LogService& log, ConfigStore& config, DisplayService& display,
@@ -151,6 +155,10 @@ class ButtonService {
     uint32_t refused = 0;
     uint32_t last_event_ms = 0;
     const char* last_event = "none";
+    // double-tap detection for Repeat and Random
+    uint32_t last_tap_release_ms = 0;
+    bool last_was_tap = false;
+    bool double_armed = false;
   };
 
   // a synthetic edge waiting to fire

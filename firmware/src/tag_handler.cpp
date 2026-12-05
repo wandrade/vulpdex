@@ -510,13 +510,16 @@ void TagHandler::processIndividual(const String& uid, Kind kind,
     }
     // resume and random cartridges
     case Kind::Resume:
+      playback_->setTagLatencyOrigin(reader_->lastChangeMs());
       handleResume(uid);
       return;
     case Kind::Random:
+      playback_->setTagLatencyOrigin(reader_->lastChangeMs());
       handleRandom(uid);
       return;
     // media cartridges start playback
     case Kind::Media:
+      playback_->setTagLatencyOrigin(reader_->lastChangeMs());
       startMedia(uid, playlist, slot > 0 ? String(slots_->at(slot - 1).name) : "",
                  false);
       return;
@@ -818,6 +821,9 @@ bool TagHandler::handleResume(const String& uid) {
     log_->warn("TAGS", "resume refused: %s", message.c_str());
     return false;
   }
+  // accept the tag immediately: green ack and an optimistic display start
+  acknowledgeFor(uid, millis());
+  display_->setPlaybackState("playing");
   last_tag_ = uid;
   clearRandomPick();
   ++resumes_;
@@ -915,6 +921,10 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
                message.c_str());
     return false;
   }
+  // accept the tag immediately: green ack and an optimistic display start
+  acknowledgeFor(uid, millis());
+  display_->setPlaybackState("playing");
+  display_->setNowPlaying(name.length() > 0 ? name : String("Starting..."));
   // record the mapping after a successful start
   last_tag_ = uid;
   ++media_starts_;

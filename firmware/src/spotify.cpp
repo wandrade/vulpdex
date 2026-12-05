@@ -11,6 +11,8 @@
 
 #include "json_util.h"
 #include "log.h"
+#include "memory_guard.h"
+#include "nvs_guard.h"
 #include "network.h"
 #include "spotify_ca.h"
 #include "version.h"
@@ -217,6 +219,83 @@ uint32_t SpotifyClient::workerStackFree() const {
   return worker_ != nullptr ? uxTaskGetStackHighWaterMark(worker_) : 0;
 }
 
+// a job that runs past the bounded TLS/HTTP envelope is treated as stalled
+bool SpotifyClient::workerStalled(uint32_t now_ms) const {
+  if (!job_active_ || job_started_ms_ == 0) {
+    return false;
+  }
+  // 45 s covers the 8 s handshake plus 10 s HTTP timeout and one retry
+  return (now_ms - job_started_ms_) > 45000UL;
+}
+
+// delete and recreate the worker after a stall
+bool SpotifyClient::workerRecover(const char* reason) {
+  if (worker_ == nullptr || queue_ == nullptr) {
+    return false;
+  }
+  // never delete a worker that holds the shared state lock: its recursive
+  // mutex would stay locked. Try briefly, then defer to the supervisor.
+  bool held = false;
+  if (state_mutex_ != nullptr) {
+    held = xSemaphoreTakeRecursive(state_mutex_, pdMS_TO_TICKS(500)) == pdTRUE;
+    if (!held) {
+      log_->error("SPOT",
+                  "worker recovery skipped (%s): state lock still held",
+                  reason != nullptr ? reason : "stalled");
+      return false;
+    }
+  }
+  // drain queued jobs so the new worker starts clean
+  Job* queued = nullptr;
+  while (xQueueReceive(queue_, &queued, 0) == pdTRUE) {
+    delete queued;
+  }
+  TaskHandle_t old = worker_;
+  worker_ = nullptr;
+  job_active_ = false;
+  job_started_ms_ = 0;
+  busy_ = false;
+  cancel_poll_ = false;
+  BaseType_t created = xTaskCreate(workerThunk, "spotify", 10240, this, 1,
+                                   &worker_);
+  if (created != pdPASS) {
+    worker_ = old;
+    if (held) {
+      xSemaphoreGiveRecursive(state_mutex_);
+    }
+    log_->error("SPOT", "worker recovery failed: cannot recreate task");
+    return false;
+  }
+  if (held) {
+    xSemaphoreGiveRecursive(state_mutex_);
+  }
+  if (old != nullptr) {
+    vTaskDelete(old);
+  }
+  log_->warn("SPOT", "worker recreated after %s",
+             reason != nullptr ? reason : "stall");
+  return true;
+}
+
+// request a cache drop; the worker applies it between jobs
+void SpotifyClient::requestDropCaches() {
+  drop_caches_requested_ = true;
+}
+
+// release TLS clients, HTTP buffers and DNS caches; worker task only
+void SpotifyClient::applyCachesDrop() {
+  api_http_.end();
+  api_client_.stop();
+  accounts_http_.end();
+  accounts_client_.stop();
+  lockState();
+  api_cache_.valid = false;
+  accounts_cache_.valid = false;
+  caches_dropped_ = true;
+  unlockState();
+  log_->warn("SPOT", "caches dropped: TLS clients, HTTP buffers and DNS");
+}
+
 // take the single client state lock
 void SpotifyClient::lockState() const {
   if (state_mutex_ != nullptr) {
@@ -238,15 +317,46 @@ void SpotifyClient::workerThunk(void* arg) {
 void SpotifyClient::workerLoop() {
   for (;;) {
     Job* job = nullptr;
-    // block until a job arrives
-    if (xQueueReceive(queue_, &job, portMAX_DELAY) != pdTRUE || job == nullptr) {
+    // wait for a job, but wake once a second so a memory-pressure cache drop
+    // requested by the main loop runs on the worker, never on the caller
+    if (xQueueReceive(queue_, &job, pdMS_TO_TICKS(1000)) != pdTRUE ||
+        job == nullptr) {
+      if (drop_caches_requested_) {
+        drop_caches_requested_ = false;
+        applyCachesDrop();
+      }
       continue;
+    }
+    if (drop_caches_requested_) {
+      drop_caches_requested_ = false;
+      applyCachesDrop();
     }
     SpotifyResult result;
     result.op = job->op;
     result.seq = job->seq;
-    // run the job and discard it
-    executeJob(*job, result);
+    job_started_ms_ = millis();
+    job_active_ = true;
+    // drop a queued periodic poll when a user command is waiting
+    const bool poll =
+        job->op == SpotifyOp::FetchPlayer || job->op == SpotifyOp::FetchDevices;
+    if (poll && cancel_poll_) {
+      cancel_poll_ = false;
+      ++polls_cancelled_;
+      result.ok = false;
+      result.attempted = false;
+      result.error = "poll superseded by a user command";
+      log_->info("SPOT", "worker %s cancelled for a user command",
+                 opName(result.op));
+    } else {
+      if (!poll) {
+        cancel_poll_ = false;
+      }
+      // run the job and discard it
+      executeJob(*job, result);
+    }
+    job_active_ = false;
+    job_started_ms_ = 0;
+    last_op_ms_ = result.duration_ms;
     const uint32_t seq = job->seq;
     delete job;
     // the result carries its own status; never overwrite it with a stale one
@@ -278,6 +388,14 @@ void SpotifyClient::workerLoop() {
 }
 
 void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
+  // fault test: hold this job in a delay so the supervisor sees a stall
+  const uint32_t debug_stall = debug_stall_job_ms_;
+  if (debug_stall > 0) {
+    debug_stall_job_ms_ = 0;
+    log_->warn("SPOT", "fault test: stalling worker job for %lu ms",
+               static_cast<unsigned long>(debug_stall));
+    vTaskDelay(pdMS_TO_TICKS(debug_stall));
+  }
   // transport starts unknown for every job
   last_transport_ = false;
   last_attempted_ = false;
@@ -285,6 +403,7 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
   last_status_ = 0;
   last_retry_after_ = 0;
   unlockState();
+  const uint32_t op_start_ms = millis();
   // dispatch by operation type
   switch (job.op) {
     case SpotifyOp::FetchDevices:
@@ -333,6 +452,7 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
   }
   result.transport = last_transport_;
   result.attempted = last_attempted_;
+  result.duration_ms = millis() - op_start_ms;
   // the last request in this job owns the status
   lockState();
   result.status = last_status_;
@@ -701,7 +821,8 @@ bool SpotifyClient::beginAuthorization(const String& device_url,
   const String state = base64UrlEncode(
       reinterpret_cast<const uint8_t*>(state_json.c_str()), state_json.length());
   // remember the login state for the callback
-  if (prefs_.putString("pkce_verifier", verifier) == 0 ||
+  if (!NvsGuard::allowWrite(*log_, "spotify", "pkce") ||
+      prefs_.putString("pkce_verifier", verifier) == 0 ||
       prefs_.putString("pkce_nonce", nonce) == 0 ||
       prefs_.putUInt("pkce_expiry", millis() + 600000) == 0) {
     error = "could not store the login state";
@@ -999,6 +1120,11 @@ bool SpotifyClient::saveCredentials(const String& client_id,
     return false;
   }
   // save the credentials to nvs
+  if (!NvsGuard::allowWrite(*log_, "spotify", "credentials")) {
+    unlockState();
+    error = "spotify credentials not persisted (NVS write failed)";
+    return false;
+  }
   bool ok = prefs_.putString("cid", cid) && prefs_.putString("csec", csec);
   if (ok) {
     if (rtok.length() == 0) {
@@ -1219,6 +1345,26 @@ void SpotifyClient::debugExpireToken() {
   }
 }
 
+void SpotifyClient::debugForceWorkerStall(uint32_t ms) {
+  if (ms == 0) {
+    ms = 60000;
+  }
+  if (ms > 90000) {
+    ms = 90000;
+  }
+  debug_stall_job_ms_ = ms;
+  log_->warn("SPOT", "fault test: next worker job will stall %lu ms",
+             static_cast<unsigned long>(ms));
+}
+
+void SpotifyClient::debugForceServerError(int code) {
+  if (code < 500 || code > 599) {
+    code = 503;
+  }
+  forced_5xx_code_ = code;
+  log_->warn("SPOT", "debug: next request will return a synthetic %d", code);
+}
+
 void SpotifyClient::debugForceRateLimit(int seconds) {
   if (seconds < 1) {
     seconds = 1;
@@ -1252,6 +1398,15 @@ bool SpotifyClient::debugSetHostIp(const String& host, const String& ip) {
     return false;
   }
   lockState();
+  // close the matching keep-alive so the pin is actually used on the next
+  // request; the worker is idle here (busy() was checked above)
+  if (cache == &api_cache_) {
+    api_http_.end();
+    api_client_.stop();
+  } else {
+    accounts_http_.end();
+    accounts_client_.stop();
+  }
   cache->valid = true;
   cache->ip = address;
   cache->resolved_ms = millis();
@@ -1358,10 +1513,24 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
     if (tls_error.length() > 0) {
       error += String(": ") + tls_error;
     }
-    log_->warn("SPOT", "TLS connect failed for %s: heap free=%lu max_block=%lu",
-               host.c_str(),
-               static_cast<unsigned long>(ESP.getFreeHeap()),
-               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    const bool pressure = MemoryGuard::low();
+    if (pressure) {
+      error += String(" (low memory: free=") +
+               String(MemoryGuard::freeHeap()) + " largest=" +
+               String(MemoryGuard::largestBlock()) + ")";
+      log_->error("SPOT",
+                  "TLS connect failed under MEMORY PRESSURE for %s: "
+                  "free=%lu largest=%lu floor=low",
+                  host.c_str(),
+                  static_cast<unsigned long>(MemoryGuard::freeHeap()),
+                  static_cast<unsigned long>(MemoryGuard::largestBlock()));
+    } else {
+      log_->warn("SPOT",
+                 "TLS connect failed for %s: heap free=%lu max_block=%lu",
+                 host.c_str(),
+                 static_cast<unsigned long>(ESP.getFreeHeap()),
+                 static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    }
     return false;
   }
   log_->debug("SPOT",
@@ -1842,6 +2011,28 @@ SpotifyClient::Result SpotifyClient::request(const char* method,
     unlockState();
     log_->warn("SPOT", "synthetic 429 returned (Retry-After %d s)",
                result.retry_after);
+    return result;
+  }
+
+  // synthetic 5xx for the server-error fault test
+  int forced_5xx = 0;
+  lockState();
+  forced_5xx = forced_5xx_code_;
+  if (forced_5xx > 0) {
+    forced_5xx_code_ = 0;
+  }
+  unlockState();
+  if (forced_5xx > 0) {
+    last_transport_ = true;
+    last_attempted_ = false;
+    result.transport = true;
+    result.status = forced_5xx;
+    lockState();
+    last_status_ = forced_5xx;
+    ++failures_;
+    last_error_ = String("HTTP ") + forced_5xx;
+    unlockState();
+    log_->warn("SPOT", "synthetic %d returned for the fault test", forced_5xx);
     return result;
   }
 

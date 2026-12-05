@@ -505,6 +505,28 @@ void ReaderService::failPoll() {
   finishPoll(false);
 }
 
+// supervisor hook: set a flag the reader task consumes between polls
+void ReaderService::requestRecovery(const char* reason) {
+  StateGuard guard(__FILE__, __LINE__);
+  recovery_requested_ = true;
+  ++recovery_requests_;
+  log_.warn("READER", "supervisor requested reader recovery: %s",
+            reason != nullptr ? reason : "unspecified");
+}
+
+// fault test: stop starting polls for a bounded window
+void ReaderService::debugStallPolls(uint32_t ms) {
+  if (ms == 0) {
+    ms = 10000;
+  }
+  if (ms > 90000) {
+    ms = 90000;
+  }
+  debug_stall_until_ = millis() + ms;
+  log_.warn("READER", "fault test: poll publishing stalled for %lu ms",
+            static_cast<unsigned long>(ms));
+}
+
 // test hook: force the next polls to fail
 void ReaderService::forcePollFailures(uint32_t count) {
   StateGuard guard(__FILE__, __LINE__);
@@ -614,6 +636,20 @@ void ReaderService::recoverReader() {
 
 // non blocking reader task
 void ReaderService::loop() {
+  // a supervisor request runs between polls, on the task that owns SPI
+  if (recovery_requested_) {
+    recovery_requested_ = false;
+    state_ = State::Idle;
+    recoverReader();
+    return;
+  }
+  // fault test: hold the poll state machine without advancing polls
+  if (debug_stall_until_ != 0 &&
+      static_cast<int32_t>(millis() - debug_stall_until_) < 0) {
+    return;
+  }
+  debug_stall_until_ = 0;
+
   // retry init on a timer until the reader answers
   if (!initialized_) {
     if (static_cast<int32_t>(millis() - next_init_ms_) >= 0) {

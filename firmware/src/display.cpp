@@ -249,6 +249,12 @@ void DisplayService::loop() {
       refresh_requested_.store(true, std::memory_order_relaxed);
       return;
     }
+    last_interval_ms_ = last_refresh_ms_ == 0 ? 0 : now - last_refresh_ms_;
+    if (requested || changed) {
+      ondemand_interval_ms_ =
+          last_ondemand_ms_ == 0 ? 0 : now - last_ondemand_ms_;
+      last_ondemand_ms_ = now;
+    }
     last_refresh_ms_ = now;
     // snapshot everything the frame needs while the lock is held
     captureInputs(now);
@@ -326,7 +332,6 @@ void DisplayService::captureInputs(uint32_t now) {
   in.reject_tag = tag_service_->rejectTag();
   in.reject_until = tag_service_->rejectUntil();
 
-  in.held_splash = held_splash_;
   in.menu_open = menu_open_;
   in.menu_device = menu_device_;
   in.menu_dirty = menu_dirty_;
@@ -446,6 +451,8 @@ void DisplayService::publishFrame() {
   out.playback_duration_ms = playback_duration_ms_;
   out.renders = renders_;
   out.last_refresh_ms = last_refresh_ms_;
+  out.interval_ms = last_interval_ms_;
+  out.ondemand_interval_ms = ondemand_interval_ms_;
   const uint8_t* buffer = g_display.getBufferPtr();
   if (buffer != nullptr) {
     memcpy(out.framebuffer, buffer, sizeof(out.framebuffer));
@@ -474,13 +481,6 @@ void DisplayService::updateSplashTrigger() {
 DisplayService::State DisplayService::resolveState(const RenderInputs& in,
                                                    const char** reason) const {
   const uint32_t now = millis();
-  // a held Play button owns the screen until release; a menu wins
-  if (in.held_splash && !in.menu_open && !in.network_portal_open) {
-    if (reason != nullptr) {
-      *reason = "held";
-    }
-    return State::Splash;
-  }
   // collect the active states
   bool active[kStateCount] = {false};
 
@@ -552,6 +552,7 @@ bool DisplayService::linkDown() const {
 void DisplayService::setDebugLinkDown(bool down) {
   StateGuard guard(__FILE__, __LINE__);
   debug_link_down_ = down;
+  requestRefresh();
   log_->info("DISP", "debug link-down %s", down ? "on" : "off");
 }
 
@@ -569,6 +570,7 @@ void DisplayService::setSpotifyUnreachable(bool unreachable,
   if (!unreachable) {
     spotify_unreachable_since_ = 0;
   }
+  requestRefresh();
   // log the new reachability
   log_->info("DISP", "debug spotify unreachable=%s token=%s",
              unreachable ? "yes" : "no", token_present ? "yes" : "no");
@@ -582,6 +584,7 @@ void DisplayService::backdateSpotifyUnreachable(uint32_t seconds) {
   }
   // push the start past the link down threshold
   spotify_unreachable_since_ = millis() - (60000UL + seconds * 1000UL);
+  requestRefresh();
   log_->info("DISP", "debug spotify unreachable backdated %lu s",
              static_cast<unsigned long>(seconds));
 }
@@ -770,26 +773,11 @@ void DisplayService::setVolumeRampActive(bool active) {
   requestRefresh();
 }
 
+// hold Play or Repeat to show the brightness screen
 void DisplayService::showSplash(uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
   splash_until_ = millis() + duration_ms;
   requestRefresh();
-}
-
-// hold Play to show the splash until release
-void DisplayService::setHeldSplash(bool on) {
-  StateGuard guard(__FILE__, __LINE__);
-  if (held_splash_ == on) {
-    return;
-  }
-  held_splash_ = on;
-  requestRefresh();
-  log_->info("DISP", "held splash %s", on ? "on" : "off");
-}
-
-bool DisplayService::heldSplash() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return held_splash_;
 }
 
 
@@ -856,6 +844,7 @@ bool DisplayService::openMenu(bool device) {
   menu_start_ = menu_index_;
   menu_dirty_ = false;
   menu_open_ = true;
+  requestRefresh();
   log_->info("MENU", "%s open start=%d", device ? "device" : "user",
              menu_index_ >= 0 ? menu_index_ + 1 : 0);
   return true;
@@ -880,6 +869,7 @@ bool DisplayService::scrollMenu(int direction) {
       }
       menu_index_ = index;
       menu_dirty_ = menu_index_ != menu_start_;
+      requestRefresh();
       return true;
     }
     return false;
@@ -900,6 +890,7 @@ bool DisplayService::scrollMenu(int direction) {
     }
     menu_index_ = index;
     menu_dirty_ = menu_index_ != menu_start_;
+    requestRefresh();
     log_->info("MENU", "%s move %d", menu_device_ ? "device" : "user",
                index + 1);
     return true;
@@ -919,6 +910,7 @@ bool DisplayService::commitMenu() {
   const bool dirty = menu_dirty_;
   menu_open_ = false;
   menu_dirty_ = false;
+  requestRefresh();
   const int count = device ? Registries::kDeviceCount : Registries::kUserCount;
   // ignore unchanged or invalid selections
   if (!dirty || index < 0 || index >= count) {
@@ -951,6 +943,7 @@ void DisplayService::closeMenu() {
   }
   menu_open_ = false;
   menu_dirty_ = false;
+  requestRefresh();
 }
 
 // build the visible menu rows
@@ -2098,9 +2091,7 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += stateName(mirror_.state);
   out += "\",\"reason\":\"";
   out += mirror_.state_reason;
-  out += "\",\"held_splash\":";
-  out += held_splash_ ? "true" : "false";
-  out += ",\"present\":";
+  out += "\",\"present\":";
   out += present_ ? "true" : "false";
   out += ",\"ready\":";
   out += ready_ ? "true" : "false";
@@ -2394,6 +2385,10 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(mirror_.last_refresh_ms);
   out += ",\"tag_visible_ms\":";
   out += String(mirror_.tag_visible_ms);
+  out += ",\"interval_ms\":";
+  out += String(mirror_.interval_ms);
+  out += ",\"ondemand_interval_ms\":";
+  out += String(mirror_.ondemand_interval_ms);
   out += '}';
 
   // optional framebuffer dump

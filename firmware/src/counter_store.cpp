@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "log.h"
+#include "nvs_guard.h"
 #include "state_lock.h"
 
 // global counters shared by all services
@@ -14,7 +15,8 @@ void CounterStore::begin(LogService& log) {
   // open the counters namespace
   nvs_open_ = prefs_.begin("counters", false);
   if (!nvs_open_) {
-    log_->warn("COUNT", "cannot open NVS namespace 'counters'; RAM only");
+    NvsGuard::logOpenFailure(*log_, "counters", false);
+    log_->warn("COUNT", "counters are RAM only");
     return;
   }
 
@@ -118,7 +120,12 @@ void CounterStore::loop() {
   // write the snapshot outside the lock and remember which writes landed
   bool written[kMax];
   for (int i = 0; i < pending_count; ++i) {
-    written[i] = prefs_.putUInt(pending[i].key, pending[i].value) > 0;
+    written[i] = NvsGuard::allowWrite(*log_, "counters", pending[i].key) &&
+                 prefs_.putUInt(pending[i].key, pending[i].value) > 0;
+    if (!written[i]) {
+      NvsGuard::logWriteFailure(*log_, "counters", pending[i].key,
+                                sizeof(uint32_t), 0);
+    }
   }
 
   if (pending_count > 0) {

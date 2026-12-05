@@ -106,6 +106,13 @@ class SlotStore {
   // bypass the guards for a raw write
   bool setRawField(int slot, int field, const String& value);
 
+  // fault test: commit a journal for slots 1-2. complete stages valid copies
+  // first, torn commits with the staged copies missing.
+  bool debugInjectTornJournal(bool complete);
+  void debugClearJournal();
+  // fault test: replace one blob with bytes that fail validation
+  bool debugCorruptRecord(int index);
+
   
   // playlist validation
   static bool normalizePlaylist(const String& input, String& canonical,
