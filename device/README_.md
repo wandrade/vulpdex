@@ -24,9 +24,8 @@ The release candidate stays below 1.0.0 because the 10-second Random-hold
 factory reset and a true VBUS loss are physical tests that cannot be
 exercised remotely.
 
-The legacy ESPHome implementation under `firmware/` and the Home Assistant
-package under `homeassistant/` are reference and fallback only. They keep the
-original `jukeslot` names internally and are deliberately not renamed.
+The legacy ESPHome and Home Assistant implementation has been removed from the
+repository. This firmware is now the only implementation.
 
 ## Rebrand and migration (0.12.0)
 
