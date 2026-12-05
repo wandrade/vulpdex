@@ -1,32 +1,32 @@
 #!/usr/bin/env python
-#
-# Original espota.py by Ivan Grokhotkov:
-# https://gist.github.com/igrr/d35ab8446922179dc58c
-#
-# Modified since 2015-09-18 from Pascal Gollor (https://github.com/pgollor)
-# Modified since 2015-11-09 from Hristo Gochkov (https://github.com/me-no-dev)
-# Modified since 2016-01-03 from Matthew O'Gorman (https://githumb.com/mogorman)
-#
-# This script will push an OTA update to the ESP
-# use it like: python espota.py -i <ESP_IP_address> -I <Host_IP_address> -p <ESP_port> -P <Host_port> [-a password] -f <sketch.bin>
-# Or to upload SPIFFS image:
-# python espota.py -i <ESP_IP_address> -I <Host_IP_address> -p <ESP_port> -P <HOST_port> [-a password] -s -f <spiffs.bin>
-#
-# Changes
-# 2015-09-18:
-# - Add option parser.
-# - Add logging.
-# - Send command to controller to differ between flashing and transmitting SPIFFS image.
-#
-# Changes
-# 2015-11-09:
-# - Added digest authentication
-# - Enhanced error tracking and reporting
-#
-# Changes
-# 2016-01-03:
-# - Added more options to parser.
-#
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 
 from __future__ import print_function
 import socket
@@ -37,18 +37,18 @@ import logging
 import hashlib
 import random
 
-# Commands
+
 FLASH = 0
 SPIFFS = 100
 AUTH = 200
 PROGRESS = False
-# update_progress() : Displays or updates a console progress bar
-## Accepts a float between 0 and 1. Any int will be converted to a float.
-## A value under 0 represents a 'halt'.
-## A value at 1 or bigger represents 100%
+
+
+
+
 def update_progress(progress):
   if (PROGRESS):
-    barLength = 60 # Modify this to change the length of the progress bar
+    barLength = 60 
     status = ""
     if isinstance(progress, int):
       progress = float(progress)
@@ -70,7 +70,7 @@ def update_progress(progress):
     sys.stderr.flush()
 
 def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, command = FLASH):
-  # Create a TCP/IP socket
+  
   sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
   server_address = (localAddr, localPort)
   logging.info('Starting on %s:%s', str(server_address[0]), str(server_address[1]))
@@ -88,7 +88,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
   logging.info('Upload size: %d', content_size)
   message = '%d %d %d %s\n' % (command, localPort, content_size, file_md5)
 
-  # Wait for a connection
+  
   inv_trys = 0
   data = ''
   msg = 'Sending invitation to %s ' % (remoteAddr)
@@ -154,10 +154,10 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
 
   logging.info('Waiting for device...')
   try:
-    # Phase 12: the ESP32 erases the OTA partition inside Update.begin()
-    # before it connects back. On this board that can exceed the stock 10 s
-    # accept timeout, so the host closed the listener and the device saw a
-    # refused connection. Allow the erase plus a slow LAN retransmit.
+    
+    
+    
+    
     sock.settimeout(120)
     connection, client_address = sock.accept()
     sock.settimeout(None)
@@ -234,7 +234,7 @@ def serve(remoteAddr, localAddr, remotePort, localPort, password, filename, comm
 
   sock.close()
   return 1
-# end serve
+
 
 
 def parser(unparsed_args):
@@ -243,7 +243,7 @@ def parser(unparsed_args):
     description = "Transmit image over the air to the esp32 module with OTA support."
   )
 
-  # destination ip and port
+  
   group = optparse.OptionGroup(parser, "Destination")
   group.add_option("-i", "--ip",
     dest = "esp_ip",
@@ -271,7 +271,7 @@ def parser(unparsed_args):
   )
   parser.add_option_group(group)
 
-  # auth
+  
   group = optparse.OptionGroup(parser, "Authentication")
   group.add_option("-a", "--auth",
     dest = "auth",
@@ -281,7 +281,7 @@ def parser(unparsed_args):
   )
   parser.add_option_group(group)
 
-  # image
+  
   group = optparse.OptionGroup(parser, "Image")
   group.add_option("-f", "--file",
     dest = "image",
@@ -297,7 +297,7 @@ def parser(unparsed_args):
   )
   parser.add_option_group(group)
 
-  # output group
+  
   group = optparse.OptionGroup(parser, "Output")
   group.add_option("-d", "--debug",
     dest = "debug",
@@ -322,7 +322,7 @@ def parser(unparsed_args):
   (options, args) = parser.parse_args(unparsed_args)
 
   return options
-# end parser
+
 
 
 def main(args):
@@ -334,7 +334,7 @@ def main(args):
   logging.basicConfig(level = loglevel, format = '%(asctime)-8s [%(levelname)s]: %(message)s', datefmt = '%H:%M:%S')
   logging.debug("Options: %s", str(options))
 
-  # check options
+  
   global PROGRESS
   PROGRESS = options.progress
 
@@ -350,7 +350,7 @@ def main(args):
     command = SPIFFS
 
   return serve(options.esp_ip, options.host_ip, options.esp_port, options.host_port, options.auth, options.image, command)
-# end main
+
 
 
 if __name__ == '__main__':

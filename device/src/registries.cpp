@@ -16,16 +16,16 @@ namespace {
 
 constexpr uint32_t kUnixEpochFloor = 1700000000UL;
 
-// Phase 10 power-loss safety. Users and devices are stored as one atomic NVS
-// blob each ("u01".."u12", "e01".."e24"). Before this, a user was two string
-// keys (account, label) and a device two keys (source, last_seen_day), so a
-// power loss between the two writes could mix an old and a new record. NVS
-// commits one key atomically, so the blob keeps the previous or the new
-// record whole. Legacy keys are read once and migrated.
-constexpr uint32_t kUserBlobMagic = 0x4A535552UL;   // "JSUR"
-constexpr uint32_t kDeviceBlobMagic = 0x4A534456UL;  // "JSDV"
-constexpr uint8_t kRegistryBlobVersion = 1;          // user blob
-constexpr uint8_t kDeviceBlobVersion = 2;            // source + alias + day
+
+
+
+
+
+
+constexpr uint32_t kUserBlobMagic = 0x4A535552UL;   
+constexpr uint32_t kDeviceBlobMagic = 0x4A534456UL;  
+constexpr uint8_t kRegistryBlobVersion = 1;          
+constexpr uint8_t kDeviceBlobVersion = 2;            
 
 struct __attribute__((packed)) UserBlob {
   uint32_t magic;
@@ -34,8 +34,8 @@ struct __attribute__((packed)) UserBlob {
   char label[65];
 };
 
-// Version 1 had no alias. It is read once and rewritten as version 2 so an
-// existing table keeps every device across this firmware update.
+
+
 struct __attribute__((packed)) DeviceBlobV1 {
   uint32_t magic;
   uint8_t version;
@@ -137,7 +137,7 @@ String twoDigit(int number) {
   return String(value);
 }
 
-}  // namespace
+}  
 
 String Registries::normalizeDeviceName(const String& input) {
   String out;
@@ -146,7 +146,7 @@ String Registries::normalizeDeviceName(const String& input) {
 
   for (size_t i = 0; i < input.length();) {
     unsigned char c = static_cast<unsigned char>(input[i]);
-    // Curly and modifier apostrophes become a straight apostrophe.
+    
     if (c == 0xE2 && i + 2 < input.length() &&
         static_cast<unsigned char>(input[i + 1]) == 0x80 &&
         (static_cast<unsigned char>(input[i + 2]) == 0x99 ||
@@ -198,8 +198,8 @@ String Registries::normalizeDeviceName(const String& input) {
       out += ' ';
       pending_space = false;
     }
-    // ASCII lowercasing. Non-ASCII bytes are copied through; source names in
-    // the reference are compared the same way after replacing apostrophes.
+    
+    
     if (c >= 'A' && c <= 'Z') {
       out += static_cast<char>(c - 'A' + 'a');
     } else {
@@ -260,8 +260,8 @@ void Registries::begin(LogService& log, NotificationService& notifications,
     log_->warn("REG", "cannot open NVS namespace 'utok'; per-user Spotify "
                       "tokens are RAM only");
   }
-  // Startup self-heal: a selection that points at an empty entry moves to the
-  // lowest populated user, or clears when there is none.
+  
+  
   healUserSelection("boot");
   log_->info("REG", "registries ready, users=%d devices=%d", userCount(),
              deviceCount());
@@ -574,7 +574,7 @@ bool Registries::putUsers(const JsonValue* usersObject,
   }
 
   struct Change {
-    int index = 0;  // 1-based
+    int index = 0;  
     String account;
     String label;
     bool clear = false;
@@ -1272,8 +1272,8 @@ void Registries::loop() {
   StateGuard guard(__FILE__, __LINE__);
   uint32_t now = millis();
 
-  // Plan feature 30: prune at boot, once the clock is usable. With no player
-  // available it is suspended by pruneDevices().
+  
+  
   if (!boot_prune_done_ && timeValid()) {
     boot_prune_done_ = true;
     int pruned = 0;
@@ -1297,10 +1297,10 @@ void Registries::loop() {
     }
   }
 
-  // Daily 03:00 prune (UTC), at most once per calendar day. The attempt day
-  // is recorded before the call, because pruneDevices() is suspended when no
-  // player is available or the clock is not synced. Without this guard the
-  // suspended path retried on every loop pass and filled the 8 KB log ring.
+  
+  
+  
+  
   if (timeValid()) {
     time_t now_t = time(nullptr);
     struct tm tmv;

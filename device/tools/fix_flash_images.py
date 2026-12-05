@@ -21,8 +21,8 @@ env.Replace(  # noqa: F821
     FLASH_EXTRA_IMAGES=[(relocate(offset), path) for offset, path in images]
 )
 
-# The esptool UPLOADERFLAGS have already been assembled from the list above,
-# so relocate the offset/path pair there as well.
+
+
 flags = list(env.get("UPLOADERFLAGS", []))  # noqa: F821
 rewritten = []
 for item in flags:

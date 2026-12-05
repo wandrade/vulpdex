@@ -30,11 +30,11 @@ constexpr int kCartridgeX = 6;
 constexpr uint32_t kSlideMs = 300;
 constexpr int kSlidePx = 20;
 
-// U8g2 built-in fonts. The reference uses Roboto at 10/8/9/12 and MDI at
-// 20/36. U8g2 has no MDI font and no exact 9 px text font; 5x8 is the nearest
-// for the 9 px role. The transport, shuffle and repeat glyphs are the
-// reference MDI glyphs at 20 px, extracted into mdi_icons.h. The 36 px HA logo
-// and the cartridge marks remain vectors.
+
+
+
+
+
 const uint8_t* const kFont10 = u8g2_font_6x10_tf;
 const uint8_t* const kFont9 = u8g2_font_5x8_tf;
 const uint8_t* const kFont8 = u8g2_font_5x8_tf;
@@ -129,7 +129,7 @@ const char* kStateNames[] = {
     "splash",       "link_down",  "status",
 };
 
-}  // namespace
+}  
 
 const char* DisplayService::stateName(State state) {
   const int index = static_cast<int>(state);
@@ -486,9 +486,9 @@ void DisplayService::showSplash(uint32_t duration_ms) {
   splash_until_ = millis() + duration_ms;
 }
 
-// ---------------------------------------------------------------------------
-// Menus
-// ---------------------------------------------------------------------------
+
+
+
 
 int DisplayService::selectedNumber(const String& value, int max) const {
   int number = 0;
@@ -533,8 +533,8 @@ bool DisplayService::openMenu(bool device) {
   }
 
   if (device) {
-    // Reference device open: no selection means no dot (-1); a stale
-    // non-empty selection falls back to the first populated entry.
+    
+    
     menu_index_ = selection.length() == 0 ? -1
                                           : (selected_populated ? selected : first);
   } else {
@@ -733,9 +733,9 @@ void DisplayService::buildMenuModel() {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Text helpers
-// ---------------------------------------------------------------------------
+
+
+
 
 int DisplayService::ascentFor(const uint8_t* font) {
   g_display.setFont(font);
@@ -815,10 +815,10 @@ void DisplayService::drawZz(int x, int top, int level) {
   drawScrolledString(top + 1, zz_font, "z", x + z_width + 1);
 }
 
-// Draws text at a possibly negative x. U8g2 coordinates are unsigned, so a
-// partially visible leftmost glyph is drawn at x=0, captured from the
-// framebuffer, cleared and blitted to its true pixel offset. This keeps the
-// marquee pixel-smooth instead of jumping by character.
+
+
+
+
 void DisplayService::drawScrolledString(int top, const uint8_t* font,
                                         const String& text, int x) {
   if (text.length() == 0 || x >= kWidth) {
@@ -868,8 +868,8 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
     return;
   }
 
-  // Place the glyph at x=0, lift its pixels, clear the footprint, then blit at
-  // its true offset (dropping the columns left of the screen).
+  
+  
   g_display.setFont(font);
   g_display.drawUTF8(0, static_cast<u8g2_uint_t>(baseline), glyph.c_str());
   uint8_t bits[32][32];
@@ -924,9 +924,9 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
   }
 }
 
-// ---------------------------------------------------------------------------
-// Render
-// ---------------------------------------------------------------------------
+
+
+
 
 void DisplayService::render(uint32_t now) {
   const char* reason = "status";
@@ -1319,7 +1319,7 @@ void DisplayService::renderStatus(uint32_t now) {
   }
   g_display.setMaxClipWindow();
 
-  // Line 2: title/artist only while a cartridge is present.
+  
   if (present && now_playing_.length() > 0) {
     const String song = now_playing_;
     l2_text_ = song;
@@ -1342,7 +1342,7 @@ void DisplayService::renderStatus(uint32_t now) {
     g_display.setMaxClipWindow();
   }
 
-  // Line 3: user left, device right.
+  
   l3_user_ = user_label;
   l3_device_ = device_label;
   g_display.setClipWindow(0, 26, 56, 38);
@@ -1389,9 +1389,9 @@ void DisplayService::renderStatus(uint32_t now) {
   }
   g_display.setMaxClipWindow();
 
-  // Liked Songs heart, centered between the user and device columns. It is
-  // drawn only while a track exists, so an empty player leaves line 3 as it
-  // was. The 12 px cell occupies x 58-69 and clears both text clips.
+  
+  
+  
   l3_like_visible_ = now_playing_.length() > 0;
   l3_liked_ = like_liked_;
   if (l3_like_visible_) {
@@ -1481,7 +1481,7 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     draw = true;
     oy = 0;
   } else {
-    // Absent with no animation in flight: the shell is fully removed.
+    
     oy = -kSlidePx;
   }
 
@@ -1496,8 +1496,8 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
   const int py = kIconY;
   g_display.setClipWindow(px, py, px + 19, py + 19);
 
-  // Static tray, drawn first and always behind the shell. Its whole outline
-  // sits inside the shell footprint, so a seated cartridge covers it.
+  
+  
   tray_drawn_ = tray_enabled_;
   if (tray_enabled_) {
     g_display.drawLine(px + 4, py + 6, px + 4, py + 15);
@@ -1579,9 +1579,9 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
   drawRepeat(102, kIconY, repeat);
 }
 
-// ---------------------------------------------------------------------------
-// Vector icons
-// ---------------------------------------------------------------------------
+
+
+
 
 void DisplayService::fillTriangle(int x0, int y0, int x1, int y1, int x2,
                                   int y2) {
@@ -1641,8 +1641,8 @@ void DisplayService::drawTransport(int x, int y, const String& state) {
 }
 
 void DisplayService::drawShuffle(int x, int y, int mode) {
-  // The reference prints MDI shuffle-disabled for Normal, shuffle for Random
-  // and auto-fix for Random Enhanced.
+  
+  
   const uint8_t* icon = kMdiShuffleDisabled;
   if (mode == 1) {
     icon = kMdiShuffle;
@@ -1653,7 +1653,7 @@ void DisplayService::drawShuffle(int x, int y, int mode) {
 }
 
 void DisplayService::drawRepeat(int x, int y, int mode) {
-  // The reference prints repeat (all), repeat-once (one) and repeat-off (off).
+  
   const uint8_t* icon = kMdiRepeatOff;
   if (mode == 1) {
     icon = kMdiRepeatAll;
@@ -1679,9 +1679,9 @@ void DisplayService::drawHaLogo(int x, int y, int size) {
   g_display.drawDisc(cx + 6, roof + 12, 2);
 }
 
-// ---------------------------------------------------------------------------
-// Mirror
-// ---------------------------------------------------------------------------
+
+
+
 
 String DisplayService::mirrorJson(bool include_framebuffer) {
   String out;

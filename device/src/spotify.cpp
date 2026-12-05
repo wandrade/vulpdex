@@ -141,7 +141,7 @@ const char kAuthorizeScopes[] =
     "user-library-modify user-follow-read user-read-playback-state "
     "user-read-recently-played user-read-playback-position user-top-read";
 
-}  // namespace
+}  
 
 void SpotifyClient::begin(LogService& log) {
   log_ = &log;
@@ -153,16 +153,16 @@ void SpotifyClient::begin(LogService& log) {
     }
   }
   loadCredentials();
-  // A login that was not completed before a reboot must not be reusable. The
-  // user simply starts it again from the Spotify tab.
+  
+  
   clearAuthorization();
 
-  // Phase 10: certificate verification is enabled with a pinned root bundle.
-  // The custom connect-by-IP call in connectHost() passes the same bundle
-  // explicitly; setCACert here covers any library path that uses _CA_cert.
+  
+  
+  
   api_client_.setCACert(kSpotifyCaBundle);
   accounts_client_.setCACert(kSpotifyCaBundle);
-  // Bound a stalled TLS handshake. The library default is 120 s.
+  
   api_client_.setHandshakeTimeout(8);
   accounts_client_.setHandshakeTimeout(8);
   api_client_.setTimeout(10);
@@ -681,8 +681,8 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   }
   const long expires_in = jsonLong(token_doc.root()->get("expires_in"), 3600);
 
-  // Use the fresh access token only for /v1/me, then restore the active
-  // session. The caller stores the refresh token per user.
+  
+  
   const String old_access = access_token_;
   const uint32_t old_expires = expires_at_ms_;
   const String old_scopes = scopes_;
@@ -1082,9 +1082,9 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
                  static_cast<unsigned long>(millis() - started));
     }
   }
-  // Connect to the cached IP, pass the host name for SNI and hostname
-  // verification, and pass the pinned root bundle explicitly. This overload
-  // takes the CA as an argument, so setCACert() alone would be ignored here.
+  
+  
+  
   if (!client.connect(cache.ip, 443, host.c_str(), kSpotifyCaBundle, nullptr,
                       nullptr)) {
     cache.valid = false;
@@ -1113,9 +1113,9 @@ SpotifyClient::Result SpotifyClient::doRequest(
   HostCache& cache = (host == kAccountsHost) ? accounts_cache_ : api_cache_;
   String connect_error;
   if (!connectHost(client, host, cache, connect_error)) {
-    // One clean reconnect. The ESP32 TLS stack occasionally fails the first
-    // handshake on a weak link; retrying once recovers most of those without
-    // hiding a persistent failure.
+    
+    
+    
     client.stop();
     delay(100);
     if (!connectHost(client, host, cache, connect_error)) {
@@ -1133,12 +1133,12 @@ SpotifyClient::Result SpotifyClient::doRequest(
     }
   }
 
-  // Reuse the member HTTPClient for the host. A local HTTPClient would stop
-  // the shared TLS client in its destructor, forcing a fresh handshake on
-  // every request.
+  
+  
+  
   HTTPClient& http = (host == kAccountsHost) ? accounts_http_ : api_http_;
-  // The accounts endpoint is one POST per hour and behaves more reliably with
-  // Connection: close. The API connection is kept alive for polling.
+  
+  
   http.setReuse(host != kAccountsHost);
   http.setConnectTimeout(6000);
   http.setTimeout(8000);
@@ -1164,8 +1164,8 @@ SpotifyClient::Result SpotifyClient::doRequest(
   if (content_type != nullptr && body.length() > 0) {
     http.addHeader("Content-Type", content_type);
   }
-  // Spotify answers 411 Length Required when a PUT/POST has no body and no
-  // Content-Length. HTTPClient only adds the header for a non-empty payload.
+  
+  
   if (body.length() == 0 &&
       (method_text == "PUT" || method_text == "POST")) {
     http.addHeader("Content-Length", "0");
@@ -1195,9 +1195,9 @@ SpotifyClient::Result SpotifyClient::doRequest(
   if (code > 0) {
     result.transport = true;
     result.status = code;
-    // Never call getString() for a 204 or a response with no Content-Length.
-    // HTTPClient would wait for the keep-alive connection to close, which the
-    // server never does, and the worker would hang.
+    
+    
+    
     if (code != 204) {
       int size = http.getSize();
       if (size > 0) {
@@ -1242,8 +1242,8 @@ SpotifyClient::Result SpotifyClient::doRequest(
   }
   const String conn_header = http.header("Connection");
   http.end();
-  // A failed or refused request can leave a half-drained keep-alive socket.
-  // Drop it so the next request starts a clean TLS connection.
+  
+  
   if (code < 0 || (code > 0 && code >= 400)) {
     client.stop();
   }
@@ -1310,7 +1310,7 @@ bool SpotifyClient::refreshToken(String& error) {
   Result result = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
                             body, "application/x-www-form-urlencoded", nullptr,
                             basic.c_str(), false);
-  // The accounts connection is not kept: it is used once per hour.
+  
   accounts_client_.stop();
 
   if (!result.transport || result.status != 200) {

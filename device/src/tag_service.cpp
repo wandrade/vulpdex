@@ -37,14 +37,14 @@ bool TagService::pendingVerify() const {
 
 void TagService::loop() {
   StateGuard guard(__FILE__, __LINE__);
-  // Duplicate suppression ends when the tag that started the mapping leaves.
+  
   if (last_started_tag_.length() > 0 && reader_ != nullptr &&
       !reader_->isPresent(last_started_tag_)) {
     last_started_tag_ = "";
   }
 
-  // Phase 6: red rejection stays solid while the rejected tag is present and
-  // clears when it leaves. Phase 8 owns the full tag-status lifecycle.
+  
+  
   if (led_reject_tag_.length() > 0 && reader_ != nullptr &&
       !reader_->isPresent(led_reject_tag_)) {
     led_reject_tag_ = "";
@@ -86,7 +86,7 @@ void TagService::onSighted(const String& uid) {
   if (uid.length() == 0) {
     return;
   }
-  // Feature 23: the tag that started the current mapping does not restart it.
+  
   if (uid == last_started_tag_) {
     log_->debug("TAGS", "duplicate read of %s suppressed", uid.c_str());
     return;
@@ -94,13 +94,13 @@ void TagService::onSighted(const String& uid) {
 
   int existing = -1;
   if (slots_->findByUid(uid, existing)) {
-    // A configured cartridge: Phase 2 has no playback or command handling.
+    
     return;
   }
 
   int slot = 0;
   if (!slots_->addTagToFreeSlot(uid, slot)) {
-    // Feature 24: rejection only when all 32 RFID fields are non-empty.
+    
     last_started_tag_ = uid;
     reject_tag_ = uid;
     reject_until_ = millis() + 3000;

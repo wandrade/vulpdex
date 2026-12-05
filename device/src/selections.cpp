@@ -13,7 +13,7 @@ String trimCopy(const String& input) {
   return value;
 }
 
-}  // namespace
+}  
 
 bool SelectionStore::parseNumber(const String& input, int max, int& out,
                                  bool& needs_canonical) {

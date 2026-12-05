@@ -114,7 +114,7 @@ class Parser {
   JsonValue* parseObject(int depth, String& error) {
     JsonValue* value = new JsonValue();
     value->type = JsonValue::kObject;
-    ++pos_;  // '{'
+    ++pos_;  
     skipWhitespace();
     if (pos_ < s_.length() && s_[pos_] == '}') {
       ++pos_;
@@ -164,7 +164,7 @@ class Parser {
   JsonValue* parseArray(int depth, String& error) {
     JsonValue* value = new JsonValue();
     value->type = JsonValue::kArray;
-    ++pos_;  // '['
+    ++pos_;  
     skipWhitespace();
     if (pos_ < s_.length() && s_[pos_] == ']') {
       ++pos_;
@@ -193,7 +193,7 @@ class Parser {
   }
 
   JsonValue* parseString(String& error) {
-    ++pos_;  // opening quote
+    ++pos_;  
     JsonValue* value = new JsonValue();
     value->type = JsonValue::kString;
     if (!parseStringBody(value->text, error)) {
@@ -290,7 +290,7 @@ class Parser {
             error = "invalid \\u escape";
             return false;
           }
-          // Combine a UTF-16 surrogate pair when present.
+          
           if (cp >= 0xD800 && cp <= 0xDBFF && pos_ + 6 <= s_.length() &&
               s_[pos_] == '\\' && s_[pos_ + 1] == 'u') {
             size_t save = pos_;
@@ -366,7 +366,7 @@ class Parser {
   size_t pos_ = 0;
 };
 
-}  // namespace
+}  
 
 bool JsonDoc::parse(const String& input, String& error) {
   delete root_;

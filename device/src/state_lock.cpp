@@ -31,14 +31,14 @@ const char* baseName(const char* path) {
   return slash != nullptr ? slash + 1 : path;
 }
 
-}  // namespace
+}  
 
 void stateLockBegin() {
   if (g_mutex != nullptr) {
     return;
   }
-  // Recursive mutex: FreeRTOS mutexes carry priority inheritance, so a lower
-  // priority holder is boosted to the priority of the task waiting on it.
+  
+  
   g_mutex = xSemaphoreCreateRecursiveMutex();
 }
 

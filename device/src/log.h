@@ -10,8 +10,8 @@ enum class LogLevel : uint8_t {
   Error = 3,
 };
 
-// Serial mirror plus the 8 KB boot/ring buffer described in the plan.
-// The ring holds whole lines, oldest lines are dropped first.
+
+
 class LogService {
  public:
   static const size_t kRingSize = 8192;
@@ -26,7 +26,7 @@ class LogService {
   void warn(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void error(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
-  // JSON document: {"lines":[{"seq":n,"line":"#n I TAG: ..."}],"next":n}
+  
   String json(uint32_t since = 0) const;
 
   uint32_t lastSeq() const { return nextSeq_ - 1; }

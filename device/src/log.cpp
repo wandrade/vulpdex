@@ -10,7 +10,7 @@ LogService Log;
 
 void LogService::begin(unsigned long baud) {
   Serial.begin(baud);
-  // USB CDC must never block the boot when no monitor is attached.
+  
   Serial.setTxTimeoutMs(0);
   begun_ = true;
 }
@@ -44,7 +44,7 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list
   if (used >= sizeof(line) - 2) {
     used = sizeof(line) - 2;
   }
-  size_t room = sizeof(line) - used - 2;  // keep room for '\n' and NUL
+  size_t room = sizeof(line) - used - 2;  
   size_t m = strlen(msg);
   if (m > room) {
     m = room;
@@ -56,9 +56,9 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt, va_list
 
   appendLine(line, used);
   if (begun_) {
-    // USBCDC::write() spins forever when the host has the CDC port open but is
-    // not draining its TX ring; that blocks the whole cooperative loop and
-    // takes HTTP and OTA down with it. Only write when the whole line fits.
+    
+    
+    
     size_t room = static_cast<size_t>(Serial.availableForWrite());
     if (room >= used) {
       Serial.write(reinterpret_cast<const uint8_t*>(line), used);
@@ -113,7 +113,7 @@ void LogService::appendLine(const char* line, size_t len) {
     ++len_;
   }
 
-  // Never expose a partially overwritten first line.
+  
   if (overflowed) {
     while (len_ > 0 && ring_[start_] != '\n') {
       start_ = (start_ + 1) % kRingSize;

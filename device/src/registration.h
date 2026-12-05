@@ -8,24 +8,24 @@ class PlaybackController;
 class Registries;
 class SelectionStore;
 
-// Plan feature 35: registration from a person-initiated tag read.
-//
-// A person-initiated read is one that happens after the reader's first
-// successful publication. Tags already resting on the antenna at boot are
-// pre-existing state and never register.
-//
-// The caller is the selected user record. Its account is the stable player
-// reference; the Spotify device list resolves it to a friendly player name.
-// Label precedence is: the caller's name first word, the label already mapped
-// to that account, the player's friendly name, then the account tail.
+
+
+
+
+
+
+
+
+
+
 class RegistrationService {
  public:
   void begin(LogService& log, NotificationService& notifications,
              Registries& registries, SelectionStore& selections,
              PlaybackController& playback);
 
-  // cartridge_user is resolved from the cartridge playlist's user:<name|number>
-  // command before this call. It is the authoritative identity for a user tag.
+  
+  
   void onPersonTagRead(const String& uid, int cartridge_user, int slot);
 
   uint32_t attempts() const { return attempts_; }

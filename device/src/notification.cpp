@@ -58,12 +58,12 @@ void appendEscapedC(String& out, const char* text) {
 
 const char* const kUnknownCode = "unknown";
 
-// Plan section 6, plus three Phase 3 additions for the web move action
-// (slot.moved, slot.swapped, slot.move_failed). The additions are marked in
-// the step log. Order here is the catalogue order.
+
+
+
 const NotificationService::Definition kCatalogue[] = {
-    // Registration (triggered by the Phase 8 registration hook; the storage
-    // primitive is reachable now through the marked debug append endpoint).
+    
+    
     {"reg.user_not_registered", "user not registered", NotifyLevel::Warn, true,
      8, true, "Tag %s is not registered and no user entry is free.",
      "Tag AA-BB-CC-DD is not registered and no user entry is free."},
@@ -77,7 +77,7 @@ const NotificationService::Definition kCatalogue[] = {
      "All 12 user slots are in use. %s was not added.",
      "All 12 user slots are in use. Marcela was not added."},
 
-    // Slot removal.
+    
     {"slot.invalid", "invalid slot", NotifyLevel::Warn, true, 3, true,
      "'%d' is not a slot number 01-32. Nothing was removed.",
      "'33' is not a slot number 01-32. Nothing was removed."},
@@ -91,7 +91,7 @@ const NotificationService::Definition kCatalogue[] = {
     {"slot.removed", "slot removed", NotifyLevel::Info, false, 3, true,
      "Slot %02d is now empty.", "Slot 09 is now empty."},
 
-    // User removal.
+    
     {"user.invalid", "invalid user", NotifyLevel::Warn, true, 3, true,
      "'%d' is not a user number 01-12. Nothing was removed.",
      "'13' is not a user number 01-12. Nothing was removed."},
@@ -105,7 +105,7 @@ const NotificationService::Definition kCatalogue[] = {
     {"user.removed", "user removed", NotifyLevel::Info, false, 3, true,
      "User %02d was removed.", "User 02 was removed."},
 
-    // Device removal.
+    
     {"device.invalid", "invalid device", NotifyLevel::Warn, true, 3, true,
      "'%d' is not a device number 01-24. Nothing was removed.",
      "'25' is not a device number 01-24. Nothing was removed."},
@@ -123,7 +123,7 @@ const NotificationService::Definition kCatalogue[] = {
      "The device registry cannot be changed while no player is available.",
      "The device registry cannot be changed while no player is available."},
 
-    // Cartridge add.
+    
     {"add.new_cartridge", "new cartridge", NotifyLevel::Info, false, 3, true,
      "Tag %s registered in slot %02d. Lift and replace it to use it.",
      "Tag EE-EE-EE-EE registered in slot 05. Lift and replace it to use it."},
@@ -134,7 +134,7 @@ const NotificationService::Definition kCatalogue[] = {
      "No free slot for tag %s; all 32 RFID fields are in use.",
      "No free slot for tag FF-FF-FF-FF; all 32 RFID fields are in use."},
 
-    // Commands (Phase 8).
+    
     {"cmd.no_current_user", "no current user", NotifyLevel::Warn, true, 8,
      true, "No current user. Select a user before using this cartridge.",
      "No current user. Select a user before using this cartridge."},
@@ -153,7 +153,7 @@ const NotificationService::Definition kCatalogue[] = {
     {"cmd.unknown_device_tag", "unknown device tag", NotifyLevel::Warn, true,
      8, true, "Unknown device tag %s.", "Unknown device tag AA-00-11-22."},
 
-    // Playback (Phase 7).
+    
     {"play.source_unavailable", "device unavailable (source)",
      NotifyLevel::Warn, true, 7, false,
      "Device '%s' is unavailable as a playback source.",
@@ -176,8 +176,8 @@ const NotificationService::Definition kCatalogue[] = {
      NotifyLevel::Warn, true, 8, true,
      "The followed device is unavailable.", "The followed device is unavailable."},
 
-    // Phase 7 additions: Spotify credential and rate-limit visibility. Both
-    // have production triggers in the Spotify client/playback controller.
+    
+    
     {"spotify.auth_error", "Spotify authentication failed", NotifyLevel::Warn,
      true, 7, true,
      "Spotify rejected the credentials: %s. Fix them on the Spotify page.",
@@ -188,8 +188,8 @@ const NotificationService::Definition kCatalogue[] = {
      "Spotify asked the device to wait %lu s before the next request.",
      "Spotify asked the device to wait 5 s before the next request."},
 
-    // Liked Songs (Phase 17). The error text is the Spotify client's message,
-    // including the re-authenticate hint when user-library-modify is missing.
+    
+    
     {"like.liked", "liked", NotifyLevel::Info, false, 17, true,
      "Liked \"%s\".", "Liked \"Pine and Resin\"."},
     {"like.unliked", "removed from Liked Songs", NotifyLevel::Info, false, 17,
@@ -202,7 +202,7 @@ const NotificationService::Definition kCatalogue[] = {
     {"like.no_track", "no current track", NotifyLevel::Warn, true, 17, true,
      "No current track to like.", "No current track to like."},
 
-    // Registry.
+    
     {"registry.device_full", "device registry full", NotifyLevel::Warn, true,
      3, true,
      "No free device number for: %s. The registry holds 24 numbers. Existing "
@@ -220,7 +220,7 @@ const NotificationService::Definition kCatalogue[] = {
      "The selected device was removed, so no device is selected now.",
      "The selected device was removed, so no device is selected now."},
 
-    // Phase 3 additions for the web move action.
+    
     {"slot.moved", "slot moved", NotifyLevel::Info, false, 3, true,
      "Slot %02d moved to %02d.", "Slot 05 moved to 12."},
     {"slot.swapped", "slot swapped", NotifyLevel::Info, false, 3, true,
@@ -233,7 +233,7 @@ const NotificationService::Definition kCatalogue[] = {
 constexpr size_t kCatalogueCount =
     sizeof(kCatalogue) / sizeof(kCatalogue[0]);
 
-}  // namespace
+}  
 
 const NotificationService::Definition* NotificationService::find(
     const char* code) {
@@ -335,7 +335,7 @@ String NotificationService::json() const {
   out += "{\"count\":";
   out += static_cast<unsigned long>(total_);
   out += ",\"items\":[";
-  // Oldest first: the ring starts at next_ - size_ once it has wrapped.
+  
   for (size_t i = 0; i < size_; ++i) {
     size_t index = (next_ + kMax - size_ + i) % kMax;
     if (i != 0) {

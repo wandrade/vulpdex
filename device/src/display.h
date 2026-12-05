@@ -14,19 +14,19 @@ class SelectionStore;
 class ReaderService;
 class TagService;
 
-// Phase 4: SSD1306 128x64 status display.
-//
-// One full U8g2 buffer, refreshed every 250 ms from the cooperative loop. The
-// screen is chosen each tick from the eleven plan states in feature 61 order:
-// provisioning, connecting, user menu, device menu, rejection, warning,
-// brightness, volume, splash, link-down, status. Because the choice is made
-// fresh every tick, ending a higher state restores the one below it without a
-// stack or a timer callback.
-//
-// The service also owns the menu model (five-row window over the registries)
-// so Phase 5 only has to call openMenu/scrollMenu/commitMenu. Debug hooks for
-// the marked REST test endpoint drive every state and expose a JSON mirror plus
-// the raw 128x64 1-bit framebuffer.
+
+
+
+
+
+
+
+
+
+
+
+
+
 class DisplayService {
  public:
   enum class State : uint8_t {
@@ -59,13 +59,13 @@ class DisplayService {
   State state() const { return state_; }
   uint32_t renders() const { return renders_; }
 
-  // JSON mirror for GET /api/debug/display. Includes the current state, the
-  // line/menu/icon model and, when include_framebuffer is true, the raw buffer
-  // as lowercase hex (U8g2 page layout, 1024 bytes).
+  
+  
+  
   String mirrorJson(bool include_framebuffer);
 
-  // Menus. Phase 5 wires these to the buttons; the debug endpoint uses them
-  // now. commitMenu writes the selected registry number to SelectionStore.
+  
+  
   bool openMenu(bool device);
   bool scrollMenu(int direction);
   bool commitMenu();
@@ -75,47 +75,47 @@ class DisplayService {
   int menuIndex() const { return menu_index_; }
   bool menuDirty() const { return menu_dirty_; }
 
-  // Warnings (feature 66). code 0 = No device selected, 1 = Device
-  // unavailable. A repeated code inside 30 s is suppressed unless force is set.
+  
+  
   void showWarning(int code, bool force = false);
   void dismissWarning();
   bool warningActive() const;
 
-  // Transient screens. Phase 5 calls these for the brightness hold and the
-  // volume ramp; Phase 7 calls setVolumeScreen after external adoption.
+  
+  
   void showBrightness(uint32_t duration_ms);
   void showVolume(uint32_t duration_ms);
   void setVolumeRampActive(bool active);
   void showSplash(uint32_t duration_ms);
 
-  // Status line 2 source (Phase 7). An empty string clears the line as soon as
-  // the cartridge leaves, regardless of the stored value.
+  
+  
   void setNowPlaying(const String& text) { now_playing_ = text; }
-  // Liked Songs state for the current track. known=false draws the outline.
+  
   void setLikeState(bool liked, bool known) {
     like_liked_ = liked && known;
     like_known_ = known;
   }
-  // Phase 7: progress is fed by the Spotify poll and mirrored for evidence.
+  
   void setPlaybackProgress(long progress_ms, long duration_ms) {
     playback_progress_ms_ = progress_ms;
     playback_duration_ms_ = duration_ms;
   }
-  // Status line 1 sources for the random and resume command cartridges
-  // (Phase 8 supplies them; the debug hooks use them now).
+  
+  
   void setRandomPick(const String& text);
   void setResumeContext(const String& text) { resume_context_ = text; }
   void setPlaybackState(const String& text) { playback_state_ = text; }
 
-  // Health signal (plan 1.8): WiFi down, or Spotify unreachable for 60 s while
-  // a token exists. Phase 7 replaces the debug setters with the real client.
+  
+  
   void setDebugLinkDown(bool down);
   void setSpotifyUnreachable(bool unreachable, bool token_present);
   void backdateSpotifyUnreachable(uint32_t seconds);
   bool linkDown() const;
 
-  // Marked debug hooks for Phase 4 evidence. They never write NVS except the
-  // menu commit and never disturb the reader.
+  
+  
   void debugActivate(State state, uint32_t duration_ms);
   void debugClearStates();
   bool debugActive(State state) const;
@@ -123,15 +123,15 @@ class DisplayService {
   void debugClearRejection();
   void debugSetTagMode(const String& mode, const String& uid);
   void debugSetPlaylistOverride(const String& playlist);
-  void debugSetCartridgePresence(const String& mode);  // auto|present|absent
-  void debugSetCartridgeSlide(int offset);             // -999 disables
-  void debugSetCartridgeKind(int kind);                // -1 auto
-  void debugSetTrayVisible(bool visible);              // occlusion evidence
+  void debugSetCartridgePresence(const String& mode);  
+  void debugSetCartridgeSlide(int offset);             
+  void debugSetCartridgeKind(int kind);                
+  void debugSetTrayVisible(bool visible);              
 
   struct MenuRow {
     int row = 0;
     int y = 0;
-    int index = 0;  // 1-based registry number, 0 for a dash row
+    int index = 0;  
     bool dash = false;
     bool offline = false;
     int font_px = 8;
@@ -142,8 +142,8 @@ class DisplayService {
     bool open = false;
     bool device = false;
     int count = 0;
-    int selected = 0;  // 1-based, 0 when the dot is hidden
-    int start = 0;     // 1-based, 0 when none
+    int selected = 0;  
+    int start = 0;     
     bool dirty = false;
     MenuRow rows[5];
   };
@@ -165,7 +165,7 @@ class DisplayService {
   void renderStatus(uint32_t now);
   void renderIcons(uint32_t now, bool cartridge_present, int cartridge_kind);
 
-  // Helpers.
+  
   int ascentFor(const uint8_t* font);
   int textWidth(const uint8_t* font, const String& text);
   int textWidth(const uint8_t* font, const char* text);
@@ -187,7 +187,7 @@ class DisplayService {
   void drawRepeat(int x, int y, int mode);
   void drawHaLogo(int x, int y, int size);
 
-  // Status data resolution.
+  
   bool activeCartridge(String& tag, int& slot, String& playlist,
                        String& name) const;
   String selectedUserLabel(bool& valid) const;
@@ -216,14 +216,14 @@ class DisplayService {
   State state_ = State::Status;
   const char* state_reason_ = "status";
 
-  // Debug state mask and deadlines, one per state.
+  
   uint32_t debug_state_until_[kStateCount] = {0};
 
-  // Splash.
+  
   bool splash_shown_ = false;
   uint32_t splash_until_ = 0;
 
-  // Warning and rejection.
+  
   uint8_t warning_code_ = 0;
   uint32_t warning_until_ = 0;
   bool warning_seen_[2] = {false, false};
@@ -231,20 +231,20 @@ class DisplayService {
   String debug_reject_tag_;
   uint32_t debug_reject_until_ = 0;
 
-  // Brightness and volume.
+  
   uint32_t brightness_until_ = 0;
   uint32_t volume_until_ = 0;
   bool volume_ramp_ = false;
 
-  // Menus.
+  
   bool menu_open_ = false;
   bool menu_device_ = false;
-  int menu_index_ = -1;  // 0-based registry index, -1 when no dot
+  int menu_index_ = -1;  
   int menu_start_ = -1;
   bool menu_dirty_ = false;
   MenuModel menu_model_;
 
-  // Status sources.
+  
   String now_playing_;
   String random_pick_;
   String resume_context_;
@@ -252,18 +252,18 @@ class DisplayService {
   long playback_progress_ms_ = 0;
   long playback_duration_ms_ = 0;
 
-  // Link-down signal.
+  
   bool debug_link_down_ = false;
   bool spotify_unreachable_ = false;
   bool spotify_token_present_ = false;
   uint32_t spotify_unreachable_since_ = 0;
 
-  // Debug tag overrides.
-  String tag_mode_ = "auto";  // auto|none|uid
+  
+  String tag_mode_ = "auto";  
   String tag_override_;
   String playlist_override_;
 
-  // Cartridge icon.
+  
   bool cart_prev_present_ = false;
   int cart_anim_dir_ = 0;
   uint32_t cart_anim_start_ms_ = 0;
@@ -273,7 +273,7 @@ class DisplayService {
   int cart_kind_override_ = -1;
   bool tray_enabled_ = true;
 
-  // Last rendered model, for the mirror.
+  
   String l1_text_;
   String l1_mode_;
   int l1_width_ = 0;
@@ -301,14 +301,14 @@ class DisplayService {
   int active_slot_ = 0;
   String active_playlist_;
 
-  // Icon model.
+  
   bool icon_present_ = false;
   bool icon_visible_ = false;
   int icon_oy_ = 0;
   float icon_t_ = 1.0f;
   int icon_dir_ = 0;
   int icon_kind_ = 0;
-  int icon_transport_ = 2;  // 0 play, 1 pause, 2 stop
+  int icon_transport_ = 2;  
   int icon_shuffle_ = 0;
   int icon_repeat_ = 0;
   bool tray_drawn_ = true;

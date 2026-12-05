@@ -8,10 +8,10 @@
 
 namespace {
 
-constexpr uint32_t kPortalDelayMs = 5000;      // plan: portal after 5 s
-constexpr uint32_t kReconnectBackoffMs = 10000;  // Phase 0 cadence, kept
-constexpr uint32_t kFallbackAfterMs = 20000;   // two failed 10 s cycles
-constexpr uint32_t kUnixEpochFloor = 1700000000UL;  // 2023-11-14
+constexpr uint32_t kPortalDelayMs = 5000;      
+constexpr uint32_t kReconnectBackoffMs = 10000;  
+constexpr uint32_t kFallbackAfterMs = 20000;   
+constexpr uint32_t kUnixEpochFloor = 1700000000UL;  
 
 void copyStr(char* dst, size_t cap, const char* src) {
   if (cap == 0) {
@@ -27,7 +27,7 @@ bool parseIp(const char* text, IPAddress& out) {
   return out.fromString(text);
 }
 
-}  // namespace
+}  
 
 const char* NetworkService::credentialSource() const {
   switch (source_) {
@@ -112,8 +112,8 @@ void NetworkService::connectWith(Source source) {
   source_started_ms_ = millis();
   last_reconnect_ms_ = millis();
 
-  // AP+STA only while the portal is up, so a station join never silently
-  // disables the provisioning AP and the AP is not left running at idle.
+  
+  
   log_.info("NET", "connect: setting mode %s",
             portal_open_ ? "AP_STA" : "STA");
   WiFi.mode(portal_open_ ? WIFI_AP_STA : WIFI_STA);
@@ -154,8 +154,8 @@ int NetworkService::stationStatus() const {
 bool NetworkService::scanNetworks(std::vector<ScanEntry>& out, String& error) {
   out.clear();
   error = "";
-  // The web task calls this. It is synchronous for the caller but the reader
-  // task (priority 3) still preempts it, and the PN532 is on SPI, not WiFi.
+  
+  
   const int count = WiFi.scanNetworks(false, true);
   if (count < 0) {
     error = "scan failed";
@@ -273,10 +273,10 @@ void NetworkService::applyAddressing() {
 }
 
 void NetworkService::applyStoredConfig() {
-  // Keep the provisioning AP up until the new credentials actually join.
-  // Closing it before the join is attempted strands a phone on a dead AP when
-  // the password is wrong. handleConnected() closes the automatic portal on a
-  // successful join; a failed join leaves this page reachable at 192.168.4.1.
+  
+  
+  
+  
   log_.info("NET",
             "apply stored config: keeping portal %s until the join succeeds",
             portal_open_ ? "open" : "closed");
@@ -290,22 +290,22 @@ void NetworkService::applyStoredConfig() {
 }
 
 void NetworkService::factoryReset() {
-  // ConfigStore::clearNetwork() has already cleared the "net" namespace via
-  // the same call the physical Random hold uses. Rejoin with whatever is left:
-  // the compiled credentials from secrets.h.
+  
+  
+  
   const bool was_open = portal_open_;
   log_.warn("NET", "factory reset: rejoining with compiled credentials");
   chooseInitialSource();
   connectWith(source_);
   station_down_since_ms_ = millis();
   if (was_open) {
-    portal_manual_ = true;  // keep an explicitly opened portal reachable
+    portal_manual_ = true;  
   }
 }
 
 void NetworkService::setForcedDownFor(uint32_t hold_ms) {
   if (hold_ms == 0) {
-    hold_ms = 45000;  // enough for a 15 s MQTT keepalive to expire the will
+    hold_ms = 45000;  
   }
   forced_down_ = true;
   forced_down_until_ms_ = millis() + hold_ms;
@@ -366,9 +366,9 @@ void NetworkService::closePortal() {
   if (!portal_open_) {
     return;
   }
-  // Some core revisions leave the AP interface beaconing after a mode-only
-  // change while the station is associated. Do both: stop the AP interface and
-  // force station-only mode, then report the real radio state.
+  
+  
+  
   log_.info("NET", "portal close step 1: softAPdisconnect (mode=%d)",
             static_cast<int>(WiFi.getMode()));
   WiFi.softAPdisconnect(true);
@@ -424,8 +424,8 @@ void NetworkService::handleConnected() {
 
   if (transition) {
     if (portal_open_ && !portal_manual_) {
-      // Keep the setup AP reachable long enough for the phone page to learn
-      // the new station address. The loop closes it after the grace.
+      
+      
       ap_grace_until_ms_ = millis() + 90000;
       log_.info("NET",
                 "join succeeded; keeping setup AP open for a 90 s handoff "
@@ -473,8 +473,8 @@ void NetworkService::handleDisconnected() {
     WiFi.reconnect();
   }
 
-  // A stored credential that cannot join must not strand the box: after two
-  // failed join cycles, try the compiled credentials from secrets.h.
+  
+  
   const NetworkConfig& nc = config_.network();
   if (source_ == Source::Stored && compiled_ssid_[0] != '\0' &&
       millis() - source_started_ms_ >= kFallbackAfterMs &&
@@ -486,8 +486,8 @@ void NetworkService::handleDisconnected() {
 }
 
 void NetworkService::loop() {
-  // Phase 9 test hook: hold the station link down, then restore it in place.
-  // The hold is bounded because HTTP is unreachable while the link is off.
+  
+  
   if (forced_down_) {
     if (forced_down_until_ms_ != 0 &&
         static_cast<int32_t>(millis() - forced_down_until_ms_) >= 0) {
@@ -497,9 +497,9 @@ void NetworkService::loop() {
     }
   }
 
-  // Enforce "AP up only while the portal is open" against the real radio
-  // state, not only our bookkeeping. Some core revisions need the AP
-  // interface disabled after a mode change while the station is associated.
+  
+  
+  
   if (!portal_open_ && (WiFi.getMode() & WIFI_MODE_AP) != 0 &&
       millis() - last_ap_off_ms_ >= 2000) {
     last_ap_off_ms_ = millis();

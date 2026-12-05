@@ -13,7 +13,7 @@
 
 class LogService;
 
-// One Spotify Connect device from GET /v1/me/player/devices.
+
 struct SpotifyDeviceInfo {
   String id;
   String name;
@@ -23,8 +23,8 @@ struct SpotifyDeviceInfo {
   int volume_percent = -1;
 };
 
-// The account's current playback session from GET /v1/me/player. valid is false
-// when Spotify answers 204 (no active device).
+
+
 struct SpotifyPlayerState {
   bool valid = false;
   bool playing = false;
@@ -39,7 +39,7 @@ struct SpotifyPlayerState {
   long progress_ms = 0;
   long duration_ms = 0;
   bool shuffle = false;
-  String repeat;  // off, context, track
+  String repeat;  
 };
 
 enum class SpotifyOp : uint8_t {
@@ -69,33 +69,33 @@ struct SpotifyResult {
   String error;
   std::vector<SpotifyDeviceInfo> devices;
   SpotifyPlayerState player;
-  String account;       // Spotify user id for an authorization result
-  String display_name;  // Spotify display name for an authorization result
-  String refresh_token; // never logged, only handed to the per-user store
+  String account;       
+  String display_name;  
+  String refresh_token; 
   String scopes;
-  String track_id;      // FetchLike / SetLike target
-  bool liked = false;   // FetchLike result, or the SetLike target
+  String track_id;      
+  bool liked = false;   
 };
 
-// Phase 7: the Spotify Web API client.
-//
-// Credentials live in their own NVS namespace ("spotify"): client id, client
-// secret and refresh token. The access token is RAM only. Values are never
-// logged and GET /api/spotify masks them. Tokens refresh 60 s before expiry.
-//
-// Network I/O runs in a dedicated FreeRTOS worker so a slow DNS lookup or a
-// stalled TLS handshake (the ESP32 client blocks inside lwip_connect) can never
-// starve the reader, display or web server. The main loop starts one operation
-// at a time and polls for its result; the plan's "one request in flight" holds.
-// Host addresses are cached for ten minutes and used with SNI, which avoids the
-// device resolver's intermittent wrong answers.
+
+
+
+
+
+
+
+
+
+
+
+
 class SpotifyClient {
  public:
   void begin(LogService& log);
   void loop() {}
 
   bool configured() const { return configured_; }
-  // True when both app pieces needed for per-user login are present.
+  
   bool appCredentialsSet() const {
     return client_id_.length() > 0 && client_secret_.length() > 0;
   }
@@ -106,14 +106,14 @@ class SpotifyClient {
   bool authRejected() const;
   String account() const;
   String scopes() const;
-  // True when the active token was granted user-library-modify. Existing
-  // refresh tokens must re-authenticate to add it.
+  
+  
   bool libraryModify() const;
   String lastError() const;
   int lastStatus() const;
   int lastRetryAfter() const { return last_retry_after_; }
   uint32_t requests() const;
-  // High-water mark of the TLS worker stack, for the health block.
+  
   uint32_t workerStackFree() const;
   uint32_t failures() const;
   uint32_t tokenRefreshes() const;
@@ -122,17 +122,17 @@ class SpotifyClient {
   uint32_t tokenExpiresInMs() const;
 
   bool loadCredentials();
-  // Empty arguments keep the stored value. All three must be present after
-  // the merge. Rejected while the worker is busy.
+  
+  
   bool saveCredentials(const String& client_id, const String& client_secret,
                        const String& refresh_token, String& error);
 
-  // JSON with masked credentials plus observability state. No secrets.
+  
   String configJson() const;
   String stateJson() const;
 
-  // Asynchronous API used by PlaybackController. Each start returns false when
-  // the worker is busy or already has a result waiting to be taken.
+  
+  
   bool startFetchDevices();
   bool startFetchPlayer();
   bool startTest();
@@ -147,26 +147,26 @@ class SpotifyClient {
   bool startSetVolume(const String& device_id, int percent);
   bool startSetShuffle(const String& device_id, bool on);
   bool startSetRepeat(const String& device_id, const String& state);
-  // Liked Songs. FetchLike reads GET /v1/me/tracks/contains, SetLike uses
-  // PUT/DELETE /v1/me/tracks. Both use the active user's token.
+  
+  
   bool startFetchLike(const String& track_id);
   bool startSetLike(const String& track_id, bool liked);
-  // Authorization Code + PKCE exchange. Runs in the existing TLS worker so it
-  // does not add a second large stack during login. The caller waits on the
-  // returned result for up to timeout_ms.
+  
+  
+  
   bool startAuthorize(const String& code, const String& verifier,
                       const String& redirect_uri);
   bool takeAuthorizationResult(SpotifyResult& out, uint32_t timeout_ms);
   bool takeResult(SpotifyResult& out);
 
-  // Synchronous test for the admin REST endpoint. Only valid while the worker
-  // is idle; returns false with a "busy" error otherwise.
+  
+  
   bool testNow(String& error, String& account, String& scopes);
 
-  // Authorization Code + PKCE. The verifier/nonce/expiry are held in the
-  // "spotify" NVS namespace for the duration of one login and cleared on boot.
-  // The redirect URI is registered at GitHub Pages:
-  //   https://wandrade.github.io/vulpdex/spotify-callback.html
+  
+  
+  
+  
   static constexpr const char* kRedirectUri =
       "https://wandrade.github.io/vulpdex/spotify-callback.html";
   bool beginAuthorization(const String& device_url, String& url, String& error);
@@ -174,11 +174,11 @@ class SpotifyClient {
                                   String& error);
   String authorizationVerifier();
   void clearAuthorization();
-  // Switch the refresh token used by the worker. An empty token falls back to
-  // the app credential's refresh token. No token is logged.
+  
+  
   void setActiveRefreshToken(const String& token, const String& label);
 
-  // Marked test hooks. The token/IP hooks require an idle worker.
+  
   void debugExpireToken();
   void debugForceRateLimit(int seconds);
   bool debugSetHostIp(const String& host, const String& ip);
@@ -290,12 +290,12 @@ class SpotifyClient {
   Preferences prefs_;
   bool nvs_open_ = false;
 
-  // Worker-owned network state. Never touched by the main loop except through
-  // the journaled snapshot or while the worker is idle.
+  
+  
   String client_id_;
   String client_secret_;
-  String refresh_token_;        // app credential fallback
-  String active_refresh_token_; // selected user's token, empty = fallback
+  String refresh_token_;        
+  String active_refresh_token_; 
   String access_token_;
   String scopes_;
   String account_;
@@ -315,14 +315,14 @@ class SpotifyClient {
 
   WiFiClientSecure api_client_;
   WiFiClientSecure accounts_client_;
-  // HTTPClient's destructor calls client.stop(). These must outlive each
-  // request or the keep-alive socket is torn down on every call.
+  
+  
   HTTPClient api_http_;
   HTTPClient accounts_http_;
   HostCache api_cache_;
   HostCache accounts_cache_;
 
-  // Worker plumbing.
+  
   QueueHandle_t queue_ = nullptr;
   SemaphoreHandle_t result_mutex_ = nullptr;
   SemaphoreHandle_t snapshot_mutex_ = nullptr;

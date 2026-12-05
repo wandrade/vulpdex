@@ -17,20 +17,20 @@ class SelectionStore;
 class SlotStore;
 class TagHandler;
 
-// Phase 9: optional MQTT bridge (plan section 4).
-//
-// Off by default. Settings live in the ConfigStore "mqtt" namespace. The
-// bridge publishes state and the three tables from in-process change hooks
-// (revision counters bumped by the services), never by polling the REST API.
-// Commands call the real service paths: the tag handler's command path for
-// user/device, the playback controller for play/pause/next/previous/volume,
-// and SlotStore::putSlots for a validated slot write plus re-pack.
+
+
+
+
+
+
+
+
 class MqttBridge {
  public:
-  // The largest retained table is the 32-slot table with all fields at their
-  // plan limits (rfid 64, name 64, playlist 255). Worst case with JSON
-  // escaping is about 15.6 KB plus topic and packet framing; 20 KB leaves
-  // margin and still leaves >100 KB free heap on this board.
+  
+  
+  
+  
   static constexpr uint16_t kBufferSize = 20480;
   static constexpr uint32_t kMinBackoffMs = 1000;
   static constexpr uint32_t kMaxBackoffMs = 30000;
@@ -48,11 +48,11 @@ class MqttBridge {
   bool connected();
   const char* stateName() const;
 
-  // Called after PUT /api/mqtt: drop the current session (if any) so the next
-  // loop connects with the new settings, or leaves it off when disabled.
+  
+  
   void onConfigChanged();
 
-  // Compact connection state for /api/status and GET /api/mqtt. No secrets.
+  
   String statusJson();
 
  private:

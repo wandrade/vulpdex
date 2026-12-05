@@ -8,21 +8,21 @@ class NotificationService;
 class ReaderService;
 class SlotStore;
 
-// Plan feature 22/23: an unknown tag is written to the lowest slot with an
-// empty RFID, verified after 400 ms, and never starts playback. A read of the
-// same tag that started the current mapping does not restart it. Rejection
-// happens only when all 32 RFID fields are non-empty.
+
+
+
+
 class TagService {
  public:
   void begin(LogService& log, ReaderService& reader, SlotStore& slots,
              NotificationService& notifications);
 
-  // Phase 6 seam: a rejected unknown tag flashes red while it stays.
+  
   void setLedService(LedService* led) { led_ = led; }
 
   void loop();
 
-  // Reader sighting callback (a tag newly entered the published set).
+  
   void onSighted(const String& uid);
 
   uint32_t adds() const { return adds_; }

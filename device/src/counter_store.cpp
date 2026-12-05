@@ -15,7 +15,7 @@ void CounterStore::begin(LogService& log) {
     log_->warn("COUNT", "cannot open NVS namespace 'counters'; RAM only");
     return;
   }
-  // Load the counters this firmware knows about. Unknown keys are ignored.
+  
   static const char* const keys[] = {"polls",  "tagreads", "adds",
                                      "rejects", "repacks", "removes",
                                      "moves",  "refreshes", "prunes"};
@@ -72,10 +72,10 @@ uint32_t CounterStore::get(const char* key) const {
 }
 
 void CounterStore::loop() {
-  // Snapshot the dirty entries under the lock, then write NVS without it.
-  // A counter flush used to hold the shared lock for every key (the observed
-  // worst case was 43 ms). NVS writes are slow and must never block the
-  // reader/tag path or a web request for that long.
+  
+  
+  
+  
   struct Pending {
     char key[12];
     uint32_t value;

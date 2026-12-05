@@ -9,15 +9,15 @@
 
 namespace {
 constexpr const char* kNamespace = "vulpdex";
-// Pre-0.12.0 settings namespace. It is read once for the migration and then
-// left untouched as a fallback. Generic data namespaces never change.
+
+
 constexpr const char* kLegacyNamespace = "jukeslot";
 constexpr const char* kNetworkNamespace = "net";
 constexpr const char* kMqttNamespace = "mqtt";
 
-// Every namespace the firmware owns. Phase 10 factory reset clears each of
-// these. "last" holds the last-played resume record; it is not in the plan's
-// table list but it is device state and must not survive a factory reset.
+
+
+
 const char* const kAllNamespaces[] = {
     "vulpdex", "jukeslot", "net", "mqtt", "slots", "users",
     "devices", "sel",      "counters", "spotify", "utok", "last"};
@@ -32,8 +32,8 @@ void copyString(char* dst, size_t cap, const String& src) {
   dst[cap - 1] = '\0';
 }
 
-// nvs_set_str rejects an empty value. Represent an empty string as a missing
-// key; the read path already falls back to "".
+
+
 bool putOptionalString(Preferences& prefs, const char* key, const char* value) {
   if (value != nullptr && value[0] != '\0') {
     return prefs.putString(key, value) > 0;
@@ -57,7 +57,7 @@ bool validPinString(const char* value) {
   }
   return true;
 }
-}  // namespace
+}  
 
 DeviceConfig ConfigStore::config() const {
   StateGuard guard(__FILE__, __LINE__);
@@ -94,8 +94,8 @@ bool ConfigStore::begin() {
   }
 
   if (!exists) {
-    // One-time 0.12.0 migration. Fresh units and earlier factory resets have
-    // no legacy namespace, so this is a no-op there.
+    
+    
     if (migrateLegacyNamespace()) {
       exists = true;
     }
@@ -150,7 +150,7 @@ bool ConfigStore::migrateLegacyNamespace() {
   bool ok = true;
   unsigned copied = 0;
 
-  // Scalars. Every key the pre-0.12.0 firmware writes is covered here.
+  
   if (legacy.isKey("schema")) {
     ok = prefs_.putUShort("schema", legacy.getUShort("schema", kSchemaVersion)) && ok;
     ++copied;
@@ -186,7 +186,7 @@ bool ConfigStore::migrateLegacyNamespace() {
     ++copied;
   }
 
-  // Strings, including the PIN. An absent/empty value stays an absent key.
+  
   const char* const kStringKeys[] = {"user", "device", "pin", "version",
                                      "probe"};
   for (const char* key : kStringKeys) {
@@ -249,7 +249,7 @@ bool ConfigStore::loadExisting() {
 }
 
 bool ConfigStore::writeDefaults() {
-  // A schema rewrite must not silently reset a PIN the user changed.
+  
   char kept_pin[sizeof(pin_)] = "000000";
   String stored_pin = prefs_.getString("pin", "000000");
   copyString(kept_pin, sizeof(kept_pin), stored_pin);
@@ -360,7 +360,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
   if (candidate.length() != 6) {
     return false;
   }
-  // Constant-time comparison: do not stop at the first differing digit.
+  
   unsigned char diff = 0;
   for (size_t i = 0; i < 6; ++i) {
     diff |= static_cast<unsigned char>(candidate[i]) ^
@@ -378,9 +378,9 @@ bool ConfigStore::setPin(const String& value) {
   bool ok = true;
   if (ready_) {
     if (value == "000000") {
-      // The factory PIN is represented by an absent key. Writing the default
-      // explicitly is allowed for an authenticated reset, and the next login
-      // is forced through the change flow again.
+      
+      
+      
       ok = prefs_.remove("pin");
     } else {
       ok = prefs_.putString("pin", pin_) > 0;
@@ -484,8 +484,8 @@ bool ConfigStore::factoryResetAll() {
   bool ok = true;
   for (size_t i = 0; i < kAllNamespaceCount; ++i) {
     Preferences prefs;
-    // Opening with read/write creates an absent namespace; clearing it is a
-    // no-op then, so every namespace ends empty either way.
+    
+    
     if (!prefs.begin(kAllNamespaces[i], false)) {
       log_.error("NVS", "factory reset: cannot open namespace %s",
                  kAllNamespaces[i]);
@@ -500,8 +500,8 @@ bool ConfigStore::factoryResetAll() {
     prefs.end();
   }
 
-  // Reset the in-RAM copy too, so a caller that does not reboot immediately
-  // cannot keep publishing the old values.
+  
+  
   config_ = DeviceConfig();
   network_ = NetworkConfig();
   mqtt_ = MqttConfig();

@@ -12,13 +12,13 @@
 
 namespace {
 
-// Phase 10 power-loss safety. A slot is one atomic NVS blob key ("b01".."b32")
-// instead of three separate string keys. NVS commits a key atomically: after
-// an interrupted write the namespace holds either the previous complete blob
-// or the new complete blob, never a mix of old rfid and new playlist. The
-// magic/version header makes a stale or foreign record detectable. Legacy
-// r/n/p keys from earlier firmware are read once and migrated.
-constexpr uint32_t kSlotBlobMagic = 0x4A534C54UL;  // "JSLT"
+
+
+
+
+
+
+constexpr uint32_t kSlotBlobMagic = 0x4A534C54UL;  
 constexpr uint8_t kSlotBlobVersion = 1;
 
 struct __attribute__((packed)) SlotBlob {
@@ -130,7 +130,7 @@ bool acceptedType(const String& type) {
          type == "track" || type == "show" || type == "episode";
 }
 
-}  // namespace
+}  
 
 String SlotStore::fieldKey(int index, int field) const {
   char key[4];
@@ -150,7 +150,7 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
   reason = "";
   String value = trimCopy(input);
   if (value.length() == 0) {
-    return true;  // caller decides whether clearing is legal
+    return true;  
   }
   if (isCommandValue(value)) {
     canonical = value;
@@ -192,7 +192,7 @@ bool SlotStore::normalizePlaylist(const String& input, String& canonical,
     }
     type = path.substring(0, slash);
     ident = path.substring(slash + 1);
-    // /intl-xx/ locales put the locale first; the real type follows.
+    
     int more = ident.indexOf('/');
     if (more >= 0) {
       type = ident.substring(0, more);
@@ -247,7 +247,7 @@ void SlotStore::begin(LogService& log, NotificationService& notifications) {
   canonicaliseAll();
   ready_ = true;
 
-  // Plan feature 17: one ordering pass at boot after the cache is built.
+  
   runRepack();
   log_->info("SLOTS", "slot store ready, %d rfid slots used, boot re-pack done",
              usedRfidCount());
@@ -284,8 +284,8 @@ void SlotStore::load() {
                  static_cast<unsigned>(blob_len));
     }
 
-    // Legacy layout: one string key per field. Read, then migrate to a single
-    // atomic blob so a later write cannot tear the record.
+    
+    
     String rfid = prefs_.getString(fieldKey(i, kRfid).c_str(), "");
     String name = prefs_.getString(fieldKey(i, kName).c_str(), "");
     String playlist = prefs_.getString(fieldKey(i, kPlaylist).c_str(), "");
@@ -295,7 +295,7 @@ void SlotStore::load() {
 
     if (slotRecordEmpty(slots_[i])) {
       if (blob_len > 0) {
-        prefs_.remove(key);  // stale/corrupt blob for an empty slot
+        prefs_.remove(key);  
       }
       continue;
     }
@@ -314,10 +314,10 @@ void SlotStore::load() {
 }
 
 void SlotStore::persistField(int index, int field) {
-  // Phase 10: every field write rewrites the whole slot as one NVS blob key.
-  // The write is atomic at the key level, so a power loss leaves the previous
-  // complete record or the new complete record. `field` is kept for the
-  // existing call sites.
+  
+  
+  
+  
   (void)field;
   ++revision_;
   if (!nvs_open_) {
@@ -469,9 +469,9 @@ void SlotStore::runRepack() {
   int music[32], empty[32], users[32], devices[32], randoms[32], resumes[32];
   int mc = 0, ec = 0, uc = 0, dc = 0, rc = 0, resc = 0;
 
-  // Feature 14: classify by playlist first, then an unused slot is one with no
-  // RFID regardless of name, then a registered slot with no playlist is an
-  // empty cartridge.
+  
+  
+  
   for (int i = 0; i < kCount; ++i) {
     String playlist = slots_[i].playlist;
     if (playlist == "random") {
@@ -491,7 +491,7 @@ void SlotStore::runRepack() {
       continue;
     }
     if (slots_[i].rfid[0] == '\0') {
-      continue;  // unused
+      continue;  
     }
     if (playlist.length() == 0) {
       empty[ec++] = i;
@@ -512,11 +512,11 @@ void SlotStore::runRepack() {
     target[i] = -1;
   }
 
-  // A class that already occupies its final block is left untouched. Without
-  // this check the bottom-block rule ("the first current slot takes the
-  // highest target") reverses equal-class entries on every pass, so a second
-  // run would undo the first. When a class still has to be packed, the
-  // documented direction is used exactly.
+  
+  
+  
+  
+  
   auto in_place_asc = [](const int* entries, int count, int start) {
     for (int k = 0; k < count; ++k) {
       if (entries[k] != start + k) {
@@ -546,7 +546,7 @@ void SlotStore::runRepack() {
     }
   };
 
-  // Top block: music from 01, then empty cartridges directly after.
+  
   if (!in_place_asc(music, mc, 0)) {
     assign_ascending(music, mc, 0);
   }
@@ -554,9 +554,9 @@ void SlotStore::runRepack() {
     assign_ascending(empty, ec, mc);
   }
 
-  // Bottom block: ordered downward from 32, skipping absent classes:
-  // resume, random, device, user. Within a class the first current slot takes
-  // the highest target.
+  
+  
+  
   int high = kCount - 1;
   if (!in_place_block(resumes, resc, high)) {
     assign_descending(resumes, resc, high);
@@ -677,7 +677,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
   }
 
   struct Change {
-    int slot = 0;  // 1-based
+    int slot = 0;  
     int field = 0;
     String value;
     String canonical;
@@ -801,7 +801,7 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
   }
 
   if (!rejected.empty()) {
-    // No partial write: validate everything, then apply nothing.
+    
     applied.clear();
     return true;
   }
@@ -812,9 +812,9 @@ bool SlotStore::putSlots(const JsonValue* slotsObject,
     touched[i] = false;
   }
   internal_ = true;
-  // Apply every accepted field in RAM first, then persist each affected slot
-  // once. With the atomic per-slot blob this makes a multi-field request one
-  // NVS commit per slot: a power loss cannot leave a half-applied record.
+  
+  
+  
   for (const Change& change : changes) {
     const SlotRecord& record = slots_[change.slot - 1];
     const char* old = change.field == kRfid ? record.rfid
@@ -1006,8 +1006,8 @@ bool SlotStore::simulateIncomingWrite(int slot, int field, const String& value,
 
   if (refuse) {
     warnOnce(index, field, reason.c_str());
-    // Feature 18: repair the incoming entity from the last-good cache after
-    // 50 ms. The cache is the slot record, which was never overwritten.
+    
+    
     Repair* free_entry = nullptr;
     for (Repair& repair : repairs_) {
       if (repair.active && repair.slot == slot && repair.field == field) {
@@ -1060,9 +1060,9 @@ void SlotStore::repairPending() {
     const char* good = repair.field == kRfid ? record.rfid
                        : repair.field == kName ? record.name
                                                : record.playlist;
-    // Write the cached value back. This is a no-op in RAM (the bad value was
-    // never applied) but it is the observable repair path and it re-persists
-    // the last good value.
+    
+    
+    
     setField(repair.slot - 1, repair.field, good);
     persistField(repair.slot - 1, repair.field);
     log_->info("SLOTS", "Repaired slot %02d %s from cache '%s'", repair.slot,

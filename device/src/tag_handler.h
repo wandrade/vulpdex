@@ -15,10 +15,10 @@ class Registries;
 class SelectionStore;
 class SlotStore;
 
-// Plan features 49-58. The tag handler is the application layer above the
-// reader: it classifies the published pair, applies the rule table, runs the
-// four commands, the pair rule, auto-pause, follow rules and the registration
-// hook. It never writes a slot field; TagService owns the unknown-tag add.
+
+
+
+
 class TagHandler : public PlayStopHandler {
  public:
   static constexpr uint32_t kRemovalSettleMs = 1000;
@@ -33,14 +33,14 @@ class TagHandler : public PlayStopHandler {
              LedService& led);
   void loop();
 
-  // PlayStopHandler: feature 49 precedence.
+  
   bool playStop(String& message, bool& playing) override;
 
-  // Marked debug hook: run a command as if its cartridge had just been placed.
+  
   bool debugCommand(const String& op, const String& arg, String& message);
-  // Same real command path used by a cartridge change. The MQTT bridge calls
-  // this so a remote user/device command reuses the selection writers, the
-  // notification codes and the follow rules instead of writing NVS directly.
+  
+  
+  
   bool command(const String& op, const String& arg, String& message,
                const String& source);
 

@@ -4,8 +4,8 @@
 
 class LogService;
 
-// Identity from plan 1.4. The MAC suffix is computed at runtime; the
-// VULPDEX_SUFFIX build flag overrides it in the unlikely event of a collision.
+
+
 class Identity {
  public:
   void begin(LogService& log);
@@ -17,7 +17,7 @@ class Identity {
   const char* apSsid() const { return apSsid_; }
   const char* mqttClientId() const { return name_; }
 
-  // Full station MAC in the usual AA:BB:CC:DD:EE:FF form.
+  
   const char* macString() const { return mac_; }
 
  private:

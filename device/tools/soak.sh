@@ -1,25 +1,25 @@
 #!/usr/bin/env bash
-# Phase 10 24-hour soak (host side).
-#
-# Every SOAK_INTERVAL seconds (default 300) this samples the device:
-#   - GET /api/version (unauthenticated; includes the health block)
-#   - GET / once with --compressed (the SPA, as a browser fetches it)
-# and appends one CSV row. It flags an HTTP failure, a reboot (boot count
-# change), free heap below 30 KB, and new reader recoveries.
-#
-# web_size is the decoded body length, so a gzip response is still measured
-# against the full SPA size and is not mistaken for a short response.
-# web_wire_size is the response's Content-Length (the bytes on the link) and
-# web_encoding is the Content-Encoding header. Old soak files lack the last two
-# columns; the report treats them as identity/unknown.
-#
-# Usage:
-#   SOAK_OUT=/path/to/soak.csv device/tools/soak.sh
-#   device/tools/soak.sh report /path/to/soak.csv
-#
-# The soak verdict is PENDING until at least 24 hours of samples exist. Do not
-# claim it passed early. Run it detached:
-#   nohup device/tools/soak.sh > device/soak-YYYYMMDD.log 2>&1 &
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 set -uo pipefail
 
 HOST="${VULPDEX_HOST:-${JUKESLOT_HOST:-10.55.41.176}}"
@@ -30,7 +30,7 @@ MIN_HEAP_KB="${SOAK_MIN_HEAP_KB:-30}"
 MIN_WEB_BYTES="${SOAK_MIN_WEB_BYTES:-40000}"
 
 field() {
-  # field <json> <python-expression>
+  
   python3 - "$1" "$2" <<'PY' 2>/dev/null
 import json,sys
 try:
@@ -119,9 +119,9 @@ sample_once() {
   if [ -z "$code" ] || [ "$code" = "000" ]; then
     code="000"; ms=""
   fi
-  # One browser-style fetch per sample: --compressed sends Accept-Encoding with
-  # gzip and decodes the body, so web_size is the decoded SPA length. Headers
-  # give the on-the-wire Content-Length and the Content-Encoding actually used.
+  
+  
+  
   web_headers=$(mktemp) || web_headers="/tmp/vulpdex-web-$$.h"
   web_body=$(mktemp) || web_body="/tmp/vulpdex-web-$$.b"
   web_code=$(curl -s --compressed --max-time 15 -D "$web_headers" -o "$web_body" \

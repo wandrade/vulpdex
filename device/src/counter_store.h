@@ -5,10 +5,10 @@
 
 class LogService;
 
-// Phase 2 counters, persisted in their own NVS namespace ("counters") so a
-// network-only factory reset cannot touch them. Values are kept in RAM and
-// flushed at most every 5 s; the poll counter is the only one that changes
-// often.
+
+
+
+
 class CounterStore {
  public:
   static constexpr int kMax = 12;

@@ -65,19 +65,19 @@ LedService led;
 ButtonService buttons;
 MqttBridge mqtt;
 
-// Task plan for 0.13.0. The reader/tag path is the hard real-time work: the
-// PN532 gives a target 150 ms to answer, so it must preempt HTTP, drawing and
-// playback state machines. The loop task handles HTTP/display/buttons/OTA at
-// 2. The Spotify worker already runs at 1 (spotify.cpp). The LED manager owns
-// its own 50 ms animation task at 0 (tskIDLE_PRIORITY), the lowest FreeRTOS
-// priority on this core. It shares the idle level but still gets scheduled
-// because every higher-priority task yields (the reader task delays 1 tick and
-// loopTask delays 1 ms per pass); its tick counter is the proof.
+
+
+
+
+
+
+
+
 constexpr UBaseType_t kReaderTaskPriority = 3;
 constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
 constexpr UBaseType_t kLedTaskPriority = 0;
-// The Spotify worker is created in spotify.cpp at the same priority.
+
 constexpr UBaseType_t kSpotifyTaskPriority = 1;
 constexpr uint32_t kReaderTaskStack = 10240;
 constexpr uint32_t kWebTaskStack = 10240;
@@ -94,14 +94,14 @@ void httpWatchdog();
 void readerTaskThunk(void*) {
   uint32_t last_tag_ms = 0;
   for (;;) {
-    // Service the PN532 state machine every 1 ms and never put tag-layer work
-    // between the command send and its ACK/response deadlines. The tag layer
-    // runs in the idle window after each poll, at 10 ms granularity.
+    
+    
+    
     reader.loop();
     if (reader.takePollFinished()) {
-      // Run the tag layer in the post-poll window, then start the next
-      // continuous poll in the same pass. The tag layer never sits between a
-      // command send and its ACK/response deadlines.
+      
+      
+      
       tag_service.loop();
       tag_handler.loop();
       last_tag_ms = millis();
@@ -120,14 +120,14 @@ void readerTaskThunk(void*) {
 }
 
 void webTaskThunk(void*) {
-  // The WebServer is single-client and every REST handler, the idle-client
-  // reaper and the raw web-OTA upload path run here, not in the loop task.
+  
+  
   for (;;) {
     server.handleClient();
     httpWatchdog();
     ++web_task_loops;
-    // 2 ms keeps accept/handler latency negligible while leaving CPU for the
-    // priority-0 LED task. HTTP measured well under the 500 ms budget.
+    
+    
     vTaskDelay(2);
   }
 }
@@ -141,12 +141,12 @@ void ledTaskThunk(void*) {
 }
 
 bool services_started = false;
-// Set by the web task and consumed by the loop task.
+
 volatile bool restart_pending = false;
 volatile uint32_t restart_at_ms = 0;
 
-// Web OTA state. The raw upload callback streams the body straight into the
-// Update library; the normal POST handler replies after the body is complete.
+
+
 enum class OtaState : uint8_t { Idle, Active, Done, Failed, Denied };
 OtaState ota_state = OtaState::Idle;
 String ota_error;
@@ -158,26 +158,26 @@ bool ota_multipart = false;
 volatile bool net_apply_pending = false;
 volatile bool net_reset_pending = false;
 volatile uint32_t net_action_at_ms = 0;
-// Deferred Phase 9 link-drop test hook: let the HTTP response flush before the
-// radio is switched off, because the client cannot be reached afterwards.
+
+
 volatile bool link_action_pending = false;
 volatile bool link_action_down = false;
 volatile uint32_t link_action_at_ms = 0;
 volatile uint32_t link_hold_ms = 45000;
 volatile bool littlefs_mounted = false;
 
-// Phase 10 HTTP watchdog. The ESP32 WebServer is single-client: a half-open
-// request (headers or body never completed) can hold the only slot until its
-// own 5 s socket read timeout. This reaper closes a client that has been
-// connected with no readable data for kHttpIdleClientMs, so an aborted request
-// cannot wedge the UI. It is suspended while an OTA body is streaming.
+
+
+
+
+
 constexpr uint32_t kHttpIdleClientMs = 4000;
 bool http_client_tracked = false;
 uint32_t http_client_last_data_ms = 0;
 uint32_t http_idle_kills = 0;
 
-constexpr uint8_t kRandomPin = 3;             // plan 1.5, active low, pull-up
-constexpr uint32_t kFactoryResetHoldMs = 10000;  // plan 1.8 / 5.4
+constexpr uint8_t kRandomPin = 3;             
+constexpr uint32_t kFactoryResetHoldMs = 10000;  
 
 const char* boolJson(bool value) { return value ? "true" : "false"; }
 
@@ -344,8 +344,8 @@ void sendPinError(int code, const char* message) {
 
 String suppliedPin() {
   String value;
-  // X-Vulpdex-Pin is the current header. The legacy X-Jukeslot-Pin header is
-  // accepted so an old client or script keeps working across the rebrand.
+  
+  
   if (server.hasHeader("X-Vulpdex-Pin")) {
     value = server.header("X-Vulpdex-Pin");
   } else if (server.hasHeader("X-Jukeslot-Pin")) {
@@ -357,18 +357,18 @@ String suppliedPin() {
   return value;
 }
 
-// The PIN gate. /api/version, /api/pin/status, /api/pin/verify and the
-// provisioning routes are the callers that do not invoke this. `allow_default`
-// is only true for PUT /api/pin, because the factory PIN must be usable once to
-// change itself and nothing else.
+
+
+
+
 void appendSettingsFields(String& body);
 void appendSelectionsFields(String& body);
 bool readJsonObject(JsonDoc& doc, String& error);
 
 bool requirePin(bool allow_default = false) {
-  // The web PIN gate is opt-in and off by default. When it is disabled the PIN
-  // is stored but inert and every route is open, with no login or forced
-  // change. See the Phase 10.1 deviation note.
+  
+  
+  
   if (!config.webPinEnabled()) {
     return true;
   }
@@ -534,9 +534,9 @@ void handleStatus() {
   if (!requirePin()) {
     return;
   }
-  // The Dashboard's fast poll only needs the live tag/player/like state. The
-  // full registries, Spotify, button, LED and counter blocks are left for the
-  // periodic full refresh, which keeps the single-client WebServer snappy.
+  
+  
+  
   const bool fast = server.hasArg("fast");
   String body;
   body.reserve(fast ? 2600 : 4600);
@@ -550,7 +550,7 @@ void handleStatus() {
   body += networkStateJson();
   body += "}";
 
-  // Reader and tag publication (plan feature 9).
+  
   body += ",\"reader\":{\"enabled\":";
   body += boolJson(reader.enabled());
   body += ",\"initialized\":";
@@ -746,7 +746,7 @@ void handleNetworkPut() {
     return;
   }
 
-  // An empty password means "keep the stored one" (the GET never returns it).
+  
   if (jsonExtractString(body, "password", value, found) && found &&
       value.length() > 0) {
     if (value.length() > 63) {
@@ -792,7 +792,7 @@ void handleNetworkPut() {
     copyField(field.dst, field.cap, value);
   }
 
-  // A stored static configuration is only ever applied if it is complete.
+  
   if (nc.static_ip) {
     if (nc.ip[0] == '\0' || nc.mask[0] == '\0' || nc.gw[0] == '\0') {
       sendError(400, "static addressing requires ip, mask and gw");
@@ -808,7 +808,7 @@ void handleNetworkPut() {
     sendError(400, "dns is not a valid IPv4 address");
     return;
   }
-  // dns2 is kept for the plan's data model; the API exposes a single dns.
+  
   snprintf(nc.dns2, sizeof(nc.dns2), "%s", nc.dns1);
 
   if (!config.saveNetwork(nc)) {
@@ -836,7 +836,7 @@ void handleNetworkPut() {
           "\"message\":\"network settings applied, reconnecting\"}";
   sendJson(200, resp);
 
-  // Let the HTTP response leave the socket before the station is torn down.
+  
   net_apply_pending = true;
   net_reset_pending = false;
   net_action_at_ms = millis() + 300;
@@ -860,7 +860,7 @@ void handleNetworkPortal() {
 }
 
 void handleNetworkFactoryReset() {
-  // Same clear function used by the physical Random hold at boot.
+  
   bool ok = config.clearNetwork();
   if (!ok) {
     sendError(500, "failed to clear the net namespace");
@@ -876,9 +876,9 @@ void handleNetworkFactoryReset() {
   net_action_at_ms = millis() + 300;
 }
 
-// Phase 10 feature 93: full factory reset. Clears every namespace and reboots
-// so the next boot writes compiled defaults with the factory PIN 000000. This
-// is also the PIN recovery path. The network-only reset stays separate above.
+
+
+
 void handleFactoryReset() {
   if (!requirePin()) {
     return;
@@ -896,9 +896,9 @@ void handleFactoryReset() {
   restart_at_ms = millis() + 1500;
 }
 
-// ---------------------------------------------------------------------------
-// Phase 9: optional MQTT bridge settings.
-// ---------------------------------------------------------------------------
+
+
+
 
 String mqttConfigJson() {
   const MqttConfig& cfg = config.mqtt();
@@ -1029,7 +1029,7 @@ void handleMqttPut() {
       sendError(400, "password longer than 63 characters");
       return;
     }
-    // An empty password keeps the stored one, like the network page.
+    
     if (value->text.length() > 0) {
       snprintf(cfg.password, sizeof(cfg.password), "%s", value->text.c_str());
     }
@@ -1064,8 +1064,8 @@ void handleMqttPut() {
   sendJson(200, response);
 }
 
-// Marked Phase 9 test hook: drop and hold the station link, then restore it.
-// The hold is bounded because HTTP is unreachable while the link is down.
+
+
 void handleDebugNetworkLink() {
   if (!requirePin()) {
     return;
@@ -1154,13 +1154,13 @@ void handleRestart() {
   }
   sendJson(200, "{\"ok\":true,\"message\":\"restarting\"}");
   restart_pending = true;
-  // Give the HTTP response time to flush before the reboot.
+  
   restart_at_ms = millis() + 750;
 }
 
-// ---------------------------------------------------------------------------
-// Phase 2 REST: slots, users, devices, selections and reader test hooks.
-// ---------------------------------------------------------------------------
+
+
+
 
 bool readJsonObject(JsonDoc& doc, String& error) {
   error = "";
@@ -1459,8 +1459,8 @@ void handleDevicesPut() {
   sendJson(200, body);
 }
 
-// Phase 10 test hook: make the loop's daily-prune branch run now, so the
-// once-per-day retry guard can be verified outside the 03:00 UTC hour.
+
+
 void handleDebugPruneHour() {
   if (!requirePin()) {
     return;
@@ -1533,9 +1533,9 @@ void handleDevicesRefresh() {
   sendJson(200, body);
 }
 
-// ---------------------------------------------------------------------------
-// Phase 7: Spotify credentials and playback.
-// ---------------------------------------------------------------------------
+
+
+
 
 String spotifyDeviceBase() {
   String host = server.hostHeader();
@@ -1599,8 +1599,8 @@ void handleSpotifyCallback() {
     sendSpotifyRedirect(base, "login=error&code=verifier_missing");
     return;
   }
-  // A background player/device poll can be in flight. Give it a moment to
-  // finish instead of failing a login the user just completed in the browser.
+  
+  
   const uint32_t wait_start = millis();
   while (spotify.busy() && millis() - wait_start < 10000) {
     delay(50);
@@ -1664,8 +1664,8 @@ void handleSpotifyGet() {
   if (!requirePin()) {
     return;
   }
-  // configJson masks the client id and never includes the secret or refresh
-  // token. The onboarding flags let the SPA expand the right section.
+  
+  
   String body = spotify.configJson();
   if (body.endsWith("}")) {
     body.remove(body.length() - 1);
@@ -1686,8 +1686,8 @@ void handleSpotifyPut() {
   if (!requirePin()) {
     return;
   }
-  // A background poll may be in flight. Let it finish instead of failing a
-  // save the user just submitted.
+  
+  
   const uint32_t save_wait = millis();
   while (spotify.busy() && millis() - save_wait < 10000) {
     delay(50);
@@ -1880,9 +1880,9 @@ bool parseJsonIntegerField(const JsonValue* node, long min_value, long max_value
   return true;
 }
 
-// Validate a settings object without touching NVS. The caller applies the
-// result only when this returns true, which is what guarantees no partial
-// write on PUT /api/settings and on a whole-document import.
+
+
+
 bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
                          String& field, String& reason) {
   field = "";
@@ -2099,8 +2099,8 @@ void handleSettingsPut() {
     return;
   }
 
-  // Accept { settings: {...} } (plan section 3) and a flat object (the Phase 2
-  // shape). Validate every supplied field before applying any of them.
+  
+  
   const JsonValue* settings_node = doc.root()->get("settings");
   if (settings_node != nullptr && !settings_node->isObject()) {
     sendError(400, "settings must be an object");
@@ -2161,9 +2161,9 @@ void handleSettingsPut() {
   sendJson(200, body);
 }
 
-// ---------------------------------------------------------------------------
-// Phase 3: PIN, notifications, configuration export/import and web OTA.
-// ---------------------------------------------------------------------------
+
+
+
 
 void handlePinStatus() {
   String body = "{\"ok\":true,\"pin_set\":true,\"is_default\":";
@@ -2177,8 +2177,8 @@ void handlePinStatus() {
 }
 
 void handlePinVerify() {
-  // With the gate disabled there is nothing to verify; report success so an
-  // old client that probes it does not see a spurious failure.
+  
+  
   if (!config.webPinEnabled()) {
     sendJson(200, "{\"ok\":true,\"must_change\":false}");
     return;
@@ -2197,7 +2197,7 @@ void handlePinVerify() {
   String candidate = node->text;
   candidate.trim();
   if (!config.verifyPin(candidate)) {
-    // Never log the supplied value.
+    
     sendPinError(401, "wrong PIN");
     return;
   }
@@ -2208,7 +2208,7 @@ void handlePinVerify() {
 }
 
 void handlePinPut() {
-  // The factory PIN may change itself and nothing else.
+  
   if (!requirePin(true)) {
     return;
   }
@@ -2744,8 +2744,8 @@ void handleConfigImport() {
   std::vector<ImportReject> rejects;
 
   const JsonValue* format = root->get("format");
-  // Accept both the current format and the pre-0.12.0 "jukeslot-config" one,
-  // so an existing export imports unchanged.
+  
+  
   if (format == nullptr || !format->isString() ||
       (format->text != "vulpdex-config" &&
        format->text != "jukeslot-config")) {
@@ -2875,8 +2875,8 @@ String updateErrorMessage() {
   return message != nullptr ? String(message) : String("update failed");
 }
 
-// Streaming raw-body callback. WebServer calls this for a non-multipart POST
-// registered with an upload handler, so the firmware never lands in RAM.
+
+
 void handleOtaRaw() {
   const String content_type = server.header("Content-Type");
   if (content_type.startsWith("multipart/")) {
@@ -2887,8 +2887,8 @@ void handleOtaRaw() {
     return;
   }
 
-  // server.raw() is only valid on the raw path; the multipart guard above
-  // keeps this callback from touching it during an unsupported form upload.
+  
+  
   HTTPRaw& raw = server.raw();
   switch (raw.status) {
     case RAW_START: {
@@ -3014,8 +3014,8 @@ void handleOta() {
     return;
   }
 
-  // No raw stream happened: this is a POST with no body or an unsupported
-  // form. Report the PIN state first, then the missing body.
+  
+  
   resetOtaState();
   if (!requirePin()) {
     return;
@@ -3024,8 +3024,8 @@ void handleOta() {
             "firmware body required (send Content-Type: application/octet-stream)");
 }
 
-// True when the request's Accept-Encoding names gzip with a non-zero quality.
-// A plain curl or an old client sends no gzip token and gets the raw page.
+
+
 bool clientAcceptsGzip() {
   if (!server.hasHeader("Accept-Encoding")) {
     return false;
@@ -3053,10 +3053,10 @@ bool clientAcceptsGzip() {
 }
 
 void handleSpa() {
-  // Serve the gzip image when the client accepts it, the plain page otherwise.
-  // Both carry an exact Content-Length and go out in small chunks so one giant
-  // TCP write cannot be cut short on the lossy hotspot. The compressed body is
-  // about 12 KB instead of 47 KB, which is what this link carries reliably.
+  
+  
+  
+  
   const bool gzip = clientAcceptsGzip() && kSpaPageGzLen > 0;
   const char* body = gzip ? reinterpret_cast<const char*>(kSpaPageGz)
                           : kSpaPage;
@@ -3127,9 +3127,9 @@ void handleDebugReaderStop() {
   sendJson(200, "{\"ok\":true,\"enabled\":false}");
 }
 
-// Phase 10 test hook: force N consecutive poll failures (query ?count=N,
-// default 5) to exercise the in-place stall recovery without unplugging the
-// PN532.
+
+
+
 void handleDebugReaderFail() {
   if (!requirePin()) {
     return;
@@ -3204,9 +3204,9 @@ void handleDebugNotifications() {
   sendJson(200, notifications.json());
 }
 
-// Phase 8: tag handler mirror and a marked command hook. The hook runs the
-// same command path as a cartridge placement; it exists so commands can be
-// exercised without writing temporary slot records.
+
+
+
 void handleDebugTagsGet() {
   if (!requirePin()) {
     return;
@@ -3255,8 +3255,8 @@ void handleDebugProvider() {
   const JsonValue* clear = doc.root()->get("clear");
   if (clear != nullptr && clear->type == JsonValue::kBool && clear->boolean) {
     test_provider.clear();
-    // Phase 7: clearing the test hook returns the registry to the real
-    // Spotify-backed provider.
+    
+    
     registries.setProvider(&playback);
     sendJson(200, "{\"ok\":true,\"available\":false,\"sources\":[]}");
     return;
@@ -3755,11 +3755,11 @@ void handleDebugDisplayPost() {
   sendJson(200, body);
 }
 
-// ---------------------------------------------------------------------------
-// Phase 5: button debug hooks. The injection merges a synthetic level into the
-// raw input, so the normal 30 ms debounce and the hold/tap state machines run
-// exactly as they do for a physical press.
-// ---------------------------------------------------------------------------
+
+
+
+
+
 
 void handleDebugButtonsGet() {
   if (!requirePin()) {
@@ -3810,14 +3810,14 @@ void handleDebugButtonsPost() {
   sendJson(200, body);
 }
 
-// ---------------------------------------------------------------------------
-// Phase 6: LED debug hooks. The GET mirror reports the derived and effective
-// family, the animation inputs, the per-pixel tables, the acknowledgement /
-// rejection transition timestamps and the last written 15-pixel RGB buffer.
-// POST drives acknowledgement, rejection, optimistic play, brightness and a
-// debug real-playback state. There is no visual readback of WS2812 data, so
-// these values are the test evidence.
-// ---------------------------------------------------------------------------
+
+
+
+
+
+
+
+
 
 void handleDebugLedGet() {
   if (!requirePin()) {
@@ -4033,7 +4033,7 @@ const char kNetworkPage[] =
     "</script></body></html>";
 
 void handleNetworkScan() {
-  // No PIN gate: the setup AP must be usable before any station link exists.
+  
   std::vector<NetworkService::ScanEntry> entries;
   String error;
   if (!network.scanNetworks(entries, error)) {
@@ -4104,8 +4104,8 @@ void checkFactoryResetHold() {
   ESP.restart();
 }
 
-// Phase 10: close a client that holds the single WebServer slot without
-// sending data. A streaming OTA body is exempt. Called once per loop pass.
+
+
 void httpWatchdog() {
   WiFiClient client = server.client();
   const uint32_t now = millis();
@@ -4122,7 +4122,7 @@ void httpWatchdog() {
     return;
   }
   if (ota_state == OtaState::Active) {
-    // A slow but legitimate upload can pause between TCP chunks.
+    
     http_client_last_data_ms = now;
     return;
   }
@@ -4146,7 +4146,7 @@ void startNetworkServicesOnce() {
   ArduinoOTA.setHostname(identity.hostname());
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.setPort(3232);
-  // The LAN link can stall for more than the 1 s default between packets.
+  
   ArduinoOTA.setTimeout(10000);
   ArduinoOTA.onStart([]() { Log.warn("OTA", "update started"); });
   ArduinoOTA.onEnd([]() { Log.warn("OTA", "update finished, rebooting"); });
@@ -4171,12 +4171,12 @@ void startNetworkServicesOnce() {
   services_started = true;
 }
 
-}  // namespace
+}  
 
 void setup() {
   stateLockBegin();
-  // Arduino creates loopTask at priority 1. Raise it so HTTP/display/buttons/OTA
-  // sit at 2, below the reader/tag task and above the Spotify/LED workers.
+  
+  
   vTaskPrioritySet(nullptr, kMainTaskPriority);
   Log.begin(115200);
   delay(10);
@@ -4197,8 +4197,8 @@ void setup() {
 
   checkFactoryResetHold();
 
-  // Our data partition is labelled "littlefs", not Arduino's default "spiffs".
-  // Mount without format-on-fail first, then format explicitly if needed.
+  
+  
   littlefs_mounted = LittleFS.begin(false, "/littlefs", 10, "littlefs");
   if (!littlefs_mounted) {
     Log.warn("FS", "LittleFS mount failed, formatting partition 'littlefs'");
@@ -4214,8 +4214,8 @@ void setup() {
     Log.error("FS", "LittleFS unavailable");
   }
 
-  // Phase 2 services. The tables live in their own NVS namespaces, so the
-  // network factory reset never touches them.
+  
+  
   slots.begin(Log, notifications);
   selections.begin(Log);
   registries.begin(Log, notifications, selections);
@@ -4223,39 +4223,39 @@ void setup() {
   reader.setSightingCallback(tagSightedThunk, &tag_service);
   tag_service.begin(Log, reader, slots, notifications);
 
-  // Phase 4 display. The service scans I2C before it initialises U8g2 and
-  // logs whether the SSD1306 answered at 0x3C.
+  
+  
   display.begin(Log, identity, config, network, slots, registries, selections,
                 reader, tag_service, AP_PASSWORD);
 
-  // Phase 6 LED. GPIO21 only: GPIO8 belongs to Repeat and may drive the
-  // SuperMini's onboard RGB LED, so it must not be reconfigured here.
+  
+  
   led.begin(Log, config);
 
-  // Phase 7 Spotify and playback. The controller is both the registry source
-  // provider and the button playback sink. Credentials come from NVS and are
-  // configured through PUT /api/spotify.
+  
+  
+  
   spotify.begin(Log);
   playback.begin(Log, notifications, config, registries, selections, display,
                  led, spotify);
   registries.setProvider(&playback);
 
-  // Phase 5 buttons. checkFactoryResetHold() already ran above, so the Random
-  // GPIO3 boot probe never races the button service's pull-up setup.
+  
+  
   buttons.begin(Log, config, display, registries, notifications, playback);
   buttons.setLedService(&led);
   playback.setButtonService(&buttons);
   tag_service.setLedService(&led);
 
-  // Phase 8: tag rules, commands, pair rule, auto-pause, follow rules and
-  // registration. Begun after playback so the handler can queue actions and
-  // after the registries so the selection baseline is the restored value.
+  
+  
+  
   tag_handler.begin(Log, reader, slots, registries, selections, playback, config,
                     notifications, display, led);
   buttons.setPlayStopHandler(&tag_handler);
 
-  // Dedicated workers start only after every service has its final pointers.
-  // Reader first: it is the highest priority and owns the physical poll.
+  
+  
   if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
                   kReaderTaskPriority, &reader_task) != pdPASS) {
     reader_task = nullptr;
@@ -4267,8 +4267,8 @@ void setup() {
     Log.error("SYS", "cannot start the LED task");
   }
 
-  // Phase 9: optional MQTT bridge. Off by default; it is begun after every
-  // service it observes so the change hooks have their final pointers.
+  
+  
   mqtt.begin(Log, config, network, identity, notifications, reader, slots,
              registries, selections, playback, tag_handler, led);
 
@@ -4278,8 +4278,8 @@ void setup() {
   server.on("/index.html", HTTP_GET, handleSpa);
   server.on("/network", HTTP_GET, handleNetworkPage);
   server.on("/api/version", HTTP_GET, handleVersion);
-  // PIN login endpoints: status and verify are reachable before a PIN is
-  // stored. PUT /api/pin is gated but accepts the factory default once.
+  
+  
   server.on("/api/pin/status", HTTP_GET, handlePinStatus);
   server.on("/api/pin/verify", HTTP_POST, handlePinVerify);
   server.on("/api/pin", HTTP_PUT, handlePinPut);
@@ -4290,8 +4290,8 @@ void setup() {
             handleNotificationsCatalogue);
   server.on("/api/config/export", HTTP_GET, handleConfigExport);
   server.on("/api/config/import", HTTP_POST, handleConfigImport);
-  // The upload handler is the raw-body callback; WebServer streams the body
-  // into it instead of allocating the firmware in RAM.
+  
+  
   server.on("/api/ota", HTTP_POST, handleOta, handleOtaRaw);
   server.on("/api/network", HTTP_GET, handleNetworkGet);
   server.on("/api/network", HTTP_PUT, handleNetworkPut);
@@ -4300,7 +4300,7 @@ void setup() {
   server.on("/api/network/portal/close", HTTP_POST, handleNetworkPortalClose);
   server.on("/api/network/factory-reset", HTTP_POST,
             handleNetworkFactoryReset);
-  // Phase 10 feature 93: full factory reset (all namespaces, PIN recovery).
+  
   server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
   server.on("/api/mqtt", HTTP_GET, handleMqttGet);
   server.on("/api/mqtt", HTTP_PUT, handleMqttPut);
@@ -4325,8 +4325,8 @@ void setup() {
   server.on("/api/debug/playback", HTTP_POST, handleDebugPlaybackPost);
   server.on("/api/settings", HTTP_GET, handleSettingsGet);
   server.on("/api/settings", HTTP_PUT, handleSettingsPut);
-  // Marked test hooks for Phase 2. The reader stop/start and tag injection
-  // exercise removal, add and duplicate suppression without moving hardware.
+  
+  
   server.on("/api/debug/reader", HTTP_GET, handleDebugReader);
   server.on("/api/debug/reader/stop", HTTP_POST, handleDebugReaderStop);
   server.on("/api/debug/reader/start", HTTP_POST, handleDebugReaderStart);
@@ -4349,30 +4349,30 @@ void setup() {
   server.on("/api/debug/slots/raw", HTTP_POST, handleDebugRawSlot);
   server.on("/api/debug/nvs", HTTP_GET, handleNvsGet);
   server.on("/api/debug/nvs", HTTP_POST, handleNvsPost);
-  // Phase 9 marked test hook: drop and hold the station link for the MQTT
-  // last-will test, then restore it automatically.
+  
+  
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
-  // Phase 4 marked test hooks: state pre-emption, line model, menu model,
-  // icon slide and the raw 128x64 framebuffer.
+  
+  
   server.on("/api/debug/display", HTTP_GET, handleDebugDisplayGet);
   server.on("/api/debug/display", HTTP_POST, handleDebugDisplayPost);
-  // Phase 5 marked button hooks. Injection passes through the debounce.
+  
   server.on("/api/debug/buttons", HTTP_GET, handleDebugButtonsGet);
   server.on("/api/debug/buttons", HTTP_POST, handleDebugButtonsPost);
-  // Phase 6 marked LED hooks: family/brightness inspection, optimistic play,
-  // acknowledgement and rejection patterns.
+  
+  
   server.on("/api/debug/led", HTTP_GET, handleDebugLedGet);
   server.on("/api/debug/led", HTTP_POST, handleDebugLedPost);
   server.on("/api/restart", HTTP_POST, handleRestart);
   server.onNotFound(handleNotFound);
-  // Required so header() can read the PIN and the OTA content type.
+  
   const char* header_keys[] = {"X-Vulpdex-Pin", "X-Jukeslot-Pin",
                                "Content-Type", "Accept-Encoding"};
   server.collectHeaders(header_keys, 4);
   server.begin();
 
-  // Web task: priority 2, same as the loop task, after the server and every
-  // route exist. Its stack is measured at runtime via the health block.
+  
+  
   if (xTaskCreate(webTaskThunk, "web", kWebTaskStack, nullptr, kWebTaskPriority,
                   &web_task) != pdPASS) {
     web_task = nullptr;
@@ -4387,19 +4387,19 @@ void setup() {
 void loop() {
   network.loop();
 
-  // The reader/tag path and the LED animation run in their own tasks. What is
-  // left here is the loop task: HTTP, display, buttons, OTA, the slot re-pack
-  // timer, Spotify state machines and MQTT (publish only from this task).
+  
+  
+  
   slots.loop();
-  // Spotify first so the registry refresh sees the current device union in
-  // the same pass.
+  
+  
   playback.loop();
   registries.loop();
   buttons.loop();
   Counters.loop();
   display.loop();
-  // MQTT runs after the services so the revision-counter change hooks see this
-  // pass's reader, selection, settings, playback and table writes.
+  
+  
   mqtt.loop();
 
   if (!services_started && network.connected()) {
@@ -4424,9 +4424,9 @@ void loop() {
     net_apply_pending = false;
     net_reset_pending = false;
     if (reset) {
-      // ConfigStore::clearNetwork already ran in the request handler; this
-      // reloads the (now empty) net namespace and rejoins with compiled
-      // credentials. It is the same path the physical Random hold uses.
+      
+      
+      
       network.factoryReset();
     } else {
       network.applyStoredConfig();
@@ -4439,7 +4439,7 @@ void loop() {
     ESP.restart();
   }
 
-  // Leave CPU for the priority-0 LED task. Display refresh is 50 ms, buttons
-  // debounce in tens of ms; a 2 ms loop period changes neither.
+  
+  
   delay(2);
 }

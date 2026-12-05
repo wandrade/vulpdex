@@ -29,7 +29,7 @@ void appendFixed(String& out, float value, uint8_t decimals) {
   out += buffer;
 }
 
-}  // namespace
+}  
 
 const char* LedService::familyName(uint8_t family) {
   switch (family) {
@@ -48,7 +48,7 @@ const char* LedService::familyName(uint8_t family) {
 }
 
 float LedService::randomUnit() {
-  // esp_random is seeded from the hardware RNG and changes every boot.
+  
   return static_cast<float>(esp_random() & 0x00FFFFFFu) / 16777215.0f;
 }
 
@@ -98,8 +98,8 @@ void LedService::loop() {
   if (now - last_tick_ms_ < kTickMs) {
     return;
   }
-  // Drop missed ticks instead of bursting after a stall (display sendBuffer,
-  // OTA or a busy WebServer can hold the loop for tens of milliseconds).
+  
+  
   last_tick_ms_ = now;
   tick(now);
 }
@@ -121,8 +121,8 @@ void LedService::tick(uint32_t now) {
     }
   }
 
-  // Acknowledgement and rejection outrank the animation and ignore the
-  // brightness setting, including brightness 0. Reject is checked first.
+  
+  
   if (reject_active_ || ack_active_) {
     const uint8_t kind = reject_active_ ? 2 : 1;
     const uint32_t start = reject_active_ ? reject_start_ms_ : ack_start_ms_;
@@ -150,8 +150,8 @@ void LedService::tick(uint32_t now) {
   const uint8_t brightness = config_->config().led_brightness;
   brightness_ = brightness;
   if (brightness == 0) {
-    // Zero is an explicit off, not a dim. Paint black once and hold it until
-    // the setting rises, matching feature 74 and the reference.
+    
+    
     if (!off_painted_) {
       paintBlack(now);
       off_painted_ = true;
@@ -181,8 +181,8 @@ void LedService::updateDerived(uint32_t now) {
   const bool mode_changed = mode != play_mode_cache_;
   play_mode_cache_ = mode;
   derived_family_ = familyFor(playing_, mode);
-  // A mode change during an optimistic play tap updates the optimistic family
-  // too, so a Random tap does not leave the old mode's colour until expiry.
+  
+  
   if (mode_changed && optimistic_active_ && optimistic_playing_) {
     optimistic_family_ = familyFor(true, mode);
   }
@@ -323,7 +323,7 @@ bool LedService::pulseOn(uint32_t elapsed) const {
 
 void LedService::writeAnimation(uint32_t now, uint8_t family,
                                 uint8_t brightness) {
-  // Tone triads, 0..1 per channel. Plan 5.2: cyan, purple, blue.
+  
   static const float tones[3][3][3] = {
       {{0.0f, 1.0f, 1.0f},
        {0.0f, 190.0f / 255.0f, 1.0f},
@@ -340,7 +340,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
   for (uint8_t i = 0; i < kPixelCount; ++i) {
     const float period_mult = rate_[i];
 
-    // 2 s breathing between 0.70 and 1.00, per pixel.
+    
     const float breath_period = 2000.0f * period_mult;
     float breath =
         static_cast<float>(now % static_cast<uint32_t>(breath_period)) /
@@ -356,7 +356,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
     float b = 1.0f;
     float drift_value = 0.0f;
     if (family != kFamilyWhite) {
-      // 6 s for a full pass through the three tones, per pixel.
+      
       const float drift_period = 6000.0f * period_mult;
       float drift_phase =
           static_cast<float>(now % static_cast<uint32_t>(drift_period)) /
@@ -650,7 +650,7 @@ String LedService::debugJson() const {
   }
   out += ']';
 
-  // The last written frame, logical RGB (the driver emits GRB on the wire).
+  
   out += ",\"buffer\":[";
   for (uint8_t i = 0; i < kPixelCount; ++i) {
     if (i != 0) {

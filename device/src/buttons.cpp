@@ -12,27 +12,27 @@
 #include "registries.h"
 
 #ifndef VULPDEX_LIKE_BUTTON_PIN
-// GPIO9 is the BOOT strapping pin. Holding Like while powering on enters the
-// ROM download mode. Move it with -DVULPDEX_LIKE_BUTTON_PIN=<gpio> if the
-// owner wires the sixth button elsewhere.
+
+
+
 #define VULPDEX_LIKE_BUTTON_PIN 9
 #endif
 
 namespace {
 
-// Plan 1.5 and 5.4 plus Like. Order matches ButtonId.
+
 const uint8_t kPins[] = {0, 1, 2, 3, 8, VULPDEX_LIKE_BUTTON_PIN};
 const char* const kNames[] = {"play", "backward", "forward", "random",
                               "repeat", "like"};
 
-// LED configure holds the brightness screen for the whole Repeat press. The
-// deadline is dropped to zero on release.
+
+
 constexpr uint32_t kBrightnessHoldMs = 3600000UL;
 
-// A synthetic hold with no explicit release is capped so a dropped test can
-// never leave a button stuck down. The WebServer can stall for several seconds
-// under rapid debug polling, so the cap is generous enough for a test to finish
-// before it fires.
+
+
+
+
 constexpr uint32_t kInjectSafetyMs = 30000UL;
 
 String twoDigit(int value) {
@@ -65,7 +65,7 @@ const char* repeatName(uint8_t repeat) {
   }
 }
 
-}  // namespace
+}  
 
 const char* buttonName(ButtonId button) {
   const int index = static_cast<int>(button);
@@ -108,9 +108,9 @@ bool buttonFromName(const String& name, ButtonId& out) {
   return false;
 }
 
-// ---------------------------------------------------------------------------
-// LoggingPlaybackSink
-// ---------------------------------------------------------------------------
+
+
+
 
 bool LoggingPlaybackSink::playPause(bool playing) {
   if (log_ != nullptr) {
@@ -140,9 +140,9 @@ bool LoggingPlaybackSink::volumeStep(float delta) {
   return refuse("volume change");
 }
 
-// ---------------------------------------------------------------------------
-// ButtonService
-// ---------------------------------------------------------------------------
+
+
+
 
 void ButtonService::begin(LogService& log, ConfigStore& config,
                           DisplayService& display, Registries& registries,
@@ -161,9 +161,9 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
     in = Input();
     in.pin = kPins[i];
     pinMode(in.pin, INPUT_PULLUP);
-    // A button already held at boot (the Random factory-reset hold is the only
-    // one expected) must not synthesize a press. Mark it as a completed hold
-    // so its release is consumed silently.
+    
+    
+    
     const bool held = digitalRead(in.pin) == LOW;
     in.raw_pressed = held;
     in.stable_pressed = held;
@@ -235,7 +235,7 @@ void ButtonService::loop() {
     }
   }
 
-  // Holds fire while the button is still down, at the 600 ms threshold.
+  
   for (int i = 0; i < kButtonCount; ++i) {
     Input& in = inputs_[i];
     if (in.stable_pressed && !in.hold_fired &&
@@ -251,8 +251,8 @@ void ButtonService::loop() {
       static_cast<int32_t>(now - optimistic_valid_until_) >= 0) {
     optimistic_valid_until_ = 0;
     optimistic_playing_ = false;
-    // No real playback state exists until Phase 7, so expiry falls back to
-    // stopped. Phase 7 replaces this fallback with the polled state.
+    
+    
     if (display_ != nullptr) {
       display_->setPlaybackState("stopped");
     }
@@ -277,12 +277,12 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
     display_->dismissWarning();
   }
 
-  // Latch whether this Forward/Backward press began while Repeat owned the
-  // side buttons. The latch is consumed at tap time, so releasing Repeat first
-  // still cannot skip a track or change the volume.
+  
+  
+  
   if (button == ButtonId::Forward || button == ButtonId::Backward) {
-    // Assigned on every press, exactly like the reference, so a stale latch
-    // from a hold cannot suppress a later, unrelated tap.
+    
+    
     in.led_tap_block = led_configure_ || repeat_press_active_;
   }
 
@@ -295,8 +295,8 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
     }
   }
 
-  // Forward/Backward scroll whichever menu is open on the press edge. Their
-  // holds are suppressed below, so a held press scrolls once.
+  
+  
   if ((button == ButtonId::Forward || button == ButtonId::Backward) &&
       menuOpen()) {
     const int direction = button == ButtonId::Forward ? 1 : -1;
@@ -327,7 +327,7 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
 
   switch (button) {
     case ButtonId::Play:
-      // Play is dedicated to play/pause. A hold has no action.
+      
       break;
 
     case ButtonId::Like:
@@ -339,8 +339,8 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
         break;
       }
       if (display_ == nullptr || !display_->openMenu(false)) {
-        // No users: do nothing. hold_fired stays true so the release will not
-        // toggle the like.
+        
+        
         if (log_ != nullptr) {
           log_->info("BTN",
                      "Like hold: no users registered, menu not opened and "
@@ -422,8 +422,8 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
   switch (button) {
     case ButtonId::Play:
       if (menuOpen()) {
-        // Play is play/pause only. A tap while a menu is open neither commits
-        // the menu nor starts playback.
+        
+        
         in.suppressed++;
         recordEvent(in, "tap_suppressed_menu", now);
         if (log_ != nullptr) {
@@ -432,7 +432,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         return;
       }
       if (in.hold_fired) {
-        // Play hold has no action.
+        
         return;
       }
       tapPlay(now);
@@ -452,7 +452,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         return;
       }
       if (in.hold_fired) {
-        // A suppressed hold (menu already open, or no users) must not like.
+        
         return;
       }
       fireTap(ButtonId::Like, now);
@@ -472,9 +472,9 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       return;
 
     case ButtonId::Random:
-      // The device menu is opened by the Random hold and committed on its
-      // release, matching the reference's device_menu_commit. A user menu is
-      // left alone: Random's tap action still runs while it is open.
+      
+      
+      
       if (menuOpen() && display_->menuIsDevice()) {
         const bool committed = display_->commitMenu();
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
@@ -515,9 +515,9 @@ void ButtonService::tapPlay(uint32_t now) {
   bool accepted = false;
   String detail;
   if (play_stop_ != nullptr) {
-    // Phase 8 precedence: pause a player playing to the selected source, else
-    // start the present cartridge, else resume the last player and playlist.
-    // No tag sensor means the tap is ignored without touching the display.
+    
+    
+    
     bool playing = false;
     accepted = play_stop_->playStop(detail, playing);
     if (!accepted) {
@@ -545,8 +545,8 @@ void ButtonService::tapPlay(uint32_t now) {
     display_->setPlaybackState(optimistic_playing_ ? "playing" : "paused");
   }
   if (led_ != nullptr) {
-    // Phase 6: the tap's optimistic result selects the LED family. A pause
-    // shows idle white, a play shows the current play-mode family.
+    
+    
     led_->onOptimisticPlay(optimistic_playing_,
                            config_->config().play_mode);
   }
@@ -621,8 +621,8 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       in.taps++;
       recordEvent(in, "tap", now);
       const uint8_t mode = config_->config().play_mode;
-      // Random Enhanced (2) is unreachable from the buttons: anything other
-      // than Random lands on Random, and Random returns to Normal.
+      
+      
       const uint8_t next = mode == 1 ? 0 : 1;
       config_->setPlayMode(next);
       if (log_ != nullptr) {
@@ -766,8 +766,8 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   if (static_cast<int32_t>(now - volume_next_ms_) < 0) {
     return;
   }
-  // Anchor the cadence at 200 ms. A blocked loop drops missed ticks instead of
-  // bursting to catch up.
+  
+  
   volume_next_ms_ += kRampMs;
   if (static_cast<int32_t>(now - volume_next_ms_) >=
       static_cast<int32_t>(kRampMs)) {
@@ -800,8 +800,8 @@ void ButtonService::tickBrightnessRamp(uint32_t now) {
   if (static_cast<int32_t>(now - brightness_next_ms_) < 0) {
     return;
   }
-  // Anchor the cadence at 200 ms. A blocked loop drops missed ticks instead of
-  // bursting to catch up.
+  
+  
   brightness_next_ms_ += kRampMs;
   if (static_cast<int32_t>(now - brightness_next_ms_) >=
       static_cast<int32_t>(kRampMs)) {
@@ -827,14 +827,14 @@ void ButtonService::tickBrightnessRamp(uint32_t now) {
     }
   }
   if (display_ != nullptr) {
-    // Hold the brightness screen for as long as Repeat stays down.
+    
     display_->showBrightness(kBrightnessHoldMs);
   }
 }
 
-// ---------------------------------------------------------------------------
-// Debug injection
-// ---------------------------------------------------------------------------
+
+
+
 
 void ButtonService::scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms) {
   for (int i = 0; i < kMaxEdges; ++i) {
@@ -846,8 +846,8 @@ void ButtonService::scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms) 
       return;
     }
   }
-  // The schedule is at most four edges per injection; this only runs if a test
-  // floods the hook. Reuse the first slot for a release.
+  
+  
   edges_[0].active = true;
   edges_[0].button = button;
   edges_[0].pressed = false;
@@ -863,7 +863,7 @@ void ButtonService::clearEdges(ButtonId button) {
 }
 
 void ButtonService::processEdges(uint32_t now) {
-  // Apply due edges in timestamp order. Only a handful are ever pending.
+  
   for (int guard = 0; guard < kMaxEdges; ++guard) {
     int best = -1;
     for (int i = 0; i < kMaxEdges; ++i) {
@@ -929,8 +929,8 @@ bool ButtonService::inject(const String& button, const String& event,
       scheduleEdge(id, true, base);
       scheduleEdge(id, false, base + ms);
     }
-    // One cap covers the whole sequence and keeps a dropped test from leaving
-    // the synthetic button down.
+    
+    
     scheduleEdge(id, false, now + kInjectSafetyMs);
     message = String(action == "tap" ? "tap" : "press") + " x" + String(repeat) +
               (repeat > 1 ? String(" gap ") + String(gap_ms) + " ms" : String()) +

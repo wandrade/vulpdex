@@ -132,7 +132,7 @@ const char* opName(SpotifyOp op) {
   }
 }
 
-}  // namespace
+}  
 
 void PlaybackController::begin(LogService& log, NotificationService& notifications,
                                ConfigStore& config, Registries& registries,
@@ -355,9 +355,9 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     return target;
   }
 
-  // Feature 55: a selected device that is online is the target. The user's
-  // player is the fallback for transport/volume when no device is selected,
-  // not an override for a media start.
+  
+  
+  
   if (registries_ != nullptr && selections_ != nullptr) {
     int device = 0;
     bool repaired = false;
@@ -626,9 +626,9 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     like_track_id_ = state.track_id;
   }
   bool playing = state.valid && state.playing;
-  // A real state change wins over the Play tap's optimistic display. Only a
-  // change is reported: a poll that confirms the optimistic result must not
-  // clear it before the action has had a chance to start.
+  
+  
+  
   if (state.valid) {
     if (!real_state_seen_ || playing != last_real_playing_) {
       real_state_seen_ = true;
@@ -1473,8 +1473,8 @@ void PlaybackController::syncActiveUserToken() {
   last_user_slot_ = slot;
   last_user_token_ = token;
   spotify_->setActiveRefreshToken(token, label);
-  // The device union, player session and liked state belong to the account
-  // whose token is now active. Force all three on the next pass.
+  
+  
   devices_due_ = true;
   have_polled_ = false;
   resetLikeState();
@@ -1589,10 +1589,10 @@ bool PlaybackController::resumeSession(String& message) {
     message = "already playing";
     return true;
   }
-  // Resume the current context at the position it had. A bare play returned
-  // 200 but did not wake an inactive Connect device, so run the normal play
-  // job: pause others, transfer to the target, wait for the source, then play
-  // the context at the recorded position.
+  
+  
+  
+  
   if (current_.valid && current_.context_uri.length() > 0) {
     return playContext(current_.context_uri, target_.name,
                        config_->config().play_mode, message,

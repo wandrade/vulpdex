@@ -14,7 +14,7 @@ String trimCopy(const String& input) {
   return value;
 }
 
-}  // namespace
+}  
 
 void RegistrationService::begin(LogService& log,
                                 NotificationService& notifications,
@@ -63,8 +63,8 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
     return;
   }
 
-  // The cartridge's user:<name|number> command is the identity. The Spotify
-  // account is only consulted afterwards, and only for a placeholder label.
+  
+  
   int user = 0;
   if (cartridge_user >= 1 && cartridge_user <= Registries::kUserCount &&
       registries_->userUsed(cartridge_user)) {
@@ -91,9 +91,9 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
     return;
   }
 
-  // A shared account cannot identify one person. Never refresh any label from
-  // it: two cartridge users can point at the same Spotify account (Werner and
-  // Marcela on this unit both use media_player.dungeon_spotify_werner).
+  
+  
+  
   const int account_users = registries_->accountUserCount(account);
   if (account_users > 1) {
     log_->info("REG",
@@ -117,8 +117,8 @@ void RegistrationService::onPersonTagRead(const String& uid, int cartridge_user,
   const bool resolved = playback_->userPlayer(
       account, caller_label, player_name, online);
 
-  // Label precedence, plan feature 35: caller name, mapped label, player
-  // friendly name, account tail.
+  
+  
   String caller = firstWord(caller_label);
   String mapped;
   if (existing > 0) {

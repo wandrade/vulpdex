@@ -15,9 +15,9 @@ void Identity::begin(LogService& log) {
 #ifdef VULPDEX_SUFFIX
   snprintf(suffixUpper_, sizeof(suffixUpper_), "%s", VULPDEX_SUFFIX);
 #else
-  // Two hex digits give 256 identities. The full MAC stays in mac_; only the
-  // display/network suffix is short. VULPDEX_SUFFIX is the collision escape
-  // hatch when two units would otherwise share an identity.
+  
+  
+  
   snprintf(suffixUpper_, sizeof(suffixUpper_), "%02X", mac[5]);
 #endif
 

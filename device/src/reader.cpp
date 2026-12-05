@@ -9,7 +9,7 @@
 
 namespace {
 
-// Plan 1.5 wiring. Do not change these assumptions.
+
 constexpr uint8_t kPinSck = 6;
 constexpr uint8_t kPinMosi = 7;
 constexpr uint8_t kPinMiso = 20;
@@ -28,12 +28,12 @@ constexpr uint8_t PN532_COMMAND_IN_LIST_PASSIVE_TARGET = 0x4A;
 constexpr uint8_t PN532_RESPONSE_IN_LIST_PASSIVE_TARGET = 0x4B;
 
 constexpr uint32_t TAG_HOLD_MS = 1500;
-// 0.13.28 tested MxRtyPassiveActivation=1. This controller still ACKed and
-// then returned no frame at rest, so the finite-retry parameter does not make
-// the empty-field poll return NbTg=0 here. Per the coordinator's fallback, the
-// command keeps its proven two-byte form and silence is treated as a
-// zero-target read. 0.13.32 polls continuously and allows 600 ms, which covers
-// the observed 147-335 ms tag responses with room for a tag placed mid-window.
+
+
+
+
+
+
 constexpr uint32_t RESPONSE_WAIT_MS = 600;
 constexpr uint32_t ACK_WAIT_MS = 10;
 constexpr uint8_t MAX_TARGETS = 2;
@@ -55,7 +55,7 @@ void copyFrameUid(const uint8_t* uid, size_t length, String& out) {
   }
 }
 
-}  // namespace
+}  
 
 void ReaderService::begin(SlotStore* slots) {
   slots_ = slots;
@@ -64,8 +64,8 @@ void ReaderService::begin(SlotStore* slots) {
   pinMode(kPinCs, OUTPUT);
   digitalWrite(kPinCs, HIGH);
 
-  // SPI wake probe from the proven component: this build has no reset pin, so
-  // the CS toggle plus the retries below are the only recovery path.
+  
+  
   digitalWrite(kPinCs, LOW);
   delay(10);
   digitalWrite(kPinCs, HIGH);
@@ -286,7 +286,7 @@ bool ReaderService::parseFrame(const uint8_t* buffer, size_t length,
 }
 
 void ReaderService::spiRealign() {
-  // Leave data-read mode by clocking a dummy byte with chip select asserted.
+  
   const uint8_t dummy[2] = {0x00, 0x00};
   spiWrite(dummy, sizeof(dummy));
   delay(2);
@@ -312,7 +312,7 @@ bool ReaderService::getFirmwareVersionBlocking() {
 }
 
 bool ReaderService::samConfigurationBlocking() {
-  // Mode 0x01 normal, timeout 0x14 (20 * 50 ms), interrupt output disabled.
+  
   const uint8_t data[] = {0x01, 0x14, 0x00};
   uint8_t response[8];
   size_t response_len = 0;
@@ -346,9 +346,9 @@ void ReaderService::setEnabled(bool enabled) {
     return;
   }
   enabled_ = enabled;
-  // The reader task owns the PN532 state machine. This hook only flips the
-  // flag; the task's disabled branch parks the state machine on its next pass,
-  // so a web request cannot write state_ while a poll is in flight.
+  
+  
+  
   if (!enabled_) {
     log_.warn("READER", "reader stopped by test hook; tags age out after %lu ms",
               static_cast<unsigned long>(TAG_HOLD_MS));
@@ -392,7 +392,7 @@ void ReaderService::startPoll() {
 }
 
 void ReaderService::beginCommand() {
-  // MaxTg=2, BrTy=ISO14443A/106k. MxRty is omitted: the proven 0.11.2 form.
+  
   const uint8_t data[] = {MAX_TARGETS, 0x00};
   uint8_t frame[16];
   const uint8_t len = static_cast<uint8_t>(2 + sizeof(data));
@@ -418,7 +418,7 @@ void ReaderService::beginCommand() {
   uint32_t now = millis();
   ack_deadline_ms_ = now + ACK_WAIT_MS;
   state_deadline_ms_ = now;
-  next_status_ms_ = now;  // first status check immediately, then every 5 ms
+  next_status_ms_ = now;  
 }
 
 void ReaderService::failPoll() {
@@ -465,20 +465,20 @@ void ReaderService::finishPoll(bool ok) {
     slots_->noteTagRead();
   }
 
-  // Phase 10: a run of failed polls means the PN532 has stopped answering, not
-  // that no tag is present. Re-run the wake/SAM sequence in place rather than
-  // waiting for a reboot. A single failure already retried once above.
+  
+  
+  
   if (!ok && enabled_ && initialized_ &&
       consecutive_failures_ >= kStallRecoveryThreshold) {
     recoverReader();
     return;
   }
 
-  // Continuous polling: no inter-poll gap once a poll completes. A true
-  // transport/parse failure gets a 10 ms breather so a wedged controller
-  // cannot busy-loop; empty-field silence is a success and starts the next
-  // poll immediately. A no-tag poll spends the 600 ms window waiting, not
-  // spinning, because the task still delays 1 ms per pass.
+  
+  
+  
+  
+  
   next_poll_ms_ = millis() + (ok ? 0 : 10);
   state_ = State::Idle;
 }
@@ -487,8 +487,8 @@ void ReaderService::recoverReader() {
   log_.warn("READER",
             "%lu consecutive poll failures; re-running PN532 wake/SAM sequence",
             static_cast<unsigned long>(consecutive_failures_));
-  // Same wake probe as begin(): this board has no reset pin, so the CS toggle
-  // is the only way to nudge the controller back to its command interface.
+  
+  
   digitalWrite(kPinCs, LOW);
   delay(10);
   digitalWrite(kPinCs, HIGH);
@@ -531,9 +531,9 @@ void ReaderService::loop() {
     if (state_ != State::Idle) {
       state_ = State::Idle;
     }
-    // Injected test tags still flow through the sighting callback while the
-    // reader is stopped, so the unknown-tag path can be exercised without the
-    // physical cartridges on the antenna.
+    
+    
+    
     applyDebounce(std::vector<String>{});
     publish();
     for (const String& uid : newly_seen_) {
@@ -629,11 +629,11 @@ void ReaderService::loop() {
         finishPoll(parseTargets(response, response_len));
       } else if (static_cast<int32_t>(now - state_deadline_ms_) >= 0) {
         ++response_timeouts_;
-        // ACK-but-no-response is the PN532's empty-field silence, not a
-        // transport failure. Treat it as a zero-target read so it never
-        // increments failures or triggers SAM recovery. 0.13.28 proved that
-        // MxRty=1 does not make this controller return NbTg=0, so the
-        // two-byte command plus this zero-target fallback is the steady state.
+        
+        
+        
+        
+        
         observed_.clear();
         finishPoll(true);
       }
@@ -654,15 +654,15 @@ bool ReaderService::parseTargets(const uint8_t* response, size_t response_len) {
   const uint8_t targets = response[0];
   size_t pos = 1;
   for (uint8_t i = 0; i < targets && i < MAX_TARGETS; ++i) {
-    // Tg, SENS_RES (2), SEL_RES, NFCIDLength, NFCID.
+    
     if (pos + 5 > response_len) {
       log_.warn("READER", "Truncated target block at offset %u",
                 static_cast<unsigned>(pos));
       break;
     }
-    pos += 1;  // Tg
-    pos += 2;  // SENS_RES
-    pos += 1;  // SEL_RES
+    pos += 1;  
+    pos += 2;  
+    pos += 1;  
     const uint8_t uid_len = response[pos++];
     if (uid_len != 4 && uid_len != 7 && uid_len != 10) {
       log_.warn("READER", "Unsupported NFCID length %u", uid_len);
@@ -690,7 +690,7 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
   newly_seen_.clear();
   std::vector<String> tags = input;
   uint32_t now = millis();
-  // Test-hook tags behave like extra sightings until their hold expires.
+  
   if (now < injected_until_) {
     if (injected_tag1_.length() > 0) {
       bool present = false;
@@ -775,8 +775,8 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
     }
   }
 
-  // Keep tag 1 occupied when only the second tag remains, so a surviving tag
-  // collapses into slot 1 when slot 0 expires.
+  
+  
   if (debounced_[0].length() == 0 && debounced_[1].length() > 0) {
     debounced_[0] = debounced_[1];
     last_seen_ms_[0] = last_seen_ms_[1];

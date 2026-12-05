@@ -64,7 +64,7 @@ String trimmed(const String& value) {
   return out;
 }
 
-}  // namespace
+}  
 
 void MqttBridge::begin(LogService& log, ConfigStore& config,
                        NetworkService& network, Identity& identity,
@@ -386,9 +386,9 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
     return false;
   }
 
-  // Reuse the REST validator verbatim: boot window, length limits, RFID
-  // overwrite/clear guards, empty-over-non-empty repair, playlist
-  // normalisation, no partial write and a debounced re-pack on success.
+  
+  
+  
   JsonValue root_value;
   root_value.type = JsonValue::kObject;
   JsonValue* fields = new JsonValue();
@@ -484,9 +484,9 @@ bool MqttBridge::publish(const String& topic, const String& payload,
   if (last_payload_bytes_ > max_payload_bytes_) {
     max_payload_bytes_ = last_payload_bytes_;
   }
-  // PubSubClient rejects a publish larger than its buffer. Check first so the
-  // log says why instead of a generic "failed". Topic + packet framing must
-  // fit too.
+  
+  
+  
   const size_t needed = payload.length() + topic.length() + 8;
   if (needed > kBufferSize) {
     ++failures_;

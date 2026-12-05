@@ -61,7 +61,7 @@ String twoDigit(int number) {
   return String(value);
 }
 
-}  // namespace
+}  
 
 void TagHandler::begin(LogService& log, ReaderService& reader, SlotStore& slots,
                        Registries& registries, SelectionStore& selections,
@@ -313,7 +313,7 @@ void TagHandler::loop() {
 void TagHandler::reconcile(uint32_t now) {
   String pub[2] = {reader_->tag1(), reader_->tag2()};
 
-  // Removals first, so the auto-pause decision sees the tags that remain.
+  
   for (int i = 0; i < 2; ++i) {
     if (presence_[i].uid.length() == 0) {
       continue;
@@ -326,7 +326,7 @@ void TagHandler::reconcile(uint32_t now) {
     }
   }
 
-  // Additions. A tag already in the presence set kept its age.
+  
   for (int p = 0; p < 2; ++p) {
     const String& uid = pub[p];
     if (uid.length() == 0) {
@@ -388,7 +388,7 @@ void TagHandler::onAddition(const String& uid, uint32_t now,
   int slot = 0;
   String playlist = playlistForUid(uid, slot);
   if (slot == 0) {
-    // TagService owns the unknown-tag add; the tag handler never writes a slot.
+    
     ++unknown_skips_;
     log_->info("TAGS", "tag %s has no slot; add path owns it", uid.c_str());
     return;
@@ -396,17 +396,17 @@ void TagHandler::onAddition(const String& uid, uint32_t now,
 
   Kind kind = kindOfPlaylist(playlist);
 
-  // Feature 35: every person-initiated user-tag read is a registration
-  // opportunity. The cartridge's user:<name|number> command is the
-  // authoritative identity, so resolve it before the account-based refresh.
+  
+  
+  
   if (kind == Kind::UserCommand) {
     int cartridge_user = resolveUser(playlist.substring(5), *registries_);
     registration.onPersonTagRead(uid, cartridge_user, slot);
   }
 
-  // Feature 56: one media plus one user/device command, with the other tag
-  // already present for more than 3 s. Apply the command only. This also
-  // suppresses the media tag's own start when the command is older.
+  
+  
+  
   if (other_uid.length() > 0 && other_uid != uid &&
       (now - other_since) > kPairOtherAgeMs) {
     String other_playlist;
@@ -501,7 +501,7 @@ void TagHandler::processPair(uint32_t now) {
 
 void TagHandler::onRemoval(const String& uid, uint32_t now) {
   ++removals_;
-  // The reference clears the mapping marker and random pick on any tag removal.
+  
   last_tag_ = "";
   clearRandomPick();
   if (log_ != nullptr) {
@@ -609,7 +609,7 @@ int TagHandler::resolveDevice(const String& input, Registries& registries) {
     return registries.deviceUsed(number) ? number : 0;
   }
   String target = Registries::normalizeDeviceName(arg);
-  // Alias first: it is the name the owner sees and types on a cartridge.
+  
   for (int i = 1; i <= Registries::kDeviceCount; ++i) {
     if (!registries.deviceUsed(i)) {
       continue;
@@ -620,8 +620,8 @@ int TagHandler::resolveDevice(const String& input, Registries& registries) {
       return i;
     }
   }
-  // Then the Spotify source, so existing cartridges keep working after an
-  // alias is added.
+  
+  
   for (int i = 1; i <= Registries::kDeviceCount; ++i) {
     if (!registries.deviceUsed(i)) {
       continue;
@@ -771,8 +771,8 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
     log_->warn("TAGS", "media tag %s refused: no current user", uid.c_str());
     return false;
   }
-  // Feature 55: selected device if set and online, then the user's player,
-  // then the last player (the controller's target when source is empty).
+  
+  
   String source;
   bool selected_online = false;
   if (playback_->selectedDeviceSource(source)) {
@@ -933,7 +933,7 @@ bool TagHandler::playStop(String& message, bool& playing) {
     return false;
   }
 
-  // 1. Pause a player already playing to the selected source.
+  
   String player;
   if (playback_->playingToSelectedDevice(player)) {
     String pause_message;
@@ -945,7 +945,7 @@ bool TagHandler::playStop(String& message, bool& playing) {
     return true;
   }
 
-  // 2. Start the present playback cartridge.
+  
   String uid = firstPublishedTag();
   if (uid.length() > 0) {
     String playlist;
@@ -973,7 +973,7 @@ bool TagHandler::playStop(String& message, bool& playing) {
     }
   }
 
-  // 3. Resume the last player and playlist.
+  
   bool ok = playback_->resumeSession(message);
   if (!ok) {
     notifications_->emit("play.no_target", "Play");

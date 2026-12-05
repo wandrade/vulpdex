@@ -18,16 +18,16 @@ class LogService;
 class NotificationService;
 class SelectionStore;
 
-// Phase 7: playback controller.
-//
-// Implements the two Phase 2/5 seams at once:
-//   * DeviceSourceProvider - the Spotify device list feeds the Registries
-//     union, sticky numbers and offline retention.
-//   * PlaybackCommandSink  - the buttons' play/pause/next/previous/volume.
-//
-// All Spotify I/O is asynchronous: SpotifyClient runs it in a worker task and
-// this controller keeps the state machines. A request that takes 75 s in a
-// stalled connect therefore cannot starve the reader, display or web server.
+
+
+
+
+
+
+
+
+
+
 class PlaybackController : public DeviceSourceProvider,
                            public PlaybackCommandSink {
  public:
@@ -47,22 +47,22 @@ class PlaybackController : public DeviceSourceProvider,
   void setButtonService(ButtonService* buttons) { buttons_ = buttons; }
   void loop();
 
-  // DeviceSourceProvider.
+  
   bool available() const override;
   void sources(std::vector<String>& out) const override;
 
-  // PlaybackCommandSink.
+  
   bool hasTarget() const override;
   String targetName() const override;
   bool playPause(bool playing) override;
   bool next() override;
   bool previous() override;
   bool volumeStep(float delta) override;
-  // Physical Like button. Optimistic and queued through the Spotify worker.
+  
   bool toggleLike() override;
 
-  // REST like control. Returns true when the toggle was accepted, even though
-  // the Spotify write is asynchronous. On false, error explains why.
+  
+  
   bool toggleLike(String& error);
   bool liked() const { return liked_; }
   bool likeKnown() const { return like_known_; }
@@ -74,7 +74,7 @@ class PlaybackController : public DeviceSourceProvider,
   String trackName() const { return current_.track_name; }
   String likeError() const { return like_error_; }
 
-  // Phase 8 primitives, also driven by the marked debug endpoint.
+  
   bool playContext(const String& playlist_uri, const String& source_name,
                    uint8_t mode, String& message, long position_ms = 0);
   bool resumeSession(String& message);
@@ -89,8 +89,8 @@ class PlaybackController : public DeviceSourceProvider,
   void cancelJob(const char* reason);
   void setLastPlayed(const String& player, const String& playlist);
 
-  // Phase 8 queries used by the tag handler and the Play/Stop precedence.
-  // userPlayer() resolves an account/label pair to a Spotify Connect device.
+  
+  
   bool userPlayer(const String& account, const String& label, String& name,
                   bool& online) const;
   bool selectedUserPlayer(String& name, bool& online) const;
@@ -103,11 +103,11 @@ class PlaybackController : public DeviceSourceProvider,
 
   String statusJson();
   bool debugCommand(const JsonValue* root, String& message);
-  // Last polled real playing state, for the credential-free health block.
+  
   bool playing() const { return last_real_playing_; }
 
-  // Monotonic change counter bumped by player polls, target/device changes and
-  // command results. The MQTT bridge uses it as the state change hook.
+  
+  
   uint32_t stateRevision() const { return state_revision_; }
 
  private:
