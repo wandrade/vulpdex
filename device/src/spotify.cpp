@@ -1133,7 +1133,10 @@ SpotifyClient::Result SpotifyClient::doRequest(
     }
   }
 
-  HTTPClient http;
+  // Reuse the member HTTPClient for the host. A local HTTPClient would stop
+  // the shared TLS client in its destructor, forcing a fresh handshake on
+  // every request.
+  HTTPClient& http = (host == kAccountsHost) ? accounts_http_ : api_http_;
   // The accounts endpoint is one POST per hour and behaves more reliably with
   // Connection: close. The API connection is kept alive for polling.
   http.setReuse(host != kAccountsHost);

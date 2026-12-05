@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include <HTTPClient.h>
 #include <Preferences.h>
 #include <WiFiClientSecure.h>
 #include <freertos/FreeRTOS.h>
@@ -314,6 +315,10 @@ class SpotifyClient {
 
   WiFiClientSecure api_client_;
   WiFiClientSecure accounts_client_;
+  // HTTPClient's destructor calls client.stop(). These must outlive each
+  // request or the keep-alive socket is torn down on every call.
+  HTTPClient api_http_;
+  HTTPClient accounts_http_;
   HostCache api_cache_;
   HostCache accounts_cache_;
 
