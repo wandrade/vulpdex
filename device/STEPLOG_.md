@@ -5338,10 +5338,18 @@ the earlier simplified style.
   the ~600 ms reader SPI transaction, so the 400/500/1000 ms settles hold.
 - Smaller fixes: prune retry no longer consumes the day when suspended;
   deadline comparisons use int32_t wraps; volume/brightness ramps write NVS
-  only on release; optimistic expiry restores the real playback label; the
-  like heart requires a cartridge, a valid track and confirmed playing with
-  fresh Spotify data; counter flush only marks successful writes; Spotify
-  login matches by account only and preserves a curated label.
+  only on release; optimistic expiry restores the real playback label;
+  counter flush only marks successful writes; Spotify login matches by
+  account only and preserves a curated label.
+- Like heart: visible only on the status screen when a cartridge is present,
+  a valid track is shown, the transport reports playing, and Spotify is not
+  unreachable/stale. It is hidden for paused, stopped, no cartridge, no track
+  and stale now-playing data.
+- Splash: three centred lines (`vulpdex-60.local`, `http://<ip>/`, version).
+  The URL falls back to font 8 when font 10 would clip. Holding Play at 600 ms
+  shows the splash with no expiry until release, restores the previous screen,
+  does not toggle playback, and is suppressed while a menu is open. The boot
+  splash remains one-shot for 4 s. The mirror reports `held_splash`.
 - Add User releases the api.spotify.com keep-alive and header buffers before
   the accounts.spotify.com exchange, retries once after freeing, and reports
   `insufficient memory, reboot and retry` on a TLS allocation failure.

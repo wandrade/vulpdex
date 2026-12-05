@@ -87,6 +87,9 @@ class DisplayService {
   void showVolume(uint32_t duration_ms);
   void setVolumeRampActive(bool active);
   void showSplash(uint32_t duration_ms);
+  // hold-to-show splash override, used by the Play button
+  void setHeldSplash(bool on);
+  bool heldSplash() const;
 
   
   
@@ -226,9 +229,10 @@ class DisplayService {
   uint32_t debug_state_until_[kStateCount] = {0};
 
   
-  // splash timing
+  // splash timing and the held Play override
   bool splash_shown_ = false;
   uint32_t splash_until_ = 0;
+  bool held_splash_ = false;
 
   
   // warning and rejection timing

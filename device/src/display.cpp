@@ -286,6 +286,13 @@ void DisplayService::updateSplashTrigger() {
 // choose which screen has priority
 DisplayService::State DisplayService::resolveState(const char** reason) const {
   const uint32_t now = millis();
+  // a held Play button owns the screen until release; a menu wins
+  if (held_splash_ && !menu_open_ && !network_->portalOpen()) {
+    if (reason != nullptr) {
+      *reason = "held";
+    }
+    return State::Splash;
+  }
   // collect the active states
   bool active[kStateCount] = {false};
 
@@ -564,6 +571,21 @@ void DisplayService::setVolumeRampActive(bool active) {
 void DisplayService::showSplash(uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
   splash_until_ = millis() + duration_ms;
+}
+
+// hold Play to show the splash until release
+void DisplayService::setHeldSplash(bool on) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (held_splash_ == on) {
+    return;
+  }
+  held_splash_ = on;
+  log_->info("DISP", "held splash %s", on ? "on" : "off");
+}
+
+bool DisplayService::heldSplash() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return held_splash_;
 }
 
 
@@ -1257,9 +1279,12 @@ void DisplayService::renderVolume() {
 // host, ip and version at boot
 void DisplayService::renderSplash() {
   const String host = String(identity_->deviceName()) + ".local";
-  textTopCenter(20, kFont10, host);
-  textTopCenter(38, kFont10, network_->ip());
-  textTopCenter(52, kFont8, String("v") + VULPDEX_VERSION);
+  const String url = String("http://") + network_->ip() + "/";
+  // keep the three lines centred and never clip the url
+  const uint8_t* url_font = textWidth(kFont10, url) > kWidth ? kFont8 : kFont10;
+  textTopCenter(18, kFont10, host);
+  textTopCenter(34, url_font, url);
+  textTopCenter(50, kFont8, String("v") + VULPDEX_VERSION);
 }
 
 // animated connection lost notice
@@ -1888,7 +1913,9 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += stateName(state_);
   out += "\",\"reason\":\"";
   out += state_reason_;
-  out += "\",\"present\":";
+  out += "\",\"held_splash\":";
+  out += held_splash_ ? "true" : "false";
+  out += ",\"present\":";
   out += present_ ? "true" : "false";
   out += ",\"ready\":";
   out += ready_ ? "true" : "false";

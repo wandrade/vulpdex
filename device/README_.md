@@ -301,7 +301,7 @@ independent actions.
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | play/pause only | nothing |
+| Play/Stop | play/pause only | splash until release (suppressed while a menu is open) |
 | Backward | previous (menu scroll on press) | volume down |
 | Forward | next (menu scroll on press) | volume up |
 | Random | cycle Normal/Random | device menu, release commits |
@@ -312,6 +312,14 @@ A Play tap while any menu is open neither commits the menu nor starts
 playback. A Like tap while a menu is open is suppressed. A Like hold is
 suppressed when a menu is already open. The Like release commits the user menu
 only when that hold opened it.
+
+Holding Play at the 600 ms threshold shows the splash immediately and keeps it
+while the button is down, with no expiry. Release restores the previous screen
+and never toggles playback. The held splash is suppressed while a menu is open.
+The splash itself shows three centred lines: `vulpdex-60.local`, the full URL
+`http://<ip>/`, and `vX.Y.Z`. The URL drops to the smaller font if font 10
+would clip. The boot splash remains a one-shot 4 s screen after the first join
+and NTP sync. The display mirror reports `held_splash`.
 
 ## Repository layout
 

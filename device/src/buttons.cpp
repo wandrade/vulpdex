@@ -310,9 +310,15 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play has no hold action
+    // play hold shows the splash until release
     case ButtonId::Play:
-      
+      if (menuOpen()) {
+        in.suppressed++;
+        log_->info("BTN", "Play hold splash suppressed: a menu is open");
+        break;
+      }
+      display_->setHeldSplash(true);
+      log_->info("BTN", "Play hold shows the splash until release");
       break;
 
     // like hold opens the user menu
@@ -401,6 +407,8 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
   switch (button) {
     // play taps are ignored while a menu is open
     case ButtonId::Play:
+      // a held splash always ends on release, never toggling playback
+      display_->setHeldSplash(false);
       if (menuOpen()) {
         
         
