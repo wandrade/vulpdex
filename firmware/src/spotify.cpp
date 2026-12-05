@@ -63,10 +63,6 @@ const char* opName(SpotifyOp op) {
       return "shuffle";
     case SpotifyOp::SetRepeat:
       return "repeat";
-    case SpotifyOp::FetchLike:
-      return "fetch_like";
-    case SpotifyOp::SetLike:
-      return "set_like";
     case SpotifyOp::Authorize:
       return "authorize";
     case SpotifyOp::None:
@@ -155,8 +151,8 @@ String randomUrlToken(size_t length) {
 // scopes requested when the user signs in
 const char kAuthorizeScopes[] =
     "user-read-private user-read-email playlist-read-private "
-    "playlist-read-collaborative user-modify-playback-state user-library-read "
-    "user-library-modify user-follow-read user-read-playback-state "
+    "playlist-read-collaborative user-modify-playback-state "
+    "user-follow-read user-read-playback-state "
     "user-read-recently-played user-read-playback-position user-top-read";
 
 }  
@@ -327,18 +323,6 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
     case SpotifyOp::SetRepeat:
       result.ok = setRepeat(job.a, job.b, result.error);
       break;
-    case SpotifyOp::FetchLike: {
-      bool liked = false;
-      result.ok = fetchLike(job.a, liked, result.error);
-      result.track_id = job.a;
-      result.liked = liked;
-      break;
-    }
-    case SpotifyOp::SetLike:
-      result.ok = setLike(job.a, job.flag, result.error);
-      result.track_id = job.a;
-      result.liked = job.flag;
-      break;
     case SpotifyOp::Authorize:
       result.ok = authorize(job.a, job.b, job.c, result);
       break;
@@ -453,22 +437,6 @@ bool SpotifyClient::startSetRepeat(const String& device_id,
   return enqueue(SpotifyOp::SetRepeat, device_id, state);
 }
 
-// queue liked-song reads and writes
-bool SpotifyClient::startFetchLike(const String& track_id) {
-  // an empty id can only fail; skip it without logging every poll
-  if (track_id.length() == 0) {
-    return false;
-  }
-  return enqueue(SpotifyOp::FetchLike, track_id);
-}
-
-bool SpotifyClient::startSetLike(const String& track_id, bool liked) {
-  if (track_id.length() == 0) {
-    return false;
-  }
-  return enqueue(SpotifyOp::SetLike, track_id, String(), 0, liked);
-}
-
 bool SpotifyClient::startAuthorize(const String& code,
                                    const String& verifier,
                                    const String& redirect_uri) {
@@ -575,7 +543,6 @@ void SpotifyClient::publishSnapshot() {
   snapshot.account = account_;
   snapshot.scopes = scopes_;
   snapshot.scopes_known = scopes_known_;
-  snapshot.library_modify = has_modify_;
   // store the snapshot for readers
   snapshot_ = std::move(snapshot);
   unlockState();
@@ -906,20 +873,17 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   uint32_t old_expires = 0;
   String old_scopes;
   bool old_scopes_known = false;
-  bool old_has_modify = false;
   String bearer;
   lockState();
   old_access = access_token_;
   old_expires = expires_at_ms_;
   old_scopes = scopes_;
   old_scopes_known = scopes_known_;
-  old_has_modify = has_modify_;
   access_token_ = access->text;
   expires_at_ms_ = millis() + static_cast<uint32_t>(expires_in) * 1000UL;
   // never substitute the requested scopes for an unreported grant
   scopes_ = (scope != nullptr && scope->isString()) ? scope->text : String();
   scopes_known_ = scope != nullptr && scope->isString();
-  has_modify_ = scopes_known_ && scopes_.indexOf("user-library-modify") >= 0;
   bearer = access_token_;
   unlockState();
   // read the profile for the account name
@@ -931,7 +895,6 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   expires_at_ms_ = old_expires;
   scopes_ = old_scopes;
   scopes_known_ = old_scopes_known;
-  has_modify_ = old_has_modify;
   unlockState();
   api_client_.stop();
   // report a failed profile request
@@ -990,7 +953,6 @@ void SpotifyClient::setActiveRefreshToken(const String& token,
     // scopes belong to the previous token holder; mark them unknown
     scopes_.clear();
     scopes_known_ = false;
-    has_modify_ = false;
   }
   unlockState();
   // log which token source is now active
@@ -1071,7 +1033,6 @@ bool SpotifyClient::saveCredentials(const String& client_id,
   account_.clear();
   scopes_.clear();
   scopes_known_ = false;
-  has_modify_ = false;
   last_error_.clear();
   unlockState();
   publishSnapshot();
@@ -1143,8 +1104,6 @@ String SpotifyClient::configJson() const {
   appendEscaped(out, s.scopes);
   out += "\",\"scopes_known\":";
   out += s.scopes_known ? "true" : "false";
-  out += ",\"library_modify\":";
-  out += s.library_modify ? "true" : "false";
   out += ",\"token_state\":\"";
   out += s.token_valid ? "valid" : (s.token_present ? "expired" : "none");
   out += "\",\"expires_in_s\":";
@@ -1186,8 +1145,6 @@ String SpotifyClient::stateJson() const {
   out += s.configured ? "true" : "false";
   out += ",\"busy\":";
   out += busy() ? "true" : "false";
-  out += ",\"library_modify\":";
-  out += s.library_modify ? "true" : "false";
   out += ",\"scopes_known\":";
   out += s.scopes_known ? "true" : "false";
   out += ",\"token\":\"";
@@ -1669,7 +1626,6 @@ void SpotifyClient::applyGrantedScopes(const String* granted) {
   }
   scopes_ = *granted;
   scopes_known_ = true;
-  has_modify_ = scopes_.indexOf("user-library-modify") >= 0;
 }
 
 bool SpotifyClient::parseTokenResponse(const String& body, String& error) {
@@ -1804,16 +1760,14 @@ bool SpotifyClient::refreshToken(String& error) {
       (static_cast<int32_t>(expires_at_ms_ - millis()) + 999) / 1000);
   const unsigned scope_len = static_cast<unsigned>(scopes_.length());
   const bool scopes_known = scopes_known_;
-  const bool has_modify = has_modify_;
   const String granted = scopes_known ? scopes_ : String("(unknown)");
   unlockState();
   // log the granted scope state once per refresh so it survives the ring
   log_->info("SPOT",
              "token refreshed (expires in %lu s); scopes_known=%s "
-             "has_modify=%s scope_chars=%u granted=[%s]",
+             "scope_chars=%u granted=[%s]",
              static_cast<unsigned long>(expires_in_s),
-             scopes_known ? "yes" : "no", has_modify ? "yes" : "no",
-             scope_len, granted.c_str());
+             scopes_known ? "yes" : "no", scope_len, granted.c_str());
   publishSnapshot();
   return true;
 }
@@ -2091,8 +2045,6 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   const JsonValue* item = root->get("item");
   if (item != nullptr && item->isObject()) {
     out.track_name = jsonString(item->get("name"), "");
-    out.track_id = jsonString(item->get("id"), "");
-    out.item_type = jsonString(item->get("type"), "");
     out.duration_ms = jsonLong(item->get("duration_ms"), 0);
     const JsonValue* artists = item->get("artists");
     if (artists != nullptr && artists->isArray() && !artists->items.empty()) {
@@ -2193,132 +2145,6 @@ bool SpotifyClient::setRepeat(const String& device_id, const String& state,
                 "&device_id=" + urlEncode(device_id);
   Result result = request("PUT", path, String());
   return commandOk(result, error);
-}
-
-bool SpotifyClient::fetchLike(const String& track_id, bool& liked,
-                              String& error) {
-  liked = false;
-  error = "";
-  if (track_id.length() == 0) {
-    error = "no track id";
-    return false;
-  }
-  // ask whether the track is saved
-  Result result = request(
-      "GET", "/v1/me/tracks/contains?ids=" + urlEncode(track_id));
-  // report transport errors first
-  if (!result.transport) {
-    error = result.error.length() > 0 ? result.error : String("transport error");
-    return false;
-  }
-  // explain a missing or ineffective read permission
-  if (result.status == 403) {
-    bool scopes_known = false;
-    bool has_read = false;
-    lockState();
-    scopes_known = scopes_known_;
-    has_read = scopes_.indexOf("user-library-read") >= 0;
-    unlockState();
-    log_->warn("SPOT",
-               "library read 403: scopes_known=%s has_library_read=%s "
-               "body=%.120s",
-               scopes_known ? "yes" : "no", has_read ? "yes" : "no",
-               result.body.c_str());
-    if (!scopes_known) {
-      error =
-          "Spotify refused the library request (HTTP 403): the active "
-          "token's granted scopes are unknown. Re-authorize this user (Add "
-          "User again) so the device can read the granted scope.";
-    } else if (!has_read) {
-      error =
-          "Spotify refused the library request (HTTP 403): the active token "
-          "was not granted user-library-read. Re-authorize this user (Add "
-          "User again) to grant it.";
-    } else {
-      error =
-          "Spotify refused the library request (HTTP 403) even though the "
-          "active token reports user-library-read. Check the app's "
-          "Development Mode allowlist and the account's market restrictions.";
-    }
-    return false;
-  }
-  if (!statusJsonOk(result.status)) {
-    error = String("HTTP ") + result.status;
-    return false;
-  }
-  // parse the boolean answer
-  JsonDoc doc;
-  String parse_error;
-  if (!doc.parse(result.body, parse_error)) {
-    error = String("contains response is not valid JSON: ") + parse_error;
-    return false;
-  }
-  // require a non-empty array
-  const JsonValue* root = doc.root();
-  if (root == nullptr || !root->isArray() || root->items.empty()) {
-    error = "contains response is not a non-empty array";
-    return false;
-  }
-  // the answer is a single boolean
-  const JsonValue* first = root->items[0];
-  if (first == nullptr || first->type != JsonValue::kBool) {
-    error = "contains response is not boolean";
-    return false;
-  }
-  liked = first->boolean;
-  return true;
-}
-
-bool SpotifyClient::setLike(const String& track_id, bool liked,
-                            String& error) {
-  error = "";
-  if (track_id.length() == 0) {
-    error = "no track id";
-    return false;
-  }
-  // add or remove the track from the library
-  Result result = request(liked ? "PUT" : "DELETE",
-                          "/v1/me/tracks?ids=" + urlEncode(track_id));
-  if (result.transport && statusOk(result.status)) {
-    return true;
-  }
-  // explain a missing or ineffective modify permission
-  if (result.transport && result.status == 403) {
-    bool scopes_known = false;
-    bool has_modify = false;
-    lockState();
-    scopes_known = scopes_known_;
-    has_modify = has_modify_;
-    unlockState();
-    log_->warn("SPOT",
-               "library write 403: granted_scopes_known=%s has_modify=%s "
-               "body=%.120s",
-               scopes_known ? "yes" : "no", has_modify ? "yes" : "no",
-               result.body.c_str());
-    if (!scopes_known) {
-      error =
-          "Spotify refused the like change (HTTP 403): the active token's "
-          "granted scopes are unknown. Re-authorize this user (Add User "
-          "again) so the device can read the granted scope.";
-    } else if (!has_modify) {
-      error =
-          "Spotify refused the like change (HTTP 403): the active token was "
-          "not granted user-library-modify. Re-authorize this user (Add User "
-          "again) to grant it.";
-    } else {
-      error =
-          "Spotify refused the like change (HTTP 403) even though the active "
-          "token reports user-library-modify. Check the app's Development "
-          "Mode allowlist and the account's market restrictions.";
-    }
-    return false;
-  }
-  if (!result.transport) {
-    error = result.error.length() > 0 ? result.error : String("transport error");
-  } else {
-    error = String("HTTP ") + result.status;
-  }
-  return false;
 }
 
 void SpotifyClient::setError(const String& error) {

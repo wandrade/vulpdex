@@ -40,10 +40,7 @@ GLYPHS = [
 ]
 
 # small status icons
-SMALL_GLYPHS = [
-    ("kMdiHeart", 0xF02D1, "heart filled"),
-    ("kMdiHeartOutline", 0xF02D5, "heart outline"),
-]
+SMALL_GLYPHS = []
 
 
 # render one glyph into a centered square cell

@@ -144,14 +144,6 @@ button:disabled{opacity:.5;cursor:default}
 .err{color:var(--danger)}.ok{color:var(--accent)}.muted{color:var(--muted)}
 .rejects{margin:8px 0 0;padding-left:18px;font-size:.85rem;color:var(--danger)}
 .rejects li{margin:2px 0;overflow-wrap:anywhere}
-/* like button row */
-.like-row{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
-/* like button */
-.like-btn{display:inline-flex;align-items:center;gap:7px;border:1px solid var(--accent);background:var(--field);color:var(--accent);border-radius:999px;padding:6px 12px;font:inherit;font-weight:650;cursor:pointer}
-.like-btn svg{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
-.like-btn.liked svg{fill:var(--accent);stroke:var(--accent)}
-.like-btn:disabled{color:var(--muted);border-color:var(--line);cursor:default}
-.like-btn:disabled svg{fill:none;stroke:var(--muted)}
 /* modal dialogs */
 .modal{position:fixed;inset:0;z-index:100;background:#000c;display:flex;align-items:center;justify-content:center;padding:16px}
 .modal.hidden{display:none}
@@ -215,11 +207,6 @@ a{color:var(--accent)}
 <section id="panel-dashboard" class="active">
 <!-- now playing and tag status -->
 <div class="card"><h2>Now playing and tags</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div>
-<!-- like control -->
-<div class="like-row" id="like-row">
-<button id="like-btn" class="like-btn" type="button" aria-pressed="false" title="Like current track" disabled><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg><span id="like-text">Like</span></button>
-<span id="like-msg" class="muted"></span>
-</div>
 <p id="boot-tag-hint" class="msg err hidden"></p></div>
 <!-- everyday playback settings -->
 <div class="card"><h2>Everyday</h2>
@@ -265,7 +252,6 @@ a{color:var(--accent)}
 <div class="users-actions"><button id="spotify-add-user" class="primary">Add User with Spotify</button><button id="user-save" class="primary" disabled>Save users</button><span id="spotify-user-count" class="muted"></span></div>
 </div>
 <p class="hint" id="spotify-users-hint">Click Add User, sign in with that person's Spotify account, and approve. The device stores their own refresh token in the user slot and shows the account in this table. Label and account are inline-editable, and the bin asks first.</p>
-<p class="hint">Like control needs the <code>user-library-modify</code> scope. Existing users must re-authenticate (Add User again) to grant it. The new login scope is requested automatically.</p>
 <div id="user-table"><span class="muted">loading...</span></div>
 <p id="user-msg" class="msg"></p>
 </div>
@@ -687,7 +673,6 @@ function renderStatusData(s, v) {
     }
 // refresh dependent views
     updateCartStatus(s);
-    updateLike(s.playback);
     applyProvisioningMode(!!(s.network && s.network.provisioning) || (location.hostname === '192.168.4.1' && !!(s.network && s.network.portal_open)));
 }
 // restore the advanced toggle
@@ -901,20 +886,6 @@ async function deleteCartridge(key) {
     updateCartSaveState();
     setMsg('cart-msg', j.message || (j.ok ? 'Removed slot ' + key : 'Not removed'), !j.ok);
     await loadCartridges();  } catch (e) { setMsg('cart-msg', e.message, true); }
-}
-// like support flag
-let likeSupported = false;
-// update the like button
-function updateLike(p) {
-  const btn = $('like-btn');
-  if (!btn) return;
-  likeSupported = !!(p && p.like_supported);
-  const liked = !!(p && p.liked) && likeSupported;
-  btn.disabled = !likeSupported;
-  btn.classList.toggle('liked', liked);
-  btn.setAttribute('aria-pressed', liked ? 'true' : 'false');
-  $('like-text').textContent = liked ? 'Liked' : 'Like';
-  $('like-msg').textContent = (p && p.like_error) || '';
 }
 // update the reader hint
 function updateCartStatus(s) {
@@ -2113,27 +2084,6 @@ $('adv-toggle').addEventListener('change', () => {
 });
 // settings save
 $('settings-save').addEventListener('click', saveEverydaySettings);
-// like button
-$('like-btn').addEventListener('click', async () => {
-  const btn = $('like-btn');
-  if (btn.disabled) return;
-  btn.disabled = true;
-  $('like-msg').textContent = '';
-  try {
-    const j = await api('/api/like/toggle', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
-    updateLike({like_supported: j.supported, liked: j.liked, like_error: j.ok ? '' : (j.error || 'Like failed')});
-    if (j.ok) {
-      $('like-msg').textContent = (j.liked ? 'Liked' : 'Removed') + (j.track ? ': ' + j.track : '');
-    } else {
-      $('like-msg').textContent = j.error || 'Spotify refused the like';
-    }
-  } catch (e) {
-    $('like-msg').textContent = e.message;
-  } finally {
-    btn.disabled = !likeSupported;
-    setTimeout(loadStatus, 2500);
-  }
-});
 // pin and reset buttons
 $('pin-save').addEventListener('click', savePinGate);
 $('net-only-reset').addEventListener('click', clearNetworkOnly);

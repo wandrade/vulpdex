@@ -201,22 +201,8 @@ const NotificationService::Definition kCatalogue[] = {
      "Spotify asked the device to wait %lu s before the next request.",
      "Spotify asked the device to wait 5 s before the next request."},
 
-    
-    
-    // like notices
-    {"like.liked", "liked", NotifyLevel::Info, false, 17, true,
-     "Liked \"%s\".", "Liked \"Pine and Resin\"."},
-    {"like.unliked", "removed from Liked Songs", NotifyLevel::Info, false, 17,
-     true, "Removed \"%s\" from Liked Songs.",
-     "Removed \"Pine and Resin\" from Liked Songs."},
-    {"like.error", "like failed", NotifyLevel::Warn, true, 17, true,
-     "Spotify could not change the like: %s",
-     "Spotify could not change the like: user-library-modify scope missing; "
-     "re-authenticate this user (Add User again)."},
-    {"like.no_track", "no current track", NotifyLevel::Warn, true, 17, true,
-     "No current track to like.", "No current track to like."},
 
-    
+
     // registry notices
     {"registry.device_full", "device registry full", NotifyLevel::Warn, true,
      3, true,

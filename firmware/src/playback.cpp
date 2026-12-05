@@ -128,10 +128,6 @@ const char* opName(SpotifyOp op) {
       return "shuffle";
     case SpotifyOp::SetRepeat:
       return "repeat";
-    case SpotifyOp::FetchLike:
-      return "fetch_like";
-    case SpotifyOp::SetLike:
-      return "set_like";
     case SpotifyOp::None:
     default:
       return "none";
@@ -210,7 +206,6 @@ void PlaybackController::pokeUserToken() {
   last_user_token_ = "";
   devices_due_ = true;
   have_polled_ = false;
-  resetLikeState();
 }
 
 // locked playback state getters
@@ -226,37 +221,6 @@ String PlaybackController::playbackStateLabel() const {
     return "stopped";
   }
   return current_.playing ? "playing" : "paused";
-}
-
-bool PlaybackController::liked() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return liked_;
-}
-
-bool PlaybackController::likeKnown() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return like_known_;
-}
-
-bool PlaybackController::likeSupported() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return current_.valid && current_.item_type == "track" &&
-         current_.track_id.length() > 0;
-}
-
-String PlaybackController::trackId() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return current_.track_id;
-}
-
-String PlaybackController::trackName() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return current_.track_name;
-}
-
-String PlaybackController::likeError() const {
-  StateGuard guard(__FILE__, __LINE__);
-  return like_error_;
 }
 
 // devices are usable after a successful refresh
@@ -804,13 +768,7 @@ void PlaybackController::maybeAuthNotice() {
 
 void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   ++state_revision_;
-  // reset like state when the track changes
-  const bool track_changed = state.track_id != like_track_id_;
   current_ = state;
-  if (track_changed) {
-    resetLikeState();
-    like_track_id_ = state.track_id;
-  }
   bool playing = state.valid && state.playing;
   
   
@@ -837,7 +795,6 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     }
   }
   display_->setNowPlaying(text);
-  display_->setLikeState(liked_, likeSupported());
   display_->setPlaybackProgress(state.progress_ms, state.duration_ms);
   led_->setPlaybackPlaying(playing);
 
@@ -1093,10 +1050,6 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         shuffle_retry_ms_ = millis() + 5000;
         log_->warn("PLAY", "shuffle command failed: %s", result.error.c_str());
       }
-      return;
-    case SpotifyOp::FetchLike:
-    case SpotifyOp::SetLike:
-      onLike(result);
       return;
     case SpotifyOp::Pause:
       if (job_.kind == JobKind::Play && job_.step == JobStep::PauseOtherResult) {
@@ -1611,7 +1564,7 @@ void PlaybackController::cancelJob(const char* reason) {
 // true when a user command is waiting for a free request slot
 bool PlaybackController::userIntentPending() const {
   return pending_pause_ || pending_resume_ || pending_next_ ||
-         pending_previous_ || volume_step_pending_ || like_toggle_queued_;
+         pending_previous_ || volume_step_pending_;
 }
 
 // send latched user commands before periodic polls
@@ -1760,194 +1713,6 @@ void PlaybackController::maybePoll() {
   have_polled_ = true;
 }
 
-// clear all like state for a new track
-void PlaybackController::resetLikeState() {
-  liked_ = false;
-  like_known_ = false;
-  like_request_active_ = false;
-  like_toggle_queued_ = false;
-  like_inflight_target_ = false;
-  like_track_id_.clear();
-  like_error_.clear();
-  like_retry_ms_ = 0;
-}
-
-// like requests use the shared worker slot
-bool PlaybackController::requestLikeCheck(const String& track_id) {
-  // never queue a like read without a track id
-  if (track_id.length() == 0) {
-    return false;
-  }
-  if (request_pending_ || spotify_->busy()) {
-    return false;
-  }
-  if (!spotify_->startFetchLike(track_id)) {
-    return false;
-  }
-  request_pending_ = true;
-  request_op_ = SpotifyOp::FetchLike;
-  return true;
-}
-
-bool PlaybackController::requestSetLike(const String& track_id, bool liked) {
-  // never queue a like write without a track id
-  if (track_id.length() == 0) {
-    return false;
-  }
-  if (request_pending_ || spotify_->busy()) {
-    return false;
-  }
-  if (!spotify_->startSetLike(track_id, liked)) {
-    return false;
-  }
-  request_pending_ = true;
-  request_op_ = SpotifyOp::SetLike;
-  like_inflight_target_ = liked;
-  return true;
-}
-
-void PlaybackController::maybeLike() {
-  StateGuard guard(__FILE__, __LINE__);
-  if (!spotify_->configured()) {
-    return;
-  }
-  // wait for a likeable track and a free worker
-  if (!likeSupported()) {
-    return;
-  }
-  // the cached like target must match the current track
-  if (current_.track_id.length() == 0) {
-    return;
-  }
-  if (like_track_id_ != current_.track_id) {
-    // re-key after a token reset instead of queuing a blank id
-    like_track_id_ = current_.track_id;
-    like_known_ = false;
-  }
-  if (like_request_active_) {
-    return;
-  }
-  const uint32_t now = millis();
-  if (like_retry_ms_ != 0 &&
-      static_cast<int32_t>(now - like_retry_ms_) < 0) {
-    return;
-  }
-  if (request_pending_ || spotify_->busy() || rateLimited(now)) {
-    return;
-  }
-  // send a queued toggle first
-  if (like_toggle_queued_) {
-    const bool target = liked_;
-    if (!requestSetLike(like_track_id_, target)) {
-      return;
-    }
-    like_request_active_ = true;
-    like_toggle_queued_ = false;
-    log_->info("PLAY", "like %s queued for '%s'",
-               target ? "save" : "remove", current_.track_name.c_str());
-    return;
-  }
-  // otherwise learn the current like state
-  if (!like_known_) {
-    if (!requestLikeCheck(like_track_id_)) {
-      return;
-    }
-    like_request_active_ = true;
-  }
-}
-
-void PlaybackController::onLike(const SpotifyResult& result) {
-  // ignore results for a track that is no longer current
-  like_request_active_ = false;
-  if (like_track_id_.length() == 0 || result.track_id != like_track_id_ ||
-      result.track_id != current_.track_id) {
-    return;
-  }
-  // store the fetched like state or retry later
-  if (result.op == SpotifyOp::FetchLike) {
-    if (!result.ok) {
-      like_known_ = false;
-      like_error_ = result.error;
-      like_retry_ms_ = millis() + 30000;
-      notifications_->emit("like.error", result.error.c_str());
-      log_->warn("PLAY", "like state failed: %s", result.error.c_str());
-    } else {
-      if (!like_toggle_queued_) {
-        liked_ = result.liked;
-      }
-      like_known_ = true;
-      like_error_.clear();
-      like_retry_ms_ = 0;
-      log_->debug("PLAY", "like state for '%s': %s",
-                  current_.track_name.c_str(),
-                  result.liked ? "liked" : "not liked");
-    }
-  } else if (result.op == SpotifyOp::SetLike) {
-    // confirm the toggle or roll it back
-    if (result.ok) {
-      if (!like_toggle_queued_) {
-        liked_ = result.liked;
-      }
-      like_known_ = true;
-      like_error_.clear();
-      like_retry_ms_ = 0;
-      notifications_->emit(result.liked ? "like.liked" : "like.unliked",
-                           current_.track_name.c_str());
-      log_->info("PLAY", "%s '%s'",
-                 result.liked ? "liked" : "unliked",
-                 current_.track_name.c_str());
-    } else {
-      like_toggle_queued_ = false;
-      liked_ = !result.liked;
-      like_known_ = true;
-      like_error_ = result.error;
-      like_retry_ms_ = millis() + 5000;
-      notifications_->emit("like.error", result.error.c_str());
-      log_->warn("PLAY", "like toggle failed: %s", result.error.c_str());
-    }
-  }
-  // refresh the display and finish the queue
-  display_->setLikeState(liked_, like_known_ && likeSupported());
-  ++state_revision_;
-  maybeLike();
-}
-
-// reject likes when spotify or the track is unavailable
-bool PlaybackController::toggleLike(String& error) {
-  StateGuard guard(__FILE__, __LINE__);
-  error = "";
-  if (!spotify_->configured()) {
-    error = "Spotify is not configured";
-    notifications_->emit("like.error", error.c_str());
-    return false;
-  }
-  if (!likeSupported()) {
-    error = "No current track to like";
-    notifications_->emit("like.no_track");
-    return false;
-  }
-  // flip the state before the request completes
-  liked_ = !liked_;
-  like_known_ = true;
-  like_toggle_queued_ = true;
-  like_error_.clear();
-  like_retry_ms_ = 0;
-  ++state_revision_;
-  display_->setLikeState(liked_, true);
-  maybeLike();
-  return true;
-}
-
-// tap handler that logs ignored taps
-bool PlaybackController::toggleLike() {
-  String error;
-  const bool ok = toggleLike(error);
-  if (!ok) {
-    log_->info("PLAY", "like tap ignored: %s", error.c_str());
-  }
-  return ok;
-}
-
 void PlaybackController::syncActiveUserToken() {
   // pick the refresh token for the selected user
   int user = 0;
@@ -1976,7 +1741,6 @@ void PlaybackController::syncActiveUserToken() {
   StateGuard guard(__FILE__, __LINE__);
   devices_due_ = true;
   have_polled_ = false;
-  resetLikeState();
 }
 
 void PlaybackController::loop() {
@@ -2017,7 +1781,6 @@ void PlaybackController::loop() {
   tickJobs();
   maybeRefreshDevices();
   maybePoll();
-  maybeLike();
   maybeSendVolumeStep();
   maybePushVolume();
   maybePushRepeat();
@@ -2620,8 +2383,6 @@ String PlaybackController::statusJson() {
   appendEscaped(out, current_.device_name);
   out += "\",\"track\":\"";
   appendEscaped(out, current_.track_name);
-  out += "\",\"track_id\":\"";
-  appendEscaped(out, current_.track_id);
   out += "\",\"artist\":\"";
   appendEscaped(out, current_.artist_name);
   out += "\",\"context\":\"";
@@ -2636,17 +2397,6 @@ String PlaybackController::statusJson() {
   out += current_.shuffle ? "true" : "false";
   out += ",\"repeat\":\"";
   appendEscaped(out, current_.repeat);
-  // like state
-  out += "\"},\"liked\":";
-  out += liked_ ? "true" : "false";
-  out += ",\"like_known\":";
-  out += like_known_ ? "true" : "false";
-  out += ",\"like_supported\":";
-  out += likeSupported() ? "true" : "false";
-  out += ",\"like_pending\":";
-  out += (like_request_active_ || like_toggle_queued_) ? "true" : "false";
-  out += ",\"like_error\":\"";
-  appendEscaped(out, like_error_);
   // stored volume and poll timing
   out += "\",\"stored_volume\":";
   out += String(config_->config().stored_volume, 2);

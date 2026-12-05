@@ -2017,33 +2017,6 @@ void handleDebugPlaybackPost() {
   sendJson(200, body);
 }
 
-void handleLikeToggle() {
-  if (!requirePin()) {
-    return;
-  }
-  // toggle the like and report state
-  String error;
-  const bool ok = playback.toggleLike(error);
-  String body = "{\"ok\":";
-  body += boolJson(ok);
-  body += ",\"liked\":";
-  body += boolJson(playback.liked());
-  body += ",\"track\":\"";
-  body += jsonEscape(playback.trackName().c_str());
-  body += "\",\"track_id\":\"";
-  body += jsonEscape(playback.trackId().c_str());
-  body += "\",\"known\":";
-  body += boolJson(playback.likeKnown());
-  body += ",\"supported\":";
-  body += boolJson(playback.likeSupported());
-  body += ",\"error\":\"";
-  body += jsonEscape(ok ? "" : error.c_str());
-  body += "\",\"spotify\":";
-  body += spotify.stateJson();
-  body += '}';
-  sendJson(200, body);
-}
-
 void appendSettingsFields(String& body) {
   const DeviceConfig& cfg = config.config();
   // render the settings and selection fields
@@ -4024,14 +3997,12 @@ void handleDebugDisplayPost() {
   const JsonValue* menu = root->get("menu");
   bool menu_opened = false;
   if (menu != nullptr && menu->isString()) {
-    if (menu->text == "user") {
-      menu_opened = display.openMenu(false);
-    } else if (menu->text == "device") {
+    if (menu->text == "device") {
       menu_opened = display.openMenu(true);
     } else if (menu->text == "close") {
       display.closeMenu();
     } else {
-      sendError(400, "menu must be user, device or close");
+      sendError(400, "menu must be device or close");
       return;
     }
   }
@@ -4089,14 +4060,6 @@ void handleDebugDisplayPost() {
   const JsonValue* now_playing = root->get("now_playing");
   if (now_playing != nullptr && now_playing->isString()) {
     display.setNowPlaying(now_playing->text);
-  }
-  // debug-only like state for mirror tests
-  bool like_known = false;
-  bool like_liked = false;
-  const bool has_like_known = jsonBoolMember(root, "like_known", like_known);
-  const bool has_like_liked = jsonBoolMember(root, "like_liked", like_liked);
-  if (has_like_known || has_like_liked) {
-    display.setLikeState(like_liked, like_known);
   }
   const JsonValue* random_pick = root->get("random_pick");
   if (random_pick != nullptr && random_pick->isString()) {
@@ -4757,7 +4720,6 @@ void setup() {
   server.on("/api/pin", HTTP_PUT, handlePinPut);
   // status, data and config routes
   server.on("/api/status", HTTP_GET, handleStatus);
-  server.on("/api/like/toggle", HTTP_POST, handleLikeToggle);
   server.on("/api/notifications", HTTP_GET, handleNotifications);
   server.on("/api/notifications/catalogue", HTTP_GET,
             handleNotificationsCatalogue);

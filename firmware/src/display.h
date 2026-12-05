@@ -96,8 +96,6 @@ class DisplayService {
   // status line inputs
   void setNowPlaying(const String& text);
 
-  void setLikeState(bool liked, bool known);
-
   void setPlaybackProgress(long progress_ms, long duration_ms);
 
 
@@ -311,12 +309,6 @@ class DisplayService {
   bool l3_device_right_ = false;
   bool l3_device_offline_ = false;
   bool l3_device_clipped_ = false;
-  bool like_liked_ = false;
-  bool like_known_ = false;
-  bool l3_like_visible_ = false;
-  bool l3_liked_ = false;
-  int l3_like_x_ = 58;
-  int l3_like_y_ = 24;
   String active_tag_;
   int active_slot_ = 0;
   String active_playlist_;

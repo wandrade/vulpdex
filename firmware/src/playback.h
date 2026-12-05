@@ -63,22 +63,9 @@ class PlaybackController : public DeviceSourceProvider,
   bool next() override;
   bool previous() override;
   bool volumeStep(float delta) override;
-  
-  bool toggleLike() override;
   String playbackStateLabel() const override;
 
-  
-  
-  // like state for the current track
-  bool toggleLike(String& error);
-  bool liked() const;
-  bool likeKnown() const;
-  bool likeSupported() const;
-  String trackId() const;
-  String trackName() const;
-  String likeError() const;
 
-  
   // high level playback requests
   bool playContext(const String& playlist_uri, const String& source_name,
                    uint8_t mode, String& message, long position_ms = 0);
@@ -180,11 +167,6 @@ class PlaybackController : public DeviceSourceProvider,
   void detectTargetChange();
   void maybeRefreshDevices();
   void maybePoll();
-  void maybeLike();
-  void onLike(const SpotifyResult& result);
-  bool requestLikeCheck(const String& track_id);
-  bool requestSetLike(const String& track_id, bool liked);
-  void resetLikeState();
   void maybeSendVolumeStep();
   void maybePushVolume();
   void maybePushRepeat();
@@ -290,17 +272,9 @@ class PlaybackController : public DeviceSourceProvider,
   bool pending_previous_ = false;
   String pending_pause_id_;
 
-  // shared request state and like bookkeeping
+  // shared request state
   bool request_pending_ = false;
   SpotifyOp request_op_ = SpotifyOp::None;
-  bool liked_ = false;
-  bool like_known_ = false;
-  bool like_request_active_ = false;
-  bool like_toggle_queued_ = false;
-  bool like_inflight_target_ = false;
-  String like_track_id_;
-  String like_error_;
-  uint32_t like_retry_ms_ = 0;
   SpotifyOp last_result_op_ = SpotifyOp::None;
   bool last_result_ok_ = false;
   String last_result_error_;

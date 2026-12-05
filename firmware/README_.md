@@ -240,41 +240,13 @@ TEST**: add the redirect URI, enable Pages, open the device Spotify tab, press
 Add User, approve in Spotify, and confirm the new label/token and the selected
 user's device list.
 
-## Liked Songs (0.13.31)
+## Like feature removed (0.17.0)
 
-- The OAuth authorize scope list now includes `user-library-modify`. Existing
-  per-user refresh tokens were minted before that scope and must
-  re-authenticate (Spotify tab, Add User again) to grant it. The Spotify page
-  states this. The app credentials themselves are unchanged.
-- The Spotify worker reads `GET /v1/me/tracks/contains?ids=<track>` and writes
-  `PUT /v1/me/tracks?ids=<track>` or `DELETE /v1/me/tracks?ids=<track>` with
-  the active user's token. The playback controller caches the state for the
-  current track id and refreshes it when the track changes or after a toggle.
-- `/api/status` exposes `playback.liked`, `like_known`, `like_supported`,
-  `like_pending`, `like_error` and `player.track_id`.
-- `POST /api/like/toggle` returns `{ok, liked, track, track_id, known,
-  supported, error}`. The state flips immediately and the Spotify write is
-  confirmed by the worker. A 403 produces a clear re-authenticate message in
-  `error` and a `like.error` notification.
-- The Dashboard shows the heart beside Now playing and a Like button. Gold
-  filled means liked, gold outline means not liked. The OLED draws a 12 px
-  heart on line 3 at x=58, between the user and device columns, filled when
-  liked and outline when not. No track means no heart. The user column is
-  clipped to x 0-56 and the device column to x 72-127, so the heart cannot
-  collide with either label.
-- Notifications: `like.liked`, `like.unliked`, `like.error`, `like.no_track`.
-- Live test 0.13.30-0.13.31: the heart outline rendered on the OLED
-  (`line3.like.x=58`, visible, user `Werner` ended left of 56, device `MSI`
-  started at 111) and on the Dashboard. The button injection produced
-  `like.no_track` with no track, opened the user menu on hold, committed it on
-  release, suppressed a Play tap during the menu, and two quick taps produced
-  two tap actions. A real toggle was accepted optimistically. The library read
-  returned 403 and 0.13.31 showed the re-authenticate message with the
-  Development Mode allowlist hint. The write then failed on a TLS connect, and
-  the state reverted with the error. The active token's scope string still
-  lacks `user-library-modify`. Re-authenticate that user, then like and unlike
-  a track and confirm the library and the filled heart. The physical GPIO9
-  press remains **PENDING USER TEST** (owner must wire the button).
+The liked-songs feature was removed in 0.17.0. The device no longer calls
+`/v1/me/tracks`, no longer exposes like state or `/api/like/toggle`, and no
+longer requests `user-library-read` or `user-library-modify` during
+authorization. The Dashboard heart and button are gone, and the OLED no longer
+draws a heart.
 
 ## Hardware
 
@@ -282,21 +254,19 @@ user's device list.
 |---|---|
 | OLED SDA / SCL, 400 kHz, SSD1306 0x3C | 4 / 5 |
 | PN532 SCK / MOSI / MISO / CS, 1 MHz, mode 0 | 6 / 7 / 20 / 10 |
-| Play/Stop / Backward / Forward / Random / Repeat / Like | 0 / 1 / 2 / 3 / 8 / 9 |
+| Play/Stop / Backward / Forward / Random / Repeat | 0 / 1 / 2 / 3 / 8 |
 | LED DIN, 15 WS2812 pixels, GRB | 21 |
 | USB serial/JTAG | 18 / 19 |
 
 GPIO8 is a strapping pin and may drive the onboard RGB LED. The firmware
-never reconfigures it. GPIO9 is the BOOT strapping pin: the Like button is
-wired there with `INPUT_PULLUP`, so **holding Like while powering on enters the
-ROM download mode**. The firmware never drives GPIO9. If the owner moves the
-button, build with `-DVULPDEX_LIKE_BUTTON_PIN=<gpio>`.
+never reconfigures it. GPIO9 is the BOOT strapping pin and stays unused; the
+firmware never configures or drives it.
 
 Partitions follow the plan: 1664 KiB app slots at 0x20000 and 0x1C0000,
 64 KiB NVS at 0x9000, and a 384 KiB `littlefs` data partition at 0x360000.
 The partition table is `partitions.csv`.
 
-## Buttons and Like control
+## Buttons
 
 Every input is active low with `INPUT_PULLUP` and a 30 ms debounce. A tap is
 press plus release before 600 ms and fires exactly one action on release. A
@@ -311,12 +281,9 @@ independent actions.
 | Forward | next (menu scroll on press) | volume up |
 | Random | cycle Normal/Random | device menu, release commits |
 | Repeat | cycle repeat off/all/one | LED brightness, release leaves |
-| Like | like/unlike current track | user menu, release commits (no users: nothing) |
 
 A Play tap while any menu is open neither commits the menu nor starts
-playback. A Like tap while a menu is open is suppressed. A Like hold is
-suppressed when a menu is already open. The Like release commits the user menu
-only when that hold opened it.
+playback.
 
 Holding Play at the 600 ms threshold shows the splash immediately and keeps it
 while the button is down, with no expiry. Release restores the previous screen
@@ -663,7 +630,8 @@ off (the default) and with the factory PIN when the gate is on.
 | 14 | Dashboard/Cartridges/Spotify/Devices UI, aliases, per-user PKCE, provisioning view, guided onboarding, 0.13.16 | PASS on the device for tag reads, registration, aliases, inline tables, scan, save/reconnect, web OTA and PKCE URL/state/callback rejection. Real Spotify browser login and the phone-on-AP wrong-password step are PENDING USER TEST. The 24 h soak has not been restarted. |
 | 15 | Short identity `vulpdex-60`, 0.13.21 | PASS: id, mDNS, AP SSID, MQTT client/topic id and OTA all use `60`. The full MAC and IP are unchanged. |
 | 16 | Dirty-save, muted palette, boot-tag hint, selected-device playback target, reader accounting, 0.13.23-0.13.29 | UI/playback PASS in WebKit and on the live tag path. Reader accounting PASS at rest and with a tag: 0 failures, 0 recoveries, empty-field silence is zero targets, and tag `DB-C3-87-FE` held `count=1` with `max_response_ms=335` in the 400 ms window. 0.13.28 MxRty=1 still returned no frame at rest, so 0.13.29 keeps MxRty omitted. The 24 h soak has not been restarted. |
-| 17 | Liked Songs, Like button, OLED/web heart, notifications, 0.13.31 | API, cache, OLED outline and Dashboard outline/filled PASS in code and WebKit. Button injection PASS: like no-track, user menu on Like hold, commit on release, Play tap suppressed during the menu, two taps -> two actions. Real like/unlike and filled OLED PENDING user re-authentication for `user-library-modify`. Physical GPIO9 press PENDING owner wiring. |
+| 17 | Liked Songs, Like button, OLED/web heart, notifications, 0.13.31 | Removed in 0.17.0. |
+| 18 | Like feature and sixth button removed, 0.17.0 | API, Spotify library calls, OLED heart, Dashboard control, `like.*` notifications, GPIO9 button and user menu removed. Five buttons remain. Reader unaffected. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two

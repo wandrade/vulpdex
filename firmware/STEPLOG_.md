@@ -5408,3 +5408,29 @@ the earlier simplified style.
 - VBUS loss / power-cut recovery remains **PENDING**: remote power removal
   cannot be simulated here. The journaled multi-slot writes are covered by
   boot recovery code but the physical cut is untested.
+
+## Phase 18 — 0.17.0 like and sixth-button removal
+
+- Removed the liked-songs feature end to end: `POST /api/like/toggle`, the
+  `liked`/`like_known`/`like_supported`/`like_pending`/`like_error` status
+  fields, `player.track_id`, the Spotify `GET /v1/me/tracks/contains` and
+  `PUT`/`DELETE /v1/me/tracks` calls, the like polling/cache/pending state and
+  the `like.*` notifications.
+- Removed the OLED heart: the line-3 indicator, its mirror fields
+  (`line3.like.*`), the heart glyphs and the only-while-playing rule.
+- Removed the Dashboard heart and Like button from the SPA.
+- Removed `user-library-read` and `user-library-modify` from the requested
+  authorize scopes. Nothing else used them.
+- Removed the sixth button (old Like on GPIO9) entirely. The ButtonService
+  now reports five buttons: Play GPIO0, Backward GPIO1, Forward GPIO2,
+  Random GPIO3, Repeat GPIO8. GPIO9 is never configured or driven. The user
+  menu that its hold opened is gone; users are selected from the web and by
+  `user:` cartridges only. Random hold still opens the device menu, Repeat
+  hold still enters LED configure and Play holds the splash.
+- Fixed the no-target push log flood: shuffle, repeat and volume keep their
+  pending values, attempt only with an online non-restricted target and no
+  rate-limit backoff, log once per no-target episode and back off 2/5/10/30 s.
+- `/api/spotify` no longer substitutes the requested scope list when the token
+  response omits `scope`; the last granted string is kept or reported
+  unknown. The refresh line logs `scopes_known`, the character count and the
+  granted string at info.

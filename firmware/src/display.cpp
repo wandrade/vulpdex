@@ -63,24 +63,6 @@ void drawMdiIconAt(int x, int y, const uint8_t* icon) {
   }
 }
 
-// read one bit from a small icon
-bool mdiSmallPixel(const uint8_t* icon, int x, int y) {
-  const uint8_t value =
-      pgm_read_byte(icon + y * kMdiSmallStride + (x >> 3));
-  return (value & (0x80 >> (x & 7))) != 0;
-}
-
-// draw a small icon
-void drawMdiSmallIconAt(int x, int y, const uint8_t* icon) {
-  for (uint8_t row = 0; row < kMdiSmallHeight; ++row) {
-    for (uint8_t col = 0; col < kMdiSmallWidth; ++col) {
-      if (mdiSmallPixel(icon, col, row)) {
-        g_display.drawPixel(x + col, y + row);
-      }
-    }
-  }
-}
-
 // check whether a deadline is still pending
 bool deadlineActive(uint32_t now, uint32_t until) {
   return until != 0 && static_cast<int32_t>(now - until) < 0;
@@ -483,12 +465,6 @@ void DisplayService::setRandomPick(const String& text) {
 void DisplayService::setNowPlaying(const String& text) {
   StateGuard guard(__FILE__, __LINE__);
   now_playing_ = text;
-}
-
-void DisplayService::setLikeState(bool liked, bool known) {
-  StateGuard guard(__FILE__, __LINE__);
-  like_liked_ = liked && known;
-  like_known_ = known;
 }
 
 void DisplayService::setPlaybackProgress(long progress_ms, long duration_ms) {
@@ -1576,24 +1552,6 @@ void DisplayService::renderStatus(uint32_t now) {
   }
   g_display.setMaxClipWindow();
 
-  
-  
-  
-  // like indicator
-  // only a cartridge, a real track and confirmed playback may show the heart
-  const bool track_playing = playback_state_ == "playing";
-  const bool spotify_stale = spotify_unreachable_ || debug_link_down_;
-  l3_like_visible_ = present && track_playing && like_known_ &&
-                     now_playing_.length() > 0 && !spotify_stale;
-  l3_liked_ = l3_like_visible_ && like_liked_;
-  // show the heart only while a cartridge plays a valid track
-  if (l3_like_visible_) {
-    l3_like_x_ = (128 - kMdiSmallWidth) / 2;
-    l3_like_y_ = 24;
-    drawMdiSmallIconAt(l3_like_x_, l3_like_y_,
-                       l3_liked_ ? kMdiHeart : kMdiHeartOutline);
-  }
-
   // divider above the icon bar
   g_display.drawLine(0, kDividerY, 127, kDividerY);
 
@@ -1977,20 +1935,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += l3_device_clipped_ ? "true" : "false";
   out += ",\"offline\":";
   out += l3_device_offline_ ? "true" : "false";
-  out += "},\"like\":{\"visible\":";
-  out += l3_like_visible_ ? "true" : "false";
-  out += ",\"liked\":";
-  out += l3_liked_ ? "true" : "false";
-  out += ",\"known\":";
-  out += like_known_ ? "true" : "false";
-  out += ",\"x\":";
-  out += String(l3_like_x_);
-  out += ",\"y\":";
-  out += String(l3_like_y_);
-  out += ",\"width\":";
-  out += String(kMdiSmallWidth);
-  out += ",\"height\":";
-  out += String(kMdiSmallHeight);
   out += "}}";
 
   // menu model

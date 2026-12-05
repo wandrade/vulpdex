@@ -35,9 +35,7 @@ struct SpotifyPlayerState {
   int volume_percent = -1;
   String context_uri;
   String track_name;
-  String track_id;
   String artist_name;
-  String item_type;
   long progress_ms = 0;
   long duration_ms = 0;
   bool shuffle = false;
@@ -59,8 +57,6 @@ enum class SpotifyOp : uint8_t {
   SetVolume,
   SetShuffle,
   SetRepeat,
-  FetchLike,
-  SetLike,
   Authorize,
 };
 
@@ -81,10 +77,8 @@ struct SpotifyResult {
   SpotifyPlayerState player;
   String account;       
   String display_name;  
-  String refresh_token; 
+  String refresh_token;
   String scopes;
-  String track_id;      
-  bool liked = false;   
 };
 
 
@@ -154,14 +148,10 @@ class SpotifyClient {
   bool startSetVolume(const String& device_id, int percent);
   bool startSetShuffle(const String& device_id, bool on);
   bool startSetRepeat(const String& device_id, const String& state);
-  
-  
-  // queue liked-song reads and writes
-  bool startFetchLike(const String& track_id);
-  bool startSetLike(const String& track_id, bool liked);
-  
-  
-  
+
+
+
+
   // queue an authorization code exchange
   bool startAuthorize(const String& code, const String& verifier,
                       const String& redirect_uri);
@@ -243,7 +233,6 @@ class SpotifyClient {
     String account;
     String scopes;
     bool scopes_known = false;
-    bool library_modify = false;
   };
 
   // cached dns entry for a spotify host
@@ -305,8 +294,6 @@ class SpotifyClient {
   bool setVolume(const String& device_id, int percent, String& error);
   bool setShuffle(const String& device_id, bool on, String& error);
   bool setRepeat(const String& device_id, const String& state, String& error);
-  bool fetchLike(const String& track_id, bool& liked, String& error);
-  bool setLike(const String& track_id, bool liked, String& error);
 
   // encoding and formatting helpers
   static String urlEncode(const String& value);
@@ -334,7 +321,6 @@ class SpotifyClient {
   String scopes_;
   // scopes_ is only meaningful when the server actually reported a grant
   bool scopes_known_ = false;
-  bool has_modify_ = false;
   String account_;
   String last_error_;
   // token lifetime and retry state
