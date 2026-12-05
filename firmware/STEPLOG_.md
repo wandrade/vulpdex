@@ -5200,6 +5200,9 @@ Verification after the OTA:
 
 ## Phase 17 — Like control (0.13.30-0.13.31)
 
+> Historical note: the like feature and the sixth button were removed in
+> 0.17.0. See Phase 18. Nothing below is current behaviour.
+
 ### Spotify library API
 
 - The authorize scope list now includes `user-library-modify`. Existing
@@ -5239,17 +5242,10 @@ Verification after the OTA:
   taps produce two independent actions.
 - Play/Stop: tap play/pause only. Play hold does nothing. A Play tap while a
   menu is open neither commits the menu nor plays.
-- Like (new, sixth button): tap like/unlike. Hold opens the user menu and
-  release commits it. No users means no menu and no like. A held press never
-  likes. A Like tap while a menu is open is suppressed.
 - Random hold still opens the device menu and release commits it. Repeat hold
   still enters LED brightness. Forward/Back holds still ramp volume.
-- Pin GPIO9, `INPUT_PULLUP`, 30 ms debounce, build override
-  `VULPDEX_LIKE_BUTTON_PIN`. GPIO9 is the BOOT strapping pin: holding Like at
-  power-on enters ROM download mode. The boot log warns about this and the
-  README repeats it.
-- `/api/debug/buttons` includes `like` (pin 9) and the injection accepts
-  `like` / `heart`.
+- The sixth Like/Menu button on GPIO9 and its build override were removed in
+  0.17.0. GPIO9 is not configured or driven.
 
 ### OLED heart
 

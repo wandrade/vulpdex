@@ -2398,7 +2398,7 @@ String PlaybackController::statusJson() {
   out += ",\"repeat\":\"";
   appendEscaped(out, current_.repeat);
   // stored volume and poll timing
-  out += "\",\"stored_volume\":";
+  out += "\"},\"stored_volume\":";
   out += String(config_->config().stored_volume, 2);
   out += ",\"poll_ms\":";
   out += static_cast<unsigned long>(
