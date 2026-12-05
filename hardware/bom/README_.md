@@ -16,7 +16,7 @@ The minimum-versus-optional hardware table is in the top-level `README_.md`. Rec
 
 | Part | Quantity | Specification | Notes |
 |---|---:|---|---|
-| WS2812B addressable strip | 1 | 5 V RGB 5050, 144 pixels per metre, cut to 15 pixels | Fifteen individually addressable pixels, one IC per LED. The firmware count is the `led_count` substitution, default 15. |
+| WS2812B addressable strip | 1 | 5 V RGB 5050, 144 pixels per metre, cut to 15 pixels | Fifteen individually addressable pixels, one IC per LED. The firmware count is fixed at 15 in `firmware/src/led.h` (`kPixelCount`). |
 | Dedicated 5 V supply | 1 | 5 V, at least 1 A | Fifteen pixels at full white draw about 900 mA worst case. Do not power the strip from the board. |
 | Level shifter | 1 | 74AHCT125 or equivalent | Converts the 3.3 V data signal to 5 V. Powered from the same 5 V supply as the strip. |
 | Series resistor | 1 | 330 Ω, 1/4 W | On the data line between the shifter output and strip `DIN`. |

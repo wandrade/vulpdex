@@ -11,20 +11,13 @@
 #include "notification.h"
 #include "registries.h"
 
-#ifndef VULPDEX_LIKE_BUTTON_PIN
-
-
-
-#define VULPDEX_LIKE_BUTTON_PIN 9
-#endif
-
 namespace {
 
 
 // pins in button id order and their names
-const uint8_t kPins[] = {0, 1, 2, 3, 8, VULPDEX_LIKE_BUTTON_PIN};
+const uint8_t kPins[] = {0, 1, 2, 3, 8};
 const char* const kNames[] = {"play", "backward", "forward", "random",
-                              "repeat", "like"};
+                              "repeat"};
 
 
 
@@ -109,10 +102,6 @@ bool buttonFromName(const String& name, ButtonId& out) {
     out = ButtonId::Repeat;
     return true;
   }
-  if (value == "like" || value == "heart") {
-    out = ButtonId::Like;
-    return true;
-  }
   return false;
 }
 
@@ -156,17 +145,12 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
   begun_ = true;
 
   log.info("BTN",
-           "six buttons ready: Play GPIO0, Backward GPIO1, Forward GPIO2, "
-           "Random GPIO3, Repeat GPIO8, Like GPIO%u; debounce %lu ms, hold "
-           "%lu ms, tap on release before %lu ms, no double-tap window",
-           static_cast<unsigned>(VULPDEX_LIKE_BUTTON_PIN),
+           "five buttons ready: Play GPIO0, Backward GPIO1, Forward GPIO2, "
+           "Random GPIO3, Repeat GPIO8; debounce %lu ms, hold %lu ms, tap on "
+           "release before %lu ms, no double-tap window",
            static_cast<unsigned long>(kDebounceMs),
            static_cast<unsigned long>(kHoldMs),
            static_cast<unsigned long>(kHoldMs));
-  log.warn("BTN",
-           "Like is on GPIO%u, the BOOT strapping pin: holding it while "
-           "powering on enters download mode",
-           static_cast<unsigned>(VULPDEX_LIKE_BUTTON_PIN));
 }
 
 // read the raw pin level
@@ -321,25 +305,6 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
       log_->info("BTN", "Play hold shows the splash until release");
       break;
 
-    // like hold opens the user menu
-    case ButtonId::Like:
-      if (menuOpen()) {
-        in.suppressed++;
-        log_->info("BTN", "Like hold suppressed: a menu is open");
-        break;
-      }
-      if (!display_->openMenu(false)) {
-        
-        
-        log_->info("BTN",
-                   "Like hold: no users registered, menu not opened and "
-                   "like suppressed");
-      } else {
-        like_menu_opened_ = true;
-        log_->info("BTN", "Like hold opens the user menu");
-      }
-      break;
-
     // hold ramps volume or brightness
     case ButtonId::Backward:
     case ButtonId::Forward: {
@@ -422,24 +387,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         return;
       }
       tapPlay(now);
-      return;
-
-    // like release commits the user menu
-    case ButtonId::Like:
-      if (like_menu_opened_) {
-        const bool committed = display_->commitMenu();
-        like_menu_opened_ = false;
-        recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit",
-                    now);
-        log_->info("BTN", "Like release commits user menu: %s",
-                   committed ? "selection changed" : "no change");
-        return;
-      }
-      if (in.hold_fired) {
-        
-        return;
-      }
-      fireTap(ButtonId::Like, now);
       return;
 
     // stop ramps and fire a tap unless held
@@ -617,24 +564,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       config_->setRepeat(next);
       log_->info("BTN", "Repeat tap: repeat %s -> %s", repeatName(repeat),
                  repeatName(next));
-      return;
-    }
-
-    // like tap toggles the current track
-    case ButtonId::Like: {
-      if (menuOpen()) {
-        in.suppressed++;
-        recordEvent(in, "tap_suppressed_menu", now);
-        log_->info("BTN", "Like tap suppressed: a menu is open");
-        return;
-      }
-      in.taps++;
-      recordEvent(in, "tap", now);
-      const bool ok = sink_->toggleLike();
-      if (!ok) {
-        in.refused++;
-      }
-      log_->info("BTN", "Like tap -> like toggle%s", ok ? "" : " refused");
       return;
     }
 
@@ -863,7 +792,7 @@ bool ButtonService::inject(const String& button, const String& event,
   ButtonId id;
   if (!buttonFromName(button, id)) {
     message =
-        "unknown button (play, backward, forward, random, repeat, like)";
+        "unknown button (play, backward, forward, random, repeat)";
     return false;
   }
   String action = event;

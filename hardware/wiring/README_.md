@@ -2,7 +2,7 @@
 
 Pinouts, schematics, and wiring photos live here.
 
-The current pin map and pin budget are in the top-level `README_.md` and in section 12 of `docs/guide_.md`. Add per-board diagrams and photos here as the build is assembled. Keep a photo of each finished harness so the wiring can be reproduced.
+The current pin map is in the top-level `README_.md`, in `firmware/README_.md` and in section 1.5 of `docs/device-plan_.md`. Add per-board diagrams and photos here as the build is assembled. Keep a photo of each finished harness so the wiring can be reproduced.
 
 ## PN532 reader
 
@@ -76,7 +76,7 @@ GPIO2 is Forward and GPIO8 is Repeat. Both are strapping pins. Do not hold Forwa
 
 The status light is a 5 V WS2812B RGB 5050 strip cut to fifteen individually addressable pixels. Every LED has its own controller IC.
 
-The data line is GPIO21. The pixel count is the `led_count` substitution in `firmware/jukeslot.yaml`, set to 15. A shorter strip needs only that number changed. The extra pixel bytes are simply not consumed by a shorter strip. A longer strip leaves pixels beyond `led_count` dark.
+The data line is GPIO21. The pixel count is fixed at 15 in `firmware/src/led.h` (`kPixelCount`). A shorter strip needs only that constant changed and a rebuild. The extra pixel bytes are simply not consumed by a shorter strip. A longer strip leaves pixels beyond the constant dark.
 
 A 3.3 V data signal into a 5 V WS2812B strip is marginal, so use a 74AHCT125 or equivalent level shifter powered from the same 5 V supply as the strip.
 

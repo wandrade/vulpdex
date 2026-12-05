@@ -31,8 +31,7 @@ enum class ButtonId : uint8_t {
   Forward = 2,
   Random = 3,
   Repeat = 4,
-  Like = 5,
-  Count = 6,
+  Count = 5,
 };
 
 const char* buttonName(ButtonId button);
@@ -53,7 +52,6 @@ class PlaybackCommandSink {
   virtual bool previous() = 0;
   virtual bool volumeStep(float delta) = 0;
 
-  virtual bool toggleLike() { return false; }
   // real playback label used when an optimistic window expires
   virtual String playbackStateLabel() const { return "stopped"; }
 };
@@ -196,7 +194,7 @@ class ButtonService {
   PlayStopHandler* play_stop_ = nullptr;
   LedService* led_ = nullptr;
 
-  // runtime state for the six buttons
+  // runtime state for the five buttons
   bool begun_ = false;
   Input inputs_[kButtonCount];
   Edge edges_[kMaxEdges];
@@ -221,7 +219,6 @@ class ButtonService {
   
   bool repeat_press_active_ = false;
   bool led_configure_ = false;
-  bool like_menu_opened_ = false;
 
   // optimistic playback window
   
