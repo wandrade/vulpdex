@@ -1894,14 +1894,23 @@ async function fetchLog(reset) {
   const previous = logCursor;
   const j = await api('/api/log?since=' + logCursor);
   const lines = j.lines || [];
-  if (lines.length && lines[0].seq > expected) {
+  if (j.seeded) {
+    const seeded = (j.warnings || 0) + (j.errors || 0);
+    setLogNote(seeded > 0
+      ? 'Seeded the last ' + (j.warnings || 0) + ' warning(s) and ' + (j.errors || 0) + ' error(s). New lines follow live.'
+      : '');
+  } else if (j.gap) {
+    setLogNote(j.note || 'Lines were dropped from the live buffer; continuing from here.');
+  } else if (j.truncated) {
+    setLogNote(j.note || 'The live log buffer was truncated under memory pressure.');
+  } else if (lines.length && lines[0].seq > expected) {
     const missing = lines[0].seq - expected;
-    setLogNote('The 8 KB ring wrapped: ' + missing + ' earlier line(s) were dropped.');
+    setLogNote(missing + ' earlier line(s) were dropped.');
   }
   appendLogLines(lines);
   if (typeof j.next === 'number') {
-    if (previous > 0 && j.next < previous) {
-      setLogNote('The log ring restarted; earlier lines are gone.');
+    if (!j.seeded && previous > 0 && j.next < previous) {
+      setLogNote('The log restarted; earlier lines are gone.');
     }
     logCursor = j.next;
   }

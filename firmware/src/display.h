@@ -304,7 +304,6 @@ class DisplayService {
   void drawTransport(int x, int y, const String& state);
   void drawShuffle(int x, int y, int mode);
   void drawRepeat(int x, int y, int mode);
-  void drawHaLogo(int x, int y, int size);
 
   
   // selection lookup

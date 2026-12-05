@@ -1,0 +1,2 @@
+soak: host=10.55.41.176 interval=300s out=/var/home/wmthomassen/repos/Jukeslot/firmware/soak-final-0.20.0.csv
+2026-12-05T14:58:56Z code=200 heap=43312 largest=17396 boot=14 polls=39926 recov=0 playing=True tags=0 target=bazzite web=200/126852 enc=gzip wire=36934

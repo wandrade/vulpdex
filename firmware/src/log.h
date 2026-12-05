@@ -3,7 +3,7 @@
 #include <Arduino.h>
 #include <stdarg.h>
 
-// log levels written to serial and the ring
+// log levels written to serial and the live buffer
 enum class LogLevel : uint8_t {
   Debug = 0,
   Info = 1,
@@ -11,12 +11,19 @@ enum class LogLevel : uint8_t {
   Error = 3,
 };
 
-
-
-// serial and ring-buffer logger
+// serial logger with two tiny retention caches (last 10 WARN and last 10
+// ERROR) plus a short live buffer for polling web clients. General INFO and
+// DEBUG lines are never cached on the device; a page that is not polling
+// simply never sees them.
 class LogService {
  public:
-  static const size_t kRingSize = 8192;
+  // recent lines kept for a polling client
+  static const size_t kLiveSize = 2048;
+  // the live buffer shrinks first under memory pressure
+  static const size_t kLiveLowSize = 768;
+  // the warn/error caches survive pressure and are never dropped
+  static const size_t kCacheCount = 10;
+  static const size_t kCacheLine = 192;
 
   void begin(unsigned long baud);
 
@@ -28,24 +35,71 @@ class LogService {
   void warn(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void error(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
-  
-  // build the log json, optionally after a sequence number
+  // build the log json. since == 0 seeds the 10+10 cache and returns the
+  // current cursor; since > 0 returns live lines after that cursor.
   String json(uint32_t since = 0) const;
 
   // sequence helpers for the api
   uint32_t lastSeq() const { return nextSeq_ - 1; }
   size_t buffered() const { return len_; }
+  // total static bytes used by the live buffer and the two retention caches
+  static constexpr size_t staticBytes() {
+    return kLiveSize + 2 * kCacheCount * kCacheLine;
+  }
+
+  // debug hook: force low-memory throttling without exhausting the heap
+  void setLowMemoryOverride(bool on);
+  bool lowMemoryMode() const;
 
  private:
-  // ring storage and counters
-  void appendLine(const char* line, size_t len);
+  struct CachedLine {
+    uint32_t seq = 0;
+    char text[kCacheLine] = {0};
+  };
+
+  // append one formatted line (without its trailing newline) to the live
+  // buffer and, for WARN/ERROR, to the retention cache
+  void appendLine(uint32_t seq, LogLevel level, const char* line, size_t len);
+  void appendLive(const char* line, size_t len);
+  static void appendCache(CachedLine (&cache)[kCacheCount], uint8_t& count,
+                          uint8_t& next, uint32_t seq, const char* line,
+                          size_t len);
+  static void appendJsonEscaped(String& out, const char* s, size_t len);
   static char levelChar(LogLevel level);
 
-  char ring_[kRingSize] = {0};
+  // live buffer (circular)
+  char live_[kLiveSize] = {0};
   size_t start_ = 0;
   size_t len_ = 0;
+  // effective live window; shrinks to kLiveLowSize under pressure
+  size_t limit_ = kLiveSize;
+
+  // retained warn/error lines (circular, oldest overwritten)
+  CachedLine warn_cache_[kCacheCount];
+  CachedLine error_cache_[kCacheCount];
+  uint8_t warn_count_ = 0;
+  uint8_t warn_next_ = 0;
+  uint8_t error_count_ = 0;
+  uint8_t error_next_ = 0;
+
   uint32_t nextSeq_ = 1;
   bool begun_ = false;
+
+  // low-memory throttling state
+  bool forced_low_ = false;
+  mutable bool low_state_ = false;
+  mutable bool low_sampled_ = false;
+  mutable uint32_t low_sample_ms_ = 0;
+  mutable uint32_t low_free_ = 0;
+  mutable uint32_t low_largest_ = 0;
+  bool last_log_low_ = false;
+  // repeated WARN/ERROR suppression (one per 5 s in low mode)
+  LogLevel rate_level_ = LogLevel::Info;
+  char rate_tag_[16] = {0};
+  char rate_msg_[160] = {0};
+  uint32_t rate_ms_ = 0;
+  bool rate_valid_ = false;
+  uint32_t repeated_dropped_ = 0;
 };
 
 // shared logger instance

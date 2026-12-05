@@ -9,3 +9,7 @@ soak: host=10.55.41.176 interval=300s out=/var/home/wmthomassen/repos/Jukeslot/f
 2026-12-05T14:27:50Z code=200 heap=48776 largest=19444 boot=14 polls=30929 recov=0 playing=True tags=1 target=bazzite web=200/126852 enc=gzip wire=36934
 2026-12-05T14:32:52Z code=200 heap=48640 largest=19444 boot=14 polls=33350 recov=0 playing=True tags=1 target=bazzite web=200/126852 enc=gzip wire=36934
 2026-12-05T14:37:55Z code=200 heap=48916 largest=18420 boot=14 polls=35776 recov=0 playing=True tags=1 target=bazzite web=200/126852 enc=gzip wire=36934
+2026-12-05T14:42:57Z code=200 heap=50844 largest=19444 boot=14 polls=36603 recov=0 playing=False tags=0 target=bazzite web=200/126852 enc=gzip wire=36934
+2026-12-05T14:48:00Z code=200 heap=40296 largest=7668 boot=14 polls=38023 recov=0 playing=True tags=0 target=bazzite web=200/126852 enc=gzip wire=36934
+2026-12-05T14:53:02Z code=200 heap=43928 largest=19444 boot=14 polls=39344 recov=0 playing=True tags=0 target=bazzite web=200/126852 enc=gzip wire=36934
+2026-12-05T14:58:05Z code=200 heap=43540 largest=19444 boot=14 polls=39842 recov=0 playing=True tags=0 target=bazzite web=200/126852 enc=gzip wire=36934

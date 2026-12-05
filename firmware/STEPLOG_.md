@@ -5793,11 +5793,16 @@ Every observed target was `bazzite` (alias `MSI`).
   every sample. Actions run only when the playback target is `bazzite`/`MSI`.
 - New CSV columns: `largest`, `reset_reason`, `safe_mode`,
   `unexpected_transfers`, `target`. The report reads old files that lack them.
-- Start: **2026-12-05T13:52:31Z**, interval 300 s, output
-  `firmware/soak-20261205-0.20.0.csv` and `.log`.
-- First sample: HTTP 200, heap 48,892 B, largest 19,444 B, boot 14, polls
-  3,100, no reader failures/recoveries, target `bazzite`, no unexpected
-  transfers.
+- Start: **2026-12-05T14:58:56Z**, interval 300 s, output
+  `firmware/soak-final-0.20.0.csv` and `.log`.
+- First attempt started 2026-12-05T13:52:31Z and produced 14 samples, but the
+  agent session killed its background task at 14:58 (exit 137). It is kept as
+  a partial run only. The final run was restarted detached with `setsid nohup`
+  and its own session id, so the session background-task lifetime does not end
+  it.
+- First sample of the final run: HTTP 200, heap 43,312 B, largest 17,396 B,
+  boot 14, polls 39,926, reader failures 0, recoveries 0, target `bazzite`,
+  `target_ok=1`.
 - **Soak verdict: PENDING.** The 24-hour window has not elapsed. Do not claim
   it early.
 

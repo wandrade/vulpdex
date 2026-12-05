@@ -22,6 +22,9 @@ namespace {
 const char kApiHost[] = "api.spotify.com";
 const char kAccountsHost[] = "accounts.spotify.com";
 
+// measured worker high-water was ~5.5 KB; 8 KB keeps a 2.6 KB reserve
+constexpr uint32_t kWorkerStack = 8192;
+
 // detect a tls allocation failure so it can be reported clearly
 bool isAllocError(const String& error) {
   return error.indexOf("Memory allocation") >= 0 ||
@@ -192,8 +195,8 @@ void SpotifyClient::begin(LogService& log) {
   auth_sem_ = xSemaphoreCreateBinary();
   queue_ = xQueueCreate(2, sizeof(Job*));
   if (state_mutex_ != nullptr && auth_sem_ != nullptr && queue_ != nullptr) {
-    BaseType_t created = xTaskCreate(workerThunk, "spotify", 10240, this, 1,
-                                     &worker_);
+    BaseType_t created = xTaskCreate(workerThunk, "spotify", kWorkerStack, this,
+                                     1, &worker_);
     if (created != pdPASS) {
       worker_ = nullptr;
       log_->error("SPOT", "cannot start the Spotify worker task");
@@ -256,8 +259,8 @@ bool SpotifyClient::workerRecover(const char* reason) {
   job_started_ms_ = 0;
   busy_ = false;
   cancel_poll_ = false;
-  BaseType_t created = xTaskCreate(workerThunk, "spotify", 10240, this, 1,
-                                   &worker_);
+  BaseType_t created = xTaskCreate(workerThunk, "spotify", kWorkerStack, this,
+                                   1, &worker_);
   if (created != pdPASS) {
     worker_ = old;
     if (held) {
@@ -294,6 +297,21 @@ void SpotifyClient::applyCachesDrop() {
   caches_dropped_ = true;
   unlockState();
   log_->warn("SPOT", "caches dropped: TLS clients, HTTP buffers and DNS");
+}
+
+// close both keep-alive transports and free their header buffers. The next
+// api request reconnects lazily through doRequest. Used before the accounts
+// handshake because a live api.spotify.com TLS session fragments the heap at
+// exactly the moment the token refresh needs a contiguous allocation.
+void SpotifyClient::releaseTransports(const char* reason) {
+  api_http_.end();
+  api_client_.stop();
+  accounts_http_.end();
+  accounts_client_.stop();
+  log_->info("SPOT", "%s: transports released, free=%lu largest=%lu",
+             reason != nullptr ? reason : "release",
+             static_cast<unsigned long>(ESP.getFreeHeap()),
+             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
 }
 
 // take the single client state lock
@@ -924,14 +942,7 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
 
   // the accounts host needs a fresh tls session; releasing the api keep-alive
   // and its header buffers buys the allocation room for the handshake
-  api_http_.end();
-  api_client_.stop();
-  accounts_http_.end();
-  accounts_client_.stop();
-  log_->info("SPOT",
-             "authorize: api transport released, heap=%lu max_block=%lu",
-             static_cast<unsigned long>(ESP.getFreeHeap()),
-             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+  releaseTransports("authorize");
   Result token = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
                            body, "application/x-www-form-urlencoded", nullptr,
                            nullptr, false);
@@ -939,14 +950,8 @@ bool SpotifyClient::authorize(const String& code, const String& verifier,
   // one retry after freeing everything when the handshake ran out of memory
   if (!token.transport && (isAllocError(token.error) ||
                            token.error.indexOf("TLS") >= 0)) {
-    api_http_.end();
-    api_client_.stop();
-    accounts_http_.end();
-    accounts_client_.stop();
-    log_->warn("SPOT",
-               "authorize: tls retry after release, heap=%lu max_block=%lu",
-               static_cast<unsigned long>(ESP.getFreeHeap()),
-               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    vTaskDelay(pdMS_TO_TICKS(250));
+    releaseTransports("authorize retry");
     token = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
                       body, "application/x-www-form-urlencoded", nullptr,
                       nullptr, false);
@@ -1859,15 +1864,43 @@ bool SpotifyClient::refreshToken(String& error) {
   // ask the accounts host for a new access token
   String body = "grant_type=refresh_token&refresh_token=" + urlEncode(rtok);
   String basic = base64Encode(cid + ":" + csec);
+  // the api keep-alive holds a TLS session and HTTP header buffers that
+  // fragment the heap exactly when the accounts handshake needs a contiguous
+  // block. Drop them (and any queued poll) before the token POST, then let
+  // the next API request reconnect lazily in doRequest.
+  cancel_poll_ = true;
+  if (MemoryGuard::low()) {
+    MemoryGuard::notePollDeferred();
+  }
+  releaseTransports("token refresh");
   Result result = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
                             body, "application/x-www-form-urlencoded", nullptr,
                             basic.c_str(), false);
-  
   accounts_client_.stop();
+
+  // one retry after a short settle when the first handshake could not get a
+  // contiguous block; the failed attempt has already freed its partial state
+  if (!result.transport && (isAllocError(result.error) ||
+                            result.error.indexOf("TLS") >= 0)) {
+    vTaskDelay(pdMS_TO_TICKS(250));
+    releaseTransports("token refresh retry");
+    result = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
+                       body, "application/x-www-form-urlencoded", nullptr,
+                       basic.c_str(), false);
+    accounts_client_.stop();
+  }
 
   // build a useful error from a refused refresh
   if (!result.transport || result.status != 200) {
-    String detail = result.error.length() > 0 ? result.error : String("HTTP ") + result.status;
+    const bool alloc_failure = !result.transport && isAllocError(result.error);
+    String detail =
+        alloc_failure
+            ? String("memory pressure: no contiguous block for the token TLS "
+                     "handshake (free=") +
+                  String(MemoryGuard::freeHeap()) + " largest=" +
+                  String(MemoryGuard::largestBlock()) + ")"
+            : (result.error.length() > 0 ? result.error
+                                         : String("HTTP ") + result.status);
     if (result.body.length() > 0) {
       JsonDoc doc;
       String parse_error;

@@ -485,35 +485,42 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     return target;
   }
 
-  
-  
-  
-  // prefer the selected device slot
+  // when the owner has selected a device, that device is the only possible
+  // target. An offline or missing device is reported as found-but-offline so
+  // commands refuse with device.unavailable instead of falling back.
   int device = 0;
   bool repaired = false;
   if (SelectionStore::parseNumber(selections_->device(),
                                   Registries::kDeviceCount, device,
-                                  repaired) &&
-      registries_->deviceUsed(device)) {
-    String source = registries_->deviceAt(device - 1).source;
-    source.trim();
+                                  repaired)) {
+    String source;
+    if (registries_->deviceUsed(device)) {
+      source = registries_->deviceAt(device - 1).source;
+      source.trim();
+    }
+    target.found = true;
+    target.online = false;
+    target.restricted = false;
+    target.source = "device";
+    target.name = source.length() > 0
+                      ? source
+                      : String("device ") + SelectionStore::canonical(device);
     if (source.length() > 0) {
       SpotifyDeviceInfo selected;
       bool online = false;
-      if (deviceByName(source, selected, &online) && online &&
-          !selected.restricted && selected.id.length() > 0) {
-        target.found = true;
-        target.online = true;
-        target.restricted = false;
+      if (deviceByName(source, selected, &online) && online) {
         target.name = selected.name;
-        target.id = selected.id;
-        target.source = "device";
-        return target;
+        target.restricted = selected.restricted;
+        if (!selected.restricted && selected.id.length() > 0) {
+          target.online = true;
+          target.id = selected.id;
+        }
       }
     }
+    return target;
   }
 
-  // then the selected user slot
+  // no device is selected: the selected user's player, then the last player
   int user = 0;
   bool repaired_user = false;
   if (SelectionStore::parseNumber(selections_->user(),
@@ -557,6 +564,75 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     }
   }
   return target;
+}
+
+// true when the owner has selected a device slot, even if it is offline
+bool PlaybackController::deviceSelected() const {
+  StateGuard guard(__FILE__, __LINE__);
+  int device = 0;
+  bool repaired = false;
+  return SelectionStore::parseNumber(selections_->device(),
+                                     Registries::kDeviceCount, device,
+                                     repaired);
+}
+
+// the selected source name, or a slot label when the slot is empty
+String PlaybackController::selectedDeviceUnavailable() const {
+  StateGuard guard(__FILE__, __LINE__);
+  int device = 0;
+  bool repaired = false;
+  if (!SelectionStore::parseNumber(selections_->device(),
+                                   Registries::kDeviceCount, device,
+                                   repaired)) {
+    return String("device.unavailable");
+  }
+  String name;
+  if (registries_->deviceUsed(device)) {
+    name = registries_->deviceAt(device - 1).source;
+    name.trim();
+  }
+  if (name.length() == 0) {
+    name = String("device ") + SelectionStore::canonical(device);
+  }
+  return String("device.unavailable: ") + name;
+}
+
+// when a device is selected, refuse any command aimed at another player
+bool PlaybackController::selectionAllowsPlayer(const String& name,
+                                               String& message) const {
+  StateGuard guard(__FILE__, __LINE__);
+  int device = 0;
+  bool repaired = false;
+  if (!SelectionStore::parseNumber(selections_->device(),
+                                   Registries::kDeviceCount, device,
+                                   repaired)) {
+    // no device selected: the user's player is the allowed target
+    return true;
+  }
+  String source;
+  if (registries_->deviceUsed(device)) {
+    source = registries_->deviceAt(device - 1).source;
+    source.trim();
+  }
+  if (source.length() == 0) {
+    message = String("device.unavailable: selected device slot ") +
+              SelectionStore::canonical(device) + " has no player";
+    return false;
+  }
+  if (Registries::normalizeDeviceName(name) !=
+      Registries::normalizeDeviceName(source)) {
+    message = String("device.unavailable: '") + name +
+              "' is not the selected device (" + source + ")";
+    return false;
+  }
+  SpotifyDeviceInfo selected;
+  bool online = false;
+  if (!deviceByName(source, selected, &online) || !online ||
+      selected.restricted || selected.id.length() == 0) {
+    message = String("device.unavailable: ") + source;
+    return false;
+  }
+  return true;
 }
 
 void PlaybackController::detectTargetChange() {
@@ -1961,6 +2037,10 @@ bool PlaybackController::playContext(const String& playlist_uri,
   // use the named source or fall back to the current target
   Target chosen;
   if (source_name.length() > 0) {
+    // a selected device is the only legal target for a named play
+    if (!selectionAllowsPlayer(source_name, message)) {
+      return false;
+    }
     SpotifyDeviceInfo device;
     bool online = false;
     if (deviceByName(source_name, device, &online) && !device.restricted &&
@@ -1999,7 +2079,8 @@ bool PlaybackController::playContext(const String& playlist_uri,
   } else {
     chosen = target_;
     if (!targetOnline()) {
-      message = "no target player";
+      message = deviceSelected() ? selectedDeviceUnavailable()
+                                 : String("no target player");
       return false;
     }
   }
@@ -2031,7 +2112,8 @@ bool PlaybackController::resumeSession(String& message) {
   // refuse when the target is missing or rate limited
   if (!targetOnline()) {
     tag_origin_ms_ = 0;
-    message = "no target player";
+    message = deviceSelected() ? selectedDeviceUnavailable()
+                               : String("no target player");
     return false;
   }
   if (rateLimited(millis())) {
@@ -2090,7 +2172,8 @@ bool PlaybackController::pausePlayback(String& message) {
   syncActiveUserToken();
   message = "";
   if (!targetOnline()) {
-    message = "no target player";
+    message = deviceSelected() ? selectedDeviceUnavailable()
+                               : String("no target player");
     return false;
   }
   if (rateLimited(millis())) {
@@ -2225,6 +2308,10 @@ bool PlaybackController::pauseDeviceByName(const String& name,
     message = "device name is empty";
     return false;
   }
+  // when a device is selected, pause only that device; never another player
+  if (!selectionAllowsPlayer(trimmed, message)) {
+    return false;
+  }
   if (rateLimited(millis())) {
     message = "rate limited";
     return false;
@@ -2267,6 +2354,11 @@ bool PlaybackController::playPause(bool playing) {
   syncActiveUserToken();
   // allow optimistic play when no target is known
   if (!targetOnline()) {
+    if (deviceSelected()) {
+      log_->warn("PLAY", "play/pause refused: %s",
+                 selectedDeviceUnavailable().c_str());
+      return false;
+    }
     log_->info("PLAY", "play/pause optimistic only (%s), no target player",
                playing ? "play" : "pause");
     return true;
@@ -2356,11 +2448,18 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
     level = 1.0f;
   }
   // store the level and queue a step when a target exists
-  config_->setStoredVolume(level);
   if (!targetOnline()) {
+    if (deviceSelected()) {
+      // the owner selected a device that is offline: refuse, do not store or
+      // fall back to another player
+      message = selectedDeviceUnavailable();
+      return false;
+    }
+    config_->setStoredVolume(level);
     message = "stored, no target";
     return true;
   }
+  config_->setStoredVolume(level);
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
   volume_step_retry_ms_ = 0;
@@ -2373,7 +2472,8 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
   syncActiveUserToken();
   message = "";
   if (!targetOnline()) {
-    message = "no target player";
+    message = deviceSelected() ? selectedDeviceUnavailable()
+                               : String("no target player");
     return false;
   }
   // random enhanced keeps its own shuffle handling
@@ -2418,6 +2518,11 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   message = "";
   if (value > 2) {
     value = 2;
+  }
+  if (!targetOnline() && deviceSelected()) {
+    // refuse a repeat push to a selected-but-offline device
+    message = selectedDeviceUnavailable();
+    return false;
   }
   config_->setRepeat(value);
   last_repeat_ = value;
@@ -2470,6 +2575,10 @@ bool PlaybackController::transferTo(const String& source_name,
   }
   if (source_name.length() == 0) {
     message = "source name is empty";
+    return false;
+  }
+  // a selected device is the only legal transfer target
+  if (!selectionAllowsPlayer(source_name, message)) {
     return false;
   }
   if (rateLimited(millis())) {

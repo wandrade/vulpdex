@@ -671,9 +671,14 @@ SOAK_OUT=/path/to/soak.csv firmware/tools/soak.sh
 firmware/tools/soak.sh report /path/to/soak.csv
 ```
 
-The current schema appends `web_encoding` and `web_wire_size` to the older
-columns. The report reads old files without those columns. The Phase 10 soak
-verdict is PENDING until 24 hours have elapsed. Do not claim it passed early.
+The current schema appends `web_encoding`, `web_wire_size`, `largest`,
+`reset_reason`, `safe_mode`, `unexpected_transfers`, `target` and `target_ok`
+to the older columns. The report reads old files without those columns and
+flags a target mismatch when `target_ok=0`. The 0.20.0 soak started at
+**2026-12-05T14:58:56Z** and writes `firmware/soak-final-0.20.0.csv`. Its
+verdict is PENDING until 24 hours from that time. Do not claim it passed
+early. The earlier 13:52:31Z attempt is a partial run only, terminated by the
+agent session's background-task limit after 14 samples.
 
 The soak uses only `/api/version` and `/`, both reachable with the PIN gate
 off (the default) and with the factory PIN when the gate is on.
@@ -700,7 +705,7 @@ off (the default) and with the factory PIN when the gate is on.
 | 17 | Liked Songs, Like button, OLED/web heart, notifications, 0.13.31 | Removed in 0.17.0. |
 | 18 | Like feature and sixth button removed, 0.17.0 | API, Spotify library calls, OLED heart, Dashboard control, `like.*` notifications, GPIO9 button and user menu removed. Five buttons remain. Reader unaffected. |
 | 19 | On-demand display, PN532 MaxTg=1 fast path, one-call play, intent priority, optimistic feedback, SPA 500 ms, button remap, 0.19.0 | PASS on the device: tag-to-visible median 50 ms (47-79 ms), PN532 MaxTg=1 median 25 ms vs MaxTg=2 median 64 ms with 10% 600 ms stalls, one-call play reached the command in 39-79 ms with no transfer, 100-cycle stress with 0 reboots, 0 reader failures/recoveries, heap floor 45.9 KB, every command/play targeted `bazzite`. Two-tag RF behaviour with two physical tags was measured before the tags left the reader; a fresh two-physical-tag run is PENDING. |
-| 20 | Watchdogs, supervisors, safe mode, OTA rollback, NVS failure handling, heap floor, fault injection, soak actions, 0.20.0 | PASS on the device for watchdog stall (task_wdt + panic log), reader/worker recovery, automatic safe mode, OTA pending-verify and rollback, delayed validation, aborted/corrupt OTA, NVS write failure, torn/complete journals, corrupt records, unknown schema, heap floor and TLS memory pressure. 24 h soak started 2026-12-05T13:52:31Z: **PENDING**. True VBUS loss, physical cable-pull OTA and the physical Random hold remain PENDING. |
+| 20 | Watchdogs, supervisors, safe mode, OTA rollback, NVS failure handling, heap floor, fault injection, soak actions, 0.20.0 | PASS on the device for watchdog stall (task_wdt + panic log), reader/worker recovery, automatic safe mode, OTA pending-verify and rollback, delayed validation, aborted/corrupt OTA, NVS write failure, torn/complete journals, corrupt records, unknown schema, heap floor and TLS memory pressure. 24 h soak started 2026-12-05T14:58:56Z: **PENDING**. True VBUS loss, physical cable-pull OTA and the physical Random hold remain PENDING. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two

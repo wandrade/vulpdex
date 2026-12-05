@@ -118,6 +118,7 @@ class SpotifyClient {
   int lastStatus() const;
 
   uint32_t workerStackFree() const;
+  uint32_t workerStackSize() const { return 8192; }
   // last worker operation duration and cancelled periodic polls
   uint32_t lastOpMs() const { return last_op_ms_; }
   uint32_t pollsCancelled() const { return polls_cancelled_; }
@@ -267,6 +268,9 @@ class SpotifyClient {
   // worker task and job execution
   static void workerThunk(void* arg);
   void applyCachesDrop();
+  // release both TLS clients and HTTP header buffers so the accounts
+  // handshake gets a contiguous allocation
+  void releaseTransports(const char* reason);
   void workerLoop();
   void executeJob(const Job& job, SpotifyResult& result);
   void publishSnapshot();

@@ -1099,7 +1099,14 @@ void Registries::healUserSelection(const char* reason) {
   bool needs = false;
   bool has_selection =
       SelectionStore::parseNumber(selections_->user(), kUserCount, selected, needs);
-  if (has_selection && users_[selected - 1].used()) {
+  if (has_selection) {
+    // a valid selection is never rewritten by self-heal; only a short form is
+    // canonicalised
+    if (needs) {
+      char writer[64];
+      snprintf(writer, sizeof(writer), "self-heal(%s)", reason);
+      selections_->setUser(twoDigit(selected), nullptr, writer);
+    }
     return;
   }
   // otherwise fall back to the lowest filled slot
@@ -1113,7 +1120,9 @@ void Registries::healUserSelection(const char* reason) {
   if (lowest > 0) {
     String value = twoDigit(lowest);
     if (selections_->user() != value) {
-      selections_->setUser(value);
+      char writer[64];
+      snprintf(writer, sizeof(writer), "self-heal(%s)", reason);
+      selections_->setUser(value, nullptr, writer);
       log_->info("REG", "self-heal (%s): selected user -> %s", reason,
                  value.c_str());
     }
@@ -1121,7 +1130,9 @@ void Registries::healUserSelection(const char* reason) {
   }
   // clear the selection when no users remain
   if (selections_->user().length() > 0) {
-    selections_->clearUser();
+    char writer[64];
+    snprintf(writer, sizeof(writer), "self-heal(%s)", reason);
+    selections_->clearUser(writer);
     log_->info("REG", "self-heal (%s): no users, selection cleared", reason);
   }
 }
@@ -1134,10 +1145,14 @@ void Registries::healDeviceSelection(const char* reason) {
   bool has_selection = SelectionStore::parseNumber(selections_->device(),
                                                    kDeviceCount, selected,
                                                    needs);
-  if (has_selection && devices_[selected - 1].used()) {
-    // canonicalise a one digit value
+  if (has_selection) {
+    // A valid selection is authoritative even when its slot is temporarily
+    // empty (for example a failed NVS read). Never silently move it to another
+    // device; only canonicalise a one digit value.
     if (needs) {
-      selections_->setDevice(twoDigit(selected));
+      char writer[64];
+      snprintf(writer, sizeof(writer), "self-heal(%s)", reason);
+      selections_->setDevice(twoDigit(selected), nullptr, writer);
     }
     return;
   }
@@ -1152,7 +1167,9 @@ void Registries::healDeviceSelection(const char* reason) {
   if (lowest > 0) {
     String value = twoDigit(lowest);
     if (selections_->device() != value) {
-      selections_->setDevice(value);
+      char writer[64];
+      snprintf(writer, sizeof(writer), "self-heal(%s)", reason);
+      selections_->setDevice(value, nullptr, writer);
       log_->info("REG", "self-heal (%s): selected device -> %s", reason,
                  value.c_str());
     }
@@ -1160,7 +1177,9 @@ void Registries::healDeviceSelection(const char* reason) {
   }
   // clear the selection when no devices remain
   if (selections_->device().length() > 0) {
-    selections_->clearDevice();
+    char writer[64];
+    snprintf(writer, sizeof(writer), "self-heal(%s)", reason);
+    selections_->clearDevice(writer);
     log_->info("REG", "self-heal (%s): no devices, selection cleared", reason);
   }
 }
@@ -1702,7 +1721,7 @@ bool Registries::putDevices(const JsonValue* devicesObject,
       bool was_selected = selections_->device() == twoDigit(change.index);
       devices_[index] = DeviceRecord();
       if (was_selected) {
-        selections_->clearDevice();
+        selections_->clearDevice("device-table clear");
         notifications_->emit("registry.device_selection_cleared");
       }
       RegistryFieldResult result;
@@ -1791,7 +1810,7 @@ bool Registries::removeDevice(int device, bool& ok, String& message) {
     return false;
   }
   if (selected) {
-    selections_->clearDevice();
+    selections_->clearDevice("remove device");
     notifications_->emit("registry.device_selection_cleared");
   }
   healDeviceSelection("remove device");
@@ -2019,7 +2038,7 @@ bool Registries::pruneDevices(bool force, int& pruned, String& status) {
       notifications_->emit("registry.device_pruned", i + 1, name.c_str(),
                            static_cast<unsigned long>(kRetentionDays));
       if (selections_->device() == twoDigit(i + 1)) {
-        selections_->clearDevice();
+        selections_->clearDevice("prune");
         notifications_->emit("registry.device_selection_cleared");
       }
     }

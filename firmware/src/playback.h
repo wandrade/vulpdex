@@ -94,6 +94,10 @@ class PlaybackController : public DeviceSourceProvider,
                   bool& online) const;
   bool selectedUserPlayer(String& name, bool& online) const;
   bool selectedDeviceSource(String& source) const;
+  // true when the owner has selected a device slot (even offline/missing)
+  bool deviceSelected() const;
+  // device.unavailable message for the selected device
+  String selectedDeviceUnavailable() const;
   bool realPlaying(String& player) const;
   bool playingToSelectedDevice(String& player) const;
   bool userPlayerPlaying() const;
@@ -216,6 +220,10 @@ class PlaybackController : public DeviceSourceProvider,
   bool rateLimited(uint32_t now) const;
   void noteRateLimit(int retry_after);
   Target resolveTarget() const;
+  // enforce the owner's device selection: when a device is selected, only that
+  // source may receive a command. Returns false with a device.unavailable
+  // message for any other player.
+  bool selectionAllowsPlayer(const String& name, String& message) const;
   bool deviceByName(const String& name, SpotifyDeviceInfo& out,
                     bool* online = nullptr) const;
   bool deviceIdByName(const String& name, String& id) const;

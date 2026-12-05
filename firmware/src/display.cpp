@@ -927,9 +927,9 @@ bool DisplayService::commitMenu() {
   // store the chosen number
   const String value = twoDigit(index + 1);
   if (device) {
-    selections_->setDevice(value);
+    selections_->setDevice(value, nullptr, "menu");
   } else {
-    selections_->setUser(value);
+    selections_->setUser(value, nullptr, "menu");
   }
   log_->info("MENU", "%s commit %d", device ? "device" : "user", index + 1);
   return true;
@@ -1484,24 +1484,25 @@ void DisplayService::renderSplash() {
   textTopCenter(50, kFont8, String("v") + VULPDEX_VERSION);
 }
 
-// animated connection lost notice
+// animated connection lost notice: spinner only, no logo or caption
 void DisplayService::renderLinkDown() {
-  const int phase = static_cast<int>((millis() / 125UL) % 8UL);
   const int cx = 96;
   const int cy = 26;
   const int radius = 16;
-  drawHaLogo(14, 4, 36);
-  // animated spinner ring
-  for (int k = 0; k < 8; ++k) {
-    const int index = (phase - k + 8) % 8;
-    const int dot = (k == 0) ? 3 : (k <= 2 ? 2 : 1);
-    const float angle = static_cast<float>(index) * 0.7853982f;
+  constexpr int kPositions = 16;
+  // 16 positions at 62.5 ms each keeps one revolution at about one second
+  const int phase =
+      static_cast<int>((millis() * kPositions / 1000UL) % kPositions);
+  for (int k = 0; k < kPositions; ++k) {
+    const int index = (phase - k + kPositions) % kPositions;
+    // longer trail scaled for 16 steps: one head, three shoulders, tail
+    const int dot = (k == 0) ? 3 : (k <= 3 ? 2 : 1);
+    const float angle =
+        static_cast<float>(index) * 0.3926991f;  // 2*pi/16
     const int x = cx + static_cast<int>(lroundf(radius * cosf(angle)));
     const int y = cy + static_cast<int>(lroundf(radius * sinf(angle)));
     g_display.drawDisc(x, y, dot);
   }
-  // caption
-  textTopCenter(50, kFont8, "Connection lost");
 }
 
 // resolve the active cartridge
@@ -2057,27 +2058,6 @@ void DisplayService::drawRepeat(int x, int y, int mode) {
   drawMdiIconAt(x, y, icon);
 }
 
-// draw the home assistant logo
-void DisplayService::drawHaLogo(int x, int y, int size) {
-  const int roof = y + size / 2;
-  g_display.drawLine(x, roof, x + size / 2, y);
-  g_display.drawLine(x + size / 2, y, x + size, roof);
-  g_display.drawLine(x + size / 6, roof - 2, x + size / 6, y + size);
-  g_display.drawLine(x + size / 6, y + size, x + size - size / 6, y + size);
-  g_display.drawLine(x + size - size / 6, y + size, x + size - size / 6,
-                     roof - 2);
-  const int cx = x + size / 2;
-  g_display.drawLine(cx, roof + 1, cx, y + size - 4);
-  g_display.drawLine(cx, roof + 7, cx - 6, roof + 7);
-  g_display.drawLine(cx, roof + 12, cx + 6, roof + 12);
-  g_display.drawDisc(cx - 6, roof + 7, 2);
-  g_display.drawDisc(cx + 6, roof + 12, 2);
-}
-
-
-
-
-
 // build the display mirror as json
 String DisplayService::mirrorJson(bool include_framebuffer) {
   // inputs are read under the state lock; frame outputs come from the last
@@ -2316,10 +2296,9 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
     out += "none";
   }
   out += "\",\"spinner_center\":[96,26],\"spinner_radius\":16,"
-         "\"spinner_phase\":";
-  out += String(static_cast<int>((millis() / 125UL) % 8UL));
-  out += ",\"spinner_step_ms\":125,\"text_y\":50,"
-         "\"text\":\"Connection lost\"}";
+         "\"spinner_positions\":16,\"spinner_phase\":";
+  out += String(static_cast<int>((millis() * 16UL / 1000UL) % 16UL));
+  out += ",\"spinner_step_ms\":62.5,\"spinner_text\":false}";
   // setup screens
   out += ",\"provisioning\":{\"title\":\"Wi-Fi setup\",\"ssid\":\"";
   appendEscaped(out, identity_->apSsid());

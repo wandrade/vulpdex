@@ -31,6 +31,8 @@ STAMP="$(date -u +%Y%m%d)"
 OUT="${SOAK_OUT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/soak-${STAMP}.csv}"
 MIN_HEAP_KB="${SOAK_MIN_HEAP_KB:-30}"
 MIN_WEB_BYTES="${SOAK_MIN_WEB_BYTES:-40000}"
+# the owner's selected device; every sample must target only this player
+EXPECTED_TARGET="${SOAK_EXPECT_TARGET:-bazzite}"
 
 # read one field from the version json
 field() {
@@ -53,9 +55,9 @@ PY
 report() {
   local file="$1"
   [ -f "$file" ] || { echo "no such file: $file" >&2; exit 1; }
-  python3 - "$file" "$MIN_HEAP_KB" "$MIN_WEB_BYTES" <<'PY'
+  python3 - "$file" "$MIN_HEAP_KB" "$MIN_WEB_BYTES" "$EXPECTED_TARGET" <<'PY'
 import csv,sys,datetime,math
-path,min_kb,min_web=sys.argv[1],float(sys.argv[2]),float(sys.argv[3])
+path,min_kb,min_web,expected_target=sys.argv[1],float(sys.argv[2]),float(sys.argv[3]),sys.argv[4]
 rows=list(csv.DictReader(open(path)))
 if not rows:
     print("empty soak file"); raise SystemExit
@@ -74,6 +76,7 @@ hours=(t1-t0).total_seconds()/3600 if t0 and t1 else 0
 heaps=[f(r["heap"]) for r in rows if f(r["heap"]) is not None]
 largest=[f(r["largest"]) for r in rows if r.get("largest","") not in ("",None) and f(r["largest"]) is not None]
 unexpected=sum(i(r.get("unexpected_transfers","0")) or 0 for r in rows)
+target_bad=sum(1 for r in rows if str(r.get("target_ok","1"))=="0")
 safe_samples=sum(1 for r in rows if str(r.get("safe_mode","")).lower()=="true")
 http_fail=sum(1 for r in rows if r["http_code"]!="200")
 web_code_fail=sum(1 for r in rows if str(r.get("web_code",""))!="200")
@@ -98,6 +101,7 @@ print(f"heap samples below {min_kb:.0f} KB: {bad_heap}")
 if largest:
     print(f"largest free block min/median: {min(largest)/1024:.1f} / {sorted(largest)[len(largest)//2]/1024:.1f} KB")
 print(f"unexpected transfers: {unexpected}   safe-mode samples: {safe_samples}")
+print(f"target mismatches: {target_bad} (expected target: {expected_target or 'any'})")
 print(f"boot count changes: {reboots}  (first {boots[0] if boots else '?'}, last {boots[-1] if boots else '?'})")
 print(f"reader recoveries: +{rec_new}")
 problems=[]
@@ -109,6 +113,7 @@ if reboots: problems.append(f"{reboots} unexpected reboots")
 if bad_heap: problems.append(f"{bad_heap} heap samples below {min_kb:.0f} KB")
 if rec_new: problems.append(f"{rec_new} reader recoveries")
 if unexpected: problems.append(f"{unexpected} unexpected transfers")
+if target_bad: problems.append(f"{target_bad} target mismatches")
 if safe_samples: problems.append(f"{safe_samples} safe-mode samples")
 if hours < 24:
     print("VERDICT: PENDING (24 hours have not elapsed)")
@@ -139,7 +144,7 @@ cur=sys.argv[2]
 for v in d.values():
     rfid=v.get("rfid","")
     pl=v.get("playlist","")
-    if rfid and rfid!=cur and (pl.startswith("playlist:") or pl.startswith("album:") or pl.startswith("artist:") or pl.startswith("track:")):
+    if rfid and rfid!=cur and (pl.startswith("playlist:") or pl.startswith("album:") or pl.startswith("artist:") or pl.startswith("track:")) and not pl.startswith("device:") and not pl.startswith("user:"):
         print(rfid); break
 else:
     print("")
@@ -192,7 +197,7 @@ sample_once() {
   web_encoding=$(awk 'BEGIN{IGNORECASE=1} /^Content-Encoding:/{v=$2} END{gsub(/\r/,"",v); print v}' "$web_headers" 2>/dev/null)
   rm -f "$web_headers" "$web_body"
   local version boot uptime heap polls failures recov consec playing tags mqtt vol
-  local largest reset_name safe_mode target tag1 unexpected status
+  local largest reset_name safe_mode target tag1 unexpected status target_ok
   # pull health fields from the response
   version=$(field "$body" 'd.get("version","")')
   boot=$(field "$body" 'd.get("boot_count","")')
@@ -221,16 +226,25 @@ sample_once() {
   case "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" in
     *soundbar*|*echo*|*dot*) unexpected=1 ;;
   esac
+  # every sample must target only the owner's selected device
+  target_ok=1
+  if [ -n "$EXPECTED_TARGET" ]; then
+    if [ "$(printf '%s' "$target" | tr '[:upper:]' '[:lower:]')" != \
+         "$(printf '%s' "$EXPECTED_TARGET" | tr '[:upper:]' '[:lower:]')" ]; then
+      target_ok=0
+    fi
+  fi
 
   # create the csv header on first run
   if [ ! -f "$OUT" ]; then
-    printf '%s\n' 'epoch,timestamp_utc,http_code,http_ms,version,boot,uptime,heap,polls,failures,recoveries,consecutive,playing,tags,mqtt_enabled,stored_volume,web_code,web_size,web_encoding,web_wire_size,largest,reset_reason,safe_mode,unexpected_transfers,target' > "$OUT"
+    printf '%s\n' 'epoch,timestamp_utc,http_code,http_ms,version,boot,uptime,heap,polls,failures,recoveries,consecutive,playing,tags,mqtt_enabled,stored_volume,web_code,web_size,web_encoding,web_wire_size,largest,reset_reason,safe_mode,unexpected_transfers,target,target_ok' > "$OUT"
   fi
-  printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+  printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
     "$now" "$iso" "$code" "$ms" "$version" "$boot" "$uptime" "$heap" \
     "$polls" "$failures" "$recov" "$consec" "$playing" "$tags" "$mqtt" \
     "$vol" "$web_code" "$web_size" "$web_encoding" "$web_wire_size" \
-    "$largest" "$reset_name" "$safe_mode" "$unexpected" "$target" >> "$OUT"
+    "$largest" "$reset_name" "$safe_mode" "$unexpected" "$target" \
+    "$target_ok" >> "$OUT"
 
   # print the sample with any warning flags
   local flag=""
@@ -239,6 +253,7 @@ sample_once() {
   if [ -n "${LAST_BOOT:-}" ] && [ -n "$boot" ] && [ "$boot" != "$LAST_BOOT" ]; then flag="$flag REBOOT"; fi
   if [ -n "${LAST_RECOV:-}" ] && [ -n "$recov" ] && [ "$recov" -gt "$LAST_RECOV" ] 2>/dev/null; then flag="$flag READER_RECOVERY"; fi
   if [ "$unexpected" = "1" ]; then flag="$flag UNEXPECTED_TRANSFER($target)"; fi
+  if [ "$target_ok" != "1" ]; then flag="$flag TARGET_MISMATCH($target)"; fi
   if [ "$safe_mode" = "True" ] || [ "$safe_mode" = "true" ]; then flag="$flag SAFE_MODE"; fi
   LAST_BOOT="${boot:-$LAST_BOOT}"
   LAST_RECOV="${recov:-$LAST_RECOV}"

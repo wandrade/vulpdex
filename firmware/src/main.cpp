@@ -202,9 +202,15 @@ constexpr UBaseType_t kMainTaskPriority = 2;
 constexpr UBaseType_t kLedTaskPriority = 0;
 
 constexpr UBaseType_t kSpotifyTaskPriority = 1;
-constexpr uint32_t kReaderTaskStack = 10240;
-constexpr uint32_t kWebTaskStack = 10240;
-constexpr uint32_t kLedTaskStack = 3072;
+// stack sizing rule: measured worst-case high-water plus at least
+// max(2 KB, 25 percent of that high-water). Measured use at 0.20.0:
+// reader ~3.3 KB, web ~6.3 KB, spotify ~5.5 KB, led ~2.1 KB.
+// reader 6144 -> ~2.8 KB headroom; web 9216 -> ~2.9 KB; spotify 8192 -> ~2.6 KB;
+// led 4608 -> ~2.5 KB. These keep a real reserve instead of trimming to the
+// measured high-water.
+constexpr uint32_t kReaderTaskStack = 6144;
+constexpr uint32_t kWebTaskStack = 9216;
+constexpr uint32_t kLedTaskStack = 4608;
 
 // task handles and loop counters
 TaskHandle_t reader_task = nullptr;
@@ -659,6 +665,9 @@ void handleVersion() {
            "\"task_spotify_prio\":%u,"
            "\"reader_stack_free\":%u,\"web_stack_free\":%u,"
            "\"led_stack_free\":%u,\"spotify_stack_free\":%u,"
+           "\"main_stack_free\":%u,"
+           "\"reader_stack_size\":%lu,\"web_stack_size\":%lu,"
+           "\"led_stack_size\":%lu,\"spotify_stack_size\":%lu,"
            "\"reader_loops\":%lu,\"web_loops\":%lu,"
            "\"lock_wait_max_us\":%lu,\"lock_hold_max_us\":%lu,"
            "\"lock_contention\":%lu,"
@@ -725,6 +734,11 @@ void handleVersion() {
                                       ? uxTaskGetStackHighWaterMark(led_task)
                                       : 0),
            static_cast<unsigned>(spotify.workerStackFree()),
+           static_cast<unsigned>(uxTaskGetStackHighWaterMark(nullptr)),
+           static_cast<unsigned long>(kReaderTaskStack),
+           static_cast<unsigned long>(kWebTaskStack),
+           static_cast<unsigned long>(kLedTaskStack),
+           static_cast<unsigned long>(spotify.workerStackSize()),
            static_cast<unsigned long>(reader_task_loops),
            static_cast<unsigned long>(web_task_loops),
            // lock contention stats
@@ -762,10 +776,12 @@ void handleStatus() {
   
   
   
-  // fast mode trims the payload for dashboards
+  // fast mode trims the payload for dashboards. Reserve the measured body
+  // sizes (about 3.9 KB fast, 7.5 KB full) so the String does not grow through
+  // several heap moves while the device is under pressure.
   const bool fast = server.hasArg("fast");
   String body;
-  body.reserve(fast ? 2600 : 4600);
+  body.reserve(fast ? 4300 : 8000);
   // identity and network block
   body += "{\"version\":\"";
   body += VULPDEX_VERSION;
@@ -1437,6 +1453,44 @@ void handleLog() {
     since = static_cast<uint32_t>(strtoul(server.arg("since").c_str(), nullptr, 10));
   }
   server.send(200, "application/json", Log.json(since));
+}
+
+// deterministic low-memory log policy test: enable the throttle, emit lines
+// that must be suppressed or rate limited, and disable it again
+void handleDebugLogPressure() {
+  if (!requirePin()) {
+    return;
+  }
+  JsonDoc doc;
+  String error;
+  if (!readJsonObject(doc, error)) {
+    sendError(400, error.c_str());
+    return;
+  }
+  const bool enabled = jsonBool(doc.root()->get("enabled"), true);
+  Log.setLowMemoryOverride(enabled);
+  if (enabled) {
+    // the transition WARN is emitted, then DEBUG/INFO are suppressed and the
+    // repeated WARN/ERROR are limited to the first line in the window
+    Log.warn("MEMTEST", "low-memory log policy test: warn line");
+    Log.debug("MEMTEST", "low-memory log policy test: debug line (suppressed)");
+    Log.info("MEMTEST", "low-memory log policy test: info line (suppressed)");
+    Log.warn("MEMTEST", "low-memory log policy test: warn line");
+    Log.warn("MEMTEST", "low-memory log policy test: warn line");
+    Log.error("MEMTEST", "low-memory log policy test: error line");
+    Log.error("MEMTEST", "low-memory log policy test: error line");
+  } else {
+    Log.warn("MEMTEST", "low-memory log policy disabled");
+  }
+  String body = "{\"ok\":true,\"low_memory\":";
+  body += boolJson(Log.lowMemoryMode());
+  body += ",\"log_static_bytes\":";
+  body += static_cast<unsigned long>(LogService::staticBytes());
+  body += ",\"live_capacity\":";
+  body += static_cast<unsigned long>(
+      Log.lowMemoryMode() ? LogService::kLiveLowSize : LogService::kLiveSize);
+  body += "}";
+  sendJson(200, body);
 }
 
 void handleNvsGet() {
@@ -2203,7 +2257,7 @@ void processSpotifyAuthorization() {
     setSpotifyLoginResult("error:token_store");
     return;
   }
-  selections.setUser(SelectionStore::canonical(slot));
+  selections.setUser(SelectionStore::canonical(slot), nullptr, "login");
   char stored[32];
   snprintf(stored, sizeof(stored), "ok:%02d", slot);
   setSpotifyLoginResult(stored);
@@ -2573,10 +2627,10 @@ bool applySettingsValues(const SettingsValues& values) {
   // apply only the supplied fields
   bool ok = true;
   if (values.has_user) {
-    ok = selections.setUser(values.user) && ok;
+    ok = selections.setUser(values.user, nullptr, "settings") && ok;
   }
   if (values.has_device) {
-    ok = selections.setDevice(values.device) && ok;
+    ok = selections.setDevice(values.device, nullptr, "settings") && ok;
   }
   if (values.has_play_mode) {
     ok = config.setPlayMode(static_cast<uint8_t>(values.play_mode)) && ok;
@@ -5346,13 +5400,13 @@ void setup() {
   server.on("/api/debug/slots/write", HTTP_POST, handleDebugSlotWrite);
   server.on("/api/debug/slots/raw", HTTP_POST, handleDebugRawSlot);
   // nvs probe routes
-  server.on("/api/debug/nvs", HTTP_GET, handleNvsGet);
-  server.on("/api/debug/nvs", HTTP_POST, handleNvsPost);
+  server.on("/api/debug/nvs", HTTP_GET, handleNvsGet);  server.on("/api/debug/nvs", HTTP_POST, handleNvsPost);
   server.on("/api/debug/nvs/fail", HTTP_POST, handleNvsFail);
   server.on("/api/debug/nvs/torn", HTTP_POST, handleNvsTorn);
   server.on("/api/debug/nvs/journal/clear", HTTP_POST, handleNvsClearJournal);
   server.on("/api/debug/nvs/corrupt", HTTP_POST, handleNvsCorrupt);
   server.on("/api/debug/nvs/schema", HTTP_POST, handleNvsSchema);
+  server.on("/api/debug/log/pressure", HTTP_POST, handleDebugLogPressure);
   
   
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);

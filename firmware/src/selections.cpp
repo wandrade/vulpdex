@@ -138,7 +138,8 @@ bool SelectionStore::save(const char* key, const String& value) {
   return true;
 }
 
-bool SelectionStore::setUser(const String& value, bool* repaired) {
+bool SelectionStore::setUser(const String& value, bool* repaired,
+                             const char* writer) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   if (repaired != nullptr) {
@@ -147,14 +148,15 @@ bool SelectionStore::setUser(const String& value, bool* repaired) {
   String trimmed = trimCopy(value);
   // an empty value clears the selection
   if (trimmed.length() == 0) {
-    clearUser();
+    clearUser(writer);
     return true;
   }
   int number = 0;
   bool needs = false;
   // reject invalid numbers
   if (!parseNumber(trimmed, 12, number, needs)) {
-    log_->warn("SEL", "Ignoring invalid user number '%s'", trimmed.c_str());
+    log_->warn("SEL", "%s: ignoring invalid user number '%s'", writer,
+               trimmed.c_str());
     return false;
   }
   // store and persist the canonical value
@@ -163,14 +165,14 @@ bool SelectionStore::setUser(const String& value, bool* repaired) {
   if (repaired != nullptr) {
     *repaired = needs;
   }
-  if (needs) {
-    log_->warn("SEL", "repaired user '%s' to '%s'", trimmed.c_str(),
-               user_.c_str());
-  }
+  // record every writer so a changed selection is never silent
+  log_->info("SEL", "%s: user='%s' (input '%s'%s)", writer, user_.c_str(),
+             trimmed.c_str(), needs ? ", canonicalised" : "");
   return true;
 }
 
-bool SelectionStore::setDevice(const String& value, bool* repaired) {
+bool SelectionStore::setDevice(const String& value, bool* repaired,
+                               const char* writer) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   if (repaired != nullptr) {
@@ -179,14 +181,15 @@ bool SelectionStore::setDevice(const String& value, bool* repaired) {
   String trimmed = trimCopy(value);
   // an empty value clears the selection
   if (trimmed.length() == 0) {
-    clearDevice();
+    clearDevice(writer);
     return true;
   }
   int number = 0;
   bool needs = false;
   // reject invalid numbers
   if (!parseNumber(trimmed, 24, number, needs)) {
-    log_->warn("SEL", "Ignoring invalid device number '%s'", trimmed.c_str());
+    log_->warn("SEL", "%s: ignoring invalid device number '%s'", writer,
+               trimmed.c_str());
     return false;
   }
   // store and persist the canonical value
@@ -195,25 +198,26 @@ bool SelectionStore::setDevice(const String& value, bool* repaired) {
   if (repaired != nullptr) {
     *repaired = needs;
   }
-  if (needs) {
-    log_->warn("SEL", "repaired device '%s' to '%s'", trimmed.c_str(),
-               device_.c_str());
-  }
+  // record every writer so a changed selection is never silent
+  log_->info("SEL", "%s: device='%s' (input '%s'%s)", writer, device_.c_str(),
+             trimmed.c_str(), needs ? ", canonicalised" : "");
   return true;
 }
 
 // clear the stored user
-void SelectionStore::clearUser() {
+void SelectionStore::clearUser(const char* writer) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   user_ = "";
   save("user", user_);
+  log_->info("SEL", "%s: user selection cleared", writer);
 }
 
 // clear the stored device
-void SelectionStore::clearDevice() {
+void SelectionStore::clearDevice(const char* writer) {
   StateGuard guard(__FILE__, __LINE__);
   ++revision_;
   device_ = "";
   save("device", device_);
+  log_->info("SEL", "%s: device selection cleared", writer);
 }

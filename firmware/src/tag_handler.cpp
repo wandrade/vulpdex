@@ -749,7 +749,7 @@ bool TagHandler::applyUserCommand(const String& arg, bool pair,
     return false;
   }
   // store the selection and acknowledge it
-  selections_->setUser(SelectionStore::canonical(user));
+  selections_->setUser(SelectionStore::canonical(user), nullptr, "user-tag");
   clearRandomPick();
   acknowledgeFor(trigger, millis());
   ++user_commands_;
@@ -776,7 +776,8 @@ bool TagHandler::applyDeviceCommand(const String& arg, bool pair,
     return false;
   }
   // store the selection and acknowledge it
-  selections_->setDevice(SelectionStore::canonical(device));
+  selections_->setDevice(SelectionStore::canonical(device), nullptr,
+                         "device-tag");
   clearRandomPick();
   acknowledgeFor(trigger, millis());
   ++device_commands_;
@@ -804,16 +805,21 @@ bool TagHandler::handleResume(const String& uid) {
   }
   String player;
   bool online = false;
-  // the user player must be online
-  if (!playback_->selectedUserPlayer(player, online) || !online) {
-    notifications_->emit("cmd.user_unavailable");
-    log_->warn("TAGS", "resume refused: user %02d is unavailable", user);
-    return false;
+  if (!playback_->deviceSelected()) {
+    // with no device selected, the user player is the target and must be
+    // online
+    if (!playback_->selectedUserPlayer(player, online) || !online) {
+      notifications_->emit("cmd.user_unavailable");
+      log_->warn("TAGS", "resume refused: user %02d is unavailable", user);
+      return false;
+    }
   }
   String message;
   // resume and report failures
   if (!playback_->resumeSession(message)) {
-    if (message == "no target player") {
+    if (message.indexOf("device.unavailable") == 0) {
+      notifications_->emit("cmd.user_unavailable");
+    } else if (message == "no target player") {
       notifications_->emit("cmd.user_unavailable");
     } else {
       notifications_->emit("play.refused", player.c_str());
@@ -827,7 +833,9 @@ bool TagHandler::handleResume(const String& uid) {
   last_tag_ = uid;
   clearRandomPick();
   ++resumes_;
-  log_->info("TAGS", "resume command accepted on '%s'", player.c_str());
+  const String accepted_on =
+      player.length() > 0 ? player : playback_->targetName();
+  log_->info("TAGS", "resume command accepted on '%s'", accepted_on.c_str());
   return true;
 }
 
@@ -895,14 +903,20 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
   }
   
   
-  // prefer the selected device when online
+  // the owner's device selection is authoritative: when a device is selected
+  // it is the only target. Fall back to the user's player only when no device
+  // is selected at all.
   String source;
-  bool selected_online = false;
-  if (playback_->selectedDeviceSource(source)) {
-    selected_online = playback_->deviceAvailable(source);
-  }
-  // otherwise use the current user's player
-  if (!selected_online) {
+  if (playback_->deviceSelected()) {
+    if (!playback_->selectedDeviceSource(source) ||
+        !playback_->deviceAvailable(source)) {
+      notifications_->emit("play.refused",
+                           name.length() > 0 ? name.c_str() : "device");
+      log_->warn("TAGS", "media tag %s refused: %s", uid.c_str(),
+                 playback_->selectedDeviceUnavailable().c_str());
+      return false;
+    }
+  } else {
     String user_player;
     bool user_online = false;
     if (playback_->selectedUserPlayer(user_player, user_online) && user_online) {
@@ -942,6 +956,13 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
 
 // move playback to the new user's player
 void TagHandler::followUser() {
+  // a selected device is the only target; do not move playback to a user
+  // player while one is selected
+  if (playback_->deviceSelected()) {
+    log_->info("TAGS", "follow user skipped: a device is selected (target is "
+                       "that device only)");
+    return;
+  }
   String playlist;
   String media_uid;
   // need a media cartridge present

@@ -19,11 +19,14 @@ class SelectionStore {
 
   
   
-  // set a selection, repairing short numbers to two digits
-  bool setUser(const String& value, bool* repaired = nullptr);
-  bool setDevice(const String& value, bool* repaired = nullptr);
-  void clearUser();
-  void clearDevice();
+  // set a selection, repairing short numbers to two digits. writer names the
+  // caller (menu, tag, settings, self-heal, ...) so every write is traceable.
+  bool setUser(const String& value, bool* repaired = nullptr,
+               const char* writer = "app");
+  bool setDevice(const String& value, bool* repaired = nullptr,
+                 const char* writer = "app");
+  void clearUser(const char* writer = "app");
+  void clearDevice(const char* writer = "app");
 
   static bool parseNumber(const String& value, int max, int& out,
                           bool& needs_canonical);
