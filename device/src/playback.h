@@ -321,6 +321,7 @@ class PlaybackController : public DeviceSourceProvider,
 
   // pending volume, repeat and shuffle pushes
   bool volume_push_pending_ = false;
+  bool volume_push_wait_notified_ = false;
   uint32_t last_volume_command_ms_ = 0;
   uint32_t volume_push_retry_ms_ = 0;
   bool volume_step_pending_ = false;

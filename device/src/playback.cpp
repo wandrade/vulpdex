@@ -539,6 +539,7 @@ void PlaybackController::detectTargetChange() {
   }
   if (targetOnline()) {
     volume_push_pending_ = true;
+    volume_push_wait_notified_ = false;
     repeat_push_pending_ = true;
     volume_push_retry_ms_ = 0;
     repeat_push_retry_ms_ = 0;
@@ -592,8 +593,14 @@ void PlaybackController::maybePushVolume() {
   }
   if (stored > 0.0f && current_.valid && current_.playing &&
       current_.device_id == target_.id) {
-    log_->info("PLAY", "stored volume push deferred: '%s' is playing",
-               target_.name.c_str());
+    // retry later instead of spinning and logging every loop
+    volume_push_retry_ms_ = now + 5000;
+    if (!volume_push_wait_notified_) {
+      volume_push_wait_notified_ = true;
+      log_->info("PLAY",
+                 "stored volume push deferred while '%s' is playing",
+                 target_.name.c_str());
+    }
     return;
   }
   // clamp the stored level and queue it; success clears the pending flag
@@ -607,6 +614,7 @@ void PlaybackController::maybePushVolume() {
   if (requestVolume(target_.id, percent)) {
     volume_inflight_push_ = true;
     volume_inflight_step_ = false;
+    volume_push_wait_notified_ = false;
     volume_push_retry_ms_ = now + 5000;
     log_->info("PLAY", "stored volume %.2f queued for '%s' (%d%%)",
                static_cast<double>(stored), target_.name.c_str(), percent);

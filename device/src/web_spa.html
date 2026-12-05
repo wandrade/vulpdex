@@ -144,8 +144,6 @@ button:disabled{opacity:.5;cursor:default}
 .err{color:var(--danger)}.ok{color:var(--accent)}.muted{color:var(--muted)}
 .rejects{margin:8px 0 0;padding-left:18px;font-size:.85rem;color:var(--danger)}
 .rejects li{margin:2px 0;overflow-wrap:anywhere}
-/* toast container */
-#toasts{position:fixed;right:12px;bottom:12px;z-index:50;display:flex;flex-direction:column;gap:8px;max-width:min(360px,calc(100vw - 24px))}
 /* like button row */
 .like-row{display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
 /* like button */
@@ -154,12 +152,6 @@ button:disabled{opacity:.5;cursor:default}
 .like-btn.liked svg{fill:var(--accent);stroke:var(--accent)}
 .like-btn:disabled{color:var(--muted);border-color:var(--line);cursor:default}
 .like-btn:disabled svg{fill:none;stroke:var(--muted)}
-/* toast appearance */
-.toast{background:var(--card);border:1px solid var(--black);border-left:5px solid var(--accent);border-radius:8px;padding:9px 11px;box-shadow:0 6px 18px #0003;font-size:.86rem}
-.toast.warn{border-left-color:var(--warn)}.toast.error{border-left-color:var(--danger)}
-.toast b{display:block;font-size:.85rem}
-.toast .code{color:var(--muted);font-size:.72rem}
-.toast button{float:right;padding:0 6px;border:0;background:none;color:var(--muted);font-size:1rem}
 /* modal dialogs */
 .modal{position:fixed;inset:0;z-index:100;background:#000c;display:flex;align-items:center;justify-content:center;padding:16px}
 .modal.hidden{display:none}
@@ -217,8 +209,6 @@ a{color:var(--accent)}
 <button data-tab="settings" id="settings-tab" class="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
 </nav>
 </header>
-<!-- toast host -->
-<div id="toasts"></div>
 <!-- main content -->
 <main>
 <!-- dashboard panel -->
@@ -340,7 +330,6 @@ Exact string match, no trailing slash.</li>
 <button data-stab="pin" role="tab">Web PIN</button>
 <button data-stab="config" role="tab">Config</button>
 <button data-stab="firmware" role="tab">Firmware/OTA</button>
-<button data-stab="notifications" role="tab">Notifications</button>
 <button data-stab="factory" role="tab">Factory reset</button>
 </div>
 
@@ -453,17 +442,6 @@ Exact string match, no trailing slash.</li>
 </div>
 </div>
 
-<!-- notifications pane -->
-<div class="settings-pane" id="settings-pane-notifications">
-<!-- notification log -->
-<div class="card"><h2>Notifications</h2>
-<div class="row"><button id="notify-refresh">Refresh</button><button id="notify-logout" class="danger">Lock the web UI</button></div>
-<p class="hint">Toasts appear bottom-right. Warn and error toasts are persistent until dismissed. The newest entries are first here.</p>
-<div id="notify-list"><span class="muted">loading...</span></div>
-<p id="notify-msg" class="msg"></p>
-</div>
-</div>
-
 <!-- factory reset pane -->
 <div class="settings-pane" id="settings-pane-factory">
 <!-- full factory reset -->
@@ -514,8 +492,6 @@ let pin = sessionStorage.getItem(PIN_KEY) || '';
 let webPinEnabled = false;
 let started = false;
 let activeTab = 'status';
-let lastNotifySeq = 0;
-let notifyPrimed = false;
 let timersStarted = false;
 let statusPollTimer = null;
 let fastStatusTicks = 0;
@@ -611,67 +587,6 @@ async function api(path, options) {
   return j || {};
 }
 
-// show a toast
-function toast(item) {
-// build the toast element
-  const box = $('toasts');
-  const el = document.createElement('div');
-  el.className = 'toast ' + (item.level || 'info');
-  const close = document.createElement('button');
-  close.type = 'button';
-  close.textContent = '×';
-  close.setAttribute('aria-label', 'Dismiss');
-  close.onclick = () => el.remove();
-  el.appendChild(close);
-  const title = document.createElement('b');
-  title.textContent = item.title || 'notification';
-  el.appendChild(title);
-  const msg = document.createElement('span');
-  msg.textContent = item.message || '';
-  el.appendChild(msg);
-  const code = document.createElement('div');
-  code.className = 'code';
-  code.textContent = item.code || '';
-  el.appendChild(code);
-  box.appendChild(el);
-  if (!item.persistent) setTimeout(() => el.remove(), 5000);
-}
-
-// poll notifications
-async function pollNotifications(prime) {
-  if (webPinEnabled && !pin) return;
-  try {
-    const j = await api('/api/notifications');
-    const items = j.items || [];
-// skip existing items on the first poll
-    if (prime || !notifyPrimed) {
-      lastNotifySeq = items.length ? items[items.length - 1].seq : 0;
-      notifyPrimed = true;
-    } else {
-      for (const item of items) {
-        if (item.seq > lastNotifySeq) toast(item);
-      }
-      if (items.length) lastNotifySeq = Math.max(lastNotifySeq, items[items.length - 1].seq);
-    }
-    renderNotifications(items);
-  } catch (e) {}
-}
-
-// render the notification list
-function renderNotifications(items) {
-  if (!items.length) {
-    $('notify-list').innerHTML = '<p class="muted">No notifications yet.</p>';
-    return;
-  }
-// build the notification table
-  let html = '<div class="scroll"><table><thead><tr><th>#</th><th>Level</th><th>Code</th><th>Title</th><th>Message</th></tr></thead><tbody>';
-  for (let i = items.length - 1; i >= 0; i--) {
-    const n = items[i];
-    html += '<tr><td class="slot">' + n.seq + '</td><td>' + esc(n.level) + (n.persistent ? ' · persistent' : '') + '</td><td><code>' + esc(n.code) + '</code></td><td>' + esc(n.title) + '</td><td>' + esc(n.message) + '</td></tr>';
-  }
-  $('notify-list').innerHTML = html + '</tbody></table></div>';
-}
-
 // describe a user id
 function lookupUser(value) {
   if (!value) return 'none';
@@ -747,8 +662,7 @@ function renderStatusData(s, v) {
       '<dt>Network</dt><dd>' + (n.connected ? esc(n.ssid) + ' at ' + esc(n.ip) + ' (' + esc(n.rssi) + ' dBm)' : 'disconnected') + '</dd>' +
       '<dt>Portal</dt><dd>' + (n.portal_open ? 'open at ' + esc(n.ap_ip) : 'closed') + '</dd>' +
       '<dt>LittleFS</dt><dd>' + (lfs.mounted ? esc(lfs.used) + ' / ' + esc(lfs.total) + ' bytes used' : 'not mounted') + '</dd>' +
-      '<dt>MQTT</dt><dd>' + (mqtt.enabled ? esc(mqtt.state || 'enabled') + (mqtt.connected ? ' (connected)' : '') : 'off') + '</dd>' +
-      '<dt>Notifications</dt><dd>' + esc((s.notifications || {}).count) + ' total</dd>';
+      '<dt>MQTT</dt><dd>' + (mqtt.enabled ? esc(mqtt.state || 'enabled') + (mqtt.connected ? ' (connected)' : '') : 'off') + '</dd>';
 // update device id and boot tag
     $('devid').textContent = s.id || '';
     const initial = (s.tag_handler && s.tag_handler.initial) || [];
@@ -986,9 +900,7 @@ async function deleteCartridge(key) {
     delete cartDirty[key];
     updateCartSaveState();
     setMsg('cart-msg', j.message || (j.ok ? 'Removed slot ' + key : 'Not removed'), !j.ok);
-    await loadCartridges();
-    pollNotifications(false);
-  } catch (e) { setMsg('cart-msg', e.message, true); }
+    await loadCartridges();  } catch (e) { setMsg('cart-msg', e.message, true); }
 }
 // like support flag
 let likeSupported = false;
@@ -1156,9 +1068,7 @@ async function deleteUser(key) {
     updateUserSaveState();
     setMsg('user-msg', j.message || (j.ok ? 'Removed user ' + key : 'Not removed'), !j.ok);
     await loadUsers();
-    await loadSpotify();
-    pollNotifications(false);
-  } catch (e) { setMsg('user-msg', e.message, true); }
+    await loadSpotify();  } catch (e) { setMsg('user-msg', e.message, true); }
 }
 // spotify onboarding state
 let spotifyCredentialsConfigured = false;
@@ -1342,9 +1252,7 @@ async function deleteDevice(key) {
     delete deviceDirty[key];
     updateDeviceSaveState();
     setMsg('device-msg', j.message || (j.ok ? 'Removed device ' + key : 'Not removed'), !j.ok);
-    await loadDevices();
-    pollNotifications(false);
-  } catch (e) { setMsg('device-msg', e.message, true); }
+    await loadDevices();  } catch (e) { setMsg('device-msg', e.message, true); }
 }
 // load devices
 async function loadDevices() {
@@ -1365,9 +1273,7 @@ async function refreshDevices() {
   try {
     const j = await api('/api/devices/refresh', {method: 'POST'});
     setMsg('device-refresh-msg', (j.status || '') + ', added ' + (j.added == null ? 0 : j.added), !j.ok);
-    await loadDevices();
-    pollNotifications(false);
-  } catch (e) { setMsg('device-refresh-msg', e.message, true); }
+    await loadDevices();  } catch (e) { setMsg('device-refresh-msg', e.message, true); }
 }
 
 // load playback settings
@@ -1748,9 +1654,7 @@ async function importConfig() {
     }
     const a = j.applied || {};
     setMsg('import-msg', 'Imported: ' + (a.slots || 0) + ' slots, ' + (a.users || 0) + ' users, ' + (a.devices || 0) + ' devices' + (a.settings ? ', settings applied' : '') + '.', false);
-    await Promise.all([loadCartridges(), loadUsers(), loadDevices(), loadSettings()]);
-    pollNotifications(false);
-  } catch (e) { setMsg('import-msg', e.message, true); }
+    await Promise.all([loadCartridges(), loadUsers(), loadDevices(), loadSettings()]);  } catch (e) { setMsg('import-msg', e.message, true); }
 }
 
 // update the upload progress
@@ -1896,7 +1800,6 @@ function showSettingsSub(name) {
   else if (name === 'mqtt') loadMqtt();
   else if (name === 'pin') loadSettings();
   else if (name === 'firmware') loadFirmware();
-  else if (name === 'notifications') pollNotifications(false);
 }
 // per tab data loaders
 const loaders = {
@@ -2064,7 +1967,7 @@ function startApp() {
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
-  const UI_BUILD = '2026-12-05.6';
+  const UI_BUILD = '2026-12-05.7';
   const footerUi = $('footer-ui');
   if (footerUi) footerUi.textContent = 'UI build ' + UI_BUILD;
 // load version and routing
@@ -2085,7 +1988,6 @@ function startApp() {
   });
 // start background timers
   initAdvancedStatus();
-  pollNotifications(true);
   if (!timersStarted) {
     timersStarted = true;
     scheduleStatusPoll();
@@ -2097,7 +1999,6 @@ function startApp() {
       scheduleStatusPoll();
       if (activeTab === 'log') scheduleLogPoll();
     });
-    setInterval(() => pollNotifications(false), 2500);
     setInterval(() => {
       if (!started) return;
       if (activeTab === 'cartridges') loadCartridges();
@@ -2222,14 +2123,12 @@ $('like-btn').addEventListener('click', async () => {
     const j = await api('/api/like/toggle', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
     updateLike({like_supported: j.supported, liked: j.liked, like_error: j.ok ? '' : (j.error || 'Like failed')});
     if (j.ok) {
-      $('like-msg').textContent = j.liked ? 'Liked' : 'Removed';
-      toast({level: 'info', title: j.liked ? 'Liked' : 'Removed from Liked Songs', message: j.track || ''});
+      $('like-msg').textContent = (j.liked ? 'Liked' : 'Removed') + (j.track ? ': ' + j.track : '');
     } else {
-      toast({level: 'warn', title: 'Like failed', message: j.error || 'Spotify refused the like'});
+      $('like-msg').textContent = j.error || 'Spotify refused the like';
     }
   } catch (e) {
     $('like-msg').textContent = e.message;
-    toast({level: 'error', title: 'Like failed', message: e.message});
   } finally {
     btn.disabled = !likeSupported;
     setTimeout(loadStatus, 2500);
@@ -2292,9 +2191,6 @@ $('log-jump').addEventListener('click', () => {
   logFollow = true;
   $('log-jump').classList.add('hidden');
 });
-// notification controls
-$('notify-refresh').addEventListener('click', () => pollNotifications(false));
-$('notify-logout').addEventListener('click', () => { if (webPinEnabled) lockGate('Web UI locked.'); });
 // pin change button
 $('set-pin-change').addEventListener('click', () => {
   if (!webPinEnabled) return;

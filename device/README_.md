@@ -108,9 +108,11 @@ playback), never by REST polling and never from the reader task.
 The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**,
 **Log** and a gear icon at the right that opens **Settings**. Settings is not a
 text tab at the top level. Inside Settings a horizontal subtab row holds **Network**,
-**MQTT**, **Web PIN**, **Config**, **Firmware/OTA**, **Notifications** and
-**Factory reset**. The subtab row scrolls on a phone and marks the active
-section.
+**MQTT**, **Web PIN**, **Config**, **Firmware/OTA** and **Factory reset**. The
+subtab row scrolls on a phone and marks the active section. The firmware
+notification service is unchanged, but the SPA has no notification cards,
+toasts or history subtab: every event appears only in the **Log** tab as a
+normal log line.
 
 - **Dashboard** shows the live tags/kinds/count, now playing, selected
   user/device, LED brightness, play mode and volume. A bottom "Advanced status"
@@ -139,7 +141,10 @@ section.
   New lines append without re-rendering the buffer. Auto-scroll follows only
   while the reader is at the bottom; scrolling up pauses it and shows a
   **Jump to latest** button. A short note appears when the ring wrapped or
-  lines were dropped. There is no clear action because the API has none.
+  lines were dropped. There is no clear action because the API has none. This
+  is the only event view: the firmware notification ring, its codes and its
+  log lines are unchanged, but there are no notification cards, toast overlays
+  or history list in the SPA.
 - **Settings -> Network** always shows editable SSID/password fields and Save,
   plus a real scan chooser with signal and lock indicators. Saving keeps the
   fields visible and reports joining, a wrong password, or the new IP/URL.

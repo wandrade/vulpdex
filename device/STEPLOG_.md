@@ -5340,7 +5340,8 @@ the earlier simplified style.
   deadline comparisons use int32_t wraps; volume/brightness ramps write NVS
   only on release; optimistic expiry restores the real playback label;
   counter flush only marks successful writes; Spotify login matches by
-  account only and preserves a curated label.
+  account only and preserves a curated label; the stored-volume push defers on
+  a 5 s retry and logs once per episode instead of every poll.
 - Like heart: visible only on the status screen when a cartridge is present,
   a valid track is shown, the transport reports playing, and Spotify is not
   unreachable/stale. It is hidden for paused, stopped, no cartridge, no track
@@ -5364,7 +5365,12 @@ the earlier simplified style.
   re-rendering, auto-scrolls only at the bottom, and offers **Jump to latest**
   when the user scrolls up. A short note reports a wrapped ring or dropped
   lines. No clear action is added. Provisioning mode still shows only the
-  WiFi card. UI build `2026-12-05.6`.
+  WiFi card. UI build `2026-12-05.7`.
+- Notification UI removed: no Notifications settings subtab, no toast host or
+  toast styling, no notification history table and no notification count in
+  Advanced status. The firmware notification service, ring, codes and log
+  lines are unchanged, so notification events appear only as ordinary lines
+  in the Log tab. Inline form messages remain.
 
 ### Verification
 
