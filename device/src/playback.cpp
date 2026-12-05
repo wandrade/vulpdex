@@ -122,6 +122,10 @@ const char* opName(SpotifyOp op) {
       return "shuffle";
     case SpotifyOp::SetRepeat:
       return "repeat";
+    case SpotifyOp::FetchLike:
+      return "fetch_like";
+    case SpotifyOp::SetLike:
+      return "set_like";
     case SpotifyOp::None:
     default:
       return "none";
@@ -615,7 +619,12 @@ void PlaybackController::maybeAuthNotice() {
 
 void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   ++state_revision_;
+  const bool track_changed = state.track_id != like_track_id_;
   current_ = state;
+  if (track_changed) {
+    resetLikeState();
+    like_track_id_ = state.track_id;
+  }
   bool playing = state.valid && state.playing;
   // A real state change wins over the Play tap's optimistic display. Only a
   // change is reported: a poll that confirms the optimistic result must not
@@ -641,6 +650,7 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
       }
     }
     display_->setNowPlaying(text);
+    display_->setLikeState(liked_, likeSupported());
     display_->setPlaybackProgress(state.progress_ms, state.duration_ms);
   }
   if (led_ != nullptr) {
@@ -800,6 +810,10 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       } else {
         log_->warn("PLAY", "shuffle command failed: %s", result.error.c_str());
       }
+      return;
+    case SpotifyOp::FetchLike:
+    case SpotifyOp::SetLike:
+      onLike(result);
       return;
     case SpotifyOp::Pause:
       if (job_.kind == JobKind::Play && job_.step == JobStep::PauseOtherResult) {
@@ -1272,6 +1286,168 @@ void PlaybackController::maybePoll() {
   have_polled_ = true;
 }
 
+void PlaybackController::resetLikeState() {
+  liked_ = false;
+  like_known_ = false;
+  like_request_active_ = false;
+  like_toggle_queued_ = false;
+  like_inflight_target_ = false;
+  like_track_id_.clear();
+  like_error_.clear();
+  like_retry_ms_ = 0;
+}
+
+bool PlaybackController::requestLikeCheck(const String& track_id) {
+  if (request_pending_ || spotify_->busy()) {
+    return false;
+  }
+  if (!spotify_->startFetchLike(track_id)) {
+    return false;
+  }
+  request_pending_ = true;
+  request_op_ = SpotifyOp::FetchLike;
+  return true;
+}
+
+bool PlaybackController::requestSetLike(const String& track_id, bool liked) {
+  if (request_pending_ || spotify_->busy()) {
+    return false;
+  }
+  if (!spotify_->startSetLike(track_id, liked)) {
+    return false;
+  }
+  request_pending_ = true;
+  request_op_ = SpotifyOp::SetLike;
+  like_inflight_target_ = liked;
+  return true;
+}
+
+void PlaybackController::maybeLike() {
+  if (spotify_ == nullptr || !spotify_->configured()) {
+    return;
+  }
+  if (!likeSupported()) {
+    return;
+  }
+  if (like_request_active_) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (like_retry_ms_ != 0 &&
+      static_cast<int32_t>(now - like_retry_ms_) < 0) {
+    return;
+  }
+  if (request_pending_ || spotify_->busy() || rateLimited(now)) {
+    return;
+  }
+  if (like_toggle_queued_) {
+    const bool target = liked_;
+    if (!requestSetLike(like_track_id_, target)) {
+      return;
+    }
+    like_request_active_ = true;
+    like_toggle_queued_ = false;
+    log_->info("PLAY", "like %s queued for '%s'",
+               target ? "save" : "remove", current_.track_name.c_str());
+    return;
+  }
+  if (!like_known_) {
+    if (!requestLikeCheck(like_track_id_)) {
+      return;
+    }
+    like_request_active_ = true;
+  }
+}
+
+void PlaybackController::onLike(const SpotifyResult& result) {
+  like_request_active_ = false;
+  if (like_track_id_.length() == 0 || result.track_id != like_track_id_ ||
+      result.track_id != current_.track_id) {
+    return;
+  }
+  if (result.op == SpotifyOp::FetchLike) {
+    if (!result.ok) {
+      like_known_ = false;
+      like_error_ = result.error;
+      like_retry_ms_ = millis() + 30000;
+      notifications_->emit("like.error", result.error.c_str());
+      log_->warn("PLAY", "like state failed: %s", result.error.c_str());
+    } else {
+      if (!like_toggle_queued_) {
+        liked_ = result.liked;
+      }
+      like_known_ = true;
+      like_error_.clear();
+      like_retry_ms_ = 0;
+      log_->debug("PLAY", "like state for '%s': %s",
+                  current_.track_name.c_str(),
+                  result.liked ? "liked" : "not liked");
+    }
+  } else if (result.op == SpotifyOp::SetLike) {
+    if (result.ok) {
+      if (!like_toggle_queued_) {
+        liked_ = result.liked;
+      }
+      like_known_ = true;
+      like_error_.clear();
+      like_retry_ms_ = 0;
+      notifications_->emit(result.liked ? "like.liked" : "like.unliked",
+                           current_.track_name.c_str());
+      log_->info("PLAY", "%s '%s'",
+                 result.liked ? "liked" : "unliked",
+                 current_.track_name.c_str());
+    } else {
+      like_toggle_queued_ = false;
+      liked_ = !result.liked;
+      like_known_ = true;
+      like_error_ = result.error;
+      like_retry_ms_ = millis() + 5000;
+      notifications_->emit("like.error", result.error.c_str());
+      log_->warn("PLAY", "like toggle failed: %s", result.error.c_str());
+    }
+  }
+  if (display_ != nullptr) {
+    display_->setLikeState(liked_, like_known_ && likeSupported());
+  }
+  ++state_revision_;
+  maybeLike();
+}
+
+bool PlaybackController::toggleLike(String& error) {
+  StateGuard guard(__FILE__, __LINE__);
+  error = "";
+  if (spotify_ == nullptr || !spotify_->configured()) {
+    error = "Spotify is not configured";
+    notifications_->emit("like.error", error.c_str());
+    return false;
+  }
+  if (!likeSupported()) {
+    error = "No current track to like";
+    notifications_->emit("like.no_track");
+    return false;
+  }
+  liked_ = !liked_;
+  like_known_ = true;
+  like_toggle_queued_ = true;
+  like_error_.clear();
+  like_retry_ms_ = 0;
+  ++state_revision_;
+  if (display_ != nullptr) {
+    display_->setLikeState(liked_, true);
+  }
+  maybeLike();
+  return true;
+}
+
+bool PlaybackController::toggleLike() {
+  String error;
+  const bool ok = toggleLike(error);
+  if (!ok) {
+    log_->info("PLAY", "like tap ignored: %s", error.c_str());
+  }
+  return ok;
+}
+
 void PlaybackController::syncActiveUserToken() {
   if (spotify_ == nullptr || selections_ == nullptr || registries_ == nullptr) {
     return;
@@ -1297,10 +1473,11 @@ void PlaybackController::syncActiveUserToken() {
   last_user_slot_ = slot;
   last_user_token_ = token;
   spotify_->setActiveRefreshToken(token, label);
-  // The device union and player session belong to the account whose token is
-  // now active. Force both on the next pass.
+  // The device union, player session and liked state belong to the account
+  // whose token is now active. Force all three on the next pass.
   devices_due_ = true;
   have_polled_ = false;
+  resetLikeState();
 }
 
 void PlaybackController::loop() {
@@ -1322,6 +1499,7 @@ void PlaybackController::loop() {
   tickJobs();
   maybeRefreshDevices();
   maybePoll();
+  maybeLike();
   maybeSendVolumeStep();
   maybePushVolume();
   maybePushRepeat();
@@ -1865,6 +2043,8 @@ String PlaybackController::statusJson() {
   appendEscaped(out, current_.device_name);
   out += "\",\"track\":\"";
   appendEscaped(out, current_.track_name);
+  out += "\",\"track_id\":\"";
+  appendEscaped(out, current_.track_id);
   out += "\",\"artist\":\"";
   appendEscaped(out, current_.artist_name);
   out += "\",\"context\":\"";
@@ -1879,7 +2059,17 @@ String PlaybackController::statusJson() {
   out += current_.shuffle ? "true" : "false";
   out += ",\"repeat\":\"";
   appendEscaped(out, current_.repeat);
-  out += "\"},\"stored_volume\":";
+  out += "\"},\"liked\":";
+  out += liked_ ? "true" : "false";
+  out += ",\"like_known\":";
+  out += like_known_ ? "true" : "false";
+  out += ",\"like_supported\":";
+  out += likeSupported() ? "true" : "false";
+  out += ",\"like_pending\":";
+  out += (like_request_active_ || like_toggle_queued_) ? "true" : "false";
+  out += ",\"like_error\":\"";
+  appendEscaped(out, like_error_);
+  out += "\",\"stored_volume\":";
   out += String(config_->config().stored_volume, 2);
   out += ",\"poll_ms\":";
   out += static_cast<unsigned long>(

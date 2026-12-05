@@ -5162,11 +5162,12 @@ Verification after the OTA:
   responses), and silence remains a zero-target read. No-tag baseline: 89
   polls over ~35 s, `failures=0`, `recoveries=0`, `ack_failures=0`,
   `response_timeouts=89`, poll time ~400 ms.
-- The tag-present half is not verified. The reader reported `tag1` empty in
-  every 0.13.28/0.13.29 sample, including after a forced recovery, so the tag
-  was not visible on the antenna during the run. With a confirmed tag the
-  expected result is `count=1`, `failures=0`, `recoveries=0`, and playback on
-  the selected device.
+- Tag-present verification on 0.13.31: tag `DB-C3-87-FE` on the antenna gave
+  1,079 polls, `failures=0`, `recoveries=0`, `ack_failures=0`,
+  `tag1=DB-C3-87-FE`, `count=1`, `max_response_ms=335` inside the 400 ms
+  window. The `response_timeouts` counter (426) is the empty-field silent
+  read, not a failure. The tag held stable and the media playlist queued to the
+  selected device.
 - The 0.11.2 soak (52,777 polls, 0 failures, 0 recoveries, 2 tags) remains the
   reference for a tag-present run.
 - OTA notes: the first 0.13.25 upload reached 100% then reported `Could Not
@@ -5175,8 +5176,8 @@ Verification after the OTA:
   0.13.29 also uploaded with the reader stopped. One 0.13.27 attempt failed
   authentication while the web server was busy with a tag play, a retry on a
   fresh host port succeeded. The temporary host ports
-  54324/54326/54328/54330/54332 were reverted to 54322. The 24 h soak was not
-  restarted.
+  54324/54326/54328/54330/54332/54334/54336 were reverted to 54322. The 24 h
+  soak was not restarted.
 - 0.13.29 WebKit recheck: palette, logo, favicon/apple-touch-icon, App
   credentials toggle and always-visible Users unchanged. Footer
   `firmware 0.13.29`, `UI build 2026-12-04.5`.
@@ -5189,10 +5190,117 @@ Verification after the OTA:
   {"tag":"57-85-5C-00","hold_ms":6000}` produced count 1 and the log
   `media 'Pine and Resin' ... queued on 'bazzite' for user 01`. The play then
   failed on `TLS connect failed for api.spotify.com`, not on target selection.
-  This confirms the software tag path and target order but not the physical
-  PN532 read.
-- Current state: 0.13.29, `vulpdex-60`, reader enabled, no physical tag
-  visible, zero failures and zero recoveries at rest. The next test needs a
-  confirmed tag on the antenna. If the tag is confirmed and `tag1` stays
-  empty, the PN532 is not returning NbTg=1 and the antenna/RF path is the open
-  item.
+  This confirms the software tag path and target order. The physical tag run
+  above confirms the PN532 read.
+- Current state: 0.13.31, `vulpdex-60`, reader enabled, tag `DB-C3-87-FE`
+  held with `count=1`, zero failures and zero recoveries. The reader
+  accounting and 400 ms window are verified with a real tag. Playback is
+  paused. The 24 h soak was not restarted.
+
+
+## Phase 17 — Like control (0.13.30-0.13.31)
+
+### Spotify library API
+
+- The authorize scope list now includes `user-library-modify`. Existing
+  per-user refresh tokens predate it and must re-authenticate (Spotify tab,
+  Add User again). The Spotify page states this.
+- New worker operations:
+  - `FetchLike`: `GET /v1/me/tracks/contains?ids=<track>` with the active
+    user's token, parses `[true|false]`.
+  - `SetLike`: `PUT /v1/me/tracks?ids=<track>` for like and
+    `DELETE /v1/me/tracks?ids=<track>` for unlike.
+- `SpotifyPlayerState` now carries `track_id` from `item.id`.
+- `SpotifyClient` exposes `library_modify` in `/api/spotify` and
+  `/api/status.spotify`, derived from the token scope string.
+- A 403 logs the first 160 bytes of Spotify's body and returns a clear
+  re-authenticate message for read or modify. Other failures keep the
+  transport/HTTP text.
+
+### Playback cache and endpoint
+
+- `PlaybackController` caches `liked` and `like_known` for the current
+  `track_id`. A track change resets the cache and queues a fetch. A toggle
+  flips the displayed state immediately, queues the write, and the result
+  confirms or reverts it. A second tap during an in-flight request is kept as
+  a queued desired state, so two quick taps produce two writes in order.
+- Fetch failures retry after 30 s, toggle failures after 5 s, so a 403 does
+  not spam the API.
+- `/api/status.playback` adds `liked`, `like_known`, `like_supported`,
+  `like_pending`, `like_error`, `player.track_id`.
+- `POST /api/like/toggle` returns
+  `{ok, liked, track, track_id, known, supported, error, spotify}`.
+
+### Button model and remap
+
+- Removed the 200 ms Play second-tap lockout, the 300 ms tap OFF window,
+  `pending_tap`, `play_lockout_ms` and `tap_off_ms`. A tap now fires on release
+  before 600 ms. A hold fires once at 600 ms. No tap follows a hold. Two quick
+  taps produce two independent actions.
+- Play/Stop: tap play/pause only. Play hold does nothing. A Play tap while a
+  menu is open neither commits the menu nor plays.
+- Like (new, sixth button): tap like/unlike. Hold opens the user menu and
+  release commits it. No users means no menu and no like. A held press never
+  likes. A Like tap while a menu is open is suppressed.
+- Random hold still opens the device menu and release commits it. Repeat hold
+  still enters LED brightness. Forward/Back holds still ramp volume.
+- Pin GPIO9, `INPUT_PULLUP`, 30 ms debounce, build override
+  `VULPDEX_LIKE_BUTTON_PIN`. GPIO9 is the BOOT strapping pin: holding Like at
+  power-on enters ROM download mode. The boot log warns about this and the
+  README repeats it.
+- `/api/debug/buttons` includes `like` (pin 9) and the injection accepts
+  `like` / `heart`.
+
+### OLED heart
+
+- `tools/gen_mdi_icons.py` now emits 12x12 bitmaps in addition to the 20x20
+  transport glyphs. `kMdiHeart` (F02D1) is filled and `kMdiHeartOutline`
+  (F02D5) is the outline, both extracted from
+  `firmware/fonts/materialdesignicons-webfont.ttf`.
+- Line 3 now clips the user label to x 0-56 and the device label to x 72-127.
+  The 12 px heart is drawn at x=58, y=26, centered in the gap. It is drawn
+  only when `now_playing_` is non-empty. The mirror reports
+  `line3.like.visible/liked/known/x/width`.
+
+### Web UI
+
+- Dashboard adds a Like button beside Now playing. Gold outline when not
+  liked, gold fill when liked, with the same palette tokens.
+- The button calls `POST /api/like/toggle`, updates the heart immediately, and
+  shows `like_error` inline. A toast reports liked, unliked, or the Spotify
+  refusal.
+- The Spotify Users card tells existing users to re-authenticate for
+  `user-library-modify`.
+
+### Live test evidence
+
+- 0.13.30 on the device, track `Latinoamérica` / `Seinekvn`.
+- OLED mirror: `line3.like` visible, `liked=false`, `known=true`, `x=58`,
+  `width=12`. User `Werner` ended before 56 and device `MSI` started at 111.
+- WebKit Dashboard: outline heart (`fill:none`, stroke `rgb(208,169,79)`),
+  text `Like`, error line shown. Calling `updateLike({liked:true})` produced
+  `liked` class, `aria-pressed=true`, text `Liked`, fill and stroke
+  `rgb(208,169,79)`. Screenshots `/tmp/vulpdex-like-outline.png` and
+  `/tmp/vulpdex-like-filled.png`.
+- Button injection, no track: `like` tap -> `like.no_track` notification,
+  `taps=1`, `refused=1`.
+- Button injection, menu: Like hold fired at 601 ms, opened the user menu,
+  release logged `Like release commits user menu: no change`, no like tap.
+  A Play tap during the open menu logged `Play tap suppressed: a menu is open`
+  and did not play or commit.
+- Double taps: Play `repeat=2` gave `taps=2`. Like `repeat=2` also gave
+  `taps=2`.
+- `POST /api/like/toggle` returned `{ok:true, liked:true, track:"Seinekvn"}`
+  immediately. In 0.13.30 the worker logged 403 for `user-library-modify`,
+  reverted `liked` to false and emitted `like.error` with the re-authenticate
+  text. In 0.13.31 the read path returned the new 403 message:
+  `Spotify refused the library request (HTTP 403). Re-authenticate this user
+  so the token grants user-library-read. If it persists, check the app's
+  Development Mode allowlist.` A later write attempt failed on
+  `TLS connect failed for api.spotify.com` and reverted with the same clear
+  error path. The token scope string shows `user-library-read` but not
+  `user-library-modify`, so the real like/unlike test is **PENDING USER
+  RE-AUTHENTICATION**.
+- Physical GPIO9 press is **PENDING OWNER WIRING**. The debug injection covers
+  the same service path.
+- Version 0.13.31. Reader protocol untouched. UI build `2026-12-05.1`.

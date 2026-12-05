@@ -32,6 +32,7 @@ struct SpotifyPlayerState {
   int volume_percent = -1;
   String context_uri;
   String track_name;
+  String track_id;
   String artist_name;
   String item_type;
   long progress_ms = 0;
@@ -54,6 +55,8 @@ enum class SpotifyOp : uint8_t {
   SetVolume,
   SetShuffle,
   SetRepeat,
+  FetchLike,
+  SetLike,
   Authorize,
 };
 
@@ -69,6 +72,8 @@ struct SpotifyResult {
   String display_name;  // Spotify display name for an authorization result
   String refresh_token; // never logged, only handed to the per-user store
   String scopes;
+  String track_id;      // FetchLike / SetLike target
+  bool liked = false;   // FetchLike result, or the SetLike target
 };
 
 // Phase 7: the Spotify Web API client.
@@ -100,6 +105,9 @@ class SpotifyClient {
   bool authRejected() const;
   String account() const;
   String scopes() const;
+  // True when the active token was granted user-library-modify. Existing
+  // refresh tokens must re-authenticate to add it.
+  bool libraryModify() const;
   String lastError() const;
   int lastStatus() const;
   int lastRetryAfter() const { return last_retry_after_; }
@@ -138,6 +146,10 @@ class SpotifyClient {
   bool startSetVolume(const String& device_id, int percent);
   bool startSetShuffle(const String& device_id, bool on);
   bool startSetRepeat(const String& device_id, const String& state);
+  // Liked Songs. FetchLike reads GET /v1/me/tracks/contains, SetLike uses
+  // PUT/DELETE /v1/me/tracks. Both use the active user's token.
+  bool startFetchLike(const String& track_id);
+  bool startSetLike(const String& track_id, bool liked);
   // Authorization Code + PKCE exchange. Runs in the existing TLS worker so it
   // does not add a second large stack during login. The caller waits on the
   // returned result for up to timeout_ms.
@@ -212,6 +224,7 @@ class SpotifyClient {
     String last_error;
     String account;
     String scopes;
+    bool library_modify = false;
   };
 
   struct HostCache {
@@ -259,6 +272,8 @@ class SpotifyClient {
   bool setVolume(const String& device_id, int percent, String& error);
   bool setShuffle(const String& device_id, bool on, String& error);
   bool setRepeat(const String& device_id, const String& state, String& error);
+  bool fetchLike(const String& track_id, bool& liked, String& error);
+  bool setLike(const String& track_id, bool liked, String& error);
 
   static String urlEncode(const String& value);
   static String base64Encode(const String& value);

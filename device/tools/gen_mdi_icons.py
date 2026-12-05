@@ -23,6 +23,7 @@ FONT_PATH = os.path.join(ROOT, "..", "firmware", "fonts",
 TARGET = os.path.join(ROOT, "src", "mdi_icons.h")
 
 SIZE = 20
+SMALL_SIZE = 12
 GLYPHS = [
     ("kMdiPlay", 0xF040A, "play (transport playing)"),
     ("kMdiPause", 0xF03E4, "pause (transport paused)"),
@@ -35,9 +36,14 @@ GLYPHS = [
     ("kMdiAutoFix", 0xF0068, "auto-fix (play mode Random Enhanced)"),
 ]
 
+SMALL_GLYPHS = [
+    ("kMdiHeart", 0xF02D1, "heart filled"),
+    ("kMdiHeartOutline", 0xF02D5, "heart outline"),
+]
 
-def render_glyph(font, codepoint):
-    """Return a centered 20x20 1-bit mask for one codepoint."""
+
+def render_glyph(font, codepoint, size=SIZE):
+    """Return a centered size x size 1-bit mask for one codepoint."""
     canvas = Image.new("L", (64, 64), 0)
     draw = ImageDraw.Draw(canvas)
     draw.text((12, 8), chr(codepoint), font=font, fill=255)
@@ -46,40 +52,49 @@ def render_glyph(font, codepoint):
     if bbox is None:
         raise RuntimeError("codepoint U+%05X rendered no ink" % codepoint)
     glyph = ink.crop(bbox)
-    if glyph.width > SIZE or glyph.height > SIZE:
+    if glyph.width > size or glyph.height > size:
         raise RuntimeError("codepoint U+%05X is %dx%d, larger than %dx%d" %
-                           (codepoint, glyph.width, glyph.height, SIZE, SIZE))
-    cell = Image.new("L", (SIZE, SIZE), 0)
-    cell.paste(glyph, ((SIZE - glyph.width) // 2, (SIZE - glyph.height) // 2))
+                           (codepoint, glyph.width, glyph.height, size, size))
+    cell = Image.new("L", (size, size), 0)
+    cell.paste(glyph, ((size - glyph.width) // 2, (size - glyph.height) // 2))
     return cell
 
 
 def pack(cell):
-    """Pack 20 rows MSB-first, three bytes per row."""
+    """Pack rows MSB-first, enough bytes per row for the cell width."""
     data = bytearray()
-    for y in range(SIZE):
-        for byte_index in range(3):
+    stride = (cell.width + 7) // 8
+    for y in range(cell.height):
+        for byte_index in range(stride):
             value = 0
             for bit in range(8):
                 x = byte_index * 8 + bit
-                if x < SIZE and cell.getpixel((x, y)):
+                if x < cell.width and cell.getpixel((x, y)):
                     value |= 0x80 >> bit
             data.append(value)
     return bytes(data)
+
+
+def make_block(font, name, codepoint, note, size, length):
+    cell = render_glyph(font, codepoint, size)
+    data = pack(cell)
+    rows = []
+    for offset in range(0, len(data), 12):
+        rows.append("    " + ",".join("0x%02x" % byte
+                                      for byte in data[offset:offset + 12]) + ",")
+    return ("// %s U+%05X (%dx%d)\nstatic const uint8_t %s[%d] PROGMEM = {\n%s\n};" %
+            (note, codepoint, size, size, name, length, "\n".join(rows)))
 
 
 def main():
     font = ImageFont.truetype(FONT_PATH, SIZE)
     blocks = []
     for name, codepoint, note in GLYPHS:
-        cell = render_glyph(font, codepoint)
-        data = pack(cell)
-        rows = []
-        for offset in range(0, len(data), 12):
-            rows.append("    " + ",".join("0x%02x" % byte
-                                          for byte in data[offset:offset + 12]) + ",")
-        blocks.append("// %s U+%05X\nstatic const uint8_t %s[60] PROGMEM = {\n%s\n};" %
-                      (note, codepoint, name, "\n".join(rows)))
+        blocks.append(make_block(font, name, codepoint, note, SIZE, 60))
+    small_font = ImageFont.truetype(FONT_PATH, SMALL_SIZE)
+    for name, codepoint, note in SMALL_GLYPHS:
+        blocks.append(make_block(small_font, name, codepoint, note, SMALL_SIZE,
+                                 SMALL_SIZE * ((SMALL_SIZE + 7) // 8)))
 
     content = """#pragma once
 
@@ -93,6 +108,9 @@ def main():
 static constexpr uint8_t kMdiIconWidth = 20;
 static constexpr uint8_t kMdiIconHeight = 20;
 static constexpr uint8_t kMdiIconStride = 3;
+static constexpr uint8_t kMdiSmallWidth = 12;
+static constexpr uint8_t kMdiSmallHeight = 12;
+static constexpr uint8_t kMdiSmallStride = 2;
 
 %s
 """ % "\n\n".join(blocks)
@@ -106,7 +124,7 @@ static constexpr uint8_t kMdiIconStride = 3;
     with open(TARGET, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(content)
     print("mdi_icons: wrote %d icons to %s" %
-          (len(GLYPHS), os.path.relpath(TARGET, ROOT)))
+          (len(GLYPHS) + len(SMALL_GLYPHS), os.path.relpath(TARGET, ROOT)))
 
 
 if __name__ == "__main__":

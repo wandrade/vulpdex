@@ -91,6 +91,11 @@ class DisplayService {
   // Status line 2 source (Phase 7). An empty string clears the line as soon as
   // the cartridge leaves, regardless of the stored value.
   void setNowPlaying(const String& text) { now_playing_ = text; }
+  // Liked Songs state for the current track. known=false draws the outline.
+  void setLikeState(bool liked, bool known) {
+    like_liked_ = liked && known;
+    like_known_ = known;
+  }
   // Phase 7: progress is fed by the Spotify poll and mirrored for evidence.
   void setPlaybackProgress(long progress_ms, long duration_ms) {
     playback_progress_ms_ = progress_ms;
@@ -287,6 +292,11 @@ class DisplayService {
   bool l3_device_right_ = false;
   bool l3_device_offline_ = false;
   bool l3_device_clipped_ = false;
+  bool like_liked_ = false;
+  bool like_known_ = false;
+  bool l3_like_visible_ = false;
+  bool l3_liked_ = false;
+  int l3_like_x_ = 58;
   String active_tag_;
   int active_slot_ = 0;
   String active_playlist_;

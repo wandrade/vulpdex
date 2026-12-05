@@ -59,6 +59,22 @@ void drawMdiIconAt(int x, int y, const uint8_t* icon) {
   }
 }
 
+bool mdiSmallPixel(const uint8_t* icon, int x, int y) {
+  const uint8_t value =
+      pgm_read_byte(icon + y * kMdiSmallStride + (x >> 3));
+  return (value & (0x80 >> (x & 7))) != 0;
+}
+
+void drawMdiSmallIconAt(int x, int y, const uint8_t* icon) {
+  for (uint8_t row = 0; row < kMdiSmallHeight; ++row) {
+    for (uint8_t col = 0; col < kMdiSmallWidth; ++col) {
+      if (mdiSmallPixel(icon, col, row)) {
+        g_display.drawPixel(x + col, y + row);
+      }
+    }
+  }
+}
+
 bool deadlineActive(uint32_t now, uint32_t until) {
   return until != 0 && static_cast<int32_t>(now - until) < 0;
 }
@@ -1329,22 +1345,22 @@ void DisplayService::renderStatus(uint32_t now) {
   // Line 3: user left, device right.
   l3_user_ = user_label;
   l3_device_ = device_label;
-  g_display.setClipWindow(0, 26, 61, 38);
+  g_display.setClipWindow(0, 26, 56, 38);
   if (user_label.length() > 0) {
     l3_user_x_ = 0;
-    l3_user_clipped_ = textWidth(kFont10, user_label) > 61;
+    l3_user_clipped_ = textWidth(kFont10, user_label) > 56;
     textTop(0, 26, kFont10, user_label);
   }
   g_display.setMaxClipWindow();
 
-  g_display.setClipWindow(66, 26, 127, 38);
+  g_display.setClipWindow(72, 26, 127, 38);
   if (device_label.length() > 0) {
     const int device_width = textWidth(kFont10, device_label);
     l3_device_offline_ = device_offline;
     if (device_offline) {
       const int marker_width = zzWidth(0);
       const int block = marker_width + device_width;
-      if (block <= 61) {
+      if (block <= 56) {
         const int x = 127 - block;
         l3_device_x_ = x;
         l3_device_right_ = true;
@@ -1352,26 +1368,37 @@ void DisplayService::renderStatus(uint32_t now) {
         drawZz(x, 26, 0);
         textTop(x + marker_width, 26, kFont10, device_label);
       } else {
-        l3_device_x_ = 66;
+        l3_device_x_ = 72;
         l3_device_right_ = false;
         l3_device_clipped_ = true;
-        drawZz(66, 26, 0);
-        textTop(66 + marker_width, 26, kFont10, device_label);
+        drawZz(72, 26, 0);
+        textTop(72 + marker_width, 26, kFont10, device_label);
       }
-    } else if (device_width <= 61) {
+    } else if (device_width <= 56) {
       const int x = 127 - device_width;
       l3_device_x_ = x;
       l3_device_right_ = true;
       l3_device_clipped_ = false;
       textTop(x, 26, kFont10, device_label);
     } else {
-      l3_device_x_ = 66;
+      l3_device_x_ = 72;
       l3_device_right_ = false;
       l3_device_clipped_ = true;
-      textTop(66, 26, kFont10, device_label);
+      textTop(72, 26, kFont10, device_label);
     }
   }
   g_display.setMaxClipWindow();
+
+  // Liked Songs heart, centered between the user and device columns. It is
+  // drawn only while a track exists, so an empty player leaves line 3 as it
+  // was. The 12 px cell occupies x 58-69 and clears both text clips.
+  l3_like_visible_ = now_playing_.length() > 0;
+  l3_liked_ = like_liked_;
+  if (l3_like_visible_) {
+    l3_like_x_ = 58;
+    drawMdiSmallIconAt(l3_like_x_, 26,
+                       l3_liked_ ? kMdiHeart : kMdiHeartOutline);
+  }
 
   g_display.drawLine(0, kDividerY, 127, kDividerY);
 
@@ -1721,6 +1748,16 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += l3_device_clipped_ ? "true" : "false";
   out += ",\"offline\":";
   out += l3_device_offline_ ? "true" : "false";
+  out += "},\"like\":{\"visible\":";
+  out += l3_like_visible_ ? "true" : "false";
+  out += ",\"liked\":";
+  out += l3_liked_ ? "true" : "false";
+  out += ",\"known\":";
+  out += like_known_ ? "true" : "false";
+  out += ",\"x\":";
+  out += String(l3_like_x_);
+  out += ",\"width\":";
+  out += String(kMdiSmallWidth);
   out += "}}";
 
   buildMenuModel();

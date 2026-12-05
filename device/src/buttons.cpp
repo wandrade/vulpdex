@@ -11,12 +11,19 @@
 #include "notification.h"
 #include "registries.h"
 
+#ifndef VULPDEX_LIKE_BUTTON_PIN
+// GPIO9 is the BOOT strapping pin. Holding Like while powering on enters the
+// ROM download mode. Move it with -DVULPDEX_LIKE_BUTTON_PIN=<gpio> if the
+// owner wires the sixth button elsewhere.
+#define VULPDEX_LIKE_BUTTON_PIN 9
+#endif
+
 namespace {
 
-// Plan 1.5 and 5.4. Order matches ButtonId.
-const uint8_t kPins[] = {0, 1, 2, 3, 8};
+// Plan 1.5 and 5.4 plus Like. Order matches ButtonId.
+const uint8_t kPins[] = {0, 1, 2, 3, 8, VULPDEX_LIKE_BUTTON_PIN};
 const char* const kNames[] = {"play", "backward", "forward", "random",
-                              "repeat"};
+                              "repeat", "like"};
 
 // LED configure holds the brightness screen for the whole Repeat press. The
 // deadline is dropped to zero on release.
@@ -94,6 +101,10 @@ bool buttonFromName(const String& name, ButtonId& out) {
     out = ButtonId::Repeat;
     return true;
   }
+  if (value == "like" || value == "heart") {
+    out = ButtonId::Like;
+    return true;
+  }
   return false;
 }
 
@@ -163,12 +174,17 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
   begun_ = true;
 
   log.info("BTN",
-           "five buttons ready: Play GPIO0, Backward GPIO1, Forward GPIO2, "
-           "Random GPIO3, Repeat GPIO8; debounce %lu ms, hold %lu ms, tap "
-           "OFF %lu ms (Play none)",
+           "six buttons ready: Play GPIO0, Backward GPIO1, Forward GPIO2, "
+           "Random GPIO3, Repeat GPIO8, Like GPIO%u; debounce %lu ms, hold "
+           "%lu ms, tap on release before %lu ms, no double-tap window",
+           static_cast<unsigned>(VULPDEX_LIKE_BUTTON_PIN),
            static_cast<unsigned long>(kDebounceMs),
            static_cast<unsigned long>(kHoldMs),
-           static_cast<unsigned long>(kTapOffMs));
+           static_cast<unsigned long>(kHoldMs));
+  log.warn("BTN",
+           "Like is on GPIO%u, the BOOT strapping pin: holding it while "
+           "powering on enters download mode",
+           static_cast<unsigned>(VULPDEX_LIKE_BUTTON_PIN));
 }
 
 uint32_t ButtonService::pinLevel(ButtonId button) const {
@@ -228,19 +244,6 @@ void ButtonService::loop() {
     }
   }
 
-  // Taps fire only after the button has stayed released for the OFF window.
-  // Play is handled directly in onRelease and never reaches this loop.
-  for (int i = 0; i < kButtonCount; ++i) {
-    Input& in = inputs_[i];
-    if (!in.pending_tap || in.stable_pressed) {
-      continue;
-    }
-    if (now - in.release_ms >= kTapOffMs) {
-      in.pending_tap = false;
-      fireTap(static_cast<ButtonId>(i), now);
-    }
-  }
-
   tickVolumeRamp(now);
   tickBrightnessRamp(now);
 
@@ -268,7 +271,6 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   in.presses++;
   in.press_start_ms = now;
   in.hold_fired = false;
-  in.pending_tap = false;
   recordEvent(in, "press", now);
 
   if (display_ != nullptr) {
@@ -325,25 +327,30 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
 
   switch (button) {
     case ButtonId::Play:
+      // Play is dedicated to play/pause. A hold has no action.
+      break;
+
+    case ButtonId::Like:
       if (menuOpen()) {
-        // Play commits an open menu on release. A second hold must not stack
-        // the user menu on top of it.
         in.suppressed++;
         if (log_ != nullptr) {
-          log_->info("BTN", "Play hold suppressed: a menu is open");
+          log_->info("BTN", "Like hold suppressed: a menu is open");
         }
         break;
       }
       if (display_ == nullptr || !display_->openMenu(false)) {
-        // Feature 80: no users, do nothing and suppress the play. The release
-        // sees hold_fired and will not toggle playback.
+        // No users: do nothing. hold_fired stays true so the release will not
+        // toggle the like.
         if (log_ != nullptr) {
           log_->info("BTN",
-                     "Play hold: no users registered, menu not opened and "
-                     "play suppressed");
+                     "Like hold: no users registered, menu not opened and "
+                     "like suppressed");
         }
-      } else if (log_ != nullptr) {
-        log_->info("BTN", "Play hold opens the user menu");
+      } else {
+        like_menu_opened_ = true;
+        if (log_ != nullptr) {
+          log_->info("BTN", "Like hold opens the user menu");
+        }
       }
       break;
 
@@ -415,22 +422,40 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
   switch (button) {
     case ButtonId::Play:
       if (menuOpen()) {
-        const bool device = display_->menuIsDevice();
-        const bool committed = display_->commitMenu();
-        recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
+        // Play is play/pause only. A tap while a menu is open neither commits
+        // the menu nor starts playback.
+        in.suppressed++;
+        recordEvent(in, "tap_suppressed_menu", now);
         if (log_ != nullptr) {
-          log_->info("BTN", "Play release commits %s menu: %s",
-                     device ? "device" : "user",
+          log_->info("BTN", "Play tap suppressed: a menu is open");
+        }
+        return;
+      }
+      if (in.hold_fired) {
+        // Play hold has no action.
+        return;
+      }
+      tapPlay(now);
+      return;
+
+    case ButtonId::Like:
+      if (like_menu_opened_) {
+        const bool committed =
+            display_ != nullptr && display_->commitMenu();
+        like_menu_opened_ = false;
+        recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit",
+                    now);
+        if (log_ != nullptr) {
+          log_->info("BTN", "Like release commits user menu: %s",
                      committed ? "selection changed" : "no change");
         }
         return;
       }
       if (in.hold_fired) {
-        // The hold opened the user menu (and its release was handled above),
-        // or no user was registered and the play is suppressed.
+        // A suppressed hold (menu already open, or no users) must not like.
         return;
       }
-      tapPlay(now);
+      fireTap(ButtonId::Like, now);
       return;
 
     case ButtonId::Backward:
@@ -443,8 +468,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (in.hold_fired) {
         return;
       }
-      in.pending_tap = true;
-      in.release_ms = now;
+      fireTap(button, now);
       return;
 
     case ButtonId::Random:
@@ -463,8 +487,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (in.hold_fired) {
         return;
       }
-      in.pending_tap = true;
-      in.release_ms = now;
+      fireTap(ButtonId::Random, now);
       return;
 
     case ButtonId::Repeat:
@@ -475,8 +498,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (in.hold_fired) {
         return;
       }
-      in.pending_tap = true;
-      in.release_ms = now;
+      fireTap(ButtonId::Repeat, now);
       return;
 
     case ButtonId::Count:
@@ -486,18 +508,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
 
 void ButtonService::tapPlay(uint32_t now) {
   Input& in = inputs_[static_cast<int>(ButtonId::Play)];
-  if (has_play_tap_ && now - last_play_tap_ms_ < kPlayLockoutMs) {
-    in.suppressed++;
-    recordEvent(in, "tap_ignored_lockout", now);
-    if (log_ != nullptr) {
-      log_->info("BTN",
-                 "Play tap ignored: %lu ms since the last tap (200 ms window)",
-                 static_cast<unsigned long>(now - last_play_tap_ms_));
-    }
-    return;
-  }
-  has_play_tap_ = true;
-  last_play_tap_ms_ = now;
   in.taps++;
   recordEvent(in, "tap", now);
 
@@ -631,6 +641,27 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       if (log_ != nullptr) {
         log_->info("BTN", "Repeat tap: repeat %s -> %s", repeatName(repeat),
                    repeatName(next));
+      }
+      return;
+    }
+
+    case ButtonId::Like: {
+      if (menuOpen()) {
+        in.suppressed++;
+        recordEvent(in, "tap_suppressed_menu", now);
+        if (log_ != nullptr) {
+          log_->info("BTN", "Like tap suppressed: a menu is open");
+        }
+        return;
+      }
+      in.taps++;
+      recordEvent(in, "tap", now);
+      const bool ok = sink_ != nullptr && sink_->toggleLike();
+      if (!ok) {
+        in.refused++;
+      }
+      if (log_ != nullptr) {
+        log_->info("BTN", "Like tap -> like toggle%s", ok ? "" : " refused");
       }
       return;
     }
@@ -863,7 +894,8 @@ bool ButtonService::inject(const String& button, const String& event,
   }
   ButtonId id;
   if (!buttonFromName(button, id)) {
-    message = "unknown button (play, backward, forward, random, repeat)";
+    message =
+        "unknown button (play, backward, forward, random, repeat, like)";
     return false;
   }
   String action = event;
@@ -937,10 +969,6 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   body += static_cast<unsigned long>(kDebounceMs);
   body += ",\"hold_ms\":";
   body += static_cast<unsigned long>(kHoldMs);
-  body += ",\"tap_off_ms\":";
-  body += static_cast<unsigned long>(kTapOffMs);
-  body += ",\"play_lockout_ms\":";
-  body += static_cast<unsigned long>(kPlayLockoutMs);
   body += ",\"ramp_ms\":";
   body += static_cast<unsigned long>(kRampMs);
   body += ",\"menu_open\":";
@@ -957,16 +985,6 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   body += static_cast<unsigned>(config_->config().led_brightness);
   body += ",\"stored_volume\":";
   body += String(config_->config().stored_volume, 2);
-  body += ",\"play_lockout_remaining_ms\":";
-  if (has_play_tap_) {
-    const uint32_t now = millis();
-    const uint32_t elapsed = now - last_play_tap_ms_;
-    body += static_cast<unsigned long>(elapsed < kPlayLockoutMs
-                                           ? kPlayLockoutMs - elapsed
-                                           : 0);
-  } else {
-    body += "0";
-  }
   body += ",\"volume_ramp\":{\"active\":";
   body += (volume_ramp_active_ ? "true" : "false");
   body += ",\"direction\":";
@@ -1014,8 +1032,6 @@ void ButtonService::appendButtonJson(String& body, bool full) {
     body += (in.stable_pressed ? "true" : "false");
     body += ",\"hold_fired\":";
     body += (in.hold_fired ? "true" : "false");
-    body += ",\"pending_tap\":";
-    body += (in.pending_tap ? "true" : "false");
     body += ",\"presses\":";
     body += static_cast<unsigned long>(in.presses);
     body += ",\"taps\":";

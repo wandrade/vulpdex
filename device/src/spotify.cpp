@@ -51,6 +51,10 @@ const char* opName(SpotifyOp op) {
       return "shuffle";
     case SpotifyOp::SetRepeat:
       return "repeat";
+    case SpotifyOp::FetchLike:
+      return "fetch_like";
+    case SpotifyOp::SetLike:
+      return "set_like";
     case SpotifyOp::Authorize:
       return "authorize";
     case SpotifyOp::None:
@@ -134,8 +138,8 @@ String randomUrlToken(size_t length) {
 const char kAuthorizeScopes[] =
     "user-read-private user-read-email playlist-read-private "
     "playlist-read-collaborative user-modify-playback-state user-library-read "
-    "user-follow-read user-read-playback-state user-read-recently-played "
-    "user-read-playback-position user-top-read";
+    "user-library-modify user-follow-read user-read-playback-state "
+    "user-read-recently-played user-read-playback-position user-top-read";
 
 }  // namespace
 
@@ -270,6 +274,18 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
     case SpotifyOp::SetRepeat:
       result.ok = setRepeat(job.a, job.b, result.error);
       break;
+    case SpotifyOp::FetchLike: {
+      bool liked = false;
+      result.ok = fetchLike(job.a, liked, result.error);
+      result.track_id = job.a;
+      result.liked = liked;
+      break;
+    }
+    case SpotifyOp::SetLike:
+      result.ok = setLike(job.a, job.flag, result.error);
+      result.track_id = job.a;
+      result.liked = job.flag;
+      break;
     case SpotifyOp::Authorize:
       result.ok = authorize(job.a, job.b, job.c, result);
       break;
@@ -350,6 +366,14 @@ bool SpotifyClient::startSetShuffle(const String& device_id, bool on) {
 bool SpotifyClient::startSetRepeat(const String& device_id,
                                    const String& state) {
   return enqueue(SpotifyOp::SetRepeat, device_id, state);
+}
+
+bool SpotifyClient::startFetchLike(const String& track_id) {
+  return enqueue(SpotifyOp::FetchLike, track_id);
+}
+
+bool SpotifyClient::startSetLike(const String& track_id, bool liked) {
+  return enqueue(SpotifyOp::SetLike, track_id, String(), 0, liked);
 }
 
 bool SpotifyClient::startAuthorize(const String& code,
@@ -442,6 +466,7 @@ void SpotifyClient::publishSnapshot() {
   snapshot.last_error = last_error_;
   snapshot.account = account_;
   snapshot.scopes = scopes_;
+  snapshot.library_modify = scopes_.indexOf("user-library-modify") >= 0;
   xSemaphoreTake(snapshot_mutex_, portMAX_DELAY);
   snapshot_ = std::move(snapshot);
   xSemaphoreGive(snapshot_mutex_);
@@ -464,6 +489,10 @@ bool SpotifyClient::authFailed() const { return snapshotCopy().auth_failed; }
 bool SpotifyClient::authRejected() const { return snapshotCopy().auth_rejected; }
 String SpotifyClient::account() const { return snapshotCopy().account; }
 String SpotifyClient::scopes() const { return snapshotCopy().scopes; }
+
+bool SpotifyClient::libraryModify() const {
+  return snapshotCopy().library_modify;
+}
 String SpotifyClient::lastError() const { return snapshotCopy().last_error; }
 int SpotifyClient::lastStatus() const { return snapshotCopy().last_status; }
 
@@ -851,7 +880,9 @@ String SpotifyClient::configJson() const {
   appendEscaped(out, s.account);
   out += "\",\"scopes\":\"";
   appendEscaped(out, s.scopes);
-  out += "\",\"token_state\":\"";
+  out += "\",\"library_modify\":";
+  out += s.library_modify ? "true" : "false";
+  out += ",\"token_state\":\"";
   out += s.token_valid ? "valid" : (s.token_present ? "expired" : "none");
   out += "\",\"expires_in_s\":";
   out += static_cast<unsigned long>((s.expires_in_ms + 999) / 1000);
@@ -883,6 +914,8 @@ String SpotifyClient::stateJson() const {
   out += s.configured ? "true" : "false";
   out += ",\"busy\":";
   out += busy_ ? "true" : "false";
+  out += ",\"library_modify\":";
+  out += s.library_modify ? "true" : "false";
   out += ",\"token\":\"";
   out += s.token_valid ? "valid" : (s.token_present ? "expired" : "none");
   out += "\",\"expires_in_s\":";
@@ -1552,6 +1585,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   const JsonValue* item = root->get("item");
   if (item != nullptr && item->isObject()) {
     out.track_name = jsonString(item->get("name"), "");
+    out.track_id = jsonString(item->get("id"), "");
     out.item_type = jsonString(item->get("type"), "");
     out.duration_ms = jsonLong(item->get("duration_ms"), 0);
     const JsonValue* artists = item->get("artists");
@@ -1648,6 +1682,83 @@ bool SpotifyClient::setRepeat(const String& device_id, const String& state,
                 "&device_id=" + urlEncode(device_id);
   Result result = request("PUT", path, String());
   return commandOk(result, error);
+}
+
+bool SpotifyClient::fetchLike(const String& track_id, bool& liked,
+                              String& error) {
+  liked = false;
+  error = "";
+  if (track_id.length() == 0) {
+    error = "no track id";
+    return false;
+  }
+  Result result = request(
+      "GET", "/v1/me/tracks/contains?ids=" + urlEncode(track_id));
+  if (!result.transport) {
+    error = result.error.length() > 0 ? result.error : String("transport error");
+    return false;
+  }
+  if (result.status == 403) {
+    if (log_ != nullptr) {
+      log_->warn("SPOT", "library read 403: %.160s", result.body.c_str());
+    }
+    error =
+        "Spotify refused the library request (HTTP 403). Re-authenticate this "
+        "user so the token grants user-library-read. If it persists, check the "
+        "app's Development Mode allowlist.";
+    return false;
+  }
+  if (!statusJsonOk(result.status)) {
+    error = String("HTTP ") + result.status;
+    return false;
+  }
+  JsonDoc doc;
+  String parse_error;
+  if (!doc.parse(result.body, parse_error)) {
+    error = String("contains response is not valid JSON: ") + parse_error;
+    return false;
+  }
+  const JsonValue* root = doc.root();
+  if (root == nullptr || !root->isArray() || root->items.empty()) {
+    error = "contains response is not a non-empty array";
+    return false;
+  }
+  const JsonValue* first = root->items[0];
+  if (first == nullptr || first->type != JsonValue::kBool) {
+    error = "contains response is not boolean";
+    return false;
+  }
+  liked = first->boolean;
+  return true;
+}
+
+bool SpotifyClient::setLike(const String& track_id, bool liked,
+                            String& error) {
+  error = "";
+  if (track_id.length() == 0) {
+    error = "no track id";
+    return false;
+  }
+  Result result = request(liked ? "PUT" : "DELETE",
+                          "/v1/me/tracks?ids=" + urlEncode(track_id));
+  if (result.transport && statusOk(result.status)) {
+    return true;
+  }
+  if (result.transport && result.status == 403) {
+    if (log_ != nullptr) {
+      log_->warn("SPOT", "library write 403: %.160s", result.body.c_str());
+    }
+    error =
+        "Spotify refused the like change (HTTP 403). Re-authenticate this user "
+        "so the token grants user-library-modify (Add User again).";
+    return false;
+  }
+  if (!result.transport) {
+    error = result.error.length() > 0 ? result.error : String("transport error");
+  } else {
+    error = String("HTTP ") + result.status;
+  }
+  return false;
 }
 
 void SpotifyClient::setError(const String& error) { last_error_ = error; }

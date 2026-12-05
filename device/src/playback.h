@@ -58,6 +58,21 @@ class PlaybackController : public DeviceSourceProvider,
   bool next() override;
   bool previous() override;
   bool volumeStep(float delta) override;
+  // Physical Like button. Optimistic and queued through the Spotify worker.
+  bool toggleLike() override;
+
+  // REST like control. Returns true when the toggle was accepted, even though
+  // the Spotify write is asynchronous. On false, error explains why.
+  bool toggleLike(String& error);
+  bool liked() const { return liked_; }
+  bool likeKnown() const { return like_known_; }
+  bool likeSupported() const {
+    return current_.valid && current_.item_type == "track" &&
+           current_.track_id.length() > 0;
+  }
+  String trackId() const { return current_.track_id; }
+  String trackName() const { return current_.track_name; }
+  String likeError() const { return like_error_; }
 
   // Phase 8 primitives, also driven by the marked debug endpoint.
   bool playContext(const String& playlist_uri, const String& source_name,
@@ -142,6 +157,11 @@ class PlaybackController : public DeviceSourceProvider,
   void detectTargetChange();
   void maybeRefreshDevices();
   void maybePoll();
+  void maybeLike();
+  void onLike(const SpotifyResult& result);
+  bool requestLikeCheck(const String& track_id);
+  bool requestSetLike(const String& track_id, bool liked);
+  void resetLikeState();
   void maybeSendVolumeStep();
   void maybePushVolume();
   void maybePushRepeat();
@@ -227,6 +247,14 @@ class PlaybackController : public DeviceSourceProvider,
 
   bool request_pending_ = false;
   SpotifyOp request_op_ = SpotifyOp::None;
+  bool liked_ = false;
+  bool like_known_ = false;
+  bool like_request_active_ = false;
+  bool like_toggle_queued_ = false;
+  bool like_inflight_target_ = false;
+  String like_track_id_;
+  String like_error_;
+  uint32_t like_retry_ms_ = 0;
   SpotifyOp last_result_op_ = SpotifyOp::None;
   bool last_result_ok_ = false;
   String last_result_error_;

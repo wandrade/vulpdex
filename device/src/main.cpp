@@ -1755,6 +1755,32 @@ void handleDebugPlaybackPost() {
   sendJson(200, body);
 }
 
+void handleLikeToggle() {
+  if (!requirePin()) {
+    return;
+  }
+  String error;
+  const bool ok = playback.toggleLike(error);
+  String body = "{\"ok\":";
+  body += boolJson(ok);
+  body += ",\"liked\":";
+  body += boolJson(playback.liked());
+  body += ",\"track\":\"";
+  body += jsonEscape(playback.trackName().c_str());
+  body += "\",\"track_id\":\"";
+  body += jsonEscape(playback.trackId().c_str());
+  body += "\",\"known\":";
+  body += boolJson(playback.likeKnown());
+  body += ",\"supported\":";
+  body += boolJson(playback.likeSupported());
+  body += ",\"error\":\"";
+  body += jsonEscape(ok ? "" : error.c_str());
+  body += "\",\"spotify\":";
+  body += spotify.stateJson();
+  body += '}';
+  sendJson(200, body);
+}
+
 void appendSettingsFields(String& body) {
   const DeviceConfig& cfg = config.config();
   body += "\"settings\":{\"user\":\"";
@@ -4232,6 +4258,7 @@ void setup() {
   server.on("/api/pin/verify", HTTP_POST, handlePinVerify);
   server.on("/api/pin", HTTP_PUT, handlePinPut);
   server.on("/api/status", HTTP_GET, handleStatus);
+  server.on("/api/like/toggle", HTTP_POST, handleLikeToggle);
   server.on("/api/notifications", HTTP_GET, handleNotifications);
   server.on("/api/notifications/catalogue", HTTP_GET,
             handleNotificationsCatalogue);

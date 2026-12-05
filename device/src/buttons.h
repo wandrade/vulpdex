@@ -9,13 +9,15 @@ class LedService;
 class Registries;
 class NotificationService;
 
-// Phase 5: five active-low buttons (plan features 78-84).
+// Phase 5: six active-low buttons (plan features 78-84 plus Like).
 //
-// Pins are fixed by plan 1.5: Play/Stop GPIO0, Backward GPIO1, Forward GPIO2,
-// Random GPIO3, Repeat GPIO8. Every input is INPUT_PULLUP and a press pulls it
-// low. Debounce is 30 ms, a press held 600 ms fires a hold, and a tap fires
-// after the button has been released for 300 ms. Play is the exception: its tap
-// has no off window and fires on release.
+// Pins: Play/Stop GPIO0, Backward GPIO1, Forward GPIO2, Random GPIO3, Repeat
+// GPIO8, Like GPIO9 (the BOOT strapping pin; override with
+// VULPDEX_LIKE_BUTTON_PIN). Every input is INPUT_PULLUP and a press pulls it
+// low. Debounce is 30 ms. A press held 600 ms fires exactly one hold. A tap is
+// press plus release before 600 ms and fires exactly one tap on release. There
+// is no double-tap or tap lockout: two quick taps produce two independent tap
+// actions.
 //
 // The service owns the button state machines, the suppression rules, the
 // volume and brightness ramp ticks and the Play tap's 200 ms lockout. Menus
@@ -29,7 +31,8 @@ enum class ButtonId : uint8_t {
   Forward = 2,
   Random = 3,
   Repeat = 4,
-  Count = 5,
+  Like = 5,
+  Count = 6,
 };
 
 const char* buttonName(ButtonId button);
@@ -48,6 +51,8 @@ class PlaybackCommandSink {
   virtual bool next() = 0;
   virtual bool previous() = 0;
   virtual bool volumeStep(float delta) = 0;
+  // Like control is tap-only. The sink owns the track and queues the toggle.
+  virtual bool toggleLike() { return false; }
 };
 
 // Sink used until Phase 7. It writes every call to the log, accepts the
@@ -89,8 +94,6 @@ class ButtonService {
   // Reference constants (plan 5.4 and features 78-84).
   static constexpr uint32_t kDebounceMs = 30;
   static constexpr uint32_t kHoldMs = 600;
-  static constexpr uint32_t kTapOffMs = 300;
-  static constexpr uint32_t kPlayLockoutMs = 200;
   static constexpr uint32_t kRampMs = 200;
   static constexpr float kVolumeStep = 0.02f;
   static constexpr uint8_t kBrightnessStep = 2;
@@ -145,8 +148,6 @@ class ButtonService {
     bool stable_pressed = false;  // after 30 ms debounce
     uint32_t press_start_ms = 0;
     bool hold_fired = false;
-    bool pending_tap = false;
-    uint32_t release_ms = 0;
     bool led_tap_block = false;  // Forward/Backward press begun in LED mode
     uint32_t presses = 0;
     uint32_t taps = 0;
@@ -209,15 +210,15 @@ class ButtonService {
   uint32_t led_ramp_steps_ = 0;
   uint32_t last_led_step_ms_ = 0;
 
-  // Repeat hold owns the two side buttons.
+  // Repeat hold owns the two side buttons. Like hold opens the user menu and
+  // its release commits it.
   bool repeat_press_active_ = false;
   bool led_configure_ = false;
+  bool like_menu_opened_ = false;
 
-  // Play optimistic state and the 200 ms second-tap lockout.
+  // Play optimistic state.
   bool optimistic_playing_ = false;
   uint32_t optimistic_valid_until_ = 0;
-  uint32_t last_play_tap_ms_ = 0;
-  bool has_play_tap_ = false;
 
   uint32_t injected_edges_ = 0;
 };
