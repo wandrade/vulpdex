@@ -6,7 +6,7 @@
 <link rel="icon" type="image/png" href="@@ICON@@">
 <link rel="apple-touch-icon" href="@@ICON@@">
 <style>
-:root{color-scheme:dark;--bg:#0C4945;--panel:#0F5B54;--card:#0F5B54;--fg:#F7F6F1;--muted:#C9D6CF;--line:#0A0A0A;--black:#0A0A0A;--accent:#F0C64A;--accentfg:#0A0A0A;--danger:#FFB0A8;--warn:#F0C64A;--soft:#0A3A36;--field:#0A3A36;--header:#0A0A0A}
+:root{color-scheme:dark;--bg:#123F3B;--panel:#174A45;--card:#174A45;--fg:#E6E1D3;--muted:#A9B5AE;--line:#151515;--black:#151515;--accent:#D0A94F;--accentfg:#151515;--danger:#D9A39C;--warn:#D0A94F;--soft:#0D2F2B;--field:#0D2F2B;--header:#151515}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{position:sticky;top:0;z-index:5;background:var(--header);border-bottom:2px solid var(--accent);padding:10px 16px 0}
@@ -14,7 +14,7 @@ h1{font-size:1.15rem;margin:0 0 8px;font-weight:650}
 h1 small{font-weight:400;color:var(--muted);font-size:.8rem;margin-left:6px}
 .brand-row{display:flex;align-items:center;gap:12px;min-width:0;padding-bottom:6px}
 .brand-row h1{margin:0;min-width:0;overflow-wrap:anywhere}
-#brand-logo{height:36px;width:auto;max-width:120px;object-fit:contain;flex:none;display:block;padding:3px 5px;background:var(--panel);border:1px solid rgba(240,198,74,.65);border-radius:8px}
+#brand-logo{height:36px;width:auto;max-width:120px;object-fit:contain;flex:none;display:block;padding:3px 5px;background:var(--panel);border:1px solid rgba(208,169,79,.65);border-radius:8px;filter:drop-shadow(0 0 1px rgba(230,225,211,.45))}
 @media(max-width:520px){#brand-logo{height:28px;max-width:96px;padding:2px 4px}.brand-row{gap:8px}}
 nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:6px}
 nav button{border:1px solid transparent;background:none;color:var(--muted);padding:7px 10px;border-radius:8px 8px 0 0;font:inherit;white-space:nowrap;cursor:pointer}
@@ -46,6 +46,7 @@ details.collapsible[open]>summary{margin-bottom:10px}
 .users-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;margin:0 0 6px}
 .users-head h2{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .users-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.table-head{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between}
 details.collapsible.inner{margin-top:8px}
 details.collapsible.inner>summary{font-size:.9rem;font-weight:500;color:var(--muted)}
 @media(max-width:820px){.spotify-app-grid{grid-template-columns:1fr}}
@@ -84,10 +85,20 @@ input,select{padding:7px 8px;border:1px solid var(--black);border-radius:7px;bac
 input[type=range]{padding:0;accent-color:var(--accent)}
 input[type=checkbox]{accent-color:var(--accent)}
 input:focus,select:focus,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+a:visited{color:var(--accent)}
+::selection{background:var(--accent);color:var(--black)}
+select option{background:var(--field);color:var(--fg)}
+input[type=file]{color:var(--fg)}
+input[type=file]::file-selector-button{background:var(--black);color:var(--fg);border:1px solid var(--black);border-radius:6px;padding:5px 8px;margin-right:8px;font:inherit;cursor:pointer}
+input[type=file]::file-selector-button:hover{border-color:var(--accent);color:var(--accent)}
+input.dirty,select.dirty{border-color:var(--accent)!important;background:rgba(208,169,79,.16)!important;color:var(--fg)!important;box-shadow:0 0 0 1px var(--accent)}
+input[type=range].dirty{outline:2px solid var(--accent);outline-offset:2px;background:transparent!important;box-shadow:none}
+tr.conflict td{border-color:var(--danger)}
+.conflict-note{color:var(--danger);font-size:.7rem;line-height:1.2;margin-top:2px}
 button{border:1px solid var(--black);background:var(--black);color:var(--fg);border-radius:7px;padding:8px 12px;cursor:pointer}
 button:hover{border-color:var(--accent);color:var(--accent)}
 button.primary{background:var(--accent);border-color:var(--black);color:var(--accentfg);font-weight:700}
-button.primary:hover{background:#F6D06B;color:var(--black)}
+button.primary:hover{filter:brightness(1.08);color:var(--black)}
 button.danger{background:var(--black);color:var(--danger);border-color:var(--danger)}
 button:disabled{opacity:.5;cursor:default}
 .row{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:10px}
@@ -150,14 +161,14 @@ a{color:var(--accent)}
 <div id="toasts"></div>
 <main>
 <section id="panel-dashboard" class="active">
-<div class="card"><h2>Now playing and tags</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div></div>
+<div class="card"><h2>Now playing and tags</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div><p id="boot-tag-hint" class="msg err hidden"></p></div>
 <div class="card"><h2>Everyday</h2>
 <div class="grid">
 <label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
 <label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option><option value="2">Random Enhanced</option></select></label>
 <label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
 </div>
-<div class="row"><button id="settings-save" class="primary">Save playback settings</button></div>
+<div class="row"><button id="settings-save" class="primary" disabled>Save playback settings</button></div>
 <p class="hint">LED brightness, play mode and volume are used during normal operation. Network, MQTT, Spotify, the web PIN and maintenance live under the gear.</p>
 <p id="settings-msg" class="msg"></p>
 </div>
@@ -169,7 +180,10 @@ a{color:var(--accent)}
 
 <section id="panel-cartridges">
 <div class="card"><h2>Cartridges</h2>
+<div class="table-head">
 <p class="hint" id="cart-instruction"><span id="cart-instruction-text">To register a new cartridge or configure a token, place it on the reader.</span> <span id="cart-reader-state" class="muted"></span></p>
+<button id="cart-save" class="primary" disabled>Save cartridges</button>
+</div>
 <div id="cart-table"><span class="muted">loading...</span></div>
 <p class="hint">Only configured cartridges are listed. Every field is edited on its row: name, playlist and (for a new entry) RFID save when you press Enter or leave the field. The RFID of an existing cartridge is fixed, so use the bin to remove it first. Place an unknown tag on the reader to create a cartridge in the lowest free RFID slot. Music is grouped first, then other cartridges after the thick divider.</p>
 <p id="cart-msg" class="msg"></p>
@@ -181,7 +195,7 @@ a{color:var(--accent)}
 <div class="card" id="spotify-users-card">
 <div class="users-head">
 <h2 style="margin:0">Users <span id="spotify-users-badge" class="pill">loading</span></h2>
-<div class="users-actions"><button id="spotify-add-user" class="primary">Add User with Spotify</button><span id="spotify-user-count" class="muted"></span></div>
+<div class="users-actions"><button id="spotify-add-user" class="primary">Add User with Spotify</button><button id="user-save" class="primary" disabled>Save users</button><span id="spotify-user-count" class="muted"></span></div>
 </div>
 <p class="hint" id="spotify-users-hint">Click Add User, sign in with that person's Spotify account, and approve. The device stores their own refresh token in the user slot and shows the account in this table. Label and account are inline-editable, and the bin asks first.</p>
 <div id="user-table"><span class="muted">loading...</span></div>
@@ -217,7 +231,7 @@ Exact string match, no trailing slash.</li>
 
 <section id="panel-devices">
 <div class="card"><h2>Devices</h2><div id="device-table"><span class="muted">loading...</span></div>
-<div class="row"><button id="device-refresh">Refresh from player source</button></div>
+<div class="row"><button id="device-refresh">Refresh from player source</button><button id="device-save" class="primary" disabled>Save aliases</button></div>
 <p id="device-refresh-msg" class="msg"></p>
 <p class="hint">Name is the display alias. Leave it empty to use the Spotify source. Source is read-only so matching, refresh and pruning stay by the real Spotify name. Use the bin to remove a device; the confirmation asks first.</p>
 <p id="device-msg" class="msg"></p>
@@ -548,6 +562,25 @@ async function loadStatus() {
       '<dt>MQTT</dt><dd>' + (mqtt.enabled ? esc(mqtt.state || 'enabled') + (mqtt.connected ? ' (connected)' : '') : 'off') + '</dd>' +
       '<dt>Notifications</dt><dd>' + esc((s.notifications || {}).count) + ' total</dd>';
     $('devid').textContent = s.id || '';
+    const initial = (s.tag_handler && s.tag_handler.initial) || [];
+    const last = (s.tag_handler && s.tag_handler.last_tag) || '';
+    const pairs = [{uid: s.tag1, kind: s.kind1}, {uid: s.tag2, kind: s.kind2}];
+    let bootTag = '';
+    for (const t of pairs) {
+      if (t.uid && t.kind === 'media' && initial.indexOf(t.uid) >= 0 && t.uid !== last) {
+        bootTag = t.uid;
+        break;
+      }
+    }
+    const bootHint = $('boot-tag-hint');
+    if (bootHint) {
+      if (bootTag) {
+        bootHint.textContent = 'Tag ' + bootTag + ' was already on the reader at boot, so it did not start. Lift it off and place it again to trigger it.';
+        bootHint.classList.remove('hidden');
+      } else {
+        bootHint.classList.add('hidden');
+      }
+    }
     updateCartStatus(s);
     applyProvisioningMode(!!(s.network && s.network.provisioning) || (location.hostname === '192.168.4.1' && !!(s.network && s.network.portal_open)));
   } catch (e) {
@@ -575,9 +608,65 @@ function isMusic(playlist) {
 }
 function slotEmpty(r) { return !r || (!r.rfid && !r.name && !r.playlist); }
 const CART_TRASH_SVG = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path fill="currentColor" d="M9 3h6l1 2h4v2H4V5h4l1-2zm-3 6h12l-1 11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L6 9zm3 2v9h2v-9H9zm4 0v9h2v-9h-2z"/></svg>';
+
+// Explicit dirty-save state for the four editable tabs.
+let cartDirty = {};
+let userDirty = {};
+let deviceDirty = {};
+let settingsDirty = {led: false, mode: false, volume: false};
+let settingsServer = {led: 100, mode: '0', volume: 0.5};
+
+function captureInputFocus() {
+  const a = document.activeElement;
+  if (!a || !a.dataset || a.dataset.slot === undefined || a.dataset.field === undefined) return null;
+  return {slot: a.dataset.slot, field: a.dataset.field, start: a.selectionStart, end: a.selectionEnd, dir: a.selectionDirection};
+}
+function restoreInputFocus(f) {
+  if (!f) return;
+  const el = document.querySelector('input[data-slot="' + f.slot + '"][data-field="' + f.field + '"]');
+  if (!el) return;
+  el.focus();
+  try { el.setSelectionRange(f.start, f.end, f.dir); } catch (e) {}
+}
+function dirtyCount(map) {
+  let count = 0;
+  for (const key in map) {
+    const value = map[key];
+    if (typeof value === 'string') count++;
+    else count += Object.keys(value || {}).length;
+  }
+  return count;
+}
+function hasUnsavedChanges() {
+  return dirtyCount(cartDirty) > 0 || dirtyCount(userDirty) > 0 ||
+    dirtyCount(deviceDirty) > 0 || settingsDirty.led || settingsDirty.mode || settingsDirty.volume;
+}
+function setSaveDisabled(id, disabled) {
+  const button = $(id);
+  if (button) button.disabled = !!disabled;
+}
+
+// Cartridges -----------------------------------------------------------------
+function cartValue(key, field) {
+  const d = cartDirty[key];
+  if (d && Object.prototype.hasOwnProperty.call(d, field)) return d[field];
+  const r = slotsCache[key] || {};
+  return r[field] || '';
+}
+function cartIsDirty(key, field) {
+  return !!(cartDirty[key] && Object.prototype.hasOwnProperty.call(cartDirty[key], field));
+}
+function effectiveSlot(key) {
+  const r = slotsCache[key] || {rfid: '', name: '', playlist: ''};
+  return {
+    rfid: cartIsDirty(key, 'rfid') ? cartValue(key, 'rfid') : (r.rfid || ''),
+    name: cartIsDirty(key, 'name') ? cartValue(key, 'name') : (r.name || ''),
+    playlist: cartIsDirty(key, 'playlist') ? cartValue(key, 'playlist') : (r.playlist || '')
+  };
+}
 function cartFieldInput(key, field, value, opts) {
   const max = field === 'playlist' ? 255 : 64;
-  const cls = field === 'rfid' ? 'cart-rfid' : (field === 'name' ? 'cart-name' : 'cart-playlist');
+  const cls = (field === 'rfid' ? 'cart-rfid' : (field === 'name' ? 'cart-name' : 'cart-playlist')) + (cartIsDirty(key, field) ? ' dirty' : '');
   const attrs = 'data-slot="' + key + '" data-field="' + field + '"';
   if (opts.readonly) {
     return '<input class="' + cls + '" ' + attrs + ' value="' + esc(value) + '" maxlength="' + max + '" readonly title="RFID is fixed for an existing cartridge">';
@@ -586,8 +675,9 @@ function cartFieldInput(key, field, value, opts) {
 }
 function cartRow(key, r) {
   const err = field => '<div class="cart-err" data-err="' + key + ':' + field + '"></div>';
-  return '<tr data-slot="' + key + '">'
-    + '<td class="slot">' + key + '</td>'
+  const conflict = !!cartDirty[key] && !slotsCache[key];
+  return '<tr data-slot="' + key + '"' + (conflict ? ' class="conflict"' : '') + '>'
+    + '<td class="slot">' + key + (conflict ? '<div class="conflict-note">removed elsewhere</div>' : '') + '</td>'
     + '<td>' + cartFieldInput(key, 'name', r.name || '', {placeholder: 'Name'}) + err('name') + '</td>'
     + '<td>' + cartFieldInput(key, 'playlist', r.playlist || '', {placeholder: 'playlist:... / user:... / random'}) + err('playlist') + '</td>'
     + '<td>' + cartFieldInput(key, 'rfid', r.rfid || '', {placeholder: 'UID', readonly: !!r.rfid}) + err('rfid') + '</td>'
@@ -595,40 +685,29 @@ function cartRow(key, r) {
     + '</tr>';
 }
 function cartSep(label) { return '<tr class="sep"><td colspan="5">' + esc(label) + '</td></tr>'; }
-function captureCartFocus() {
-  const a = document.activeElement;
-  if (!a || !a.dataset || a.dataset.slot === undefined || a.dataset.field === undefined) return null;
-  return {slot: a.dataset.slot, field: a.dataset.field, start: a.selectionStart, end: a.selectionEnd, dir: a.selectionDirection};
-}
-function restoreCartFocus(f) {
-  if (!f) return;
-  const el = document.querySelector('input[data-slot="' + f.slot + '"][data-field="' + f.field + '"]');
-  if (!el) return;
-  el.focus();
-  try { el.setSelectionRange(f.start, f.end, f.dir); } catch (e) {}
-}
 function renderCartridges(preserveFocus) {
-  const focus = preserveFocus ? captureCartFocus() : null;
+  const focus = preserveFocus ? captureInputFocus() : null;
   const oldScroll = document.querySelector('#cart-table .scroll');
   const left = oldScroll ? oldScroll.scrollLeft : 0;
-  const music = [], other = [];
+  const keys = [];
   for (let n = 1; n <= 32; n++) {
     const key = pad2(n);
-    const r = slotsCache[key] || {};
-    if (slotEmpty(r)) continue;
-    (isMusic(r.playlist) ? music : other).push(key);
+    if (!slotEmpty(slotsCache[key] || {}) || cartDirty[key]) keys.push(key);
   }
-  const add = key => { body += cartRow(key, slotsCache[key] || {rfid: '', name: '', playlist: ''}); };
+  for (const key in cartDirty) if (keys.indexOf(key) < 0) keys.push(key);
+  const music = [], other = [];
+  for (const key of keys) (isMusic(effectiveSlot(key).playlist) ? music : other).push(key);
   let body = '';
+  const add = key => { body += cartRow(key, effectiveSlot(key)); };
   music.forEach(add);
   if (music.length && other.length) body += cartSep('Other cartridges');
   other.forEach(add);
-  $('cart-table').innerHTML = (music.length || other.length)
+  $('cart-table').innerHTML = keys.length
     ? '<div class="scroll"><table class="cart-table"><thead><tr><th>Slot</th><th>Name</th><th>Playlist</th><th>RFID</th><th class="cart-act"></th></tr></thead><tbody>' + body + '</tbody></table></div>'
     : '<p class="muted">No cartridges configured. To register a new cartridge or configure a token, place it on the reader.</p>';
   const newScroll = document.querySelector('#cart-table .scroll');
   if (newScroll) newScroll.scrollLeft = left;
-  restoreCartFocus(focus);
+  restoreInputFocus(focus);
 }
 function cartSetError(key, field, message) {
   const box = document.querySelector('[data-err="' + key + ':' + field + '"]');
@@ -636,40 +715,50 @@ function cartSetError(key, field, message) {
   const input = document.querySelector('input[data-slot="' + key + '"][data-field="' + field + '"]');
   if (input) input.classList.toggle('bad', !!message);
 }
-async function saveSlotField(input) {
+function updateCartSaveState() {
+  setSaveDisabled('cart-save', dirtyCount(cartDirty) === 0);
+}
+function markCartDirty(input) {
   const key = input.dataset.slot, field = input.dataset.field;
-  if (!key || !field || input.readOnly || input.dataset.saving === '1') return;
-  const cur = slotsCache[key] || {rfid: '', name: '', playlist: ''};
+  if (!key || !field || input.readOnly) return;
+  const server = slotsCache[key] || {};
   const value = input.value.trim();
-  if (value === (cur[field] || '')) { cartSetError(key, field, ''); return; }
-  input.dataset.saving = '1';
+  if (!cartDirty[key]) cartDirty[key] = {};
+  if (value === (server[field] || '')) {
+    delete cartDirty[key][field];
+    if (!Object.keys(cartDirty[key]).length) delete cartDirty[key];
+    input.classList.remove('dirty');
+  } else {
+    cartDirty[key][field] = value;
+    input.classList.add('dirty');
+  }
+  cartSetError(key, field, '');
+  updateCartSaveState();
+}
+async function saveCartridges() {
+  const keys = Object.keys(cartDirty);
+  if (!keys.length) return;
+  const body = {slots: {}};
+  for (const key of keys) {
+    body.slots[key] = Object.assign({}, cartDirty[key]);
+    for (const field in body.slots[key]) cartSetError(key, field, '');
+  }
   try {
-    const body = {slots: {}};
-    body.slots[key] = {};
-    body.slots[key][field] = value;
     const j = await api('/api/slots', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (j.rejected && j.rejected.length) {
-      cartSetError(key, field, j.rejected.map(x => x.field + ': ' + x.reason).join('; '));
-      input.focus();
+      for (const x of j.rejected) cartSetError(String(x.slot), x.field, x.reason);
+      setMsg('cart-msg', 'Not saved: fix the highlighted fields. Nothing was written.', true);
       return;
     }
-    const applied = (j.applied || []).find(x => x.field === field);
-    if (!applied) { cartSetError(key, field, 'No change was applied.'); return; }
-    const wasEmpty = slotEmpty(cur), wasMusic = isMusic(cur.playlist);
-    if (!slotsCache[key]) slotsCache[key] = {rfid: '', name: '', playlist: ''};
-    slotsCache[key][field] = applied.value;
-    input.value = applied.value;
-    cartSetError(key, field, '');
-    const nowEmpty = slotEmpty(slotsCache[key]);
-    const nowMusic = isMusic(slotsCache[key].playlist);
-    if (wasEmpty !== nowEmpty || wasMusic !== nowMusic || field === 'rfid') renderCartridges(true);
-    pollNotifications(false);
-  } catch (e) {
-    cartSetError(key, field, e.message);
-    input.focus();
-  } finally {
-    input.dataset.saving = '0';
-  }
+    for (const a of (j.applied || [])) {
+      const key = String(a.slot);
+      if (!slotsCache[key]) slotsCache[key] = {rfid: '', name: '', playlist: ''};
+      slotsCache[key][a.field] = a.value;
+    }
+    cartDirty = {};
+    await loadCartridges();
+    setMsg('cart-msg', 'Saved.', false);
+  } catch (e) { setMsg('cart-msg', e.message, true); }
 }
 async function deleteCartridge(key) {
   const r = slotsCache[key] || {};
@@ -677,6 +766,8 @@ async function deleteCartridge(key) {
   if (!confirm('Remove cartridge ' + key + ' - ' + name + '?')) return;
   try {
     const j = await api('/api/slots/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({slot: Number(key)})});
+    delete cartDirty[key];
+    updateCartSaveState();
     setMsg('cart-msg', j.message || (j.ok ? 'Removed slot ' + key : 'Not removed'), !j.ok);
     await loadCartridges();
     pollNotifications(false);
@@ -708,74 +799,110 @@ async function loadCartridges() {
     slotsCache = s.slots || {};
     usersCache = u.users || {};
     devicesCache = d.devices || {};
-    renderCartridges(false);
+    renderCartridges(true);
     updateCartStatus(st);
+    updateCartSaveState();
+    const conflicts = Object.keys(cartDirty).filter(k => !slotsCache[k]);
+    if (conflicts.length) {
+      setMsg('cart-msg', 'Slot(s) ' + conflicts.join(', ') + ' were removed elsewhere. Your edits are kept. Save to re-apply or clear them.', true);
+    }
   } catch (e) {
     $('cart-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>';
   }
 }
 
-
+// Users ----------------------------------------------------------------------
+function userValue(key, field) {
+  const d = userDirty[key];
+  if (d && Object.prototype.hasOwnProperty.call(d, field)) return d[field];
+  const u = usersCache[key] || {};
+  return u[field] || '';
+}
+function userIsDirty(key, field) {
+  return !!(userDirty[key] && Object.prototype.hasOwnProperty.call(userDirty[key], field));
+}
 function userSetError(key, field, message) {
   const box = document.querySelector('[data-err="u' + key + ':' + field + '"]');
   if (box) box.textContent = message || '';
   const input = document.querySelector('input[data-slot="' + key + '"][data-field="' + field + '"]');
   if (input) input.classList.toggle('bad', !!message);
 }
-function renderUsers() {
+function renderUsers(preserveFocus) {
+  const focus = preserveFocus ? captureInputFocus() : null;
   let rows = '', any = false;
   for (let n = 1; n <= 12; n++) {
-    const key = pad2(n), u = usersCache[key] || {};
-    if (!u.account && !u.label) continue;
+    const key = pad2(n), server = usersCache[key] || {};
+    if (!server.account && !server.label && !userDirty[key]) continue;
     any = true;
-    const err = field => '<div class="inline-err" data-err="u' + key + ':' + field + '"></div>';
-    rows += '<tr data-slot="' + key + '">'
-      + '<td class="slot">' + key + '</td>'
-      + '<td><input data-slot="' + key + '" data-field="label" value="' + esc(u.label || '') + '" maxlength="64" placeholder="Label" autocomplete="off"><div class="inline-err" data-err="u' + key + ':label"></div></td>'
-      + '<td><input data-slot="' + key + '" data-field="account" value="' + esc(u.account || '') + '" maxlength="64" placeholder="media_player...." autocomplete="off"><div class="inline-err" data-err="u' + key + ':account"></div></td>'
+    const conflict = !!userDirty[key] && !server.account && !server.label;
+    const cls = field => 'data-slot="' + key + '" data-field="' + field + '"' + (userIsDirty(key, field) ? ' class="dirty"' : '');
+    rows += '<tr data-slot="' + key + '"' + (conflict ? ' class="conflict"' : '') + '>'
+      + '<td class="slot">' + key + (conflict ? '<div class="conflict-note">removed elsewhere</div>' : '') + '</td>'
+      + '<td><input ' + cls('label') + ' value="' + esc(userValue(key, 'label')) + '" maxlength="64" placeholder="Label" autocomplete="off"><div class="inline-err" data-err="u' + key + ':label"></div></td>'
+      + '<td><input ' + cls('account') + ' value="' + esc(userValue(key, 'account')) + '" maxlength="64" placeholder="media_player...." autocomplete="off"><div class="inline-err" data-err="u' + key + ':account"></div></td>'
       + '<td class="act"><button type="button" class="icon-btn danger user-del" data-slot="' + key + '" title="Remove user ' + key + '" aria-label="Remove user ' + key + '">' + CART_TRASH_SVG + '</button></td>'
       + '</tr>';
   }
   $('user-table').innerHTML = any
     ? '<div class="scroll"><table><thead><tr><th>User</th><th>Label</th><th>Account</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
     : '<p class="muted">No users registered.</p>';
+  restoreInputFocus(focus);
 }
-async function saveUserField(input) {
+function updateUserSaveState() {
+  setSaveDisabled('user-save', dirtyCount(userDirty) === 0);
+}
+function markUserDirty(input) {
   const key = input.dataset.slot, field = input.dataset.field;
-  if (!key || !field || input.dataset.saving === '1') return;
-  const cur = usersCache[key] || {};
+  if (!key || !field) return;
+  const server = usersCache[key] || {};
   const value = input.value.trim();
-  if (value === (cur[field] || '')) { userSetError(key, field, ''); return; }
-  if (field === 'account' && value === '' && (cur.account || cur.label)) {
-    userSetError(key, field, 'Use the bin to remove this user.');
-    input.focus();
-    return;
+  if (!userDirty[key]) userDirty[key] = {};
+  if (value === (server[field] || '')) {
+    delete userDirty[key][field];
+    if (!Object.keys(userDirty[key]).length) delete userDirty[key];
+    input.classList.remove('dirty');
+  } else {
+    userDirty[key][field] = value;
+    input.classList.add('dirty');
   }
-  input.dataset.saving = '1';
-  try {
-    const body = {users: {}};
-    body.users[key] = {};
-    body.users[key][field] = value;
-    const j = await api('/api/users', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
-    if (j.rejected && j.rejected.length) {
-      userSetError(key, field, j.rejected.map(x => x.field + ': ' + x.reason).join('; '));
-      input.focus();
+  userSetError(key, field, '');
+  updateUserSaveState();
+}
+async function saveUsers() {
+  const keys = Object.keys(userDirty);
+  if (!keys.length) return;
+  for (const key of keys) {
+    const server = usersCache[key] || {};
+    if (Object.prototype.hasOwnProperty.call(userDirty[key], 'account') &&
+        userDirty[key].account === '' && (server.account || server.label)) {
+      userSetError(key, 'account', 'Use the bin to remove this user.');
+      setMsg('user-msg', 'Not saved: use the bin to remove a user. Nothing was written.', true);
       return;
     }
-    if (!usersCache[key]) usersCache[key] = {account: '', label: ''};
-    for (const x of (j.applied || [])) {
-      if (x.field === 'account' || x.field === 'label') usersCache[key][x.field] = x.value;
-    }
-    usersCache[key][field] = value;
-    input.value = value;
-    userSetError(key, field, '');
-    pollNotifications(false);
-  } catch (e) {
-    userSetError(key, field, e.message);
-    input.focus();
-  } finally {
-    input.dataset.saving = '0';
   }
+  const body = {users: {}};
+  for (const key of keys) {
+    body.users[key] = Object.assign({}, userDirty[key]);
+    for (const field in body.users[key]) userSetError(key, field, '');
+  }
+  try {
+    const j = await api('/api/users', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (j.rejected && j.rejected.length) {
+      for (const x of j.rejected) userSetError(String(x.entry), x.field, x.reason);
+      setMsg('user-msg', 'Not saved: fix the highlighted fields. Nothing was written.', true);
+      return;
+    }
+    for (const x of (j.applied || [])) {
+      const key = String(x.entry);
+      if (x.field === 'account' || x.field === 'label') {
+        if (!usersCache[key]) usersCache[key] = {account: '', label: ''};
+        usersCache[key][x.field] = x.value;
+      }
+    }
+    userDirty = {};
+    await loadUsers();
+    setMsg('user-msg', 'Saved.', false);
+  } catch (e) { setMsg('user-msg', e.message, true); }
 }
 async function deleteUser(key) {
   const u = usersCache[key] || {};
@@ -783,6 +910,8 @@ async function deleteUser(key) {
   if (!confirm('Remove user ' + key + ' - ' + name + '?')) return;
   try {
     const j = await api('/api/users/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({user: Number(key)})});
+    delete userDirty[key];
+    updateUserSaveState();
     setMsg('user-msg', j.message || (j.ok ? 'Removed user ' + key : 'Not removed'), !j.ok);
     await loadUsers();
     await loadSpotify();
@@ -793,8 +922,6 @@ let spotifyCredentialsConfigured = false;
 let spotifyOnboardingKey = '';
 function spotifySectionState(flags) {
   const configured = !!flags.credentials_configured;
-  // App credentials is the collapsible card: open while unconfigured,
-  // collapsed by default once configured. Users is always visible.
   return {appOpen: !configured};
 }
 function applySpotifyOnboarding(flags) {
@@ -841,11 +968,25 @@ async function loadUsers() {
   try {
     const u = await api('/api/users');
     usersCache = u.users || {};
-    renderUsers();
+    renderUsers(true);
     updateSpotifyAddUser();
+    updateUserSaveState();
+    const conflicts = Object.keys(userDirty).filter(k => {
+      const server = usersCache[k] || {};
+      return !server.account && !server.label;
+    });
+    if (conflicts.length) {
+      setMsg('user-msg', 'User(s) ' + conflicts.join(', ') + ' were removed elsewhere. Your edits are kept.', true);
+    }
   } catch (e) { $('user-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
 
+// Devices --------------------------------------------------------------------
+function deviceValue(key) {
+  if (Object.prototype.hasOwnProperty.call(deviceDirty, key)) return deviceDirty[key];
+  const d = devicesCache[key] || {};
+  return d.alias || '';
+}
 function deviceSetError(key, message) {
   const box = document.querySelector('[data-err="d' + key + ':alias"]');
   if (box) box.textContent = message || '';
@@ -866,16 +1007,23 @@ function deviceState(d) {
   }
   return '<span class="pill offline">' + esc(text) + '</span>';
 }
-function renderDevices() {
-  let rows = '', any = false;
+function renderDevices(preserveFocus) {
+  const focus = preserveFocus ? captureInputFocus() : null;
+  const keys = [];
   for (let n = 1; n <= 24; n++) {
-    const key = pad2(n), d = devicesCache[key] || {};
-    if (!d.source) continue;
+    const key = pad2(n);
+    if ((devicesCache[key] || {}).source || Object.prototype.hasOwnProperty.call(deviceDirty, key)) keys.push(key);
+  }
+  let rows = '', any = false;
+  for (const key of keys) {
+    const d = devicesCache[key] || {};
+    const dirty = Object.prototype.hasOwnProperty.call(deviceDirty, key);
+    const conflict = dirty && !d.source;
     any = true;
-    rows += '<tr data-slot="' + key + '">'
-      + '<td class="slot">' + key + '</td>'
-      + '<td><input data-slot="' + key + '" data-field="alias" value="' + esc(d.alias || '') + '" maxlength="128" placeholder="' + esc(d.source || 'Display name') + '" autocomplete="off"><div class="inline-err" data-err="d' + key + ':alias"></div></td>'
-      + '<td><code>' + esc(d.source) + '</code></td>'
+    rows += '<tr data-slot="' + key + '"' + (conflict ? ' class="conflict"' : '') + '>'
+      + '<td class="slot">' + key + (conflict ? '<div class="conflict-note">removed elsewhere</div>' : '') + '</td>'
+      + '<td><input data-slot="' + key + '" data-field="alias"' + (dirty ? ' class="dirty"' : '') + ' value="' + esc(deviceValue(key)) + '" maxlength="128" placeholder="' + esc(d.source || 'Display name') + '" autocomplete="off"><div class="inline-err" data-err="d' + key + ':alias"></div></td>'
+      + '<td><code>' + esc(d.source || '(removed)') + '</code></td>'
       + '<td>' + deviceState(d) + '</td>'
       + '<td class="act"><button type="button" class="icon-btn danger device-del" data-slot="' + key + '" title="Remove device ' + key + '" aria-label="Remove device ' + key + '">' + CART_TRASH_SVG + '</button></td>'
       + '</tr>';
@@ -883,36 +1031,52 @@ function renderDevices() {
   $('device-table').innerHTML = any
     ? '<div class="scroll"><table><thead><tr><th>Device</th><th>Name</th><th>Source</th><th>State</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
     : '<p class="muted">No devices registered.</p>';
+  restoreInputFocus(focus);
 }
-async function saveDeviceAlias(input) {
+function updateDeviceSaveState() {
+  setSaveDisabled('device-save', dirtyCount(deviceDirty) === 0);
+}
+function markDeviceDirty(input) {
   const key = input.dataset.slot;
-  if (!key || input.dataset.saving === '1') return;
-  const cur = devicesCache[key] || {};
+  if (!key) return;
+  const server = devicesCache[key] || {};
   const value = input.value.trim();
-  if (value === (cur.alias || '')) { deviceSetError(key, ''); return; }
-  input.dataset.saving = '1';
+  if (value === (server.alias || '')) {
+    delete deviceDirty[key];
+    input.classList.remove('dirty');
+  } else {
+    deviceDirty[key] = value;
+    input.classList.add('dirty');
+  }
+  deviceSetError(key, '');
+  updateDeviceSaveState();
+}
+async function saveDevices() {
+  const keys = Object.keys(deviceDirty);
+  if (!keys.length) return;
+  const body = {devices: {}};
+  for (const key of keys) {
+    body.devices[key] = {alias: deviceDirty[key]};
+    deviceSetError(key, '');
+  }
   try {
-    const body = {devices: {}};
-    body.devices[key] = {alias: value};
     const j = await api('/api/devices', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (j.rejected && j.rejected.length) {
-      deviceSetError(key, j.rejected.map(x => x.field + ': ' + x.reason).join('; '));
-      input.focus();
+      for (const x of j.rejected) deviceSetError(String(x.entry), x.field + ': ' + x.reason);
+      setMsg('device-msg', 'Not saved: fix the highlighted aliases. Nothing was written.', true);
       return;
     }
-    const applied = (j.applied || []).find(x => x.field === 'alias');
-    const canonical = applied ? applied.value : value;
-    if (!devicesCache[key]) devicesCache[key] = {source: '', alias: '', name: ''};
-    devicesCache[key].alias = canonical;
-    devicesCache[key].name = canonical || cur.source || '';
-    input.value = canonical;
-    deviceSetError(key, '');
-  } catch (e) {
-    deviceSetError(key, e.message);
-    input.focus();
-  } finally {
-    input.dataset.saving = '0';
-  }
+    for (const x of (j.applied || [])) {
+      if (x.field !== 'alias') continue;
+      const key = String(x.entry);
+      if (!devicesCache[key]) devicesCache[key] = {source: '', alias: '', name: ''};
+      devicesCache[key].alias = x.value;
+      devicesCache[key].name = x.value || devicesCache[key].source || '';
+    }
+    deviceDirty = {};
+    await loadDevices();
+    setMsg('device-msg', 'Saved.', false);
+  } catch (e) { setMsg('device-msg', e.message, true); }
 }
 async function deleteDevice(key) {
   const d = devicesCache[key] || {};
@@ -920,6 +1084,8 @@ async function deleteDevice(key) {
   if (!confirm('Remove device ' + key + ' - ' + name + '?')) return;
   try {
     const j = await api('/api/devices/remove', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({device: Number(key)})});
+    delete deviceDirty[key];
+    updateDeviceSaveState();
     setMsg('device-msg', j.message || (j.ok ? 'Removed device ' + key : 'Not removed'), !j.ok);
     await loadDevices();
     pollNotifications(false);
@@ -929,7 +1095,12 @@ async function loadDevices() {
   try {
     const d = await api('/api/devices');
     devicesCache = d.devices || {};
-    renderDevices();
+    renderDevices(true);
+    updateDeviceSaveState();
+    const conflicts = Object.keys(deviceDirty).filter(k => !(devicesCache[k] || {}).source);
+    if (conflicts.length) {
+      setMsg('device-msg', 'Device(s) ' + conflicts.join(', ') + ' were removed elsewhere. Your edits are kept.', true);
+    }
   } catch (e) { $('device-table').innerHTML = '<span class="err">' + esc(e.message) + '</span>'; }
 }
 
@@ -946,18 +1117,48 @@ async function loadSettings() {
   try {
     const j = await api('/api/settings');
     const s = j.settings || {};
-    $('set-led').value = s.led_brightness == null ? 100 : s.led_brightness;
-    $('set-mode').value = String(s.play_mode == null ? 0 : s.play_mode);
-    $('set-volume').value = s.stored_volume == null ? 0.5 : s.stored_volume;
+    if (!settingsDirty.led) {
+      $('set-led').value = s.led_brightness == null ? 100 : s.led_brightness;
+      settingsServer.led = Number($('set-led').value);
+      $('set-led').classList.remove('dirty');
+    }
+    if (!settingsDirty.mode) {
+      $('set-mode').value = String(s.play_mode == null ? 0 : s.play_mode);
+      settingsServer.mode = String($('set-mode').value);
+      $('set-mode').classList.remove('dirty');
+    }
+    if (!settingsDirty.volume) {
+      $('set-volume').value = s.stored_volume == null ? 0.5 : s.stored_volume;
+      settingsServer.volume = Number($('set-volume').value);
+      $('set-volume').classList.remove('dirty');
+    }
     webPinEnabled = !!s.web_pin_enabled;
     $('set-pin-enabled').checked = webPinEnabled;
     $('set-pin-change').disabled = !webPinEnabled;
     updateSettingLabels();
+    updateSettingsSaveState();
   } catch (e) { setMsg('settings-msg', e.message, true); }
 }
 function updateSettingLabels() {
   $('led-out').textContent = $('set-led').value + '%';
   $('vol-out').textContent = Math.round(Number($('set-volume').value) * 100) + '%';
+}
+function updateSettingsSaveState() {
+  setSaveDisabled('settings-save', !(settingsDirty.led || settingsDirty.mode || settingsDirty.volume));
+}
+function markSettingDirty(key) {
+  const led = Number($('set-led').value);
+  const mode = String($('set-mode').value);
+  const volume = Number($('set-volume').value);
+  const dirty = key === 'led'
+    ? led !== Number(settingsServer.led)
+    : (key === 'mode'
+      ? mode !== String(settingsServer.mode)
+      : Math.abs(volume - Number(settingsServer.volume)) > 0.0001);
+  settingsDirty[key] = dirty;
+  const el = key === 'led' ? $('set-led') : (key === 'mode' ? $('set-mode') : $('set-volume'));
+  if (el) el.classList.toggle('dirty', dirty);
+  updateSettingsSaveState();
 }
 async function saveEverydaySettings() {
   const body = {settings: {
@@ -967,6 +1168,15 @@ async function saveEverydaySettings() {
   }};
   try {
     const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+    if (j.settings) {
+      settingsServer = {led: Number(j.settings.led_brightness), mode: String(j.settings.play_mode), volume: Number(j.settings.stored_volume)};
+    }
+    settingsDirty = {led: false, mode: false, volume: false};
+    for (const id of ['set-led', 'set-mode', 'set-volume']) {
+      const el = $(id);
+      if (el) el.classList.remove('dirty');
+    }
+    updateSettingsSaveState();
     setMsg('settings-msg', 'Saved: LED ' + j.settings.led_brightness + '%, mode ' + j.settings.play_mode + ', volume ' + j.settings.stored_volume + '.', false);
   } catch (e) { setMsg('settings-msg', e.message, true); }
 }
@@ -1389,6 +1599,11 @@ const loaders = {
   settings: () => showSettingsSub(settingsSub)
 };
 function showTab(name) {
+  if (started && name !== activeTab && hasUnsavedChanges()) {
+    if (!confirm('You have unsaved changes on this tab. Leave anyway? Your edits stay here, so returning will show them again.')) {
+      return;
+    }
+  }
   activeTab = name;
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
   document.querySelectorAll('main section').forEach(s => s.classList.toggle('active', s.id === 'panel-' + name));
@@ -1435,7 +1650,7 @@ function startApp() {
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
-  const UI_BUILD = '2026-12-04.2';
+  const UI_BUILD = '2026-12-04.5';
   const footerUi = $('footer-ui');
   if (footerUi) footerUi.textContent = 'UI build ' + UI_BUILD;
   api('/api/version').then(v => {
@@ -1459,6 +1674,12 @@ function startApp() {
     timersStarted = true;
     setInterval(() => { if (activeTab === 'dashboard' && (pin || !webPinEnabled)) loadStatus(); }, 3500);
     setInterval(() => pollNotifications(false), 2500);
+    setInterval(() => {
+      if (!started) return;
+      if (activeTab === 'cartridges') loadCartridges();
+      else if (activeTab === 'spotify') loadUsers();
+      else if (activeTab === 'devices') loadDevices();
+    }, 5000);
     setInterval(() => {
       api('/api/version').then(v => {
         if (v.network && v.network.provisioning && !provisioningMode) {
@@ -1509,54 +1730,43 @@ $('gate-btn').addEventListener('click', unlock);
 $('gate-pin').addEventListener('keydown', e => { if (e.key === 'Enter') unlock(); });
 $('change-btn').addEventListener('click', changePin);
 $('change-confirm').addEventListener('keydown', e => { if (e.key === 'Enter') changePin(); });
-$('cart-table').addEventListener('change', e => {
+$('cart-table').addEventListener('input', e => {
   const input = e.target.closest('input[data-field]');
-  if (input) saveSlotField(input);
-});
-$('cart-table').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  const input = e.target.closest('input[data-field]');
-  if (!input) return;
-  e.preventDefault();
-  saveSlotField(input);
+  if (input) markCartDirty(input);
 });
 $('cart-table').addEventListener('click', e => {
   const bin = e.target.closest('.cart-del');
   if (bin) deleteCartridge(bin.dataset.slot);
 });
-$('user-table').addEventListener('change', e => {
+$('cart-save').addEventListener('click', saveCartridges);
+$('user-table').addEventListener('input', e => {
   const input = e.target.closest('input[data-field]');
-  if (input) saveUserField(input);
-});
-$('user-table').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  const input = e.target.closest('input[data-field]');
-  if (!input) return;
-  e.preventDefault();
-  saveUserField(input);
+  if (input) markUserDirty(input);
 });
 $('user-table').addEventListener('click', e => {
   const bin = e.target.closest('.user-del');
   if (bin) deleteUser(bin.dataset.slot);
 });
-$('device-table').addEventListener('change', e => {
+$('user-save').addEventListener('click', saveUsers);
+$('device-table').addEventListener('input', e => {
   const input = e.target.closest('input[data-field="alias"]');
-  if (input) saveDeviceAlias(input);
-});
-$('device-table').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  const input = e.target.closest('input[data-field="alias"]');
-  if (!input) return;
-  e.preventDefault();
-  saveDeviceAlias(input);
+  if (input) markDeviceDirty(input);
 });
 $('device-table').addEventListener('click', e => {
   const bin = e.target.closest('.device-del');
   if (bin) deleteDevice(bin.dataset.slot);
 });
+$('device-save').addEventListener('click', saveDevices);
 $('device-refresh').addEventListener('click', refreshDevices);
-$('set-led').addEventListener('input', updateSettingLabels);
-$('set-volume').addEventListener('input', updateSettingLabels);
+$('set-led').addEventListener('input', () => { updateSettingLabels(); markSettingDirty('led'); });
+$('set-volume').addEventListener('input', () => { updateSettingLabels(); markSettingDirty('volume'); });
+$('set-mode').addEventListener('change', () => markSettingDirty('mode'));
+window.addEventListener('beforeunload', e => {
+  if (hasUnsavedChanges()) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 $('adv-toggle').addEventListener('change', () => {
   const on = $('adv-toggle').checked;
   try { localStorage.setItem('vulpdex_advanced_status', on ? '1' : '0'); } catch (e) {}

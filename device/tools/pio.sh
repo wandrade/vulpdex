@@ -35,7 +35,7 @@ if [[ -f "$SECRETS_FILE" ]]; then
   OTA_PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+"/ {print $2; exit}' "$SECRETS_FILE")"
   [[ -n "$OTA_PASSWORD" ]] && PODMAN_ENV+=(-e "VULPDEX_OTA_PASSWORD=${OTA_PASSWORD}")
 fi
-OTA_HOST="${VULPDEX_OTA_HOST:-${JUKESLOT_OTA_HOST:-vulpdex-887360.local}}"
+OTA_HOST="${VULPDEX_OTA_HOST:-${JUKESLOT_OTA_HOST:-vulpdex-60.local}}"
 PODMAN_ENV+=(-e "VULPDEX_OTA_HOST=${OTA_HOST}")
 
 [[ -e "$PORT" ]] || { printf 'pio.sh: %s not found\n' "$PORT" >&2; exit 1; }

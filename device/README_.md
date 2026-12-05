@@ -31,8 +31,11 @@ original `jukeslot` names internally and are deliberately not renamed.
 ## Rebrand and migration (0.12.0)
 
 - Product, mDNS hostname, AP SSID and MQTT client id are now
-  `vulpdex-<suffix>`. On this unit that is `vulpdex-887360.local` and
-  `vulpdex-887360`. The static IP stays `10.55.41.176`.
+  `vulpdex-<suffix>`. The suffix is the last two MAC hex digits, so this unit
+  is `vulpdex-60.local` and `vulpdex-60`. The full MAC and the static IP
+  `10.55.41.176` are unchanged. Two hex digits give 256 identities; if two
+  units collide, set the `VULPDEX_SUFFIX` build override to a different short
+  suffix.
 - MQTT topics are `vulpdex/<suffix>/...`. The JSON export format is
   `vulpdex-config`; the importer still accepts the old `jukeslot-config`.
 - Settings and the web PIN move from the `jukeslot` NVS namespace to
@@ -433,22 +436,78 @@ enabled again. Network settings are gone, so the device rejoins with the
 compiled credentials (or opens the provisioning AP). This is also the PIN
 recovery path: a lost PIN can always be cleared with the physical hold.
 
-### Reader stall recovery
+### Reader polling, empty-field silence and quiet recoveries
 
-A poll is a bounded state machine, so the main loop keeps serving HTTP and OTA
-while the PN532 is polled. A real transport failure (no ACK for the command
-frame) counts toward the stall-recovery threshold: five in a row trigger an
-in-place wake/InRelease/SAM sequence without a reboot, rate-limited to one
-attempt per 15 s with exponential backoff to 120 s.
+The proven `InListPassiveTarget` command is the two-byte form: `MaxTg=2`,
+`BrTy=106k`, `MxRtyPassiveActivation` omitted. On this controller an empty
+antenna ACKs the command and then returns no frame. That is the controller's
+empty-field behavior, not a transport failure. Counting it as a failure and
+re-running SAM made 0.13.23-0.13.27 churn recoveries on a healthy reader. The
+earlier 0.12.x hardware conclusion was the same misreading.
 
-Some PN532 modules ACK `InListPassiveTarget` but never return the target frame,
-even with no tag present and after a cold power cycle. That is treated as a
-successful zero-target poll, not a failure: the firmware sends `InRelease`,
-drains the SPI response, reports no tags and keeps polling. `/api/debug/reader`
-shows `silent_polls` rising with `failures 0` and `recoveries 0`. If
-`silent_polls` never falls after a tag is placed, the module's RF/antenna path
-is not working (check VCC/GND, the antenna connector and the four SPI wires);
-the firmware cannot read a UID the controller never sends.
+0.13.28 changed the accounting. ACK-but-no-response is a zero-target read. It
+increments `response_timeouts` for diagnostics, not `failures`, and never
+triggers SAM recovery. Only a missing/invalid ACK or a frame parse error is a
+real failure. Status reads are spaced by 5 ms like the proven `wait_ready_`.
+
+0.13.28 also tested `MxRtyPassiveActivation=1` with a 300 ms window. This
+controller still ACKed and returned no frame at rest, so the finite-retry
+parameter did not produce a prompt `NbTg=0`. 0.13.29 therefore keeps MxRty
+omitted and uses a 400 ms window, the shortest that covers the observed
+147-360 ms single-tag responses. A silent poll publishes zero targets and ages
+an old tag out after the 1500 ms hold.
+
+Verified at 0.13.29 with no tag visible: 89 polls, then 52 after a clean
+restart, `failures=0`, `recoveries=0`, `ack_failures=0`, one silent read per
+poll, poll time ~400 ms. The tag half was not verified. The reader reported
+`tag1` empty in every 0.13.28/0.13.29 sample, including after a forced recovery,
+so the tag was not visible on the antenna during the run. An injected-tag
+check produced `count=1` and queued the media playlist to `bazzite`, but that
+tests the software path, not the PN532 read. With a confirmed tag on the
+antenna the expected result is `count=1`, no recovery, and playback on the
+selected device.
+
+## Phase 16 — 0.13.23-0.13.29 live fixes
+
+- **Playback target.** A media cartridge now starts the current selected device
+  if it is online, then the user's player, then the last player. Verified on
+  the live tag path: `TAGS: media 'Pine and Resin' ... queued on 'bazzite' for
+  user 01`, followed by `PLAY: playback confirmed on 'bazzite'`. A direct
+  `play_context` test also targeted `bazzite` at stored volume 0.50.
+- **Dirty-save UI.** Dashboard settings, Cartridges, Spotify users and Devices
+  keep edits in per-tab dirty maps. One Save per tab is disabled until a field
+  changes. Changed fields get a gold border/tint. Save is gold with near-black
+  text. A batch PUT applies all valid rows or none, rejected rows keep their
+  edits, background refresh merges without clobbering dirty values or focus,
+  and leaving a dirty tab prompts. Verified in WebKitGTK: two dirty cartridge
+  rows enabled Save and saved atomically. An invalid playlist rejected with no
+  partial write and kept the dirty row. A dirty typed value survived a
+  tag-added row. Cancel stayed on Cartridges, accept moved to Devices.
+- **Muted palette and branding.** Base `#123F3B`, cards `#174A45`, text
+  `#E6E1D3`, muted `#A9B5AE`, near-black `#151515`, softer borders. The gold
+  token is `#D0A94F`, one step above the requested `#C9A24A` so gold text
+  keeps 4.5:1 on the cards (`#C9A24A` is 4.16:1 there). Contrast measured:
+  text/base 8.93, text/card 7.65, muted/card 4.71, gold/card 4.51,
+  black/gold 7.61. The 124x80 logo and 128x128 icon are embedded as PNG data
+  URIs with favicon and apple-touch-icon links. WebKit showed the rendered
+  logo at 55x36 in the 16 px header, both icons as PNG data URIs, and footer
+  `firmware 0.13.29` / `UI build 2026-12-04.5`.
+- **Spotify layout and onboarding.** Users is always visible. App credentials
+  is a `<details>` that auto-opens when unconfigured and collapses when
+  configured. The full setup guide, redirect URI and copy button are inside
+  the App card. WebKit verified `before=false`, `afterOpen=true`,
+  `afterClose=false`, users visible and not inside a `<details>`.
+- **Boot-tag suppression.** A media tag already on the reader at boot does not
+  start. The Dashboard shows a visible message naming the tag and asking the
+  owner to lift it and place it again. Verified by driving the real status
+  renderer with a boot-tag payload: the message rendered at 13.6 px in the
+  danger colour and was visible on Dashboard.
+- **Reader timing and accounting.** 0.13.28 stopped counting ACK-but-no-response
+  as failure or recovery. The empty-field silence is a zero-target read.
+  MxRty=1 was tested and still returned no frame at rest, so 0.13.29 keeps the
+  proven two-byte command and uses a 400 ms window. No-tag baseline: 89 polls,
+  0 failures, 0 recoveries, ~400 ms polls. The tag-present half is pending a
+  confirmed tag on the antenna. The 24 h soak has not been restarted.
 
 ## Troubleshooting
 
@@ -460,7 +519,7 @@ the firmware cannot read a UID the controller never sends.
 | A request hangs for up to about 5 seconds | The ESP32 WebServer is single-client. The firmware reaps an idle client after 4 seconds. A partial header line or body is bounded by the library's own 5-second read timeout. Retry. |
 | Spotify requests fail with a TLS error | The pinned roots are DigiCert Global Root G2 and Starfield Root CA G2 (`src/spotify_ca.h`). If Spotify changes its chain, update the bundle. Do not disable verification. |
 | Spotify DNS failures | The device uses static addressing with DNS 1.1.1.1 because the router resolver returned bogus Spotify addresses. Check the Network page. |
-| Reader reports failures | Check `/api/debug/reader`: `ack_failures > 0` means the SPI command is not acknowledged (wiring/power). `silent_polls` with `failures 0` means the controller ACKs but never returns a target frame; check the antenna/RF path. Recoveries are rate-limited and bounded. |
+| Reader reports failures | `ack_failures > 0` means wiring/power. Healthy ACKs with `response_timeouts` at rest are the PN532's empty-field silence, not a failure: it is treated as zero targets and does not recover. If a confirmed tag on the antenna still gives `count=0`, check the antenna/RF path. |
 | Device offline after a full factory reset | The `net` namespace is empty. The device uses compiled credentials and DHCP. Resolve `vulpdex-<suffix>.local`, or join the provisioning AP. |
 | NVS data after a power loss | Slots, users and devices are stored as one atomic NVS blob per record. A power loss leaves the previous complete record or the new complete record. |
 
@@ -517,6 +576,8 @@ off (the default) and with the factory PIN when the gate is on.
 | 10 | Hardening, recovery, factory reset, soak, docs | Tests 1-5 PASS, test 6 (24 h soak) verdict PENDING. The 0.11.2 run was invalidated by the 0.12.0 rebrand; a fresh soak must start after the owner's testing and the reader hang are settled. |
 | 13 | Dedicated reader/tag task, LED task, priorities, locking, 0.13.0 | PASS on the device: tag `0A-E8-05-88` read as `user`, count 1, after every OTA. Unknown-tag add/400 ms verify, stop/start, and web OTA verified. The 24 h soak has not been restarted. |
 | 14 | Dashboard/Cartridges/Spotify/Devices UI, aliases, per-user PKCE, provisioning view, guided onboarding, 0.13.16 | PASS on the device for tag reads, registration, aliases, inline tables, scan, save/reconnect, web OTA and PKCE URL/state/callback rejection. Real Spotify browser login and the phone-on-AP wrong-password step are PENDING USER TEST. The 24 h soak has not been restarted. |
+| 15 | Short identity `vulpdex-60`, 0.13.21 | PASS: id, mDNS, AP SSID, MQTT client/topic id and OTA all use `60`. The full MAC and IP are unchanged. |
+| 16 | Dirty-save, muted palette, boot-tag hint, selected-device playback target, reader accounting, 0.13.23-0.13.29 | UI/playback PASS in WebKit and on the live tag path. Reader accounting PASS at rest: 0 failures, 0 recoveries, and empty-field silence is zero targets. 0.13.28 MxRty=1 still returned no frame at rest, so 0.13.29 keeps MxRty omitted with a 400 ms window. The tag-present half is PENDING a confirmed tag on the antenna. The 24 h soak has not been restarted. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two

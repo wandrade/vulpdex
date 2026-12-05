@@ -29,7 +29,13 @@ constexpr uint8_t PN532_RESPONSE_IN_LIST_PASSIVE_TARGET = 0x4B;
 
 constexpr uint32_t TAG_HOLD_MS = 1500;
 constexpr uint32_t POLL_INTERVAL_MS = 200;
-constexpr uint32_t RESPONSE_WAIT_MS = 150;
+// 0.13.28 tested MxRtyPassiveActivation=1. This controller still ACKed and
+// then returned no frame at rest, so the finite-retry parameter does not make
+// the empty-field poll return NbTg=0 here. Per the coordinator's fallback, the
+// command keeps its proven two-byte form and silence is treated as a
+// zero-target read. 400 ms is the shortest window that caught the observed
+// 147-360 ms single-tag responses in 0.13.25/0.13.26.
+constexpr uint32_t RESPONSE_WAIT_MS = 400;
 constexpr uint32_t ACK_WAIT_MS = 10;
 constexpr uint8_t MAX_TARGETS = 2;
 
@@ -386,7 +392,8 @@ void ReaderService::startPoll() {
 }
 
 void ReaderService::beginCommand() {
-  const uint8_t data[] = {MAX_TARGETS, 0x00};  // MaxTg=2, BrTy=ISO14443A/106k
+  // MaxTg=2, BrTy=ISO14443A/106k. MxRty is omitted: the proven 0.11.2 form.
+  const uint8_t data[] = {MAX_TARGETS, 0x00};
   uint8_t frame[16];
   const uint8_t len = static_cast<uint8_t>(2 + sizeof(data));
   frame[0] = PN532_PREAMBLE;
@@ -396,19 +403,22 @@ void ReaderService::beginCommand() {
   frame[4] = static_cast<uint8_t>(~len + 1);
   frame[5] = PN532_HOST_TO_PN532;
   frame[6] = PN532_COMMAND_IN_LIST_PASSIVE_TARGET;
-  frame[7] = data[0];
-  frame[8] = data[1];
-  uint8_t sum = PN532_HOST_TO_PN532 + PN532_COMMAND_IN_LIST_PASSIVE_TARGET +
-                data[0] + data[1];
-  frame[9] = static_cast<uint8_t>(~sum + 1);
-  frame[10] = PN532_POSTAMBLE;
+  uint8_t sum = PN532_HOST_TO_PN532 + PN532_COMMAND_IN_LIST_PASSIVE_TARGET;
+  for (size_t i = 0; i < sizeof(data); ++i) {
+    frame[7 + i] = data[i];
+    sum += data[i];
+  }
+  frame[7 + sizeof(data)] = static_cast<uint8_t>(~sum + 1);
+  frame[8 + sizeof(data)] = PN532_POSTAMBLE;
 
-  spiWrite(frame, 11);
+  spiWrite(frame, 9 + sizeof(data));
+  command_sent_ms_ = millis();
   state_ = State::WaitAck;
   ack_attempt_ = 0;
   uint32_t now = millis();
   ack_deadline_ms_ = now + ACK_WAIT_MS;
-  state_deadline_ms_ = now;  // next status check
+  state_deadline_ms_ = now;
+  next_status_ms_ = now;  // first status check immediately, then every 5 ms
 }
 
 void ReaderService::failPoll() {
@@ -554,41 +564,49 @@ void ReaderService::loop() {
       break;
 
     case State::WaitAck:
-      if (static_cast<int32_t>(now - state_deadline_ms_) < 0) {
+      if (static_cast<int32_t>(now - next_status_ms_) < 0) {
         break;
       }
+      next_status_ms_ = now + 5;
       if ((spiStatus() & 0x01) != 0) {
         uint8_t ack[6] = {0};
         readWindow(ack, sizeof(ack));
         if (isAck(ack)) {
+          const uint32_t ack_ms = millis() - command_sent_ms_;
+          if (ack_ms > max_ack_ms_) {
+            max_ack_ms_ = ack_ms;
+          }
           state_ = State::WaitResponse;
           state_deadline_ms_ = now + RESPONSE_WAIT_MS;
+          next_status_ms_ = now;
           retry_at_ms_ = now;
           break;
         }
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
+          ++ack_failures_;
           failPoll();
           break;
         }
-        state_deadline_ms_ = now + 5;
         ack_deadline_ms_ = now + ACK_WAIT_MS;
         break;
       }
       if (static_cast<int32_t>(now - ack_deadline_ms_) >= 0) {
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
+          ++ack_failures_;
           failPoll();
           break;
         }
         ack_deadline_ms_ = now + ACK_WAIT_MS;
-        state_deadline_ms_ = now + 1;
-      } else {
-        state_deadline_ms_ = now + 1;
       }
       break;
 
     case State::WaitResponse:
+      if (static_cast<int32_t>(now - next_status_ms_) < 0) {
+        break;
+      }
+      next_status_ms_ = now + 5;
       if ((spiStatus() & 0x01) != 0) {
         uint8_t buffer[64] = {0};
         readWindow(buffer, sizeof(buffer));
@@ -596,13 +614,27 @@ void ReaderService::loop() {
         size_t response_len = 0;
         if (!parseFrame(buffer, sizeof(buffer), PN532_RESPONSE_IN_LIST_PASSIVE_TARGET,
                         response, sizeof(response), response_len)) {
+          ++parse_failures_;
           failPoll();
           break;
+        }
+        {
+          const uint32_t response_ms = millis() - command_sent_ms_;
+          if (response_ms > max_response_ms_) {
+            max_response_ms_ = response_ms;
+          }
         }
         observed_.clear();
         finishPoll(parseTargets(response, response_len));
       } else if (static_cast<int32_t>(now - state_deadline_ms_) >= 0) {
-        failPoll();
+        ++response_timeouts_;
+        // ACK-but-no-response is the PN532's empty-field silence, not a
+        // transport failure. Treat it as a zero-target read so it never
+        // increments failures or triggers SAM recovery. 0.13.28 proved that
+        // MxRty=1 does not make this controller return NbTg=0, so the
+        // two-byte command plus this zero-target fallback is the steady state.
+        observed_.clear();
+        finishPoll(true);
       }
       break;
 

@@ -52,6 +52,16 @@ class ReaderService {
   // wake/SAM sequence in place instead of waiting for a reboot.
   uint32_t consecutiveFailures() const { return consecutive_failures_; }
   uint32_t recoveries() const { return recoveries_; }
+  // The reader task services the SPI state machine every 1 ms and runs the tag
+  // layer only when no transaction is in flight. These counters identify
+  // whether a failure came from the ACK phase, the response timeout or frame
+  // parsing, and record the worst observed latencies.
+  bool transactionActive() const { return state_ != State::Idle; }
+  uint32_t ackFailures() const { return ack_failures_; }
+  uint32_t responseTimeouts() const { return response_timeouts_; }
+  uint32_t parseFailures() const { return parse_failures_; }
+  uint32_t maxAckMs() const { return max_ack_ms_; }
+  uint32_t maxResponseMs() const { return max_response_ms_; }
   bool isPresent(const String& uid) const;
   // Monotonic change counter bumped when the published tag set or kinds
   // change. The MQTT bridge uses it as the state change hook (no REST polling).
@@ -122,6 +132,11 @@ class ReaderService {
   uint32_t next_poll_ms_ = 0;
   uint32_t poll_start_ms_ = 0;
   uint32_t state_deadline_ms_ = 0;
+  // Status polls are spaced like the proven blocking wait_ready_ (delay(5)),
+  // not hammered every loop pass. Reading the PN532 status every 1 ms while
+  // it is running the RF command delayed or lost the InListPassiveTarget
+  // response on the 0.13 reader task.
+  uint32_t next_status_ms_ = 0;
   uint32_t retry_at_ms_ = 0;
   uint32_t ack_deadline_ms_ = 0;
   uint8_t ack_attempt_ = 0;
@@ -131,6 +146,12 @@ class ReaderService {
   uint32_t failures_ = 0;
   uint32_t consecutive_failures_ = 0;
   uint32_t recoveries_ = 0;
+  uint32_t ack_failures_ = 0;
+  uint32_t response_timeouts_ = 0;
+  uint32_t parse_failures_ = 0;
+  uint32_t max_ack_ms_ = 0;
+  uint32_t max_response_ms_ = 0;
+  uint32_t command_sent_ms_ = 0;
   uint32_t forced_failures_ = 0;
   float poll_ms_ = 0;
 

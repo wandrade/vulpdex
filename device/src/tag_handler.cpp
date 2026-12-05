@@ -771,37 +771,27 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
     log_->warn("TAGS", "media tag %s refused: no current user", uid.c_str());
     return false;
   }
-  String user_player;
-  bool online = false;
-  if (!playback_->selectedUserPlayer(user_player, online) || !online) {
-    notifications_->emit("cmd.user_unavailable");
-    log_->warn("TAGS", "media tag %s refused: user %02d unavailable",
-               uid.c_str(), user);
-    return false;
-  }
+  // Feature 55: selected device if set and online, then the user's player,
+  // then the last player (the controller's target when source is empty).
   String source;
-  if (!playback_->selectedDeviceSource(source)) {
-    if (display_ != nullptr) {
-      display_->showWarning(0);
-    }
-    notifications_->emit("play.refused", "no device selected");
-    log_->warn("TAGS", "media tag %s refused: no device selected", uid.c_str());
-    return false;
+  bool selected_online = false;
+  if (playback_->selectedDeviceSource(source)) {
+    selected_online = playback_->deviceAvailable(source);
   }
-  if (!playback_->deviceAvailable(source)) {
-    if (display_ != nullptr) {
-      display_->showWarning(1);
+  if (!selected_online) {
+    String user_player;
+    bool user_online = false;
+    if (playback_->selectedUserPlayer(user_player, user_online) && user_online) {
+      source = user_player;
+    } else {
+      source = "";
     }
-    notifications_->emit("play.source_unavailable", source.c_str());
-    log_->warn("TAGS", "media tag %s refused: source '%s' unavailable",
-               uid.c_str(), source.c_str());
-    return false;
   }
   String message;
   if (!playback_->playContext(playlistUri(playlist), source,
                               config_->config().play_mode, message)) {
     notifications_->emit("play.refused", name.length() > 0 ? name.c_str()
-                                                          : source.c_str());
+                                                          : "no target player");
     log_->warn("TAGS", "media tag %s play refused: %s", uid.c_str(),
                message.c_str());
     return false;
@@ -814,7 +804,8 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
     clearRandomPick();
   }
   log_->info("TAGS", "media '%s' (%s) queued on '%s' for user %02d%s",
-             name.c_str(), playlist.c_str(), source.c_str(), user,
+             name.c_str(), playlist.c_str(),
+             source.length() > 0 ? source.c_str() : "last player", user,
              random ? " (random)" : "");
   return true;
 }

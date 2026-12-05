@@ -5060,3 +5060,139 @@ selected account.
   `playing=false`, volume 0.00, heap 87,356 B, onboarding flags
   `credentials_configured=true`, `users_count=2`, `user_slots_free=10`,
   `provisioning=false`.
+
+
+## Phase 15 — shortened identity (0.13.21)
+
+The owner shortened the device suffix from the last six MAC hex digits to the
+last two. MAC `64:E8:33:88:73:60` now produces `vulpdex-60` for the device
+name, mDNS hostname, AP SSID and MQTT client id. MQTT topic id is `60`, so
+topics are `vulpdex/60/...`. The OLED splash and the SPA footer/status pick the
+short name up from the same identity object. The full MAC remains
+`64:E8:33:88:73:60` and the static IP remains `10.55.41.176`.
+
+Two hex digits give 256 identities. The existing `VULPDEX_SUFFIX` build
+override remains the collision escape hatch and is documented in the README.
+Historical entries above keep `vulpdex-887360` as evidence of the previous
+identity.
+
+Verification after the OTA:
+
+- `/api/version` id: `vulpdex-60`.
+- mDNS: `vulpdex-60.local` resolves to `10.55.41.176`.
+- AP SSID: the manual portal reports `vulpdex-60`.
+- MQTT: `/api/status` reports client id `vulpdex-60`, topic id `60`.
+- OTA by IP still works. The reader code was not touched. The physical tag was
+  not on the antenna during this identity run, so tag count stayed 0 with the
+  expected no-tag poll failures.
+- Version 0.13.21, image size recorded from the build output.
+
+
+## Phase 16 — 0.13.23-0.13.29 live fixes
+
+### Dirty-save, palette, branding and boot hint
+
+- 0.13.22 WebKitGTK tests proved the explicit dirty-save pattern: two cartridge
+  rows dirty enabled Save. The batch PUT applied both. An invalid playlist
+  produced an inline error and no partial server write. The dirty row stayed
+  dirty. A dirty typed value survived a tag-added row. The tab-leave confirm
+  cancelled back to Cartridges and accepted into Devices. Users and Devices
+  batch saves succeeded and the settings save restored LED 100.
+- 0.13.23 rechecked on WebKitGTK at 1200x900:
+  - Dirty cartridge name: `dirtyClass=true`, border `rgb(208,169,79)`,
+    background `rgba(208,169,79,0.16)`, Save enabled with background
+    `rgb(208,169,79)` and text `rgb(21,21,21)`. Undo cleared the class and
+    disabled Save. Screenshot `/tmp/vulpdex-dirty-01323.png`.
+  - Palette: body `rgb(18,63,59)`, card `rgb(23,74,69)`, text
+    `rgb(230,225,211)`, muted/footer `rgb(169,181,174)`, gold
+    `rgb(208,169,79)`, near-black `rgb(21,21,21)`.
+  - Logo: PNG data URI, natural 124x80, rendered 55x36 at x=16/y=10.
+    Favicon and apple-touch-icon are 3,362-byte PNG data URIs.
+  - App credentials `<details>`: `before=false`, `afterOpen=true`,
+    `afterClose=false`. The Users card is visible, not inside `<details>`. Add User
+    is visible. Footer `firmware 0.13.23`, `UI build 2026-12-04.5`.
+  - Boot hint driven through the real status renderer with
+    `tag1=04AABBCC`, `kind1=media`, `initial=['04AABBCC','']`: the message
+    rendered, `hidden=false`, visible on Dashboard at 13.6 px. Screenshot
+    `/tmp/vulpdex-hint-dashboard-01323.png`.
+- Palette deviation: the requested gold `#C9A24A` is 4.16:1 on the `#174A45`
+  card, below AA for normal text. The shipped token is `#D0A94F` (4.51:1 on
+  cards). Measured contrasts: text/base 8.93, text/card 7.65, muted/card 4.71,
+  gold/card 4.51, black/gold 7.61.
+
+### Selected-device playback target
+
+- `playback.resolveTarget` now returns the selected device when it is online
+  and unrestricted, then the user's player, then the last player.
+  `tag_handler.startMedia` uses the same order and logs the queued target.
+- Direct test on 0.13.23: `POST /api/debug/playback {"op":"play_context",
+  "playlist":"spotify:playlist:3igu8ZfY0TgUIK9TTznJwR","source":"bazzite"}`
+  targeted `bazzite` (`source=device`, online), transferred, sent play context,
+  and reported `playback confirmed on 'bazzite'`. The controller adopted the
+  external player volume 0.70 over stored 0.50 during that test. Stored volume
+  was restored to 0.50 and the device volume to 50, `playing=false`.
+- Live tag test in the 0.13.26 log: `TAGS: media 'Pine and Resin'
+  (playlist:0LdzF0Np0btRddebAWrfWc) queued on 'bazzite' for user 01`, followed
+  by `PLAY: play context sent to 'bazzite'` and `playback confirmed on
+  'bazzite'`.
+
+### Reader: empty-field silence and quiet recoveries
+
+- The coordinator's live check with **no tag** was the correct diagnosis:
+  179 polls, 178 failures, 357 response timeouts, 0 ACK failures, 0 parse
+  failures, 35 recoveries, count 0. `InListPassiveTarget` with
+  `MxRtyPassiveActivation` omitted ACKs and then waits on an empty field. That
+  is the controller's rest state, not a transport fault or hardware failure.
+  Counting it as a failure caused the SAM churn. The earlier 0.12.x hardware
+  conclusion came from the same empty-field silence.
+- 0.13.23-0.13.27 counted that rest-state silence as failure and recovered
+  every five polls. Those failure and recovery totals are self-inflicted, not
+  evidence of a fault.
+- 0.13.28 accounting: ACK-but-no-response is a zero-target read. It increments
+  `response_timeouts` for diagnostics, not `failures`, and never triggers SAM
+  recovery. Only a missing/invalid ACK or a frame parse error is a real
+  failure. The 5 ms status cadence from the proven `wait_ready_` is kept.
+- 0.13.28 MxRty=1 test: the command was the three-byte
+  `{MaxTg=2, BrTy=106k, MxRty=1}` with a 300 ms window. This controller still
+  ACKed and returned no frame at rest. 207 polls, `failures=0`,
+  `recoveries=0`, 207 silent reads, `tag1` empty. MxRty=1 did not produce a
+  prompt `NbTg=0` on this unit, so the coordinator's fallback applies.
+- 0.13.29 fallback: the command is back to the proven two-byte form (MxRty
+  omitted), the window is 400 ms (covering the observed 147-360 ms single-tag
+  responses), and silence remains a zero-target read. No-tag baseline: 89
+  polls over ~35 s, `failures=0`, `recoveries=0`, `ack_failures=0`,
+  `response_timeouts=89`, poll time ~400 ms.
+- The tag-present half is not verified. The reader reported `tag1` empty in
+  every 0.13.28/0.13.29 sample, including after a forced recovery, so the tag
+  was not visible on the antenna during the run. With a confirmed tag the
+  expected result is `count=1`, `failures=0`, `recoveries=0`, and playback on
+  the selected device.
+- The 0.11.2 soak (52,777 polls, 0 failures, 0 recoveries, 2 tags) remains the
+  reference for a tag-present run.
+- OTA notes: the first 0.13.25 upload reached 100% then reported `Could Not
+  Activate The Firmware` (device log `OTA: error 4`) with the reader running.
+  The retry with the reader stopped succeeded. 0.13.26, 0.13.27, 0.13.28 and
+  0.13.29 also uploaded with the reader stopped. One 0.13.27 attempt failed
+  authentication while the web server was busy with a tag play, a retry on a
+  fresh host port succeeded. The temporary host ports
+  54324/54326/54328/54330/54332 were reverted to 54322. The 24 h soak was not
+  restarted.
+- 0.13.29 WebKit recheck: palette, logo, favicon/apple-touch-icon, App
+  credentials toggle and always-visible Users unchanged. Footer
+  `firmware 0.13.29`, `UI build 2026-12-04.5`.
+- Playback was left paused, stored volume 0.50, bazzite volume 50.
+- After a clean restart on 0.13.29: 52 polls, `failures=0`, `recoveries=0`,
+  `response_timeouts=52`, `ack_failures=0`, `tag1` empty, poll time ~400 ms.
+  The forced-recovery test earlier added 5 failures and 1 recovery, the restart
+  cleared those counters.
+- Injected-tag software check: `POST /api/debug/reader/inject
+  {"tag":"57-85-5C-00","hold_ms":6000}` produced count 1 and the log
+  `media 'Pine and Resin' ... queued on 'bazzite' for user 01`. The play then
+  failed on `TLS connect failed for api.spotify.com`, not on target selection.
+  This confirms the software tag path and target order but not the physical
+  PN532 read.
+- Current state: 0.13.29, `vulpdex-60`, reader enabled, no physical tag
+  visible, zero failures and zero recoveries at rest. The next test needs a
+  confirmed tag on the antenna. If the tag is confirmed and `tag1` stays
+  empty, the PN532 is not returning NbTg=1 and the antenna/RF path is the open
+  item.

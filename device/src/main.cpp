@@ -92,13 +92,20 @@ volatile uint32_t web_task_loops = 0;
 void httpWatchdog();
 
 void readerTaskThunk(void*) {
+  uint32_t last_tag_ms = 0;
   for (;;) {
-    // One task owns the whole tag path: poll, debounce, publish, unknown-tag
-    // add and 400 ms verify, pair/command/removal/follow rules. This task
-    // never serves HTTP, serialises JSON, draws the display or publishes MQTT.
+    // Service the PN532 state machine every 1 ms and never put tag-layer work
+    // between the command send and its ACK/response deadlines. The tag layer
+    // runs in the idle window after each poll, at 10 ms granularity.
     reader.loop();
-    tag_service.loop();
-    tag_handler.loop();
+    if (!reader.transactionActive()) {
+      const uint32_t now = millis();
+      if (static_cast<int32_t>(now - last_tag_ms) >= 10) {
+        last_tag_ms = now;
+        tag_service.loop();
+        tag_handler.loop();
+      }
+    }
     ++reader_task_loops;
     vTaskDelay(1);
   }
@@ -425,7 +432,7 @@ void handleVersion() {
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
   const char* running_label = running ? running->label : "none";
   const char* next_label = next ? next->label : "none";
-  char body[3072];
+  char body[3328];
   snprintf(body, sizeof(body),
            "{\"version\":\"%s\",\"id\":\"%s\",\"app_size\":%lu,"
            "\"free_heap\":%lu,\"uptime\":%lu,\"boot_count\":%lu,"
@@ -443,6 +450,9 @@ void handleVersion() {
            "\"littlefs\":{\"mounted\":%s,\"total\":%lu,\"used\":%lu},"
            "\"health\":{\"reader_polls\":%lu,\"reader_failures\":%lu,"
            "\"reader_recoveries\":%lu,\"reader_consecutive\":%lu,"
+           "\"reader_ack_failures\":%lu,\"reader_response_timeouts\":%lu,"
+           "\"reader_parse_failures\":%lu,\"reader_max_ack_ms\":%lu,"
+           "\"reader_max_response_ms\":%lu,"
            "\"playing\":%s,\"tags\":%d,\"mqtt_enabled\":%s,"
            "\"http_idle_kills\":%lu,"
            "\"task_reader_prio\":%u,\"task_web_prio\":%u,"
@@ -479,6 +489,11 @@ void handleVersion() {
            static_cast<unsigned long>(reader.failures()),
            static_cast<unsigned long>(reader.recoveries()),
            static_cast<unsigned long>(reader.consecutiveFailures()),
+           static_cast<unsigned long>(reader.ackFailures()),
+           static_cast<unsigned long>(reader.responseTimeouts()),
+           static_cast<unsigned long>(reader.parseFailures()),
+           static_cast<unsigned long>(reader.maxAckMs()),
+           static_cast<unsigned long>(reader.maxResponseMs()),
            boolJson(playback.playing()), reader.count(),
            boolJson(config.mqtt().enabled),
            static_cast<unsigned long>(http_idle_kills),
@@ -3036,6 +3051,18 @@ void handleDebugReader() {
   body += jsonEscape(reader.tag2().c_str());
   body += "\",\"count\":";
   body += reader.count();
+  body += ",\"transaction_active\":";
+  body += boolJson(reader.transactionActive());
+  body += ",\"ack_failures\":";
+  body += static_cast<unsigned long>(reader.ackFailures());
+  body += ",\"response_timeouts\":";
+  body += static_cast<unsigned long>(reader.responseTimeouts());
+  body += ",\"parse_failures\":";
+  body += static_cast<unsigned long>(reader.parseFailures());
+  body += ",\"max_ack_ms\":";
+  body += static_cast<unsigned long>(reader.maxAckMs());
+  body += ",\"max_response_ms\":";
+  body += static_cast<unsigned long>(reader.maxResponseMs());
   body += "}";
   sendJson(200, body);
 }

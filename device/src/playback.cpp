@@ -351,6 +351,35 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     return target;
   }
 
+  // Feature 55: a selected device that is online is the target. The user's
+  // player is the fallback for transport/volume when no device is selected,
+  // not an override for a media start.
+  if (registries_ != nullptr && selections_ != nullptr) {
+    int device = 0;
+    bool repaired = false;
+    if (SelectionStore::parseNumber(selections_->device(),
+                                    Registries::kDeviceCount, device,
+                                    repaired) &&
+        registries_->deviceUsed(device)) {
+      String source = registries_->deviceAt(device - 1).source;
+      source.trim();
+      if (source.length() > 0) {
+        SpotifyDeviceInfo selected;
+        bool online = false;
+        if (deviceByName(source, selected, &online) && online &&
+            !selected.restricted && selected.id.length() > 0) {
+          target.found = true;
+          target.online = true;
+          target.restricted = false;
+          target.name = selected.name;
+          target.id = selected.id;
+          target.source = "device";
+          return target;
+        }
+      }
+    }
+  }
+
   if (registries_ != nullptr && selections_ != nullptr) {
     int user = 0;
     bool repaired = false;
