@@ -88,7 +88,6 @@ class DisplayService {
   
   // timed overlay screens
   void showBrightness(uint32_t duration_ms);
-  void showVolume(uint32_t duration_ms);
   void setVolumeRampActive(bool active);
   void showSplash(uint32_t duration_ms);
 
@@ -190,7 +189,6 @@ class DisplayService {
     uint8_t warning_code = 0;
     uint32_t warning_until = 0;
     uint32_t brightness_until = 0;
-    uint32_t volume_until = 0;
     bool volume_ramp = false;
     uint32_t splash_until = 0;
     bool splash_shown = false;
@@ -375,7 +373,6 @@ class DisplayService {
   
   // brightness and volume timers
   uint32_t brightness_until_ = 0;
-  uint32_t volume_until_ = 0;
   bool volume_ramp_ = false;
 
   

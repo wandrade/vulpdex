@@ -649,9 +649,6 @@ void PlaybackController::detectTargetChange() {
   }
   ++state_revision_;
   // a target change ends any no-target episode so it can log again later
-  volume_push_no_target_stage_ = 0;
-  volume_push_no_target_retry_ms_ = 0;
-  volume_push_no_target_logged_ = false;
   repeat_push_no_target_stage_ = 0;
   repeat_push_no_target_retry_ms_ = 0;
   repeat_push_no_target_logged_ = false;
@@ -666,10 +663,14 @@ void PlaybackController::detectTargetChange() {
     log_->info("PLAY", "target -> none");
   }
   if (targetOnline()) {
-    volume_push_pending_ = true;
-    volume_push_wait_notified_ = false;
+    // adopt the selected device's reported volume; there is no engage push
+    for (const SpotifyDeviceInfo& device : devices_) {
+      if (device.id == target_.id) {
+        adoptVolume(device.volume_percent);
+        break;
+      }
+    }
     repeat_push_pending_ = true;
-    volume_push_retry_ms_ = 0;
     repeat_push_retry_ms_ = 0;
   }
 }
@@ -692,7 +693,6 @@ void PlaybackController::maybeSendVolumeStep() {
   const String device = transportDeviceId();
   if (requestVolume(device, percent)) {
     volume_inflight_step_ = true;
-    volume_inflight_push_ = false;
     volume_step_retry_ms_ = now + 5000;
     log_->info("PLAY", "volume step %d%% queued for '%s'", percent,
                target_.name.c_str());
@@ -701,62 +701,31 @@ void PlaybackController::maybeSendVolumeStep() {
   }
 }
 
-void PlaybackController::maybePushVolume() {
-  StateGuard guard(__FILE__, __LINE__);
-  if (!volume_push_pending_) {
-    return;
-  }
-  const uint32_t now = millis();
-  // keep the value latched while there is no target; back off and log once
-  if (!targetOnline()) {
-    deferPushWithoutTarget("stored volume", volume_push_no_target_stage_,
-                           volume_push_no_target_retry_ms_,
-                           volume_push_no_target_logged_);
-    return;
-  }
-  // wait until the worker is free and out of rate-limit backoff
-  if (request_pending_ || spotify_->busy() || rateLimited(now)) {
-    return;
-  }
-  if (static_cast<int32_t>(volume_push_retry_ms_ - now) > 0) {
-    return;
-  }
-  // hold the push until the first poll and while something plays
-  float stored = config_->config().stored_volume;
-  if (stored > 0.0f && !have_polled_) {
-    log_->debug("PLAY", "stored volume push deferred until the first poll");
-    return;
-  }
-  if (stored > 0.0f && current_.valid && current_.playing &&
-      current_.device_id == target_.id) {
-    // retry later instead of spinning and logging every loop
-    volume_push_retry_ms_ = now + 5000;
-    if (!volume_push_wait_notified_) {
-      volume_push_wait_notified_ = true;
-      log_->info("PLAY",
-                 "stored volume push deferred while '%s' is playing",
-                 target_.name.c_str());
-    }
-    return;
-  }
-  // clamp the stored level and queue it; success clears the pending flag
-  int percent = static_cast<int>(lround(stored * 100.0f));
+// store the volume Spotify reports for the engaged device. No threshold, no
+// zero exclusion: a negative value means the device did not report one.
+void PlaybackController::adoptVolume(int percent) {
   if (percent < 0) {
-    percent = 0;
+    return;
+  }
+  // do not let a poll race our own queued command or an active ramp
+  if (volume_step_pending_ || volume_inflight_step_) {
+    return;
+  }
+  if (buttons_ != nullptr && buttons_->volumeRampActive()) {
+    return;
   }
   if (percent > 100) {
     percent = 100;
   }
-  if (requestVolume(transportDeviceId(), percent)) {
-    volume_inflight_push_ = true;
-    volume_inflight_step_ = false;
-    volume_push_wait_notified_ = false;
-    volume_push_retry_ms_ = now + 5000;
-    log_->info("PLAY", "stored volume %.2f queued for '%s' (%d%%)",
-               static_cast<double>(stored), target_.name.c_str(), percent);
-  } else {
-    volume_push_retry_ms_ = now + 5000;
+  const float level = static_cast<float>(percent) / 100.0f;
+  if (level == config_->config().stored_volume) {
+    return;
   }
+  // update RAM under the lock; the NVS write runs in flushDeferredWrites
+  config_->setStoredVolumeLive(level);
+  volume_save_pending_ = true;
+  log_->debug("PLAY", "stored volume %.2f from device '%s'",
+              static_cast<double>(level), target_.name.c_str());
 }
 
 void PlaybackController::maybePushRepeat() {
@@ -961,70 +930,30 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     }
   }
 
-  // adopt volume changes made outside the device
-  if (!targetOnline() || !state.valid) {
-    return;
+  // adopt the engaged device's reported volume on the normal poll
+  if (targetOnline() && state.valid && state.device_id == target_.id) {
+    adoptVolume(state.volume_percent);
   }
-  if (state.device_id != target_.id || state.volume_percent < 0) {
-    return;
-  }
-  if (state.volume_percent == 0) {
-    return;
-  }
-  float external = static_cast<float>(state.volume_percent) / 100.0f;
-  float stored = config_->config().stored_volume;
-  if (fabsf(external - stored) <= kExternalThreshold) {
-    return;
-  }
-  uint32_t now = millis();
-  // ignore our own volume commands and ramps
-  if (buttons_ != nullptr && buttons_->volumeRampActive()) {
-    return;
-  }
-  if (volume_step_pending_ || volume_push_pending_) {
-    return;
-  }
-  if ((now - last_volume_command_ms_) < kExternalGuardMs) {
-    return;
-  }
-  // the config nvs write runs after the lock is released
-  volume_adopt_pending_ = true;
-  volume_adopt_level_ = external;
-  last_volume_command_ms_ = now;
-  ++volume_adoptions_;
-  log_->info("PLAY", "external volume %.2f adopted on '%s' (stored was %.2f)",
-             static_cast<double>(external), target_.name.c_str(),
-             static_cast<double>(stored));
-}
-
-// apply a volume level observed on an external controller
-void PlaybackController::maybeAdoptVolume() {
-  float level = 0.0f;
-  bool adopt = false;
-  {
-    StateGuard guard(__FILE__, __LINE__);
-    adopt = volume_adopt_pending_;
-    level = volume_adopt_level_;
-    volume_adopt_pending_ = false;
-  }
-  if (!adopt) {
-    return;
-  }
-  // nvs write and display update happen outside the shared lock
-  config_->setStoredVolume(level);
-  display_->showVolume(2000);
 }
 
 // run deferred nvs writes outside the shared lock
 void PlaybackController::flushDeferredWrites() {
   bool save = false;
+  bool save_volume = false;
+  float volume = 0.0f;
   {
     StateGuard guard(__FILE__, __LINE__);
     save = save_record_pending_;
     save_record_pending_ = false;
+    save_volume = volume_save_pending_;
+    volume_save_pending_ = false;
+    volume = config_->config().stored_volume;
   }
   if (save) {
     saveLastPlayed();
+  }
+  if (save_volume) {
+    config_->setStoredVolume(volume);
   }
 }
 
@@ -1132,30 +1061,13 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
     case SpotifyOp::SetVolume:
       if (result.ok) {
         ++volume_pushes_;
-        if (volume_inflight_step_) {
-          volume_step_pending_ = false;
-          volume_step_retry_ms_ = 0;
-        }
-        if (volume_inflight_push_) {
-          volume_push_pending_ = false;
-          volume_push_retry_ms_ = 0;
-          volume_push_no_target_stage_ = 0;
-          volume_push_no_target_retry_ms_ = 0;
-          volume_push_no_target_logged_ = false;
-        }
+        volume_step_pending_ = false;
+        volume_step_retry_ms_ = 0;
         volume_inflight_step_ = false;
-        volume_inflight_push_ = false;
-        last_volume_command_ms_ = millis();
         log_->info("PLAY", "volume command ok");
       } else {
-        if (volume_inflight_step_) {
-          volume_step_retry_ms_ = millis() + 5000;
-        }
-        if (volume_inflight_push_) {
-          volume_push_retry_ms_ = millis() + 5000;
-        }
+        volume_step_retry_ms_ = millis() + 5000;
         volume_inflight_step_ = false;
-        volume_inflight_push_ = false;
         log_->warn("PLAY", "volume command failed: %s", result.error.c_str());
       }
       return;
@@ -1982,7 +1894,6 @@ void PlaybackController::loop() {
   }
   // deferred work that must not run under the shared state lock
   flushDeferredWrites();
-  maybeAdoptVolume();
 
   // user commands first, then jobs, then periodic polls
   maybeSendUserCommands();
@@ -1990,7 +1901,6 @@ void PlaybackController::loop() {
   maybeRefreshDevices();
   maybePoll();
   maybeSendVolumeStep();
-  maybePushVolume();
   maybePushRepeat();
   maybePushShuffle();
   detectTargetChange();
@@ -2412,11 +2322,7 @@ bool PlaybackController::volumeStep(float delta) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   (void)delta;
-  if (!targetOnline()) {
-    notifications_->emit("play.no_target", "volume change");
-    return false;
-  }
-  // clamp the stored level and queue a step
+  // latch the stored level; it is sent as soon as a target is available
   float level = config_->config().stored_volume;
   if (level < 0.0f) {
     level = 0.0f;
@@ -2440,22 +2346,16 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
   if (level > 1.0f) {
     level = 1.0f;
   }
-  // store the level and queue a step when a target exists
-  if (!targetOnline()) {
-    if (deviceSelected()) {
-      // the owner selected a device that is offline: refuse, do not store or
-      // fall back to another player
-      message = selectedDeviceUnavailable();
-      return false;
-    }
-    config_->setStoredVolume(level);
-    message = "stored, no target";
-    return true;
-  }
+  // a user change always stores; it is sent now or when a target appears
   config_->setStoredVolume(level);
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
   volume_step_retry_ms_ = 0;
+  if (!targetOnline()) {
+    message = deviceSelected() ? selectedDeviceUnavailable() + "; stored"
+                               : String("stored, no target");
+    return true;
+  }
   message = "volume queued";
   return true;
 }
@@ -2736,8 +2636,6 @@ String PlaybackController::statusJson() {
   out += static_cast<unsigned long>(source_failures_);
   out += ",\"volume_pushes\":";
   out += static_cast<unsigned long>(volume_pushes_);
-  out += ",\"volume_adoptions\":";
-  out += static_cast<unsigned long>(volume_adoptions_);
   out += ",\"rate_limits\":";
   out += static_cast<unsigned long>(rate_limit_events_);
   // latency counters raised by the tag path

@@ -693,8 +693,9 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
     return;
   }
   if (!sink_->hasTarget()) {
-    // persist what the ramp reached before it stops
+    // persist the reached value and latch it for the next target
     config_->setStoredVolume(config_->config().stored_volume);
+    sink_->volumeStep(0.0f);
     volume_ramp_active_ = false;
     display_->setVolumeRampActive(false);
     log_->warn("BTN", "volume ramp stopped: target player disappeared");

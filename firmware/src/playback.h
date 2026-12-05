@@ -210,6 +210,8 @@ class PlaybackController : public DeviceSourceProvider,
 
   // apply polled state and job bookkeeping
   void applyPlayerState(const SpotifyPlayerState& state);
+  // store the device-reported volume; negative means no valid reading
+  void adoptVolume(int percent);
   void recordTick();
   void finishJob();
   void failSource();
@@ -341,8 +343,7 @@ class PlaybackController : public DeviceSourceProvider,
 
   // deferred writes that must not run under the shared lock
   bool save_record_pending_ = false;
-  bool volume_adopt_pending_ = false;
-  float volume_adopt_level_ = 0.0f;
+  bool volume_save_pending_ = false;
 
   // auth and transport health
   bool auth_notified_ = false;
@@ -363,7 +364,6 @@ class PlaybackController : public DeviceSourceProvider,
   uint32_t plays_ = 0;
   uint32_t source_failures_ = 0;
   uint32_t volume_pushes_ = 0;
-  uint32_t volume_adoptions_ = 0;
   uint32_t rate_limit_events_ = 0;
   uint32_t last_job_started_ms_ = 0;
   uint32_t state_revision_ = 0;

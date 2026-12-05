@@ -2759,7 +2759,11 @@ bool applySettingsValues(const SettingsValues& values) {
          ok;
   }
   if (values.has_stored_volume) {
-    ok = config.setStoredVolume(static_cast<float>(values.stored_volume)) && ok;
+    // a web volume change is a user change: store it and push it now
+    String volume_message;
+    playback.setVolumeAbsolute(static_cast<float>(values.stored_volume),
+                               volume_message);
+    (void)volume_message;
   }
   if (values.has_shuffle) {
     ok = config.setShuffle(values.shuffle) && ok;
@@ -4511,16 +4515,10 @@ void handleDebugDisplayPost() {
     display.commitMenu();
   }
 
-  // brightness and volume
   const JsonValue* brightness = root->get("brightness_ms");
   if (brightness != nullptr && brightness->isNumber()) {
     display.showBrightness(
         static_cast<uint32_t>(brightness->number > 0 ? brightness->number : 0));
-  }
-  const JsonValue* volume = root->get("volume_ms");
-  if (volume != nullptr && volume->isNumber()) {
-    display.showVolume(
-        static_cast<uint32_t>(volume->number > 0 ? volume->number : 0));
   }
   if (jsonBoolMember(root, "volume_ramp", flag)) {
     display.setVolumeRampActive(flag);

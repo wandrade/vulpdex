@@ -370,7 +370,6 @@ void DisplayService::captureInputs(uint32_t now) {
   in.warning_code = warning_code_;
   in.warning_until = warning_until_;
   in.brightness_until = brightness_until_;
-  in.volume_until = volume_until_;
   in.volume_ramp = volume_ramp_;
   in.splash_until = splash_until_;
   in.splash_shown = splash_shown_;
@@ -496,8 +495,7 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   active[static_cast<int>(State::Warning)] = deadlineActive(now, in.warning_until);
   active[static_cast<int>(State::Brightness)] =
       deadlineActive(now, in.brightness_until);
-  active[static_cast<int>(State::Volume)] =
-      in.volume_ramp || deadlineActive(now, in.volume_until);
+  active[static_cast<int>(State::Volume)] = in.volume_ramp;
   active[static_cast<int>(State::Splash)] = deadlineActive(now, in.splash_until);
   active[static_cast<int>(State::LinkDown)] = in.link_down;
   active[static_cast<int>(State::Status)] = true;
@@ -749,12 +747,6 @@ bool DisplayService::warningActive() const {
 void DisplayService::showBrightness(uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
   brightness_until_ = millis() + duration_ms;
-  requestRefresh();
-}
-
-void DisplayService::showVolume(uint32_t duration_ms) {
-  StateGuard guard(__FILE__, __LINE__);
-  volume_until_ = millis() + duration_ms;
   requestRefresh();
 }
 
@@ -2211,8 +2203,7 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
            "\"percent_y\":51";
   }
   out += "},\"volume\":{\"active\":";
-  out += (volume_ramp_ || deadlineActive(millis(), volume_until_)) ? "true"
-                                                                   : "false";
+  out += volume_ramp_ ? "true" : "false";
   out += ",\"ramp\":";
   out += volume_ramp_ ? "true" : "false";
   out += ",\"value\":";
