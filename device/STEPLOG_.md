@@ -5364,7 +5364,7 @@ the earlier simplified style.
   re-rendering, auto-scrolls only at the bottom, and offers **Jump to latest**
   when the user scrolls up. A short note reports a wrapped ring or dropped
   lines. No clear action is added. Provisioning mode still shows only the
-  WiFi card. UI build `2026-12-05.5`.
+  WiFi card. UI build `2026-12-05.6`.
 
 ### Verification
 

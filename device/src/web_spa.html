@@ -1941,6 +1941,7 @@ async function fetchLog(reset) {
     $('log-jump').classList.add('hidden');
   }
   const expected = logCursor + 1;
+  const previous = logCursor;
   const j = await api('/api/log?since=' + logCursor);
   const lines = j.lines || [];
   if (lines.length && lines[0].seq > expected) {
@@ -1948,7 +1949,12 @@ async function fetchLog(reset) {
     setLogNote('The 8 KB ring wrapped: ' + missing + ' earlier line(s) were dropped.');
   }
   appendLogLines(lines);
-  if (typeof j.next === 'number') logCursor = j.next;
+  if (typeof j.next === 'number') {
+    if (previous > 0 && j.next < previous) {
+      setLogNote('The log ring restarted; earlier lines are gone.');
+    }
+    logCursor = j.next;
+  }
 }
 // keep following while the log tab is open
 function stopLogPolling() {
@@ -2058,7 +2064,7 @@ function startApp() {
   started = true;
   $('gate').classList.add('hidden');
   $('change').classList.add('hidden');
-  const UI_BUILD = '2026-12-05.5';
+  const UI_BUILD = '2026-12-05.6';
   const footerUi = $('footer-ui');
   if (footerUi) footerUi.textContent = 'UI build ' + UI_BUILD;
 // load version and routing

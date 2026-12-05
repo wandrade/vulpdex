@@ -4086,6 +4086,14 @@ void handleDebugDisplayPost() {
   if (now_playing != nullptr && now_playing->isString()) {
     display.setNowPlaying(now_playing->text);
   }
+  // debug-only like state for mirror tests
+  bool like_known = false;
+  bool like_liked = false;
+  const bool has_like_known = jsonBoolMember(root, "like_known", like_known);
+  const bool has_like_liked = jsonBoolMember(root, "like_liked", like_liked);
+  if (has_like_known || has_like_liked) {
+    display.setLikeState(like_liked, like_known);
+  }
   const JsonValue* random_pick = root->get("random_pick");
   if (random_pick != nullptr && random_pick->isString()) {
     display.setRandomPick(random_pick->text);
