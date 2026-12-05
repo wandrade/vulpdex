@@ -53,10 +53,13 @@ class LogService {
   void setLowMemoryOverride(bool on);
   bool lowMemoryMode() const;
 
-  // stream verbosity: Error shows errors, Warning adds warnings, Info adds
-  // info, Debug adds debug lines. Persisted in NVS.
-  void setVerbosity(LogLevel level);
-  LogLevel verbosity() const { return verbosity_; }
+  // stream selection: independent on/off bits per message type. Default is
+  // Error on, Warning/Info/Debug off.
+  void setMask(uint8_t mask);
+  uint8_t mask() const { return mask_; }
+  static uint8_t typeBit(LogLevel level) {
+    return static_cast<uint8_t>(1U << static_cast<uint8_t>(level));
+  }
   static const char* levelName(LogLevel level);
 
  private:
@@ -93,7 +96,7 @@ class LogService {
   bool begun_ = false;
   Preferences prefs_;
   bool prefs_ok_ = false;
-  LogLevel verbosity_ = LogLevel::Error;
+  uint8_t mask_ = static_cast<uint8_t>(1U << static_cast<uint8_t>(LogLevel::Error));
 
   // low-memory throttling state
   bool forced_low_ = false;

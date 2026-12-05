@@ -31,15 +31,10 @@ void LogService::begin(unsigned long baud) {
   Serial.setTxTimeoutMs(0);
   begun_ = true;
 
-  // restore the persisted stream verbosity; default to errors only
+  // restore the persisted stream mask; default to errors only
   prefs_ok_ = prefs_.begin("log", false);
   if (prefs_ok_) {
-    uint8_t stored =
-        prefs_.getUChar("level", static_cast<uint8_t>(LogLevel::Error));
-    if (stored > static_cast<uint8_t>(LogLevel::Error)) {
-      stored = static_cast<uint8_t>(LogLevel::Error);
-    }
-    verbosity_ = static_cast<LogLevel>(stored);
+    mask_ = prefs_.getUChar("mask", mask_) & 0x0F;
   }
 }
 
@@ -57,13 +52,10 @@ const char* LogService::levelName(LogLevel level) {
   return "error";
 }
 
-void LogService::setVerbosity(LogLevel level) {
-  if (level > LogLevel::Error) {
-    level = LogLevel::Error;
-  }
-  verbosity_ = level;
+void LogService::setMask(uint8_t mask) {
+  mask_ = mask & 0x0F;
   if (prefs_ok_) {
-    prefs_.putUChar("level", static_cast<uint8_t>(level));
+    prefs_.putUChar("mask", mask_);
   }
 }
 
@@ -200,8 +192,8 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
     appendCache(error_cache_, error_count_, error_next_, seq, line, used);
   }
 
-  // stream and mirror only lines at or above the selected verbosity
-  if (static_cast<uint8_t>(level) < static_cast<uint8_t>(verbosity_)) {
+  // stream and mirror only the message types selected by the mask
+  if ((mask_ & typeBit(level)) == 0) {
     return;
   }
   appendLive(line, used);
@@ -330,18 +322,15 @@ String LogService::json(uint32_t since) const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
 
-  // since == 0 seeds the cache at the selected verbosity plus the cursor
+  // since == 0 seeds both caches; the page applies the per-type toggles so a
+  // cached warning can appear immediately when Warning is switched on
   if (since == 0) {
     out.reserve(2 * kCacheCount * kCacheLine + 160);
     out += "{\"lines\":[";
     const CachedLine* entries[2 * kCacheCount];
     size_t count = 0;
-    const bool include_warnings =
-        static_cast<uint8_t>(verbosity_) <= static_cast<uint8_t>(LogLevel::Warn);
-    if (include_warnings) {
-      for (uint8_t i = 0; i < warn_count_; ++i) {
-        entries[count++] = &warn_cache_[i];
-      }
+    for (uint8_t i = 0; i < warn_count_; ++i) {
+      entries[count++] = &warn_cache_[i];
     }
     for (uint8_t i = 0; i < error_count_; ++i) {
       entries[count++] = &error_cache_[i];
@@ -373,12 +362,12 @@ String LogService::json(uint32_t since) const {
     out += ",\"buffered\":";
     out += static_cast<unsigned long>(len_);
     out += ",\"seeded\":true,\"warnings\":";
-    out += static_cast<unsigned>(include_warnings ? warn_count_ : 0);
+    out += static_cast<unsigned>(warn_count_);
     out += ",\"errors\":";
     out += static_cast<unsigned>(error_count_);
-    out += ",\"level\":\"";
-    out += levelName(verbosity_);
-    out += "\",\"truncated\":false}";
+    out += ",\"mask\":";
+    out += static_cast<unsigned>(mask_);
+    out += ",\"truncated\":false}";
     return out;
   }
 
@@ -463,8 +452,8 @@ String LogService::json(uint32_t since) const {
     out += note;
     out += "\"";
   }
-  out += ",\"level\":\"";
-  out += levelName(verbosity_);
-  out += "\"}";
+  out += ",\"mask\":";
+  out += static_cast<unsigned>(mask_);
+  out += "}";
   return out;
 }

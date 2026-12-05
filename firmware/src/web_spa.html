@@ -33,6 +33,8 @@ section.active{display:block}
 /* plain device log view */
 .log-scroll{max-height:62vh;overflow:auto;background:var(--soft);border:1px solid var(--black);border-radius:8px;padding:10px;font:12px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
 .log-line{white-space:pre-wrap;overflow-wrap:anywhere}
+.log-toggle{opacity:.5}
+.log-toggle.on{opacity:1;background:var(--gold);color:var(--black);border-color:var(--gold)}
 .log-foot{display:flex;gap:10px;align-items:center;justify-content:space-between;margin-top:8px}
 #log-jump{padding:5px 9px;font-size:.85rem}
 /* collapsible sections */
@@ -302,11 +304,11 @@ a{color:var(--accent)}
 <!-- device log panel -->
 <section id="panel-log">
 <div class="card"><h2>Device log</h2>
-<div class="row" id="log-level-row"><span class="muted">Level</span>
-<label><input type="radio" name="log-level" value="error">Error</label>
-<label><input type="radio" name="log-level" value="warning">Warning</label>
-<label><input type="radio" name="log-level" value="info">Info</label>
-<label><input type="radio" name="log-level" value="debug">Debug</label>
+<div class="row" id="log-toggles"><span class="muted">Show</span>
+<button type="button" class="log-toggle on" data-logtype="error">Error</button>
+<button type="button" class="log-toggle" data-logtype="warning">Warning</button>
+<button type="button" class="log-toggle" data-logtype="info">Info</button>
+<button type="button" class="log-toggle" data-logtype="debug">Debug</button>
 </div>
 <div id="log-scroll" class="log-scroll" role="log" aria-live="off"><pre id="log-lines" style="margin:0;font:inherit;white-space:pre-wrap"></pre></div>
 <div class="log-foot"><p id="log-note" class="hint" style="margin:0"></p><button id="log-jump" class="hidden" type="button">Jump to latest</button></div>
@@ -1872,15 +1874,31 @@ let logLoaded = false;
 let logFollow = true;
 let logTimer = null;
 function setLogNote(text) { $('log-note').textContent = text || ''; }
-function applyLogLevel(level) {
-  document.querySelectorAll('input[name="log-level"]').forEach(r => {
-    r.checked = r.value === level;
+let logMask = 8;
+function logTypeBit(type) {
+  return {error: 8, warning: 4, info: 2, debug: 1}[type] || 0;
+}
+function lineType(text) {
+  const m = /^#\d+ ([DIWE]) /.exec(text || '');
+  const c = m ? m[1] : 'I';
+  return c === 'E' ? 'error' : c === 'W' ? 'warning' : c === 'D' ? 'debug' : 'info';
+}
+function filterLogLines() {
+  document.querySelectorAll('#log-lines .log-line').forEach(el => {
+    const bit = logTypeBit(el.dataset.type || lineType(el.textContent));
+    el.style.display = (logMask & bit) ? '' : 'none';
   });
 }
-async function setLogLevel(level) {
+function applyLogMask(mask) {
+  logMask = Number(mask) & 15;
+  document.querySelectorAll('.log-toggle').forEach(b => {
+    b.classList.toggle('on', !!(logMask & logTypeBit(b.dataset.logtype)));
+  });
+  filterLogLines();
+}
+async function setLogMask() {
   try {
-    await api('/api/log/level', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({level})});
-    await fetchLog(true);
+    await api('/api/log/mask', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({mask: logMask})});
   } catch (e) { setLogNote(e.message); }
 }
 function logAtBottom(box) { return box.scrollHeight - box.scrollTop - box.clientHeight < 24; }
@@ -1892,7 +1910,9 @@ function appendLogLines(lines) {
   lines.forEach(entry => {
     const line = document.createElement('div');
     line.className = 'log-line';
+    line.dataset.type = lineType(entry.line);
     line.textContent = entry.line;
+    line.style.display = (logMask & logTypeBit(line.dataset.type)) ? '' : 'none';
     frag.appendChild(line);
   });
   pre.appendChild(frag);
@@ -1914,13 +1934,17 @@ async function fetchLog(reset) {
   const previous = logCursor;
   const j = await api('/api/log?since=' + logCursor);
   const lines = j.lines || [];
-  if (j.level) applyLogLevel(j.level);
-  if (previous > 0 && typeof j.next === 'number' && j.next < previous) {
-    setLogNote('log restarted');
-  } else if (lines.length && lines[0].seq > expected) {
-    setLogNote((lines[0].seq - expected) + ' earlier lines dropped');
-  } else if (j.gap) {
-    setLogNote('earlier lines dropped');
+  if (reset && typeof j.mask === 'number') {
+    applyLogMask(j.mask);
+  }
+  if (!reset) {
+    if (previous > 0 && typeof j.next === 'number' && j.next < previous) {
+      setLogNote('log restarted');
+    } else if (j.gap && lines.length && lines[0].seq > expected) {
+      setLogNote((lines[0].seq - expected) + ' earlier lines dropped');
+    } else if (j.gap) {
+      setLogNote('earlier lines dropped');
+    }
   }
   appendLogLines(lines);
   if (typeof j.next === 'number') {
@@ -2243,8 +2267,10 @@ $('log-jump').addEventListener('click', () => {
   logFollow = true;
   $('log-jump').classList.add('hidden');
 });
-document.querySelectorAll('input[name="log-level"]').forEach(r => r.addEventListener('change', () => {
-  if (r.checked) setLogLevel(r.value);
+document.querySelectorAll('.log-toggle').forEach(b => b.addEventListener('click', () => {
+  logMask ^= logTypeBit(b.dataset.logtype);
+  applyLogMask(logMask);
+  setLogMask();
 }));
 // pin change button
 $('set-pin-change').addEventListener('click', () => {

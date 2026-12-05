@@ -837,9 +837,17 @@ void handleStatus() {
   body += static_cast<unsigned long>(MemoryGuard::lowEntries());
   body += ",\"polls_deferred\":";
   body += static_cast<unsigned long>(MemoryGuard::pollsDeferred());
-  body += "},\"log\":{\"level\":\"";
-  body += Log.levelName(Log.verbosity());
-  body += "\"},\"watchdog\":{\"timeout_s\":";
+  body += "},\"log\":{\"mask\":";
+  body += static_cast<unsigned>(Log.mask());
+  body += ",\"error\":";
+  body += boolJson((Log.mask() & LogService::typeBit(LogLevel::Error)) != 0);
+  body += ",\"warning\":";
+  body += boolJson((Log.mask() & LogService::typeBit(LogLevel::Warn)) != 0);
+  body += ",\"info\":";
+  body += boolJson((Log.mask() & LogService::typeBit(LogLevel::Info)) != 0);
+  body += ",\"debug\":";
+  body += boolJson((Log.mask() & LogService::typeBit(LogLevel::Debug)) != 0);
+  body += "},\"watchdog\":{\"timeout_s\":";
   body += static_cast<unsigned long>(kTaskWatchdogSeconds);
   body += ",\"main_max_ms\":";
   body += static_cast<unsigned long>(main_loop_max_ms);
@@ -1574,8 +1582,8 @@ void handleDebugMemoryGet() {
   sendJson(200, body);
 }
 
-// set the persisted log stream verbosity
-void handleLogLevel() {
+// set the persisted per-type log stream mask
+void handleLogMask() {
   if (!requirePin()) {
     return;
   }
@@ -1585,24 +1593,35 @@ void handleLogLevel() {
     sendError(400, error.c_str());
     return;
   }
-  const String level = jsonString(doc.root()->get("level"), "");
-  LogLevel parsed = LogLevel::Error;
-  if (level == "error") {
-    parsed = LogLevel::Error;
-  } else if (level == "warning" || level == "warn") {
-    parsed = LogLevel::Warn;
-  } else if (level == "info") {
-    parsed = LogLevel::Info;
-  } else if (level == "debug") {
-    parsed = LogLevel::Debug;
+  const JsonValue* root = doc.root();
+  uint8_t mask = Log.mask();
+  const JsonValue* mask_node = root->get("mask");
+  if (mask_node != nullptr && mask_node->isNumber()) {
+    const long value = static_cast<long>(mask_node->number);
+    if (value < 0 || value > 15) {
+      sendError(400, "mask must be 0..15");
+      return;
+    }
+    mask = static_cast<uint8_t>(value);
   } else {
-    sendError(400, "level must be error, warning, info or debug");
-    return;
+    mask = 0;
+    if (jsonBool(root->get("error"), false)) {
+      mask |= LogService::typeBit(LogLevel::Error);
+    }
+    if (jsonBool(root->get("warning"), false)) {
+      mask |= LogService::typeBit(LogLevel::Warn);
+    }
+    if (jsonBool(root->get("info"), false)) {
+      mask |= LogService::typeBit(LogLevel::Info);
+    }
+    if (jsonBool(root->get("debug"), false)) {
+      mask |= LogService::typeBit(LogLevel::Debug);
+    }
   }
-  Log.setVerbosity(parsed);
-  String body = "{\"ok\":true,\"level\":\"";
-  body += Log.levelName(Log.verbosity());
-  body += "\"}";
+  Log.setMask(mask);
+  String body = "{\"ok\":true,\"mask\":";
+  body += static_cast<unsigned>(Log.mask());
+  body += "}";
   sendJson(200, body);
 }
 
@@ -1621,6 +1640,8 @@ void handleDebugLogPressure() {
   const bool enabled = jsonBool(doc.root()->get("enabled"), true);
   // diagnostic line generator for the cache and suppression checks
   const String emit_level = jsonString(doc.root()->get("level"), "");
+  const String emit_text =
+      jsonString(doc.root()->get("text"), emit_level);
   long emit_count = jsonLong(doc.root()->get("count"), 0);
   if (emit_level.length() > 0 && emit_count > 0) {
     if (emit_count > 20) {
@@ -1635,7 +1656,7 @@ void handleDebugLogPressure() {
       level = LogLevel::Error;
     }
     for (long i = 0; i < emit_count; ++i) {
-      Log.logf(level, "LOGTEST", "%s test %ld", emit_level.c_str(), i);
+      Log.logf(level, "LOGTEST", "%s %ld", emit_text.c_str(), i);
     }
     String body = "{\"ok\":true,\"emitted\":";
     body += static_cast<unsigned long>(emit_count);
@@ -5511,7 +5532,7 @@ void setup() {
   server.on("/api/debug/nvs/schema", HTTP_POST, handleNvsSchema);
   server.on("/api/debug/log/pressure", HTTP_POST, handleDebugLogPressure);
   server.on("/api/debug/memory", HTTP_GET, handleDebugMemoryGet);
-  server.on("/api/log/level", HTTP_POST, handleLogLevel);
+  server.on("/api/log/mask", HTTP_POST, handleLogMask);
   
   
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
