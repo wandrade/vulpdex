@@ -242,6 +242,7 @@ class SpotifyClient {
     String last_error;
     String account;
     String scopes;
+    bool scopes_known = false;
     bool library_modify = false;
   };
 
@@ -279,6 +280,8 @@ class SpotifyClient {
   bool parseTokenResponse(const String& body, String& error);
   bool ensureToken(String& error);
   void invalidateToken(const char* reason);
+  // record granted scopes without ever substituting the requested set
+  void applyGrantedScopes(const String* granted);
   // authenticated api request
   Result request(const char* method, const String& path,
                  const String& body = String(),
@@ -329,6 +332,9 @@ class SpotifyClient {
   String active_refresh_token_;
   String access_token_;
   String scopes_;
+  // scopes_ is only meaningful when the server actually reported a grant
+  bool scopes_known_ = false;
+  bool has_modify_ = false;
   String account_;
   String last_error_;
   // token lifetime and retry state

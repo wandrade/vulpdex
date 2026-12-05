@@ -297,6 +297,30 @@ bool PlaybackController::rateLimited(uint32_t now) const {
   return static_cast<int32_t>(next_allowed_ms_ - now) > 0;
 }
 
+// hold a pending push while no target exists; log once per episode
+bool PlaybackController::deferPushWithoutTarget(const char* label,
+                                                uint8_t& stage,
+                                                uint32_t& retry_ms,
+                                                bool& logged) {
+  static const uint32_t kBackoffMs[] = {2000, 5000, 10000, 30000};
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(retry_ms - now) > 0) {
+    return true;
+  }
+  // escalate the retry delay up to the last step
+  if (stage < 4) {
+    ++stage;
+  }
+  const uint8_t index = stage > 0 ? stage - 1 : 0;
+  retry_ms = now + kBackoffMs[index];
+  // one line per episode, not one per loop pass
+  if (!logged) {
+    logged = true;
+    log_->info("PLAY", "%s push pending; no target player", label);
+  }
+  return true;
+}
+
 // remember a 429 and notify once
 void PlaybackController::noteRateLimit(int retry_after) {
   uint32_t seconds = retry_after > 0 ? static_cast<uint32_t>(retry_after) : 1;
@@ -530,6 +554,16 @@ void PlaybackController::detectTargetChange() {
     return;
   }
   ++state_revision_;
+  // a target change ends any no-target episode so it can log again later
+  volume_push_no_target_stage_ = 0;
+  volume_push_no_target_retry_ms_ = 0;
+  volume_push_no_target_logged_ = false;
+  repeat_push_no_target_stage_ = 0;
+  repeat_push_no_target_retry_ms_ = 0;
+  repeat_push_no_target_logged_ = false;
+  shuffle_no_target_stage_ = 0;
+  shuffle_no_target_retry_ms_ = 0;
+  shuffle_no_target_logged_ = false;
   if (target_.found) {
     log_->info("PLAY", "target -> '%s' (%s, %s, id %s)", target_.name.c_str(),
                target_.source.c_str(), target_.online ? "online" : "offline",
@@ -574,14 +608,21 @@ void PlaybackController::maybeSendVolumeStep() {
 
 void PlaybackController::maybePushVolume() {
   StateGuard guard(__FILE__, __LINE__);
-  // wait until the worker is free
-  if (!volume_push_pending_ || request_pending_ || spotify_->busy()) {
+  if (!volume_push_pending_) {
     return;
   }
-  if (!targetOnline() || rateLimited(millis())) {
+  const uint32_t now = millis();
+  // keep the value latched while there is no target; back off and log once
+  if (!targetOnline()) {
+    deferPushWithoutTarget("stored volume", volume_push_no_target_stage_,
+                           volume_push_no_target_retry_ms_,
+                           volume_push_no_target_logged_);
     return;
   }
-  uint32_t now = millis();
+  // wait until the worker is free and out of rate-limit backoff
+  if (request_pending_ || spotify_->busy() || rateLimited(now)) {
+    return;
+  }
   if (static_cast<int32_t>(volume_push_retry_ms_ - now) > 0) {
     return;
   }
@@ -631,12 +672,24 @@ void PlaybackController::maybePushRepeat() {
     last_repeat_ = repeat;
     repeat_push_pending_ = true;
     repeat_push_retry_ms_ = 0;
+    repeat_push_no_target_stage_ = 0;
+    repeat_push_no_target_retry_ms_ = 0;
+    repeat_push_no_target_logged_ = false;
   }
-  if (!repeat_push_pending_ || !targetOnline() || request_pending_ ||
-      spotify_->busy() || rateLimited(millis())) {
+  if (!repeat_push_pending_) {
     return;
   }
-  uint32_t now = millis();
+  const uint32_t now = millis();
+  // keep the value latched while there is no target; back off and log once
+  if (!targetOnline()) {
+    deferPushWithoutTarget("repeat", repeat_push_no_target_stage_,
+                           repeat_push_no_target_retry_ms_,
+                           repeat_push_no_target_logged_);
+    return;
+  }
+  if (request_pending_ || spotify_->busy() || rateLimited(now)) {
+    return;
+  }
   if (static_cast<int32_t>(repeat_push_retry_ms_ - now) > 0) {
     return;
   }
@@ -660,6 +713,9 @@ void PlaybackController::maybePushShuffle() {
     shuffle_push_from_config_ = true;
     shuffle_pending_mode_ = mode;
     shuffle_retry_ms_ = 0;
+    shuffle_no_target_stage_ = 0;
+    shuffle_no_target_retry_ms_ = 0;
+    shuffle_no_target_logged_ = false;
     log_->info("PLAY", "play mode %u changed; shuffle push latched",
                static_cast<unsigned>(mode));
   }
@@ -673,16 +729,18 @@ void PlaybackController::maybePushShuffle() {
     log_->info("PLAY", "shuffle skipped (Random Enhanced)");
     return;
   }
-  if (rateLimited(millis())) {
+  const uint32_t now = millis();
+  // keep the mode latched while there is no target; back off and log once
+  if (!targetOnline()) {
+    deferPushWithoutTarget("shuffle", shuffle_no_target_stage_,
+                           shuffle_no_target_retry_ms_,
+                           shuffle_no_target_logged_);
     return;
   }
-  if (!targetOnline()) {
-    log_->info("PLAY", "play mode %u changed with no target; shuffle pending",
-               static_cast<unsigned>(shuffle_pending_mode_));
+  if (rateLimited(now) || request_pending_ || spotify_->busy()) {
     return;
   }
   // queue the shuffle state; the pending flag clears only on success
-  uint32_t now = millis();
   if (static_cast<int32_t>(shuffle_retry_ms_ - now) > 0) {
     return;
   }
@@ -983,6 +1041,9 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         if (volume_inflight_push_) {
           volume_push_pending_ = false;
           volume_push_retry_ms_ = 0;
+          volume_push_no_target_stage_ = 0;
+          volume_push_no_target_retry_ms_ = 0;
+          volume_push_no_target_logged_ = false;
         }
         volume_inflight_step_ = false;
         volume_inflight_push_ = false;
@@ -1004,6 +1065,9 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       if (result.ok) {
         repeat_push_pending_ = false;
         repeat_push_retry_ms_ = 0;
+        repeat_push_no_target_stage_ = 0;
+        repeat_push_no_target_retry_ms_ = 0;
+        repeat_push_no_target_logged_ = false;
         log_->info("PLAY", "repeat command ok");
       } else {
         repeat_push_retry_ms_ = millis() + 5000;
@@ -1021,6 +1085,9 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         shuffle_push_pending_ = false;
         shuffle_push_from_config_ = false;
         shuffle_retry_ms_ = 0;
+        shuffle_no_target_stage_ = 0;
+        shuffle_no_target_retry_ms_ = 0;
+        shuffle_no_target_logged_ = false;
         log_->info("PLAY", "shuffle command ok");
       } else {
         shuffle_retry_ms_ = millis() + 5000;
@@ -2376,6 +2443,9 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
     shuffle_push_from_config_ = false;
     shuffle_pending_mode_ = on ? 1 : 0;
     shuffle_retry_ms_ = millis() + 5000;
+    shuffle_no_target_stage_ = 0;
+    shuffle_no_target_retry_ms_ = 0;
+    shuffle_no_target_logged_ = false;
     message = "shuffle queued";
     return true;
   }
@@ -2384,6 +2454,9 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
   shuffle_push_from_config_ = false;
   shuffle_pending_mode_ = on ? 1 : 0;
   shuffle_retry_ms_ = millis() + 5000;
+  shuffle_no_target_stage_ = 0;
+  shuffle_no_target_retry_ms_ = 0;
+  shuffle_no_target_logged_ = false;
   message = "shuffle queued";
   return true;
 }
@@ -2399,6 +2472,9 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   config_->setRepeat(value);
   last_repeat_ = value;
   repeat_push_pending_ = true;
+  repeat_push_no_target_stage_ = 0;
+  repeat_push_no_target_retry_ms_ = 0;
+  repeat_push_no_target_logged_ = false;
   message = "repeat queued";
   return true;
 }

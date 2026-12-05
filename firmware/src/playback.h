@@ -231,6 +231,9 @@ class PlaybackController : public DeviceSourceProvider,
   void loadLastPlayed();
   void saveLastPlayed();
   bool targetOnline() const;
+  // hold a pending push while no target exists; log once per episode
+  bool deferPushWithoutTarget(const char* label, uint8_t& stage,
+                              uint32_t& retry_ms, bool& logged);
 
   // services used by the controller
   LogService* log_ = nullptr;
@@ -335,6 +338,16 @@ class PlaybackController : public DeviceSourceProvider,
   bool shuffle_push_from_config_ = false;
   uint8_t shuffle_pending_mode_ = 0;
   uint32_t shuffle_retry_ms_ = 0;
+  // per-episode backoff and one-shot logging while no target is available
+  uint8_t volume_push_no_target_stage_ = 0;
+  uint32_t volume_push_no_target_retry_ms_ = 0;
+  bool volume_push_no_target_logged_ = false;
+  uint8_t repeat_push_no_target_stage_ = 0;
+  uint32_t repeat_push_no_target_retry_ms_ = 0;
+  bool repeat_push_no_target_logged_ = false;
+  uint8_t shuffle_no_target_stage_ = 0;
+  uint32_t shuffle_no_target_retry_ms_ = 0;
+  bool shuffle_no_target_logged_ = false;
   uint8_t last_repeat_ = 0;
   uint8_t last_mode_ = 0;
 
