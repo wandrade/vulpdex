@@ -1699,6 +1699,10 @@ void PlaybackController::resetLikeState() {
 
 // like requests use the shared worker slot
 bool PlaybackController::requestLikeCheck(const String& track_id) {
+  // never queue a like read without a track id
+  if (track_id.length() == 0) {
+    return false;
+  }
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
@@ -1711,6 +1715,10 @@ bool PlaybackController::requestLikeCheck(const String& track_id) {
 }
 
 bool PlaybackController::requestSetLike(const String& track_id, bool liked) {
+  // never queue a like write without a track id
+  if (track_id.length() == 0) {
+    return false;
+  }
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
@@ -1731,6 +1739,15 @@ void PlaybackController::maybeLike() {
   // wait for a likeable track and a free worker
   if (!likeSupported()) {
     return;
+  }
+  // the cached like target must match the current track
+  if (current_.track_id.length() == 0) {
+    return;
+  }
+  if (like_track_id_ != current_.track_id) {
+    // re-key after a token reset instead of queuing a blank id
+    like_track_id_ = current_.track_id;
+    like_known_ = false;
   }
   if (like_request_active_) {
     return;

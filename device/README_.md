@@ -105,9 +105,9 @@ playback), never by REST polling and never from the reader task.
 
 ## UI information architecture (0.13.16)
 
-The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**
-and a gear icon at the right that opens **Settings**. Settings is not a text
-tab at the top level. Inside Settings a horizontal subtab row holds **Network**,
+The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**,
+**Log** and a gear icon at the right that opens **Settings**. Settings is not a
+text tab at the top level. Inside Settings a horizontal subtab row holds **Network**,
 **MQTT**, **Web PIN**, **Config**, **Firmware/OTA**, **Notifications** and
 **Factory reset**. The subtab row scrolls on a phone and marks the active
 section.
@@ -132,6 +132,14 @@ section.
   the display-only alias, saved inline, defaulting to the source. Source is
   read-only. Offline rows show the last-seen age when it is tracked. Only
   registered devices are shown.
+- **Log** is a plain monospace view of every line in the device's 8 KB log
+  ring, oldest first, with the sequence number and raw text. It fetches
+  `GET /api/log?since=0` when the tab opens, then follows with the returned
+  `next` cursor every 1.5 s while the page is visible (3.5 s while hidden).
+  New lines append without re-rendering the buffer. Auto-scroll follows only
+  while the reader is at the bottom; scrolling up pauses it and shows a
+  **Jump to latest** button. A short note appears when the ring wrapped or
+  lines were dropped. There is no clear action because the API has none.
 - **Settings -> Network** always shows editable SSID/password fields and Save,
   plus a real scan chooser with signal and lock indicators. Saving keeps the
   fields visible and reports joining, a wrong password, or the new IP/URL.
@@ -431,6 +439,7 @@ The SPA tabs:
   supported. Playlists accept `open.spotify.com` links (including
   `/intl-xx/`), `spotify:type:id`, `type:id`, and bare ids.
 - **Users** (12) and **Devices** (24), with sticky numbering and gaps.
+- **Log**: the raw 8 KB device log ring with live follow and a wrap note.
 - **Settings**: LED brightness, play mode (Normal, Random, Random Enhanced),
   stored volume, the opt-in web PIN toggle, and the two reset actions.
 - **Network**: state plus a link to `/network` for SSID, password, static
@@ -587,10 +596,14 @@ It is a diagnostic, not a failure. An injected-tag check also produced
 NVS commits a key atomically: an interrupted write leaves the old entry
 intact. Multi-field records (a slot's RFID/name/playlist, a user's
 account/label, a device's source/last-seen day) are therefore written as one
-packed blob under one key, with a magic and version header. A multi-field
-REST request applies all fields in RAM and then commits each affected slot
-once. Legacy per-field keys from earlier firmware are migrated on first boot
-and removed. A true VBUS removal has not been tested (see `STEPLOG_.md`).
+packed blob under one key, with a magic and version header. Multi-slot batch
+writes (re-pack, move, import, replaceAll) first stage every new record under
+temporary keys, then write one commit record, then apply the primary keys.
+Boot finishes a committed journal before loading the tables, so a power cut
+cannot duplicate or lose records. A multi-field REST request applies all
+fields in RAM and then commits each affected slot once. Legacy per-field keys
+from earlier firmware are migrated on first boot and removed. A true VBUS
+removal has not been tested (see `STEPLOG_.md`).
 
 ## Soak
 

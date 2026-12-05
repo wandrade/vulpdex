@@ -5304,3 +5304,60 @@ Verification after the OTA:
 - Physical GPIO9 press is **PENDING OWNER WIRING**. The debug injection covers
   the same service path.
 - Version 0.13.31. Reader protocol untouched. UI build `2026-12-05.1`.
+
+## Wave 3 reliability pass (0.16.0)
+
+Sequential wave 3 after wave 1 and 2 (0.15.0). Comments and structure follow
+the earlier simplified style.
+
+### Reliability fixes
+
+- Per-slot Spotify tokens are bound to the slot account (`utok/bNN`) and are
+  cleared on remove, replace, import, append, account change and at use time
+  when the binding does not match. A reused slot can no longer play as the
+  previous account.
+- Play/Stop and removal auto-pause act on the player Spotify reports as
+  actually playing (`realPlaying`), not only the selected device. Removal only
+  auto-pauses when a tag started the playback.
+- Tag acknowledgement tracks the tag that earned it and clears when it leaves,
+  with a 30 s fallback. It no longer stays solid forever.
+- Display composition, the menu model, cached strings and the framebuffer are
+  read and written under the shared recursive state lock. `render()` composes
+  under the lock and `sendBuffer()` flushes outside it, so the mirror never
+  copies a String or framebuffer mid-render.
+- Multi-slot writes use a staged journal with one commit record for slots,
+  users and devices. Boot finishes a committed journal before loading.
+- Tag add verifies the stored NVS record by UID (not the RAM slot number), and
+  a failed persist is propagated as a rejection instead of success.
+- Provider device names are truncated to 128 bytes on a UTF-8 boundary and
+  deduped by the normalized stored form; overlong names are logged once.
+  Duplicate RFIDs in `PUT /api/slots` are rejected as a batch.
+- Device selection self-heals to the lowest populated slot or clears at boot,
+  after import, after device-table writes and after settings writes.
+- TagService and TagHandler run on a free-running 10 ms cadence independent of
+  the ~600 ms reader SPI transaction, so the 400/500/1000 ms settles hold.
+- Smaller fixes: prune retry no longer consumes the day when suspended;
+  deadline comparisons use int32_t wraps; volume/brightness ramps write NVS
+  only on release; optimistic expiry restores the real playback label; the
+  like heart requires a cartridge, a valid track and confirmed playing with
+  fresh Spotify data; counter flush only marks successful writes; Spotify
+  login matches by account only and preserves a curated label.
+- Add User releases the api.spotify.com keep-alive and header buffers before
+  the accounts.spotify.com exchange, retries once after freeing, and reports
+  `insufficient memory, reboot and retry` on a TLS allocation failure.
+- Like reads and writes are never queued with an empty track id, removing the
+  per-poll `worker fetch_like -> failed (no track id)` spam.
+
+### Web UI
+
+- New top-level **Log** tab after Devices. `/api/log?since=0` renders every
+  ring line in a plain monospace area with the sequence number and raw text.
+  It follows with the `next` cursor at 1.5 s (3.5 s hidden), appends without
+  re-rendering, auto-scrolls only at the bottom, and offers **Jump to latest**
+  when the user scrolls up. A short note reports a wrapped ring or dropped
+  lines. No clear action is added. Provisioning mode still shows only the
+  WiFi card. UI build `2026-12-05.5`.
+
+### Verification
+
+- PENDING device flash and live checks in this section.

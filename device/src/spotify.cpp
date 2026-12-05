@@ -455,10 +455,17 @@ bool SpotifyClient::startSetRepeat(const String& device_id,
 
 // queue liked-song reads and writes
 bool SpotifyClient::startFetchLike(const String& track_id) {
+  // an empty id can only fail; skip it without logging every poll
+  if (track_id.length() == 0) {
+    return false;
+  }
   return enqueue(SpotifyOp::FetchLike, track_id);
 }
 
 bool SpotifyClient::startSetLike(const String& track_id, bool liked) {
+  if (track_id.length() == 0) {
+    return false;
+  }
   return enqueue(SpotifyOp::SetLike, track_id, String(), 0, liked);
 }
 
