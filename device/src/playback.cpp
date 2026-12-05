@@ -219,6 +219,15 @@ bool PlaybackController::playing() const {
   return last_real_playing_;
 }
 
+// label the real player state so optimistic windows can restore it
+String PlaybackController::playbackStateLabel() const {
+  StateGuard guard(__FILE__, __LINE__);
+  if (!current_.valid) {
+    return "stopped";
+  }
+  return current_.playing ? "playing" : "paused";
+}
+
 bool PlaybackController::liked() const {
   StateGuard guard(__FILE__, __LINE__);
   return liked_;

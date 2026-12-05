@@ -146,6 +146,8 @@ class Registries {
   
   // point the selection at a valid user slot
   void healUserSelection(const char* reason);
+  // point the selection at a valid device slot or clear it
+  void healDeviceSelection(const char* reason);
 
   
   // apply a partial device table from json
@@ -200,10 +202,18 @@ class Registries {
   void loadUsers();
   void loadDevices();
   // write one slot to nvs
-  void persistUser(int index);
-  void persistDevice(int index);
-  void saveUser(int index);
-  void saveDevice(int index);
+  bool saveUser(int index);
+  bool saveDevice(int index);
+  // atomic journal for multi-slot writes
+  bool persistUsers(const int* indices, int count);
+  bool persistDevices(const int* indices, int count);
+  bool recoverUserJournal();
+  bool recoverDeviceJournal();
+  bool writeUserPrimary(int index);
+  bool writeDevicePrimary(int index);
+  void clearUserJournal();
+  void clearDeviceJournal();
+  void wipeUserTokens();
   // collect unique normalized source names
   bool buildUnion(std::vector<String>& raw, std::vector<String>& norms) const;
   // find the first empty slot

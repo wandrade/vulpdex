@@ -247,15 +247,23 @@ void DisplayService::scanBus() {
 // periodic display update
 void DisplayService::loop() {
   const uint32_t now = millis();
-  updateSplashTrigger();
-  // throttle redraws to the refresh interval
-  if (now - last_refresh_ms_ < kRefreshMs) {
-    return;
+  {
+    // compose the frame and mirror fields under the shared state lock
+    StateGuard guard(__FILE__, __LINE__);
+    updateSplashTrigger();
+    // throttle redraws to the refresh interval
+    if (now - last_refresh_ms_ < kRefreshMs) {
+      return;
+    }
+    last_refresh_ms_ = now;
+    // draw and count the frame
+    render(now);
+    ++renders_;
   }
-  last_refresh_ms_ = now;
-  // draw and count the frame
-  render(now);
-  ++renders_;
+  // flush the completed buffer outside the lock; mirror only reads it
+  if (ready_) {
+    g_display.sendBuffer();
+  }
 }
 
 // show the splash once the network is ready
@@ -327,6 +335,7 @@ DisplayService::State DisplayService::resolveState(const char** reason) const {
 
 // report whether the link is down
 bool DisplayService::linkDown() const {
+  StateGuard guard(__FILE__, __LINE__);
   // wifi dropped after a connection
   if (!network_->connected() && network_->everConnected()) {
     return true;
@@ -346,6 +355,7 @@ bool DisplayService::linkDown() const {
 }
 
 void DisplayService::setDebugLinkDown(bool down) {
+  StateGuard guard(__FILE__, __LINE__);
   debug_link_down_ = down;
   log_->info("DISP", "debug link-down %s", down ? "on" : "off");
 }
@@ -353,6 +363,7 @@ void DisplayService::setDebugLinkDown(bool down) {
 // track spotify reachability with a timer
 void DisplayService::setSpotifyUnreachable(bool unreachable,
                                            bool token_present) {
+  StateGuard guard(__FILE__, __LINE__);
   // restart the outage timer on change
   if (unreachable && (!spotify_unreachable_ || token_present != spotify_token_present_)) {
     spotify_unreachable_since_ = millis();
@@ -370,6 +381,7 @@ void DisplayService::setSpotifyUnreachable(bool unreachable,
 
 // fake an older spotify outage
 void DisplayService::backdateSpotifyUnreachable(uint32_t seconds) {
+  StateGuard guard(__FILE__, __LINE__);
   if (!spotify_unreachable_) {
     return;
   }
@@ -381,6 +393,7 @@ void DisplayService::backdateSpotifyUnreachable(uint32_t seconds) {
 
 // force timed debug states
 void DisplayService::debugActivate(State state, uint32_t duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
   const int index = static_cast<int>(state);
   // ignore unknown states
   if (index < 0 || index >= kStateCount) {
@@ -397,6 +410,7 @@ void DisplayService::debugActivate(State state, uint32_t duration_ms) {
 
 // clear every debug state
 void DisplayService::debugClearStates() {
+  StateGuard guard(__FILE__, __LINE__);
   for (int i = 0; i < kStateCount; ++i) {
     debug_state_until_[i] = 0;
   }
@@ -404,6 +418,7 @@ void DisplayService::debugClearStates() {
 }
 
 void DisplayService::debugSetRejection(const String& tag, uint32_t duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
   debug_reject_tag_ = tag;
   debug_reject_until_ = millis() + (duration_ms == 0 ? 3000 : duration_ms);
   log_->info("DISP", "debug rejection '%s' for %lu ms", tag.c_str(),
@@ -411,11 +426,13 @@ void DisplayService::debugSetRejection(const String& tag, uint32_t duration_ms) 
 }
 
 void DisplayService::debugClearRejection() {
+  StateGuard guard(__FILE__, __LINE__);
   debug_reject_tag_ = "";
   debug_reject_until_ = 0;
 }
 
 void DisplayService::debugSetTagMode(const String& mode, const String& uid) {
+  StateGuard guard(__FILE__, __LINE__);
   tag_mode_ = mode;
   tag_override_ = uid;
   log_->info("DISP", "debug tag mode '%s' uid '%s'", mode.c_str(),
@@ -423,23 +440,28 @@ void DisplayService::debugSetTagMode(const String& mode, const String& uid) {
 }
 
 void DisplayService::debugSetPlaylistOverride(const String& playlist) {
+  StateGuard guard(__FILE__, __LINE__);
   playlist_override_ = playlist;
 }
 
 void DisplayService::debugSetCartridgePresence(const String& mode) {
+  StateGuard guard(__FILE__, __LINE__);
   cart_presence_mode_ = mode;
   log_->info("DISP", "debug cartridge presence '%s'", mode.c_str());
 }
 
 void DisplayService::debugSetCartridgeSlide(int offset) {
+  StateGuard guard(__FILE__, __LINE__);
   cart_slide_override_ = offset;
 }
 
 void DisplayService::debugSetCartridgeKind(int kind) {
+  StateGuard guard(__FILE__, __LINE__);
   cart_kind_override_ = kind;
 }
 
 void DisplayService::debugSetTrayVisible(bool visible) {
+  StateGuard guard(__FILE__, __LINE__);
   tray_enabled_ = visible;
   log_->info("DISP", "debug tray %s", visible ? "on" : "off");
 }
@@ -448,6 +470,45 @@ void DisplayService::debugSetTrayVisible(bool visible) {
 void DisplayService::setRandomPick(const String& text) {
   StateGuard guard(__FILE__, __LINE__);
   random_pick_ = text;
+}
+
+// status line setters shared with playback and the tag tasks
+void DisplayService::setNowPlaying(const String& text) {
+  StateGuard guard(__FILE__, __LINE__);
+  now_playing_ = text;
+}
+
+void DisplayService::setLikeState(bool liked, bool known) {
+  StateGuard guard(__FILE__, __LINE__);
+  like_liked_ = liked && known;
+  like_known_ = known;
+}
+
+void DisplayService::setPlaybackProgress(long progress_ms, long duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
+  playback_progress_ms_ = progress_ms;
+  playback_duration_ms_ = duration_ms;
+}
+
+void DisplayService::setResumeContext(const String& text) {
+  StateGuard guard(__FILE__, __LINE__);
+  resume_context_ = text;
+}
+
+void DisplayService::setPlaybackState(const String& text) {
+  StateGuard guard(__FILE__, __LINE__);
+  playback_state_ = text;
+}
+
+// menu getters read by the button and debug paths
+bool DisplayService::menuOpen() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return menu_open_;
+}
+
+bool DisplayService::menuIsDevice() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return menu_device_;
 }
 
 void DisplayService::showWarning(int code, bool force) {
@@ -474,28 +535,34 @@ void DisplayService::showWarning(int code, bool force) {
 }
 
 void DisplayService::dismissWarning() {
+  StateGuard guard(__FILE__, __LINE__);
   warning_until_ = 0;
   log_->info("DISP", "warning dismissed");
 }
 
 bool DisplayService::warningActive() const {
+  StateGuard guard(__FILE__, __LINE__);
   return deadlineActive(millis(), warning_until_);
 }
 
 void DisplayService::showBrightness(uint32_t duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
   brightness_until_ = millis() + duration_ms;
 }
 
 void DisplayService::showVolume(uint32_t duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
   volume_until_ = millis() + duration_ms;
 }
 
 // track manual volume ramping
 void DisplayService::setVolumeRampActive(bool active) {
+  StateGuard guard(__FILE__, __LINE__);
   volume_ramp_ = active;
 }
 
 void DisplayService::showSplash(uint32_t duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
   splash_until_ = millis() + duration_ms;
 }
 
@@ -515,6 +582,7 @@ int DisplayService::selectedNumber(const String& value, int max) const {
 
 // open the user or device menu
 bool DisplayService::openMenu(bool device) {
+  StateGuard guard(__FILE__, __LINE__);
   menu_device_ = device;
   // count entries for this menu type
   const int count = device ? Registries::kDeviceCount : Registries::kUserCount;
@@ -569,6 +637,7 @@ bool DisplayService::openMenu(bool device) {
 
 // move the menu selection
 bool DisplayService::scrollMenu(int direction) {
+  StateGuard guard(__FILE__, __LINE__);
   if (!menu_open_ || direction == 0) {
     return false;
   }
@@ -614,6 +683,7 @@ bool DisplayService::scrollMenu(int direction) {
 
 // confirm the current selection
 bool DisplayService::commitMenu() {
+  StateGuard guard(__FILE__, __LINE__);
   if (!menu_open_) {
     return false;
   }
@@ -649,6 +719,7 @@ bool DisplayService::commitMenu() {
 
 // close the menu without committing
 void DisplayService::closeMenu() {
+  StateGuard guard(__FILE__, __LINE__);
   if (menu_open_) {
     log_->info("MENU", "%s closed", menu_device_ ? "device" : "user");
   }
@@ -1045,12 +1116,9 @@ void DisplayService::render(uint32_t now) {
       break;
   }
 
-  // flush the finished frame
+  // finish the frame; loop() flushes it outside the state lock
   g_display.setMaxClipWindow();
   g_display.setDrawColor(1);
-  if (ready_) {
-    g_display.sendBuffer();
-  }
 }
 
 // wifi setup credentials for the user
@@ -1487,9 +1555,10 @@ void DisplayService::renderStatus(uint32_t now) {
   
   
   // like indicator
-  l3_like_visible_ = now_playing_.length() > 0;
+  // the heart only belongs to an inserted cartridge
+  l3_like_visible_ = present && now_playing_.length() > 0;
   l3_liked_ = like_liked_;
-  // show the heart while a track plays
+  // show the heart while a cartridge is present and a track plays
   if (l3_like_visible_) {
     l3_like_x_ = (128 - kMdiSmallWidth) / 2;
     l3_like_y_ = 24;
@@ -1806,6 +1875,8 @@ void DisplayService::drawHaLogo(int x, int y, int size) {
 
 // build the display mirror as json
 String DisplayService::mirrorJson(bool include_framebuffer) {
+  // render and mirror share the state lock; the framebuffer copy stays whole
+  StateGuard guard(__FILE__, __LINE__);
   // reserve room for the framebuffer
   String out;
   out.reserve(include_framebuffer ? 5200 : 3000);

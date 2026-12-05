@@ -65,6 +65,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool volumeStep(float delta) override;
   
   bool toggleLike() override;
+  String playbackStateLabel() const override;
 
   
   

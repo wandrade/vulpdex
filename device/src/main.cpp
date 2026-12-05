@@ -205,28 +205,15 @@ void httpWatchdog();
 void readerTaskThunk(void*) {
   uint32_t last_tag_ms = 0;
   for (;;) {
-    
-    
-    
     // poll the reader
     reader.loop();
-    if (reader.takePollFinished()) {
-      
-      
-      
-      // a completed poll carries a new tag
+    // drive the tag timers on a free-running cadence, independent of the
+    // SPI transaction so the documented settles actually hold
+    const uint32_t now = millis();
+    if (static_cast<int32_t>(now - last_tag_ms) >= 10) {
+      last_tag_ms = now;
       tag_service.loop();
       tag_handler.loop();
-      last_tag_ms = millis();
-      reader.loop();
-    // keep tag handling ticking while the reader is idle
-    } else if (!reader.transactionActive()) {
-      const uint32_t now = millis();
-      if (static_cast<int32_t>(now - last_tag_ms) >= 10) {
-        last_tag_ms = now;
-        tag_service.loop();
-        tag_handler.loop();
-      }
     }
     // step aside so other tasks get time
     ++reader_task_loops;

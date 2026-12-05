@@ -238,9 +238,10 @@ void ButtonService::loop() {
       static_cast<int32_t>(now - optimistic_valid_until_) >= 0) {
     optimistic_valid_until_ = 0;
     optimistic_playing_ = false;
-    
-    
-    display_->setPlaybackState("stopped");
+
+
+    // restore the real state instead of assuming playback stopped
+    display_->setPlaybackState(sink_->playbackStateLabel());
     led_->clearOptimistic();
     log_->debug("BTN", "optimistic playback display expired after 5 s");
   }
@@ -270,6 +271,13 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   // a repeat press cancels any active ramp
   if (button == ButtonId::Repeat) {
     repeat_press_active_ = true;
+    // keep the value a cancelled ramp reached
+    if (volume_ramp_active_) {
+      config_->setStoredVolume(config_->config().stored_volume);
+    }
+    if (led_ramp_active_) {
+      config_->setLedBrightness(config_->config().led_brightness);
+    }
     volume_ramp_active_ = false;
     led_ramp_active_ = false;
     display_->setVolumeRampActive(false);
@@ -362,6 +370,13 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
         break;
       }
       led_configure_ = true;
+      // entering configure cancels any ramp; keep its final value
+      if (volume_ramp_active_) {
+        config_->setStoredVolume(config_->config().stored_volume);
+      }
+      if (led_ramp_active_) {
+        config_->setLedBrightness(config_->config().led_brightness);
+      }
       led_ramp_active_ = false;
       volume_ramp_active_ = false;
       display_->setVolumeRampActive(false);
@@ -422,6 +437,13 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
     // stop ramps and fire a tap unless held
     case ButtonId::Backward:
     case ButtonId::Forward:
+      // persist the final ramp value once on release
+      if (volume_ramp_active_) {
+        config_->setStoredVolume(config_->config().stored_volume);
+      }
+      if (led_ramp_active_) {
+        config_->setLedBrightness(config_->config().led_brightness);
+      }
       volume_ramp_active_ = false;
       led_ramp_active_ = false;
       display_->setVolumeRampActive(false);
@@ -655,6 +677,10 @@ void ButtonService::startBrightnessRamp(int direction, uint32_t now) {
   led_ramp_active_ = true;
   led_ramp_direction_ = direction;
   brightness_next_ms_ = now + kRampMs;
+  // a brightness hold cancels any volume ramp; keep its final value
+  if (volume_ramp_active_) {
+    config_->setStoredVolume(config_->config().stored_volume);
+  }
   volume_ramp_active_ = false;
   display_->setVolumeRampActive(false);
   display_->showBrightness(kBrightnessHoldMs);
@@ -667,6 +693,13 @@ void ButtonService::startBrightnessRamp(int direction, uint32_t now) {
 // leave led configure and restore the status display
 void ButtonService::exitLedConfigure() {
   led_configure_ = false;
+  // persist whichever ramp was running before it stops
+  if (led_ramp_active_) {
+    config_->setLedBrightness(config_->config().led_brightness);
+  }
+  if (volume_ramp_active_) {
+    config_->setStoredVolume(config_->config().stored_volume);
+  }
   led_ramp_active_ = false;
   volume_ramp_active_ = false;
   display_->setVolumeRampActive(false);
@@ -680,6 +713,8 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
     return;
   }
   if (!sink_->hasTarget()) {
+    // persist what the ramp reached before it stops
+    config_->setStoredVolume(config_->config().stored_volume);
     volume_ramp_active_ = false;
     display_->setVolumeRampActive(false);
     log_->warn("BTN", "volume ramp stopped: target player disappeared");
@@ -707,7 +742,7 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   if (level > 1.0f) {
     level = 1.0f;
   }
-  config_->setStoredVolume(level);
+  config_->setStoredVolumeLive(level);
   const bool ok = sink_->volumeStep(static_cast<float>(volume_ramp_direction_) *
                                     kVolumeStep);
   log_->info("BTN", "volume step %.2f (%s)", static_cast<double>(level),
@@ -743,7 +778,7 @@ void ButtonService::tickBrightnessRamp(uint32_t now) {
     next = 100;
   }
   if (next != current) {
-    config_->setLedBrightness(static_cast<uint8_t>(next));
+    config_->setLedBrightnessLive(static_cast<uint8_t>(next));
     log_->info("BTN", "brightness step %u -> %d", static_cast<unsigned>(current),
                next);
   }

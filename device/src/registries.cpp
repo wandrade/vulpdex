@@ -66,6 +66,47 @@ void deviceBlobKey(int index, char* out, size_t cap) {
   snprintf(out, cap, "e%02d", index + 1);
 }
 
+// journal magic, version and keys for atomic multi-slot writes
+constexpr uint32_t kUserJournalMagic = 0x4A554A31UL;
+constexpr uint32_t kDeviceJournalMagic = 0x4A444A31UL;
+constexpr uint8_t kRegistryJournalVersion = 1;
+
+// journal commit record lists the slots staged before the commit
+struct __attribute__((packed)) UserJournal {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t count;
+  uint8_t indices[Registries::kUserCount];
+};
+
+struct __attribute__((packed)) DeviceJournal {
+  uint32_t magic;
+  uint8_t version;
+  uint8_t count;
+  uint8_t indices[Registries::kDeviceCount];
+};
+
+// staged copies use j/k keys, the commit record uses jm/km
+void userJournalKey(int index, char* out, size_t cap) {
+  snprintf(out, cap, "j%02d", index + 1);
+}
+
+void deviceJournalKey(int index, char* out, size_t cap) {
+  snprintf(out, cap, "k%02d", index + 1);
+}
+
+constexpr const char* kUserJournalKey = "jm";
+constexpr const char* kDeviceJournalKey = "km";
+
+// token binding key records which account a utok entry belongs to
+void tokenKey(int user, char* out, size_t cap) {
+  snprintf(out, cap, "t%02d", user);
+}
+
+void tokenAccountKey(int user, char* out, size_t cap) {
+  snprintf(out, cap, "b%02d", user);
+}
+
 // trim whitespace from a copy
 String trimCopy(const String& input) {
   String value = input;
@@ -286,8 +327,9 @@ void Registries::begin(LogService& log, NotificationService& notifications,
   }
   
   
-  // repair the selected user slot
+  // repair the selected user and device slots
   healUserSelection("boot");
+  healDeviceSelection("boot");
   // report readiness
   log_->info("REG", "registries ready, users=%d devices=%d", userCount(),
              deviceCount());
@@ -300,6 +342,8 @@ void Registries::loadUsers() {
     log_->warn("REG", "cannot open NVS namespace 'users'; RAM only");
     return;
   }
+  // finish any multi-slot write interrupted by a power cut
+  recoverUserJournal();
   // read each user slot
   for (int i = 0; i < kUserCount; ++i) {
     char key[4];
@@ -358,6 +402,8 @@ void Registries::loadDevices() {
     log_->warn("REG", "cannot open NVS namespace 'devices'; RAM only");
     return;
   }
+  // finish any multi-slot write interrupted by a power cut
+  recoverDeviceJournal();
   // read each device slot
   for (int i = 0; i < kDeviceCount; ++i) {
     char key[4];
@@ -438,19 +484,17 @@ void Registries::loadDevices() {
   }
 }
 
-// write one packed user record
-void Registries::saveUser(int index) {
-  StateGuard guard(__FILE__, __LINE__);
-  ++revision_;
+// write one packed user record to its primary key
+bool Registries::writeUserPrimary(int index) {
   if (!user_nvs_) {
-    return;
+    return false;
   }
   char key[4];
   userBlobKey(index, key, sizeof(key));
   // drop the record when the slot is empty
   if (!users_[index].used()) {
     user_prefs_.remove(key);
-    return;
+    return true;
   }
   UserBlob blob;
   memset(&blob, 0, sizeof(blob));
@@ -458,9 +502,317 @@ void Registries::saveUser(int index) {
   blob.version = kRegistryBlobVersion;
   snprintf(blob.account, sizeof(blob.account), "%s", users_[index].account);
   snprintf(blob.label, sizeof(blob.label), "%s", users_[index].label);
-  if (user_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
-    log_->error("REG", "failed writing atomic record for user %02d", index + 1);
+  return user_prefs_.putBytes(key, &blob, sizeof(blob)) == sizeof(blob);
+}
+
+// write one packed user record
+bool Registries::saveUser(int index) {
+  StateGuard guard(__FILE__, __LINE__);
+  ++revision_;
+  if (!user_nvs_) {
+    return false;
   }
+  if (!writeUserPrimary(index)) {
+    log_->error("REG", "failed writing atomic record for user %02d", index + 1);
+    return false;
+  }
+  return true;
+}
+
+// write one packed device record to its primary key
+bool Registries::writeDevicePrimary(int index) {
+  if (!device_nvs_) {
+    return false;
+  }
+  char key[4];
+  deviceBlobKey(index, key, sizeof(key));
+  // drop the record when the slot is empty
+  if (!devices_[index].used()) {
+    device_prefs_.remove(key);
+    return true;
+  }
+  DeviceBlob blob;
+  memset(&blob, 0, sizeof(blob));
+  blob.magic = kDeviceBlobMagic;
+  blob.version = kDeviceBlobVersion;
+  snprintf(blob.source, sizeof(blob.source), "%s", devices_[index].source);
+  snprintf(blob.alias, sizeof(blob.alias), "%s", devices_[index].alias);
+  blob.last_seen_day = devices_[index].last_seen_day;
+  return device_prefs_.putBytes(key, &blob, sizeof(blob)) == sizeof(blob);
+}
+
+// write one packed device record
+bool Registries::saveDevice(int index) {
+  ++revision_;
+  if (!device_nvs_) {
+    return false;
+  }
+  if (!writeDevicePrimary(index)) {
+    log_->error("REG", "failed writing atomic record for device %02d",
+                index + 1);
+    return false;
+  }
+  return true;
+}
+
+// drop the user journal and any staged copies
+void Registries::clearUserJournal() {
+  if (!user_nvs_) {
+    return;
+  }
+  user_prefs_.remove(kUserJournalKey);
+  for (int i = 0; i < kUserCount; ++i) {
+    char key[4];
+    userJournalKey(i, key, sizeof(key));
+    user_prefs_.remove(key);
+  }
+}
+
+// drop the device journal and any staged copies
+void Registries::clearDeviceJournal() {
+  if (!device_nvs_) {
+    return;
+  }
+  device_prefs_.remove(kDeviceJournalKey);
+  for (int i = 0; i < kDeviceCount; ++i) {
+    char key[4];
+    deviceJournalKey(i, key, sizeof(key));
+    device_prefs_.remove(key);
+  }
+}
+
+// finish a user journal committed before a power cut
+bool Registries::recoverUserJournal() {
+  if (!user_nvs_) {
+    return false;
+  }
+  UserJournal journal;
+  size_t len = user_prefs_.getBytes(kUserJournalKey, &journal, sizeof(journal));
+  const bool valid =
+      len == sizeof(journal) && journal.magic == kUserJournalMagic &&
+      journal.version == kRegistryJournalVersion &&
+      journal.count <= kUserCount;
+  if (!valid) {
+    if (len > 0) {
+      user_prefs_.remove(kUserJournalKey);
+    }
+    // staged copies without a commit are harmless
+    for (int i = 0; i < kUserCount; ++i) {
+      char key[4];
+      userJournalKey(i, key, sizeof(key));
+      user_prefs_.remove(key);
+    }
+    return true;
+  }
+  bool ok = true;
+  for (int i = 0; i < journal.count; ++i) {
+    const int index = journal.indices[i];
+    if (index >= kUserCount) {
+      continue;
+    }
+    char key[4];
+    userJournalKey(index, key, sizeof(key));
+    UserBlob blob;
+    const size_t blob_len = user_prefs_.getBytes(key, &blob, sizeof(blob));
+    if (blob_len != sizeof(blob) || blob.magic != kUserBlobMagic ||
+        blob.version != kRegistryBlobVersion) {
+      ok = false;
+      continue;
+    }
+    char primary[4];
+    userBlobKey(index, primary, sizeof(primary));
+    if (user_prefs_.putBytes(primary, &blob, sizeof(blob)) != sizeof(blob)) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    clearUserJournal();
+    log_->info("REG", "user journal recovered after a power cut");
+  } else {
+    log_->error("REG", "user journal recovery incomplete; retrying at boot");
+  }
+  return ok;
+}
+
+// finish a device journal committed before a power cut
+bool Registries::recoverDeviceJournal() {
+  if (!device_nvs_) {
+    return false;
+  }
+  DeviceJournal journal;
+  size_t len =
+      device_prefs_.getBytes(kDeviceJournalKey, &journal, sizeof(journal));
+  const bool valid =
+      len == sizeof(journal) && journal.magic == kDeviceJournalMagic &&
+      journal.version == kRegistryJournalVersion &&
+      journal.count <= kDeviceCount;
+  if (!valid) {
+    if (len > 0) {
+      device_prefs_.remove(kDeviceJournalKey);
+    }
+    for (int i = 0; i < kDeviceCount; ++i) {
+      char key[4];
+      deviceJournalKey(i, key, sizeof(key));
+      device_prefs_.remove(key);
+    }
+    return true;
+  }
+  bool ok = true;
+  for (int i = 0; i < journal.count; ++i) {
+    const int index = journal.indices[i];
+    if (index >= kDeviceCount) {
+      continue;
+    }
+    char key[4];
+    deviceJournalKey(index, key, sizeof(key));
+    DeviceBlob blob;
+    const size_t blob_len = device_prefs_.getBytes(key, &blob, sizeof(blob));
+    if (blob_len != sizeof(blob) || blob.magic != kDeviceBlobMagic ||
+        blob.version != kDeviceBlobVersion) {
+      ok = false;
+      continue;
+    }
+    char primary[4];
+    deviceBlobKey(index, primary, sizeof(primary));
+    if (device_prefs_.putBytes(primary, &blob, sizeof(blob)) != sizeof(blob)) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    clearDeviceJournal();
+    log_->info("REG", "device journal recovered after a power cut");
+  } else {
+    log_->error("REG", "device journal recovery incomplete; retrying at boot");
+  }
+  return ok;
+}
+
+// stage, commit and apply a set of user slots atomically
+bool Registries::persistUsers(const int* indices, int count) {
+  StateGuard guard(__FILE__, __LINE__);
+  ++revision_;
+  if (!user_nvs_) {
+    return false;
+  }
+  if (count <= 0) {
+    return true;
+  }
+  if (!recoverUserJournal()) {
+    return false;
+  }
+  // stage every new record before the commit record
+  for (int i = 0; i < count; ++i) {
+    const int index = indices[i];
+    if (index < 0 || index >= kUserCount) {
+      continue;
+    }
+    UserBlob blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = kUserBlobMagic;
+    blob.version = kRegistryBlobVersion;
+    snprintf(blob.account, sizeof(blob.account), "%s", users_[index].account);
+    snprintf(blob.label, sizeof(blob.label), "%s", users_[index].label);
+    char key[4];
+    userJournalKey(index, key, sizeof(key));
+    if (user_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+      log_->error("REG", "user journal stage failed for slot %02d", index + 1);
+      clearUserJournal();
+      return false;
+    }
+  }
+  // the commit record is the single write that makes the batch real
+  UserJournal journal;
+  memset(&journal, 0, sizeof(journal));
+  journal.magic = kUserJournalMagic;
+  journal.version = kRegistryJournalVersion;
+  journal.count = static_cast<uint8_t>(count);
+  for (int i = 0; i < count; ++i) {
+    journal.indices[i] = static_cast<uint8_t>(indices[i]);
+  }
+  if (user_prefs_.putBytes(kUserJournalKey, &journal, sizeof(journal)) !=
+      sizeof(journal)) {
+    log_->error("REG", "user journal commit failed");
+    clearUserJournal();
+    return false;
+  }
+  // apply the staged records; boot recovery repeats this if interrupted
+  bool ok = true;
+  for (int i = 0; i < count; ++i) {
+    if (!writeUserPrimary(indices[i])) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    clearUserJournal();
+  } else {
+    log_->error("REG", "user journal left pending for boot recovery");
+  }
+  return ok;
+}
+
+// stage, commit and apply a set of device slots atomically
+bool Registries::persistDevices(const int* indices, int count) {
+  StateGuard guard(__FILE__, __LINE__);
+  ++revision_;
+  if (!device_nvs_) {
+    return false;
+  }
+  if (count <= 0) {
+    return true;
+  }
+  if (!recoverDeviceJournal()) {
+    return false;
+  }
+  // stage every new record before the commit record
+  for (int i = 0; i < count; ++i) {
+    const int index = indices[i];
+    if (index < 0 || index >= kDeviceCount) {
+      continue;
+    }
+    DeviceBlob blob;
+    memset(&blob, 0, sizeof(blob));
+    blob.magic = kDeviceBlobMagic;
+    blob.version = kDeviceBlobVersion;
+    snprintf(blob.source, sizeof(blob.source), "%s", devices_[index].source);
+    snprintf(blob.alias, sizeof(blob.alias), "%s", devices_[index].alias);
+    blob.last_seen_day = devices_[index].last_seen_day;
+    char key[4];
+    deviceJournalKey(index, key, sizeof(key));
+    if (device_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
+      log_->error("REG", "device journal stage failed for slot %02d",
+                  index + 1);
+      clearDeviceJournal();
+      return false;
+    }
+  }
+  // the commit record is the single write that makes the batch real
+  DeviceJournal journal;
+  memset(&journal, 0, sizeof(journal));
+  journal.magic = kDeviceJournalMagic;
+  journal.version = kRegistryJournalVersion;
+  journal.count = static_cast<uint8_t>(count);
+  for (int i = 0; i < count; ++i) {
+    journal.indices[i] = static_cast<uint8_t>(indices[i]);
+  }
+  if (device_prefs_.putBytes(kDeviceJournalKey, &journal, sizeof(journal)) !=
+      sizeof(journal)) {
+    log_->error("REG", "device journal commit failed");
+    clearDeviceJournal();
+    return false;
+  }
+  // apply the staged records; boot recovery repeats this if interrupted
+  bool ok = true;
+  for (int i = 0; i < count; ++i) {
+    if (!writeDevicePrimary(indices[i])) {
+      ok = false;
+    }
+  }
+  if (ok) {
+    clearDeviceJournal();
+  } else {
+    log_->error("REG", "device journal left pending for boot recovery");
+  }
+  return ok;
 }
 
 // rewrite every user slot from the import
@@ -471,11 +823,17 @@ bool Registries::replaceUsers(const std::vector<UserRecord>& records) {
   }
   for (int i = 0; i < kUserCount; ++i) {
     users_[i] = records[i];
-    saveUser(i);
   }
+  // the whole table is one journaled generation
+  int indices[kUserCount];
+  for (int i = 0; i < kUserCount; ++i) {
+    indices[i] = i;
+  }
+  wipeUserTokens();
+  const bool ok = persistUsers(indices, kUserCount);
   log_->info("REG", "replaced user table from import, %d entries now",
              userCount());
-  return true;
+  return ok;
 }
 
 // rewrite every device slot from the import
@@ -486,37 +844,16 @@ bool Registries::replaceDevices(const std::vector<DeviceRecord>& records) {
   }
   for (int i = 0; i < kDeviceCount; ++i) {
     devices_[i] = records[i];
-    saveDevice(i);
   }
+  int indices[kDeviceCount];
+  for (int i = 0; i < kDeviceCount; ++i) {
+    indices[i] = i;
+  }
+  const bool ok = persistDevices(indices, kDeviceCount);
+  healDeviceSelection("import");
   log_->info("REG", "replaced device table from import, %d entries now",
              deviceCount());
-  return true;
-}
-
-// write one packed device record
-void Registries::saveDevice(int index) {
-  ++revision_;
-  if (!device_nvs_) {
-    return;
-  }
-  char key[4];
-  deviceBlobKey(index, key, sizeof(key));
-  // drop the record when the slot is empty
-  if (!devices_[index].used()) {
-    device_prefs_.remove(key);
-    return;
-  }
-  DeviceBlob blob;
-  memset(&blob, 0, sizeof(blob));
-  blob.magic = kDeviceBlobMagic;
-  blob.version = kDeviceBlobVersion;
-  snprintf(blob.source, sizeof(blob.source), "%s", devices_[index].source);
-  snprintf(blob.alias, sizeof(blob.alias), "%s", devices_[index].alias);
-  blob.last_seen_day = devices_[index].last_seen_day;
-  if (device_prefs_.putBytes(key, &blob, sizeof(blob)) != sizeof(blob)) {
-    log_->error("REG", "failed writing atomic record for device %02d",
-                index + 1);
-  }
+  return ok;
 }
 
 // validate the slot number and check it is filled
@@ -606,6 +943,45 @@ void Registries::healUserSelection(const char* reason) {
   if (selections_->user().length() > 0) {
     selections_->clearUser();
     log_->info("REG", "self-heal (%s): no users, selection cleared", reason);
+  }
+}
+
+// keep the current device selection when its slot is filled
+void Registries::healDeviceSelection(const char* reason) {
+  StateGuard guard(__FILE__, __LINE__);
+  int selected = 0;
+  bool needs = false;
+  bool has_selection = SelectionStore::parseNumber(selections_->device(),
+                                                   kDeviceCount, selected,
+                                                   needs);
+  if (has_selection && devices_[selected - 1].used()) {
+    // canonicalise a one digit value
+    if (needs) {
+      selections_->setDevice(twoDigit(selected));
+    }
+    return;
+  }
+  // otherwise fall back to the lowest filled slot
+  int lowest = -1;
+  for (int i = 0; i < kDeviceCount; ++i) {
+    if (devices_[i].used()) {
+      lowest = i + 1;
+      break;
+    }
+  }
+  if (lowest > 0) {
+    String value = twoDigit(lowest);
+    if (selections_->device() != value) {
+      selections_->setDevice(value);
+      log_->info("REG", "self-heal (%s): selected device -> %s", reason,
+                 value.c_str());
+    }
+    return;
+  }
+  // clear the selection when no devices remain
+  if (selections_->device().length() > 0) {
+    selections_->clearDevice();
+    log_->info("REG", "self-heal (%s): no devices, selection cleared", reason);
   }
 }
 
@@ -700,36 +1076,47 @@ bool Registries::putUsers(const JsonValue* usersObject,
     return true;
   }
 
-  // apply each accepted change
+  // apply each accepted change, then store the batch atomically
+  int touched[kUserCount];
+  int touched_count = 0;
   for (const Change& change : changes) {
     int index = change.index - 1;
+    const String old_account = users_[index].account;
     // clear the slot when both fields are empty
     if (change.clear) {
       users_[index] = UserRecord();
-      saveUser(index);
       RegistryFieldResult result;
       result.index = change.index;
       result.field = "entry";
       result.value = "";
       applied.push_back(result);
-      continue;
+    } else {
+      // store the new account and label
+      copyTo(users_[index].account, sizeof(users_[index].account),
+             change.account);
+      copyTo(users_[index].label, sizeof(users_[index].label), change.label);
+      RegistryFieldResult account_result;
+      account_result.index = change.index;
+      account_result.field = "account";
+      account_result.value = change.account;
+      applied.push_back(account_result);
+      RegistryFieldResult label_result;
+      label_result.index = change.index;
+      label_result.field = "label";
+      label_result.value = change.label;
+      applied.push_back(label_result);
     }
-    // store the new account and label
-    copyTo(users_[index].account, sizeof(users_[index].account), change.account);
-    copyTo(users_[index].label, sizeof(users_[index].label), change.label);
-    saveUser(index);
-    RegistryFieldResult account_result;
-    account_result.index = change.index;
-    account_result.field = "account";
-    account_result.value = change.account;
-    applied.push_back(account_result);
-    RegistryFieldResult label_result;
-    label_result.index = change.index;
-    label_result.field = "label";
-    label_result.value = change.label;
-    applied.push_back(label_result);
+    // a cleared or re-keyed slot must not keep the old account's token
+    if (change.clear || change.account != old_account) {
+      clearUserRefreshToken(change.index);
+    }
+    touched[touched_count++] = index;
   }
 
+  if (!persistUsers(touched, touched_count)) {
+    error = "failed to persist the user table";
+    return false;
+  }
   // repair selection after the writes
   healUserSelection("put users");
   log_->info("REG", "users written, %d entries now", userCount());
@@ -750,9 +1137,16 @@ bool Registries::removeUser(int user, bool& ok, String& message) {
     notifications_->emit("user.already_empty", user);
     return false;
   }
-  // clear the slot and repair selection
+  // clear the slot, its token and repair selection
+  const UserRecord previous = users_[user - 1];
   users_[user - 1] = UserRecord();
-  saveUser(user - 1);
+  clearUserRefreshToken(user);
+  if (!saveUser(user - 1)) {
+    // keep ram and nvs consistent when the write fails
+    users_[user - 1] = previous;
+    message = "user storage write failed";
+    return false;
+  }
   healUserSelection("remove user");
   ok = true;
   message = "user removed";
@@ -789,7 +1183,13 @@ bool Registries::appendUser(const String& account, const String& label, int& slo
   int index = free - 1;
   copyTo(users_[index].account, sizeof(users_[index].account), trimmed_account);
   copyTo(users_[index].label, sizeof(users_[index].label), trimmed_label);
-  saveUser(index);
+  // a reused slot must not inherit an old account's token
+  clearUserRefreshToken(free);
+  if (!saveUser(index)) {
+    users_[index] = UserRecord();
+    message = "user storage write failed";
+    return false;
+  }
   slot = free;
   message = "user appended";
   healUserSelection("append user");
@@ -858,11 +1258,20 @@ bool Registries::setSpotifyUserIdentity(int user, const String& account,
     error = "Spotify user field longer than 64 characters";
     return false;
   }
-  // store the identity
+  // keep a curated label when the provider sends none
+  if (next_label.length() == 0 &&
+      users_[user - 1].label[0] != '\0') {
+    next_label = users_[user - 1].label;
+  }
+  // store the identity; any old token belongs to the previous account
   copyTo(users_[user - 1].account, sizeof(users_[user - 1].account),
          next_account);
   copyTo(users_[user - 1].label, sizeof(users_[user - 1].label), next_label);
-  saveUser(user - 1);
+  clearUserRefreshToken(user);
+  if (!saveUser(user - 1)) {
+    error = "user storage write failed";
+    return false;
+  }
   return true;
 }
 

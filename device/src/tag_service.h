@@ -55,6 +55,7 @@ class TagService {
   LedService* led_ = nullptr;
 
   // tag state and counters
+  bool startup_done_ = false;
   String last_started_tag_;
   Pending pending_[2];
   String reject_tag_;

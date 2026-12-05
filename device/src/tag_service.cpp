@@ -42,7 +42,12 @@ bool TagService::pendingVerify() const {
 // run pending readback checks
 void TagService::loop() {
   StateGuard guard(__FILE__, __LINE__);
-  
+  // the first successful poll is the boot snapshot; tags in it never add
+  if (!startup_done_ && reader_->successes() > 0) {
+    startup_done_ = true;
+    log_->info("TAGS", "tag add path armed after the initial reader snapshot");
+  }
+
   // forget the last tag once it leaves
   if (last_started_tag_.length() > 0 &&
       !reader_->isPresent(last_started_tag_)) {
@@ -63,31 +68,33 @@ void TagService::loop() {
   // process due readbacks
   uint32_t now = millis();
   for (Pending& pending : pending_) {
-    if (!pending.active || now < pending.due) {
+    if (!pending.active || static_cast<int32_t>(now - pending.due) < 0) {
       continue;
     }
     pending.active = false;
-    // read the slot back and compare
-    String readback;
-    bool known = slots_->readRfid(pending.slot, readback);
+    // verify against nvs by uid so a concurrent move or import cannot
+    // false-reject, and a failed persist cannot be reported as success
+    int stored = -1;
+    const bool known = slots_->findByStoredUid(pending.uid, stored);
     // accept and announce the verified tag
-    if (known && readback == pending.uid) {
+    if (known) {
       ++adds_;
       Counters.inc("adds");
       notifications_->emit("add.new_cartridge", pending.uid.c_str(),
-                           pending.slot);
-      log_->info("TAGS", "verified tag %s in slot %02d after %lu ms",
-                 pending.uid.c_str(), pending.slot,
+                           stored + 1);
+      log_->info("TAGS", "verified tag %s in stored slot %02d after %lu ms",
+                 pending.uid.c_str(), stored + 1,
                  static_cast<unsigned long>(kVerifyDelayMs));
     } else {
-      // reject a mismatched readback
+      // reject a missing or mismatched stored readback
       ++verify_failed_;
       ++rejects_;
       Counters.inc("rejects");
-      notifications_->emit("add.not_added", pending.slot, readback.c_str(),
+      notifications_->emit("add.not_added", pending.slot, "",
                            pending.uid.c_str());
-      log_->warn("TAGS", "readback mismatch for tag %s in slot %02d: got '%s'",
-                 pending.uid.c_str(), pending.slot, readback.c_str());
+      log_->warn("TAGS",
+                 "readback failed for tag %s: it is not in the stored table",
+                 pending.uid.c_str());
     }
   }
 }
@@ -99,7 +106,13 @@ void TagService::onSighted(const String& uid) {
   if (uid.length() == 0) {
     return;
   }
-  
+  // a tag resting at boot belongs to the initial snapshot, not the add path
+  if (!startup_done_) {
+    log_->info("TAGS", "boot tag %s left unregistered until it is re-seated",
+               uid.c_str());
+    return;
+  }
+
   // suppress repeat reads of the same tag
   if (uid == last_started_tag_) {
     log_->debug("TAGS", "duplicate read of %s suppressed", uid.c_str());
@@ -116,15 +129,21 @@ void TagService::onSighted(const String& uid) {
   // ask the slot store for a free slot
   int slot = 0;
   if (!slots_->addTagToFreeSlot(uid, slot)) {
-    
-    // reject when no free slot is available
+    const bool full = slots_->freeRfidSlot() < 0;
+    // reject when there is no free slot or the write did not persist
     last_started_tag_ = uid;
     reject_tag_ = uid;
     reject_until_ = millis() + 3000;
     ++rejects_;
     Counters.inc("rejects");
-    notifications_->emit("add.no_free_slots", uid.c_str());
-    log_->warn("TAGS", "tag %s rejected: no free RFID slot", uid.c_str());
+    if (full) {
+      notifications_->emit("add.no_free_slots", uid.c_str());
+      log_->warn("TAGS", "tag %s rejected: no free RFID slot", uid.c_str());
+    } else {
+      notifications_->emit("add.write_failed", uid.c_str());
+      log_->error("TAGS", "tag %s rejected: slot write did not persist",
+                  uid.c_str());
+    }
     if (led_ != nullptr && led_reject_tag_ != uid) {
       led_->clearTagFeedback();
       led_->reject();

@@ -358,6 +358,26 @@ bool ConfigStore::setStoredVolume(float value) {
   return ready_ && prefs_.putFloat("stored_volume", value);
 }
 
+// update brightness without an nvs write during a ramp
+void ConfigStore::setLedBrightnessLive(uint8_t value) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (value > 100) {
+    return;
+  }
+  config_.led_brightness = value;
+  ++revision_;
+}
+
+// update volume without an nvs write during a ramp
+void ConfigStore::setStoredVolumeLive(float value) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (value < 0.0f || value > 1.0f) {
+    return;
+  }
+  config_.stored_volume = value;
+  ++revision_;
+}
+
 bool ConfigStore::setShuffle(bool value) {
   StateGuard guard(__FILE__, __LINE__);
   config_.shuffle = value;

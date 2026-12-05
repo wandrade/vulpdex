@@ -76,6 +76,10 @@ class ConfigStore {
   bool setWebPinEnabled(bool value);
   bool webPinEnabled() const;
 
+  // ram-only updates for ramps; persist the final value on release
+  void setLedBrightnessLive(uint8_t value);
+  void setStoredVolumeLive(float value);
+
   
   
   

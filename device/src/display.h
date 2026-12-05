@@ -70,8 +70,8 @@ class DisplayService {
   bool scrollMenu(int direction);
   bool commitMenu();
   void closeMenu();
-  bool menuOpen() const { return menu_open_; }
-  bool menuIsDevice() const { return menu_device_; }
+  bool menuOpen() const;
+  bool menuIsDevice() const;
 
   
   
@@ -91,22 +91,16 @@ class DisplayService {
   
   
   // status line inputs
-  void setNowPlaying(const String& text) { now_playing_ = text; }
-  
-  void setLikeState(bool liked, bool known) {
-    like_liked_ = liked && known;
-    like_known_ = known;
-  }
-  
-  void setPlaybackProgress(long progress_ms, long duration_ms) {
-    playback_progress_ms_ = progress_ms;
-    playback_duration_ms_ = duration_ms;
-  }
-  
-  
+  void setNowPlaying(const String& text);
+
+  void setLikeState(bool liked, bool known);
+
+  void setPlaybackProgress(long progress_ms, long duration_ms);
+
+
   void setRandomPick(const String& text);
-  void setResumeContext(const String& text) { resume_context_ = text; }
-  void setPlaybackState(const String& text) { playback_state_ = text; }
+  void setResumeContext(const String& text);
+  void setPlaybackState(const String& text);
 
   
   
