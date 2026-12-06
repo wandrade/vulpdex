@@ -1379,11 +1379,11 @@ void handleMqttPut() {
       sendError(400, "password must be a string");
       return;
     }
-    if (value->text.length() > 63) {
-      sendError(400, "password longer than 63 characters");
+    if (value->text.length() > 127) {
+      sendError(400, "password longer than 127 characters");
       return;
     }
-    
+
     if (value->text.length() > 0) {
       snprintf(cfg.password, sizeof(cfg.password), "%s", value->text.c_str());
     }

@@ -29,8 +29,8 @@ struct MqttConfig {
   char host[64] = "";
   uint16_t port = 1883;
   char user[64] = "";
-  char password[64] = "";
-  char client_id[64] = "";  
+  char password[128] = "";
+  char client_id[64] = "";
   bool discovery = false;   
 };
 
