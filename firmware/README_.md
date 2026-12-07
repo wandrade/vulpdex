@@ -149,17 +149,17 @@ normal log line.
   the display-only alias, saved inline, defaulting to the source. Source is
   read-only. Offline rows show the last-seen age when it is tracked. Only
   registered devices are shown.
-- **Log** is a plain monospace view of every line in the device's 8 KB log
-  ring, oldest first, with the sequence number and raw text. It fetches
-  `GET /api/log?since=0` when the tab opens, then follows with the returned
-  `next` cursor every 1.5 s while the page is visible (3.5 s while hidden).
-  New lines append without re-rendering the buffer. Auto-scroll follows only
-  while the reader is at the bottom; scrolling up pauses it and shows a
-  **Jump to latest** button. A short note appears when the ring wrapped or
-  lines were dropped. There is no clear action because the API has none. This
-  is the only event view: the firmware notification ring, its codes and its
-  log lines are unchanged, but there are no notification cards, toast overlays
-  or history list in the SPA.
+- **Log** is a plain monospace view of the event stream. The device keeps the
+  last 10 warnings and last 10 errors plus a small live buffer; there is no
+  general log ring. `GET /api/log?since=0` seeds the cache, then the page
+  follows with the returned `next` cursor every 500 ms while visible (3.5 s
+  while hidden). Four independent toggles (Error/Warning/Info/Debug, default
+  Error only) filter both the device stream and the lines already on the page.
+  The mask persists in NVS. Auto-scroll follows only while the reader is at the
+  bottom; scrolling up pauses it and shows a **Jump to latest** button. A short
+  note appears only when lines were dropped or the log restarted. This is the
+  only event view: the notification UI and its storage ring are gone. Debug and
+  info lines are additionally suppressed at the source under low memory.
 - **Settings -> Network** always shows editable SSID/password fields and Save,
   plus a real scan chooser with signal and lock indicators. Saving keeps the
   fields visible and reports joining, a wrong password, or the new IP/URL.
@@ -453,7 +453,8 @@ The SPA tabs:
   supported. Playlists accept `open.spotify.com` links (including
   `/intl-xx/`), `spotify:type:id`, `type:id`, and bare ids.
 - **Users** (12) and **Devices** (24), with sticky numbering and gaps.
-- **Log**: the raw 8 KB device log ring with live follow and a wrap note.
+- **Log**: the 10-warning/10-error cache and live stream with independent
+  Error/Warning/Info/Debug toggles.
 - **Settings**: LED brightness, play mode (Normal, Random, Random Enhanced),
   stored volume, the opt-in web PIN toggle, and the two reset actions.
 - **Network**: state plus a link to `/network` for SSID, password, static
@@ -567,11 +568,16 @@ It is a diagnostic, not a failure. An injected-tag check also produced
 
 ## Phase 16 — 0.13.23-0.13.29 live fixes
 
-- **Playback target.** A media cartridge now starts the current selected device
-  if it is online, then the user's player, then the last player. Verified on
-  the live tag path: `TAGS: media 'Pine and Resin' ... queued on 'bazzite' for
-  user 01`, followed by `PLAY: playback confirmed on 'bazzite'`. A direct
-  `play_context` test also targeted `bazzite` at stored volume 0.50.
+- **Playback target.** When a device is selected, that device is the only
+  target. If it is offline or missing the command is refused with
+  `device.unavailable`; there is no fallback to another player. The user's
+  player is used only when no device is selected. Self-heal never rewrites a
+  valid selection, and every selection write logs its writer.
+- **Volume.** Stored volume is Vulpdex's value only while the user controls it.
+  A player poll or a target change stores the device's reported volume
+  (including zero). User changes (button ramp or web slider) set the device and
+  persist the new value. Tag start, play, resume and transfer do not change the
+  volume unless the user changed it.
 - **Dirty-save UI.** Dashboard settings, Cartridges, Spotify users and Devices
   keep edits in per-tab dirty maps. One Save per tab is disabled until a field
   changes. Changed fields get a gold border/tint. Save is gold with near-black
@@ -613,7 +619,7 @@ It is a diagnostic, not a failure. An injected-tag check also produced
 |---|---|
 | OTA dies near 90 percent with a USB reset | Host autosuspend of the CDC interface. Use `tools/ota.sh` (keepalive) or the direct `pio run -e ota` path. Retry once. |
 | OTA authentication timeout | Known first-attempt behaviour after the keepalive opens the port. Retry. `tools/ota.sh` uses `tools/espota_long.py` (120 s accept) because `Update.begin()` erases the OTA partition before the device connects back. |
-| Web page loads but `/api/log` returns an empty body | The 8 KB ring response is larger than the hotspot reliably carries. Request a smaller window with `?since=<recent seq>`. |
+| Web page loads but `/api/log` returns an empty body | The live buffer is 2 KB (768 B under pressure). Retry or reduce the selected log types. |
 | A request hangs for up to about 5 seconds | The ESP32 WebServer is single-client. The firmware reaps an idle client after 4 seconds. A partial header line or body is bounded by the library's own 5-second read timeout. Retry. |
 | Spotify requests fail with a TLS error | The pinned roots are DigiCert Global Root G2 and Starfield Root CA G2 (`src/spotify_ca.h`). If Spotify changes its chain, update the bundle. Do not disable verification. |
 | Spotify DNS failures | The device uses static addressing with DNS 1.1.1.1 because the router resolver returned bogus Spotify addresses. Check the Network page. |
@@ -703,6 +709,7 @@ off (the default) and with the factory PIN when the gate is on.
 | 18 | Like feature and sixth button removed, 0.17.0 | API, Spotify library calls, OLED heart, Dashboard control, `like.*` notifications, GPIO9 button and user menu removed. Five buttons remain. Reader unaffected. |
 | 19 | On-demand display, PN532 MaxTg=1 fast path, one-call play, intent priority, optimistic feedback, SPA 500 ms, button remap, 0.19.0 | PASS on the device: tag-to-visible median 50 ms (47-79 ms), PN532 MaxTg=1 median 25 ms vs MaxTg=2 median 64 ms with 10% 600 ms stalls, one-call play reached the command in 39-79 ms with no transfer, 100-cycle stress with 0 reboots, 0 reader failures/recoveries, heap floor 45.9 KB, every command/play targeted `bazzite`. Two-tag RF behaviour with two physical tags was measured before the tags left the reader; a fresh two-physical-tag run is PENDING. |
 | 20 | Watchdogs, supervisors, safe mode, OTA rollback, NVS failure handling, heap floor, fault injection, soak actions, 0.20.0 | PASS on the device for watchdog stall (task_wdt + panic log), reader/worker recovery, automatic safe mode, OTA pending-verify and rollback, delayed validation, aborted/corrupt OTA, NVS write failure, torn/complete journals, corrupt records, unknown schema, heap floor and TLS memory pressure. 24 h soak started 2026-12-05T14:58:56Z: **PENDING**. True VBUS loss, physical cable-pull OTA and the physical Random hold remain PENDING. |
+| 21 | Token-refresh memory, MSI-only target, log redesign, spinner, stack reserves, volume model, 0.21.8 | PASS in live checks: token refresh under playback with the web and Log tab open succeeded with no allocation error; free/largest stayed at 56,352/30,708 B minimum (max 45,044) versus the earlier failure at 48,688/19,444. Target bazzite only; a selected offline device refused with `device.unavailable` and no fallback. The 0.21.8 soak started 2026-12-05T15:43:13Z with media-tag-only injection and `target_ok=1`: **PENDING**. |
 
 Phase 10.1 evidence is in `STEPLOG_.md` under "Phase 10.1 — SPA delivery and
 pending tests". It covers gzip SPA delivery, the single-fetch soak, the two
