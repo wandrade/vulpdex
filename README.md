@@ -7,15 +7,12 @@ PN532 reader, the firmware maps it to a Spotify playlist or command, and playbac
 runs on a Spotify Connect device. The box owns its web interface, display, LED
 strip, buttons and configuration. Home Assistant is optional through MQTT.
 
-The original ESPHome plus Home Assistant implementation has been removed. The
-active firmware and its documentation live in `firmware/`.
-
 ## Repository
 
 | Path | Contents |
 |---|---|
-| `firmware/` | PlatformIO firmware, tools, `README_.md`, `STEPLOG_.md` |
-| `docs/` | Architecture, implementation plan, Spotify setup, logo |
+| `firmware/` | PlatformIO firmware, build and OTA tools, `README_.md` |
+| `docs/` | Device architecture, Spotify setup, callback page, tag mapping template, logo |
 | `hardware/` | Wiring, bill of materials, 3D models |
 | `backups/` | Saved device configuration |
 
@@ -42,10 +39,17 @@ Wiring details, diagrams and the level shifter for the strip are in
 [`hardware/wiring/README_.md`](hardware/wiring/README_.md). The bill of materials
 is in [`hardware/bom/README_.md`](hardware/bom/README_.md).
 
-## Start here
+## Documentation
 
-Read [`firmware/README_.md`](firmware/README_.md) for the build, first flash, OTA,
-first login, Spotify setup, network provisioning, buttons, display and recovery.
+- [`firmware/README_.md`](firmware/README_.md) covers the build, first flash,
+  OTA, first boot and web interface, Spotify setup, Wi-Fi provisioning,
+  buttons, display, LED, MQTT, HTTP API, storage, recovery and factory reset.
+- [`docs/device-architecture_.md`](docs/device-architecture_.md) covers tasks
+  and priorities, the memory model, the data model and persistence, the HTTP
+  and MQTT contracts, reader timing, and the display, LED and button models.
+- [`docs/spotify-setup_.md`](docs/spotify-setup_.md) walks through the Spotify
+  developer dashboard and the per-user login.
+
 The device serves its configuration page at `http://<device-ip>/`.
 
 ## License

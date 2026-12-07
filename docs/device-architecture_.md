@@ -1,306 +1,408 @@
-# Device firmware: feasibility and plan
+# Device architecture
 
-An investigation into replacing the ESPHome + Home Assistant premise with a
-self-contained firmware on the ESP32-C3. The device would own everything:
-configuration, cartridge table, Spotify authentication and playback, screens,
-LED and buttons, with an on-device web page for setup and status. Home
-Assistant becomes optional, fed over MQTT.
+Vulpdex runs on an ESP32-C3 with 4 MB flash and a single core. The firmware is
+an Arduino-ESP32 2.x application built with PlatformIO. FreeRTOS supplies the
+task split, but the device has one core, so the split is about ownership and
+preemption rather than parallelism. Services communicate through shared state
+guarded by one recursive lock, through revision counters, and through a small
+number of queues and callbacks.
 
-Verdict: feasible on this hardware. The limits that matter are TLS memory, the
-OAuth redirect, and the 4 MB flash partition. None of them blocks the design.
+The firmware is the whole product. It owns configuration, the cartridge and
+registry tables, Spotify authentication and playback, the OLED, the LED strip,
+the buttons and the web interface. MQTT and Home Assistant are optional.
 
----
+## Services and tasks
 
-## 1. What stays, what moves
+| Task | Priority | Stack | Owns |
+|---|---:|---:|---|
+| `reader` | 3 | 6144 B | PN532 SPI, poll state machine, tag debounce and publish, sighting callback |
+| `web` | 2 | 9216 B | `HardenedWebServer.handleClient`, idle-client reaper, every REST handler, web OTA |
+| Arduino `loopTask` | 2 | Arduino default | display render, buttons, slot timer, registries, selections, playback state machines, supervisors, OTA validation, counter flush |
+| `spotify` | 1 | 8192 B | queued Spotify operations, TLS and HTTP, token refresh, PKCE exchange |
+| `mqtt` | 1 | 8192 B | broker socket, subscriptions, retained publishes, Home Assistant discovery |
+| `led` | 0 | 4608 B | WS2812 animation and `strip.show()` |
 
-Everything the device already owns stays conceptually identical and is ported:
+Arduino creates `loopTask` at priority 1 and `setup()` raises it to 2 before
+the workers start. The LED task uses priority 0 and shares the scheduler with
+the idle task, so its 50 ms tick can stretch under full reader and web load.
 
-- 32 cartridge slots, each RFID, name and playlist, with the ordering rules
-  (music, empty, unused, then resume, random, device, user), gaps preserved.
-- 12 users and 24 devices, sticky numbers, append-only, offline retention.
-- The three-line status screen, marquee, all screens and their priority order.
-- The cartridge, hand, transport, shuffle and repeat icons and the per-type
-  CD marks, the slide animation and the static empty slot.
-- The LED behaviour: one pulse then solid, brightness 0 exception, per-pixel
-  wave on the 15-pixel strip.
-- The five-button map, tap and hold, menus, the dirty guard.
-- The playlist field formats and the four reserved commands.
+The main loop and the reader task subscribe to the ESP task watchdog and reset
+it every iteration. The timeout is 20 s. A timeout prints the offending task
+and backtrace through the panic handler before resetting.
 
-What moves off Home Assistant:
+`supervisorLoop()` runs in the main loop. It reinitialises the PN532 after 10 s
+without published polls, recreates the reader task if its loop counter
+freezes, and recreates the Spotify worker if a job exceeds 45 s. Recoveries are
+rate-limited to one per 60 s. Three failed recovery cycles request safe mode
+instead of looping.
 
-- Spotify authentication and token refresh.
-- Device discovery and source selection.
-- Play, pause, skip, volume, shuffle and repeat.
-- Playlist resolution and playback state polling.
+### Locking
 
-What Home Assistant loses entirely: the package, the dashboards, the follow
-automations, the template sensors and the input helpers.
+One recursive FreeRTOS mutex with priority inheritance guards shared in-RAM
+state. The lock is taken only for a snapshot or a state update. It is never
+held across a PN532 SPI transaction, an I2C draw, an HTTP send or a network
+request. NVS writes are the longest sections and complete outside the network
+paths.
 
----
-
-## 2. Framework choice
-
-| Option | Verdict |
+| Locked state | Examples |
 |---|---|
-| Arduino-ESP32 with PlatformIO | **Chosen.** Mature libraries for every part, TLS included. Fastest credible path. |
-| ESP-IDF from scratch | Most control, but re-implementing web, OTA, JSON, MQTT and OAuth costs weeks for no gain here. |
-| MicroPython | TLS and a web UI on 400 KB is painful, and the PN532 two-target path has no good library. |
+| Reader publish | tag1, tag2, kinds, count, revision, presence |
+| Cartridge table | slot RAM and NVS writes, `at()` snapshots |
+| Registries and selections | users, devices, aliases, selected user and device, per-user token keys |
+| Settings | `DeviceConfig` snapshots and setters |
+| Playback | target, job and player state used by tags, buttons and HTTP |
+| Display inputs | warning request, random-pick label |
+| Log and counters | ring buffers, retention caches, counters |
+| LED | animation state, acknowledgement, rejection, brightness |
 
-Arduino-ESP32 3.x on the C3, built with PlatformIO, single-threaded state
-machine in `loop()`. No RTOS tasks except the WiFi stack. Everything else is
-cooperative: one TLS request at a time, OLED and buttons on timers.
+The status API exposes maximum lock wait and hold time, contention count and
+the slowest hold location.
 
-### Libraries
+### Boot modes
 
-| Concern | Library | Notes |
-|---|---|---|
-| WiFi provisioning | WiFiManager | Captive portal, SSID and password form, NVS. |
-| Web server | ESPAsyncWebServer + AsyncTCP | Serves the SPA and REST endpoints. Do not run it while a TLS handshake is in flight; the C3 is tight. A synchronous server is the fallback. |
-| JSON | ArduinoJson 7 | Small documents, streaming for the player response. |
-| OLED | U8g2 | SSD1306 128x64, I2C. Full primitive set for the existing screens. |
-| Reader | Adafruit PN532 | SPI, `inListPassiveTarget` with MaxTg 2. |
-| LED strip | FastLED | 15 WS2812 on RMT, per-pixel colour. |
-| MQTT | PubSubClient | Plain LAN, small buffers. |
-| Storage | Preferences | NVS for everything. |
-| OTA | ArduinoOTA plus a web upload page | Two paths, one always available. |
-| TLS | WiFiClientSecure | mbedTLS, one long-lived connection with keep-alive. |
+A normal boot brings up every service. Safe mode starts Wi-Fi, the web server,
+the stores and the log only. Reader hardware init, the reader task, the LED
+task, Spotify, MQTT, buttons and the service loops are skipped. Safe mode is
+triggered by three abnormal resets inside a five-boot window, or by a
+supervisor that exhausts its recovery attempts.
 
----
+## Memory model
 
-## 3. Memory and flash budget
-
-The ESP32-C3 has 400 KB SRAM, about 320 KB usable. Rough budget at runtime:
+The ESP32-C3 has 400 KB SRAM, about 320 KB usable. The runtime budget is:
 
 | Consumer | Approximate |
 |---|---|
-| WiFi stack | 50–60 KB |
-| mbedTLS, one connection | 35–45 KB |
-| Web server and SPA buffers | 15–25 KB |
-| ArduinoJson documents | 2–6 KB |
-| U8g2 page buffer | 1 KB |
-| PN532 and LED buffers | 1–2 KB |
-| Application and stacks | 100 KB |
+| Wi-Fi stack | 50 to 60 KB |
+| mbedTLS session | 35 to 45 KB |
+| Web server and SPA buffers | 15 to 25 KB |
+| JSON documents | 2 to 6 KB |
+| Display buffer | 1 KB |
+| Reader and LED buffers | 1 to 2 KB |
+| Application and task stacks | 100 KB |
 
-That leaves 50–80 KB of headroom. The rules that keep it there: one TLS
-connection reused with keep-alive, no concurrent HTTPS and large web responses,
-256–512 byte JSON buffers, and the SPA fetched as static files rather than
-generated in RAM.
+The firmware keeps one Spotify operation in flight, reserves response strings
+at their measured size, and streams large documents instead of building them.
+`MemoryGuard` samples the heap once a second. It enters a low state below
+24,576 bytes free or 16,384 bytes in the largest block, and recovers above
+32,768 and 24,576. The low state shrinks the log live buffer from 2048 to 768
+bytes, suppresses debug and info lines at the source, and runs up to four
+registered cache eviction hooks, including the Spotify client's TLS and DNS
+cache release.
 
-Flash is 4 MB. Suggested layout:
+The log service retains the last 10 warnings and 10 errors at all times. It
+keeps a 2048-byte live ring for polling clients, reduced to 768 bytes under
+pressure. Repeated identical lines are rate-limited.
 
-| Partition | Size |
+The flash image must fit the 1664 KiB application slot. The build uses `-Os`,
+`-fno-exceptions` and `-Wl,--relax`.
+
+## Data model and persistence
+
+All persistent data is stored in NVS. Each namespace has a single owner.
+
+| Namespace | Owner | Contents |
+|---|---|---|
+| `vulpdex` | `ConfigStore` | settings schema, play mode, brightness, volume, shuffle, repeat, PIN gate and PIN |
+| `net` | `ConfigStore` | SSID, password, static addressing |
+| `mqtt` | `ConfigStore` | broker, port, credentials, client id, discovery |
+| `slots` | `SlotStore` | 32 cartridge records |
+| `users` | `Registries` | 12 user records |
+| `devices` | `Registries` | 24 device records |
+| `utok` | `Registries` | per-user Spotify refresh tokens |
+| `sel` | `SelectionStore` | selected user and device numbers |
+| `counters` | `CounterStore` | 12 named persistent counters |
+| `spotify` | `SpotifyClient` | app credentials, refresh token, PKCE state |
+| `last` | `PlaybackController` | last-played resume record |
+| `log` | `LogService` | persisted log type mask |
+| `boot` | `BootGuard` | reset reason, boot count, crash window |
+
+**Cartridges.** `SlotRecord` holds `rfid`, `name` and `playlist`, capped at 64,
+64 and 255 characters. The table has 32 fixed slots with gaps preserved. The
+re-pack pass packs music and empty slots from the low end and command slots
+from the high end in the order User, Device, Random, Resume. It runs 500 ms
+after a change, checks every 50 ms and stays off during the 1500 ms tag-read
+hold. A 5 s boot window suppresses writes.
+
+**Playlist values.** `normalizePlaylist()` accepts `open.spotify.com` links
+with an optional `/intl-xx/` segment, `spotify:type:id`, `type:id` and bare
+ids. It stores the canonical `spotify:type:id`. Four reserved values map to tag
+kinds: `resume`, `random`, `user:<value>` and `device:<value>`.
+
+**Users.** `UserRecord` holds `account` and `label`, each 64 characters. The
+label is the display name. A user refresh token is stored separately in `utok`
+under the user slot.
+
+**Devices.** `DeviceRecord` holds `source` and `alias`, each 128 characters,
+plus `last_seen_day`. The effective display name is the alias when set,
+otherwise the source. Spotify matching, transfer and pruning stay keyed by
+source. The player list refreshes every 30 s. Offline devices are retained for
+14 days, then pruned. Empty slots are never rendered.
+
+**Selections.** The selected user and device are two-digit slot numbers in
+`sel`. Every write records its writer in the log. A self-heal pass repoints a
+selection that does not resolve to a valid slot.
+
+**Records.** Cartridge, user and device records are written as one packed blob
+per record with a magic and version header. A failed write leaves the previous
+complete record in place, and the service continues in RAM with that record. A
+record that fails validation is logged with a bounded hex backup and replaced
+with defaults.
+
+**Multi-slot writes.** Re-pack, move, import and table replacement stage every
+new record under temporary keys, write one commit record, then apply the
+primary keys. Boot finishes a committed journal before loading a table. A
+power cut therefore leaves either the complete previous table or the complete
+new table.
+
+**Counters.** Twelve named counters are incremented in RAM and flushed to NVS
+on a timer. The counter flush runs outside the state lock.
+
+**Configuration export.** `GET /api/config/export` builds a `vulpdex-config`
+JSON document containing settings, selections, slots, users and devices. The
+import endpoint validates the whole document before writing anything and
+returns per-field rejects for invalid rows.
+
+## HTTP contract
+
+The web server is a synchronous Arduino `WebServer` subclass on port 80. It
+serves one client at a time, checks every write, aborts a short or stalled
+write, and reaps a client that stays idle for 4 s. The SPA is embedded in the
+application image and served gzip-compressed when the request accepts gzip.
+
+All API responses are JSON. Errors use `{"ok":false,"error":"..."}`. When the
+web PIN gate is enabled, every `/api` route except `/api/version`,
+`/api/pin/status`, `/api/pin/verify`, `/api/pin` and the provisioning routes
+requires `X-Vulpdex-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
+`?pin=` query parameter are accepted. The gate is off by default.
+
+| Method and path | Request | Response |
+|---|---|---|
+| `GET /` | | SPA |
+| `GET /network` | | provisioning page |
+| `GET /api/version` | | identity, version, network, OTA, health, memory, watchdog |
+| `GET /api/status` | `?fast=1` trims the payload | full device state |
+| `GET /api/slots` | | `{"slots":{"01":{"rfid","name","playlist"},...}}` |
+| `PUT /api/slots` | `{"slots":{"01":{field:value}}}` | applied and rejected field lists |
+| `POST /api/slots/remove` | `{"slot":n}` | result |
+| `POST /api/slots/move` | `{"from":n,"to":n}` | result |
+| `GET /api/users` | | `{"users":{"01":{"account","label"},...}}` |
+| `PUT /api/users` | `{"users":{"01":{field:value}}}` | applied and rejected field lists |
+| `POST /api/users/remove` | `{"user":n}` | result |
+| `GET /api/devices` | | `{"devices":{"01":{"source","alias","name","last_seen_day","online"},...}}` |
+| `PUT /api/devices` | `{"devices":{"01":{field:value}}}` | applied and rejected field lists |
+| `POST /api/devices/remove` | `{"device":n}` | result |
+| `POST /api/devices/refresh` | | added and unmapped sources |
+| `GET /api/settings` | | settings plus selections |
+| `PUT /api/settings` | settings object, optional `settings` wrapper | applied fields |
+| `GET /api/network` | | stored config, link state and setup AP state |
+| `PUT /api/network` | `ssid`, `password`, `static`, `ip`, `mask`, `gw`, `dns1`, `dns2` | result and join outcome |
+| `GET /api/network/scan` | | SSID, RSSI, channel, security |
+| `POST /api/network/portal` | | open the setup AP |
+| `POST /api/network/portal/close` | | close the setup AP |
+| `POST /api/network/factory-reset` | | clear `net` only |
+| `GET /api/mqtt` | | broker config and bridge state |
+| `PUT /api/mqtt` | `enabled`, `host`, `port`, `user`, `password`, `client_id`, `discovery` | result |
+| `GET /api/spotify` | | credential flags, users, onboarding flags |
+| `PUT /api/spotify` | `client_id`, `client_secret`, `refresh_token` | result |
+| `POST /api/spotify/test` | | account and scopes |
+| `GET /api/spotify/login` | | authorize URL |
+| `GET /api/spotify/callback` | `code`, `state` | redirect to the SPA |
+| `GET /api/log` | `?since=cursor` | cached or live lines and next cursor |
+| `POST /api/log/mask` | `{"mask":n}` | persisted mask |
+| `GET /api/config/export` | | `vulpdex-config` JSON attachment |
+| `POST /api/config/import` | configuration document | applied and rejected entries |
+| `GET /api/pin/status` | | gate state |
+| `POST /api/pin/verify` | six-digit PIN | verified flag |
+| `PUT /api/pin` | new six-digit PIN | result |
+| `POST /api/ota` | raw firmware body | result, then reboot |
+| `POST /api/restart` | | result, then reboot |
+| `POST /api/factory-reset` | | result, then reboot |
+
+Settings fields are `user`, `device`, `play_mode` (0 Normal, 1 Random,
+2 Random Enhanced), `led_brightness` (0 to 100), `stored_volume` (0.0 to 1.0),
+`shuffle`, `repeat` (0 off, 1 all, 2 one) and `web_pin_enabled`.
+
+`/api/version` and `/api/status` include the boot guard state, heap floor,
+watchdog maxima, supervisor counters, task priorities and stack headroom,
+reader protocol counters, OTA slots and the OTA validation gate.
+
+The `/api/debug/*` routes expose reader, slot, registry, NVS, display, button,
+LED, log, memory, network and watchdog fault hooks. They are development and
+recovery tools.
+
+## MQTT contract
+
+MQTT is disabled by default. The bridge runs in its own task and builds the
+topic prefix from the device suffix.
+
+| Topic | Direction | Retained | Payload |
+|---|---|---|---|
+| `vulpdex/<suffix>/state` | publish | yes | identity, uptime, tags, selections, playback, volume, LED, settings |
+| `vulpdex/<suffix>/slots` | publish | yes | cartridge table |
+| `vulpdex/<suffix>/users` | publish | yes | user table |
+| `vulpdex/<suffix>/devices` | publish | yes | device table |
+| `vulpdex/<suffix>/availability` | publish | yes | `online` or `offline` |
+| `vulpdex/<suffix>/cmd/play` | subscribe | no | empty |
+| `vulpdex/<suffix>/cmd/pause` | subscribe | no | empty |
+| `vulpdex/<suffix>/cmd/next` | subscribe | no | empty |
+| `vulpdex/<suffix>/cmd/previous` | subscribe | no | empty |
+| `vulpdex/<suffix>/cmd/volume` | subscribe | no | `0` to `100` |
+| `vulpdex/<suffix>/cmd/user` | subscribe | no | slot number or name |
+| `vulpdex/<suffix>/cmd/device` | subscribe | no | slot number or name |
+| `vulpdex/<suffix>/cmd/slot` | subscribe | no | `{"slot":n,"field":"...","value":"..."}` |
+
+The last will publishes `offline` to `availability`. The bridge snapshots
+service revision counters and publishes only the topics that changed, with a
+dirty flag retained on failure. It never polls the REST API.
+
+The PubSubClient buffer is 20,480 bytes. A table larger than the buffer is
+published as a retained manifest `{"chunked":true,"parts":n,"bytes":n}` on the
+base topic and numbered retained parts under `<topic>/1`, `<topic>/2` and so
+on.
+
+Home Assistant discovery is optional and uses the node `vulpdex_<suffix>`. It
+creates Play, Pause, Next and Previous buttons, a volume number bound to
+`state.playback.stored_volume`, a tag-count sensor bound to `state.count` and a
+playing sensor bound to `state.playback.playing`. MQTT runs over plain TCP.
+
+## Reader timing
+
+The PN532 is on SPI at 1 MHz, mode 0, chip select GPIO10. Initialisation probes
+`GetFirmwareVersion` up to three times, then sends `SAMConfiguration` up to
+three times. A failed probe retries every 5 s.
+
+`InListPassiveTarget` is sent as the two-byte form with the target count and
+`BrTy=106k`. `MxRtyPassiveActivation` is omitted.
+
+| Parameter | Value |
 |---|---|
-| nvs | 24 KB |
-| otadata | 8 KB |
-| app0 | 1.6 MB |
-| app1 | 1.6 MB |
-| LittleFS, SPA assets and logs | 512 KB |
-| coredump | 64 KB |
+| Fast poll target count | 1 |
+| Full scan target count | 2 |
+| Full scan interval | 800 ms |
+| Full scan after any detection | next poll |
+| Status read spacing | 5 ms |
+| ACK wait | 10 ms |
+| Response window | 600 ms |
+| Tag presence hold | 1500 ms |
+| Next poll after success | immediate |
+| Next poll after failure | 10 ms |
+| Reader reinitialise after recovery | 1000 ms, then retry every 5 s |
+| Consecutive failures before recovery | 5 |
 
-The application must stay under 1.6 MB. With TLS, U8g2 fonts and the PN532
-library, estimate 1.2–1.4 MB built with `-Os`. Tight but feasible. If it grows,
-drop the second OTA slot and use serial-only recovery, which is a poor trade.
+The poll state machine is non-blocking and runs in the reader task. A full
+scan refreshes a possible second tag inside the 1500 ms hold. A detection asks
+for a full scan on the next poll. The reader publishes `tag1`, `tag2`, `kind1`,
+`kind2`, `count`, `poll_ms` and a revision counter.
 
----
+An ACK followed by no response is an empty antenna, not a transport failure.
+It is counted in `response_timeouts` and publishes zero targets. Only a
+missing or invalid ACK, or a frame parse error, increments `failures`. Five
+consecutive failures run an in-place recovery: wake the module, re-run
+`SAMConfiguration` and resume polling.
 
-## 4. Spotify authentication
+Tag kinds are derived from the matching slot's playlist: `empty`, `other`,
+`media`, `resume`, `random`, `user` or `device`. The tag service turns a tag
+addition into a user selection, a device selection, a media start or a command.
+A user or device tag selects that slot. A media tag starts its playlist. A
+removal pauses playback when no playback cartridge remains. Command and media
+pairs settle for 500 ms before the pair is evaluated.
 
-This is the part with the real design decision. Spotify requires Premium for
-playback control, and its OAuth redirect rules do not accommodate a LAN device
-comfortably.
+## Playback and Spotify
 
-### Option A, recommended: refresh token pasted once
+The Spotify client serialises every operation through a queue in its worker
+task. Operations are device fetch, player fetch, test, transfer, play context,
+resume, pause, next, previous, volume, shuffle, repeat and authorize. A job has
+a bounded run time, and the supervisor recreates the worker if it overruns.
 
-1. The user creates a Spotify app once, in the developer dashboard, with the
-   redirect URI `http://127.0.0.1:8888/callback`, which Spotify allows for
-   loopback.
-2. A one-time helper, a small script on a laptop or phone, opens the authorize
-   URL, captures the code on loopback, exchanges it, and prints the refresh
-   token.
-3. The device page accepts Client ID, Client Secret if the app is confidential,
-   and the refresh token. It stores them in NVS.
-4. The device refreshes its own access token every hour with
-   `POST https://accounts.spotify.com/api/token`, Basic auth with the client id
-   and secret, `grant_type=refresh_token`.
+Playback polls the player every 2.5 s while playing and every 30 s while idle.
+The device list refreshes every 30 s. The selected device is the only playback
+target. If it is offline or missing, a command is refused with
+`device.unavailable`. The user's player is used only when no device is
+selected.
 
-No HTTPS server on the device, no certificate, no public endpoint. The refresh
-token survives reboots and only dies if the user revokes the app.
+Stored volume is Vulpdex's value while the user controls it. A player poll or a
+target change stores the device's reported volume, including zero. User volume
+changes set the device and persist the value. Tag start, play, resume and
+transfer do not change the volume unless the user changed it.
 
-### Option B: full on-device flow, PKCE
+The Spotify API uses pinned roots in `src/spotify_ca.h`, a single request in
+flight and backoff that honours `Retry-After`. The access token refreshes 60 s
+before its reported expiry, or on a 401. The refresh token, client id and
+secret live in NVS. A failed refresh sets a visible device state and the
+warning screen.
 
-The device runs a small HTTPS server with a self-signed certificate and
-registers `https://<device>.local:8443/callback` as the redirect URI. The
-authorize page is shown to the user, the callback exchanges the code with PKCE,
-and the refresh token is stored.
+## Display model
 
-Costs: a self-signed certificate the phone must accept, mDNS resolution on the
-phone, a stable address, and about two extra days of work. Worth it only if
-setup without a laptop matters.
+The display is an SSD1306 128x64 panel on I2C at 400 kHz, address 0x3C, using
+U8g2 with a full framebuffer. It refreshes every 250 ms and accepts on-demand
+refresh requests coalesced to one frame per 35 ms.
 
-### Scopes
+Screens are resolved by fixed priority. The first active state wins:
 
-`user-read-playback-state`, `user-modify-playback-state`,
-`user-read-currently-playing`. Nothing else is needed, because playback is by
-context URI and the device list comes from the player API.
+1. Provisioning
+2. Connecting
+3. User menu
+4. Device menu
+5. Rejection
+6. Warning
+7. Brightness
+8. Volume
+9. Splash
+10. Link down
+11. Status
 
-### Token handling
+Status is the base screen. It shows a three-line summary of playback and
+selection with marquees for long values. The user and device menus share the
+navigation model. The splash shows the hostname, URL and firmware version for
+4 s after the first join and NTP sync. A rejection screen names the refused
+tag. A warning screen carries a notification code. Link down and provisioning
+are driven by the network service.
 
-- Access token in RAM, refreshed at 50 minutes or on a 401.
-- Refresh token, client id and secret in NVS.
-- A failed refresh sets a visible device state and the warning screen, never a
-  silent retry loop. Spotify answers 400 `invalid_grant` when the app is
-  revoked or the secret changed.
+## LED model
 
----
+The strip is 15 WS2812 pixels in GRB order on GPIO21, driven through
+Adafruit NeoPixel on RMT. The LED task ticks every 50 ms and derives one of
+five families from playback state and play mode:
 
-## 5. Spotify API surface
-
-| Need | Call |
+| Family | Source |
 |---|---|
-| List speakers | `GET /v1/me/player/devices` |
-| Move the session | `PUT /v1/me/player` with `device_ids` and `play` |
-| Start a playlist | `PUT /v1/me/player/play?device_id=` with `context_uri` |
-| Pause | `PUT /v1/me/player/pause` |
-| Next and previous | `POST /v1/me/player/next` and `/previous` |
-| Volume | `PUT /v1/me/player/volume?volume_percent=` |
-| Shuffle | `PUT /v1/me/player/shuffle?state=` |
-| Repeat | `PUT /v1/me/player/repeat?state=track|context|off` |
-| Now playing | `GET /v1/me/player`, polled at 2–5 s while playing, 30 s while paused |
-| Playlist name and metadata | `GET /v1/playlists/<id>` when the cartridge needs a title |
+| Off | strip disabled or brightness 0 |
+| White | idle |
+| Cyan | playing, Normal |
+| Purple | playing, Random |
+| Blue | playing, Random Enhanced |
 
-Playlist links are parsed locally, `open.spotify.com/<type>/<id>` to
-`spotify:<type>:<id>`, and bare URIs are accepted unchanged. No API call is
-needed to normalise a cartridge.
+Each pixel has its own breath rate, animation offset and colour drift. The
+animation breathes over a 2 s base period and drifts through three colour
+stops over a 6 s base period. Brightness scales the whole frame from 0 to
+100 percent. At brightness 0 the strip is painted black once and held.
 
-Rate limits: Spotify answers 429 with `Retry-After`. The client must honour it,
-hold a single request in flight, and back off. Polling faster than the player
-needs is the usual cause of trouble.
+Tag acknowledgement runs three green on/off pulses at 250 ms per half cycle
+and then holds solid. Rejection runs the same pulse pattern in red at full
+level. Playback changes follow a short optimistic window so the strip responds
+before Spotify confirms, then fall back to the real state.
 
-The "resume", "random", "user:" and "device:" commands keep their exact
-semantics, implemented on the device against its own slot table.
+## Button model
 
----
+Five buttons use `INPUT_PULLUP` and a 30 ms debounce. A press is sampled into a
+stable state. A tap fires once on release before 600 ms. A hold fires once at
+600 ms, and the release after a hold is ignored.
 
-## 6. The web page
+| Button | Tap | Hold |
+|---|---|---|
+| Play/Stop | play or pause | enter brightness configure |
+| Backward | previous track, menu scroll while pressed | volume down |
+| Forward | next track, menu scroll while pressed | volume up |
+| Random | toggle Normal and Random | open device menu, release commits |
+| Repeat | cycle repeat off, all, one | enter brightness configure |
 
-Served from LittleFS on port 80, plain HTTP on the LAN, optional PIN on entry.
-A small single-page app, about 60–120 KB gzipped, with REST endpoints:
+Volume ramps in 2 percent steps every 200 ms. Brightness ramps in steps of 2
+every 200 ms. Both persist the final value on release. Play hold and Repeat
+hold enter brightness configure at 600 ms, and a release leaves the mode.
+While a menu is open, a Play tap is suppressed. Random release commits the
+device menu. Backward and Forward press events scroll the open menu.
 
-| Endpoint | Purpose |
-|---|---|
-| `GET /api/status` | reader state, tags, selections, playback, LED, uptime, versions |
-| `GET/PUT /api/slots` | read and write the 32 cartridge entries |
-| `GET/PUT /api/users` | 12 user entries |
-| `GET/PUT /api/devices` | 24 device entries and the online map |
-| `GET/PUT /api/settings` | LED, play mode, brightness, movement rules |
-| `GET/PUT /api/network` | SSID, password, static address |
-| `GET/PUT /api/spotify` | client id, secret, refresh token, scopes, test button |
-| `GET/PUT /api/mqtt` | broker, port, user, password, topic prefix, enable |
-| `POST /api/ota` | firmware upload |
-| `POST /api/restart` | reboot |
-| `GET /api/log` | recent log ring buffer |
-
-The page mirrors the current dashboards: status at the top, cartridge table
-with slot, name, playlist and ID, per-slot editor, user and device lists, LED
-settings and the Spotify section. It is the only UI for configuration; the OLED
-keeps its own menus for device-side changes.
-
-First boot with no WiFi runs a captive portal, and the same page is reachable
-there for SSID and password.
-
----
-
-## 7. MQTT, optional
-
-Off by default. When enabled, the device publishes:
-
-- `vulpdex/<id>/state` as one retained JSON: tags, kinds, count, selections,
-  playback, LED, firmware version.
-- `vulpdex/<id>/slots`, `/users`, `/devices` retained JSON, the full tables.
-- `vulpdex/<id>/availability` with a last will.
-- Optional Home Assistant discovery topics `homeassistant/.../config`, retained.
-
-Commands are optional too: `play`, `pause`, `next`, `previous`, `volume`,
-`select_device`, `select_user`. Home Assistant is then a consumer of the device,
-never a dependency. No MQTT means the box is fully device.
-
-MQTT runs in plain TCP by default. TLS to a broker is possible with the same
-caveat as Spotify: one secure connection at a time and careful buffers.
-
----
-
-## 8. Device-side behaviour port
-
-The following are ported one to one from the current firmware, which becomes
-the specification:
-
-- The NFC reader loop, two targets, 1500 ms presence hold, classification by
-  slot playlist.
-- The change handler requested by the user: on any tag change, classify what
-  changed and act. User added selects the user, device added selects the
-  device, user or device removed does nothing, media added starts its playlist,
-  media removed pauses when no playback cartridge remains. The device makes
-  this decision itself; it calls Spotify, it does not ask Home Assistant.
-- The slot ordering pass, with its debounce and its hold-off during reads.
-- The slot write guards: no empty-over-non-empty, no overwriting a registered
-  RFID, boot window.
-- The menu state machines, the dirty guard, the tap and hold timings.
-- The screens, their priority and every geometry value from the current OLED
-  code.
-
----
-
-## 9. Effort
-
-For one experienced developer, focused work:
-
-| Work package | Estimate |
-|---|---|
-| Project skeleton: PlatformIO, partitions, WiFi, NVS, OTA, logging | 3–5 days |
-| Web app and REST: status, config, editors, OTA page, auth PIN | 8–12 days |
-| OLED port: fonts, primitives, icons, all screens, menus | 8–12 days |
-| PN532 two-tag reader and change handler | 3–5 days |
-| LED strip and buttons, tap and hold state machines | 3–5 days |
-| Spotify client: auth, refresh, devices, playback, polling, errors | 8–12 days |
-| Ordering engine, registries, commands, guards | 4–6 days |
-| MQTT state, config and discovery | 3–4 days |
-| Testing, tuning, memory work, field hardening | 8–12 days |
-
-Total: roughly 7–11 weeks of focused work. First usable build, WiFi plus web
-plus reader plus play and pause, in about three weeks.
-
-Phasing:
-
-1. Skeleton and provisioning, a page that lists the reader and sets WiFi.
-2. Cartridge table and the web editors, the reader writing and matching tags.
-3. Spotify auth by refresh token, play, pause, next, previous, volume.
-4. Screens, LED and buttons, the full device behaviour.
-5. MQTT and optional discovery.
-6. Hardening: guards, recovery, memory soak test, OTA rollback.
-
----
-
-## 10. Risks
-
-| Risk | Mitigation |
-|---|---|
-| TLS memory pressure | One connection, keep-alive, small buffers, no concurrent large web response. Soak test with Spotify polling while the web page is open. |
-| OAuth redirect on a LAN device | Refresh-token paste is the default path. Full PKCE flow is optional. |
-| Flash over 1.6 MB | `-Os`, strip unused fonts and libraries, LittleFS assets compressed. Measure early. |
-| Spotify rate limits | Single request in flight, honour `Retry-After`, poll slowly. |
-| PN532 lock-ups | The PN532 handles its own collision; keep a watchdog that resets the reader state and reports. A power switch on the module remains the last resort. |
-| Web UI security | PIN plus LAN-only. Never expose the device page to the internet; the refresh token and client secret live in NVS. |
-| Losing the working box | The Vulpdex firmware is self-contained in `firmware/`. The legacy ESPHome project was used as the reference during the port and has since been removed. |
-
----
-
-## 11. Recommendation
-
-Build it as a separate PlatformIO project in this repository, for example
-`firmware/`. The screens and rules were ported from the original implementation,
-which served as the specification. Start with the skeleton and the reader, then
-Spotify by refresh token, then the screens, and add MQTT last.
-
-The only decision needed before starting is the Spotify setup path: refresh
-token pasted once, or a full on-device OAuth flow with a self-signed
-certificate. The first is recommended for the device you have.
+Two taps of Repeat or Random within a 300 ms release-to-press gap show the
+splash for 4 s. The first tap performs its normal action immediately, and the
+second tap is consumed by the double press. A hold is not a tap. There is no
+general double-tap detection and no tap lockout on the transport buttons.

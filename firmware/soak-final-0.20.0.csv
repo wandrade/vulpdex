@@ -1,2 +1,0 @@
-epoch,timestamp_utc,http_code,http_ms,version,boot,uptime,heap,polls,failures,recoveries,consecutive,playing,tags,mqtt_enabled,stored_volume,web_code,web_size,web_encoding,web_wire_size,largest,reset_reason,safe_mode,unexpected_transfers,target,target_ok
-1796482736,2026-12-05T14:58:56Z,200,296,0.20.0,14,4165,43312,39926,0,0,0,True,0,False,0.43,200,126852,gzip,36934,17396,unknown,False,0,bazzite,1

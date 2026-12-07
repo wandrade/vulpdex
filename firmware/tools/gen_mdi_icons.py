@@ -1,9 +1,8 @@
 """Generate src/mdi_icons.h from the reference Material Design Icons font.
 
-The Phase 4 status screen must match the old ESPHome display, which printed
-MDI glyphs at 20 px. Drawing them as vectors no longer matches the reference,
-so this script renders the same glyphs from the bundled TTF and writes 20x20
-1-bit bitmaps for the firmware.
+The status screen prints MDI glyphs at 20 px. Drawing them as vectors does not
+match the reference, so this script renders the same glyphs from the bundled
+TTF and writes 20x20 1-bit bitmaps for the firmware.
 
 Run on the host (Pillow is required):
 

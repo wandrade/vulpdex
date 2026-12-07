@@ -2,7 +2,7 @@
 
 Enclosure, cartridge, reader bracket, and button-cap models live here.
 
-Suggested naming:
+Naming:
 
 - `enclosure-body.stl`
 - `enclosure-lid.stl`
@@ -10,4 +10,5 @@ Suggested naming:
 - `cartridge-case.stl`
 - `button-cap.stl`
 
-Keep editable source files (`step`, `f3d`, `scad`) next to the exported meshes. Add print settings and material notes to this file as they are decided.
+Keep editable source files (`step`, `f3d`, `scad`) next to the exported meshes.
+Print settings and material notes belong in this file.

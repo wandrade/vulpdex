@@ -2,11 +2,11 @@
 
 Pinouts, schematics, and wiring photos live here.
 
-The current pin map is in the top-level `README_.md`, in `firmware/README_.md` and in section 1.5 of `docs/device-plan_.md`. Add per-board diagrams and photos here as the build is assembled. Keep a photo of each finished harness so the wiring can be reproduced.
+The pin map is in the top-level `README.md`, in `firmware/README_.md` and in `docs/device-architecture_.md`. Keep a photo of each finished harness here so the wiring can be reproduced.
 
 ## PN532 reader
 
-The reader is a PN532 NFC RFID V3 module on SPI. It returns up to two tags at rest. The OLED alone stays on I2C GPIO4 and GPIO5, so the reader can no longer affect the display.
+The reader is a PN532 NFC RFID V3 module on SPI. It returns up to two tags at rest. The OLED uses I2C on GPIO4 and GPIO5, separate from the reader's SPI bus.
 
 | PN532 pin | Connects to | Notes |
 |---|---|---|
@@ -52,7 +52,7 @@ The module reads the selector only at power-up, so a DIP change needs a power cy
 
 ### SPI and OLED I2C
 
-The PN532 uses SPI on GPIO6, GPIO7, GPIO20, and GPIO10. The OLED alone uses I2C on GPIO4 and GPIO5 at address 0x3C, so the reader can no longer affect the display. The OLED bus runs at 400 kHz. Keep the SPI leads short.
+The PN532 uses SPI on GPIO6, GPIO7, GPIO20, and GPIO10. The OLED uses I2C on GPIO4 and GPIO5 at address 0x3C, separate from the reader's SPI bus. The OLED bus runs at 400 kHz. Keep the SPI leads short.
 
 ### Used and unused pins
 
@@ -119,7 +119,7 @@ Fifteen WS2812B pixels at full white draw about 900 mA worst case. Size the 5 V 
 
 ### Colour order
 
-The firmware currently uses `rgb_order: GRB`. If white still reads wrong after the level shifter is fitted, the strip's order is not GRB. Do not try orders at random. Report the current order and the colour that appears for pure red, green, and blue, and the correct order will be chosen once.
+The firmware uses `rgb_order: GRB`. Fit the level shifter before judging the strip's colour order.
 
 ### Strip pins
 

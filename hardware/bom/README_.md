@@ -1,8 +1,7 @@
 # Bill of Materials
 
-Sourcing notes and exact part numbers live here.
-
-The minimum-versus-optional hardware table is in the top-level `README_.md`. Record the exact module revisions, resistor values, connector types, and power supply rating once the prototype is finalized.
+Sourcing notes and exact part numbers live here. Wiring details are in
+[`../wiring/README_.md`](../wiring/README_.md).
 
 ## Reader
 
@@ -33,4 +32,4 @@ The minimum-versus-optional hardware table is in the top-level `README_.md`. Rec
 
 ## Notes
 
-The strip replaces the earlier three-channel RGB LED. GPIO21 carries the data line. GPIO9 is the BOOT pin and is unused by this build. The buttons use GPIO0, GPIO1, GPIO2, GPIO3, and GPIO8. The PN532 uses SPI on GPIO6, GPIO7, GPIO10, and GPIO20. The OLED alone uses I2C on GPIO4 and GPIO5. The current byte order is GRB. If white still reads wrong after the level fix, report the pure red, green, and blue results before trying another order.
+The strip uses GPIO21 for its data line. GPIO9 is the BOOT pin and is unused by this build. The buttons use GPIO0, GPIO1, GPIO2, GPIO3, and GPIO8. The PN532 uses SPI on GPIO6, GPIO7, GPIO10, and GPIO20. The OLED uses I2C on GPIO4 and GPIO5. The byte order is GRB.
