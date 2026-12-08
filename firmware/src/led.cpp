@@ -353,6 +353,12 @@ void LedService::fireColor(uint8_t animation, float hue, float heat,
 void LedService::tick(uint32_t now) {
   ++ticks_;
 
+  // a runtime disable paints black before any feedback or animation
+  if (!enabled_) {
+    paintBlack(now);
+    return;
+  }
+
   // apply a live count or palette change before painting this frame
   const DeviceConfig cfg = config_->config();
   if (cfg.led_count != pixel_count_) {
@@ -581,6 +587,34 @@ void LedService::clearActiveCartridge() {
   christmas_normalized_ = "";
   christmas_variant_ = "";
   christmas_active_ = false;
+}
+
+void LedService::setEnabled(bool enabled) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (enabled == enabled_) {
+    return;
+  }
+  enabled_ = enabled;
+  if (!enabled_) {
+    // paint black immediately; the stored brightness and palette are untouched
+    paintBlack(millis());
+    log_->info("LED",
+               "strip disabled at runtime; brightness %u and palette kept",
+               static_cast<unsigned>(config_->config().led_brightness));
+  } else {
+    log_->info("LED", "strip enabled at runtime; brightness %u restored",
+               static_cast<unsigned>(config_->config().led_brightness));
+  }
+}
+
+void LedService::toggleEnabled() {
+  StateGuard guard(__FILE__, __LINE__);
+  setEnabled(!enabled_);
+}
+
+bool LedService::isEnabled() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return enabled_;
 }
 
 uint8_t LedService::effectiveFamily() const {
@@ -837,6 +871,8 @@ String LedService::statusJson() const {
   out += static_cast<unsigned>(derived_family_);
   out += ",\"brightness\":";
   out += static_cast<unsigned>(config_->config().led_brightness);
+  out += ",\"enabled\":";
+  out += enabled_ ? "true" : "false";
   out += ",\"level\":";
   appendFixed(out,
               static_cast<float>(config_->config().led_brightness) / 100.0f, 2);
@@ -873,6 +909,8 @@ String LedService::debugJson() const {
   out += static_cast<unsigned>(pixel_count_);
   out += ",\"count\":";
   out += static_cast<unsigned>(pixel_count_);
+  out += ",\"enabled\":";
+  out += enabled_ ? "true" : "false";
   out += ",\"pin\":";
   out += static_cast<unsigned>(kDataPin);
   out += ",\"order\":\"GRB\",\"chipset\":\"WS2812\",\"backend\":\"RMT\"";

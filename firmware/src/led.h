@@ -54,6 +54,11 @@ class LedService {
   void setActiveCartridge(const String& name);
   void clearActiveCartridge();
 
+  // runtime strip enable, independent of the stored brightness
+  void setEnabled(bool enabled);
+  void toggleEnabled();
+  bool isEnabled() const;
+
   bool ackActive() const { return ack_active_; }
   bool rejectActive() const { return reject_active_; }
   uint8_t effectiveFamily() const;
@@ -124,6 +129,9 @@ class LedService {
   bool playing_ = false;
   uint8_t play_mode_cache_ = 0;
   uint8_t derived_family_ = kFamilyIdle;
+
+  // runtime strip enable; never persisted
+  bool enabled_ = true;
 
   // temporary family shown before playback confirms
   bool optimistic_active_ = false;

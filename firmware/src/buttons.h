@@ -81,12 +81,7 @@ class ButtonService {
   static constexpr uint32_t kHoldMs = 600;
   static constexpr uint32_t kRampMs = 200;
   static constexpr float kVolumeStep = 0.02f;
-  static constexpr uint8_t kBrightnessStep = 2;
   static constexpr uint32_t kOptimisticMs = 5000;
-  // two taps of Repeat or Random within this release-to-press gap show the
-  // splash instead of repeating the first action
-  static constexpr uint32_t kDoubleTapGapMs = 300;
-  static constexpr uint32_t kDoubleTapSplashMs = 4000;
 
   // wire up the services and prepare the pins
   void begin(LogService& log, ConfigStore& config, DisplayService& display,
@@ -130,9 +125,7 @@ class ButtonService {
   String statusJson();
 
   // runtime flags read by the web layer
-  bool ledConfigureActive() const { return led_configure_; }
   bool volumeRampActive() const { return volume_ramp_active_; }
-  bool ledRampActive() const { return led_ramp_active_; }
   bool optimisticPlaying() const { return optimistic_playing_; }
 
  private:
@@ -142,12 +135,11 @@ class ButtonService {
   // per-button debounce, hold and counter state
   struct Input {
     uint8_t pin = 0;
-    bool raw_pressed = false;     
+    bool raw_pressed = false;
     uint32_t raw_change_ms = 0;
-    bool stable_pressed = false;  
+    bool stable_pressed = false;
     uint32_t press_start_ms = 0;
     bool hold_fired = false;
-    bool led_tap_block = false;  
     uint32_t presses = 0;
     uint32_t taps = 0;
     uint32_t holds = 0;
@@ -155,10 +147,6 @@ class ButtonService {
     uint32_t refused = 0;
     uint32_t last_event_ms = 0;
     const char* last_event = "none";
-    // double-tap detection for Repeat and Random
-    uint32_t last_tap_release_ms = 0;
-    bool last_was_tap = false;
-    bool double_armed = false;
   };
 
   // a synthetic edge waiting to fire
@@ -176,12 +164,9 @@ class ButtonService {
   // tap actions and menu flow
   void fireTap(ButtonId button, uint32_t now);
   void tapPlay(uint32_t now);
-  // volume and brightness ramps
+  // volume ramp
   void startVolumeRamp(int direction, uint32_t now);
-  void startBrightnessRamp(int direction, uint32_t now);
-  void exitLedConfigure();
   void tickVolumeRamp(uint32_t now);
-  void tickBrightnessRamp(uint32_t now);
   // queued synthetic edge helpers
   void scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms);
   void clearEdges(ButtonId button);
@@ -208,28 +193,14 @@ class ButtonService {
   Edge edges_[kMaxEdges];
   bool debug_low_[kButtonCount] = {false};
 
-  // ramp state for volume and brightness
-  
-  
+  // ramp state for volume
   bool volume_ramp_active_ = false;
   int volume_ramp_direction_ = 0;
   uint32_t volume_next_ms_ = 0;
   uint32_t volume_ramp_steps_ = 0;
   uint32_t last_volume_step_ms_ = 0;
-  bool led_ramp_active_ = false;
-  int led_ramp_direction_ = 0;
-  uint32_t brightness_next_ms_ = 0;
-  uint32_t led_ramp_steps_ = 0;
-  uint32_t last_led_step_ms_ = 0;
-
-  // menu and led configure flags
-  
-  
-  bool repeat_press_active_ = false;
-  bool led_configure_ = false;
 
   // optimistic playback window
-  
   bool optimistic_playing_ = false;
   uint32_t optimistic_valid_until_ = 0;
 

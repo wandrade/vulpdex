@@ -409,19 +409,19 @@ stable state. A tap fires once on release before 600 ms. A hold fires once at
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | play or pause | enter brightness configure |
+| Play/Stop | commit an open menu, otherwise play or pause | show splash while held |
 | Backward | previous track, menu scroll while pressed | volume down |
 | Forward | next track, menu scroll while pressed | volume up |
-| Random | toggle Normal and Random | open device menu, release commits |
-| Repeat | cycle repeat off, all, one | enter brightness configure |
+| Random | open user menu, or commit it when already open | toggle LEDs |
+| Repeat | open device menu, or commit it when already open | toggle LEDs |
 
-Volume ramps in 2 percent steps every 200 ms. Brightness ramps in steps of 2
-every 200 ms. Both persist the final value on release. Play hold and Repeat
-hold enter brightness configure at 600 ms, and a release leaves the mode.
-While a menu is open, a Play tap is suppressed. Random release commits the
-device menu. Backward and Forward press events scroll the open menu.
-
-Two taps of Repeat or Random within a 300 ms release-to-press gap show the
-splash for 4 s. The first tap performs its normal action immediately, and the
-second tap is consumed by the double press. A hold is not a tap. There is no
-general double-tap detection and no tap lockout on the transport buttons.
+A Play tap commits an open menu, otherwise it toggles playback. A Play hold
+shows the splash for as long as it is held and hides it on release, with or
+without an open menu. Random opens the user menu and Repeat opens the device
+menu; tapping the same button again commits it, and opening the other menu
+replaces the current one. Backward and Forward scroll an open menu on press and
+do not change track; with no menu they change track. Their holds ramp volume in
+2 percent steps every 200 ms. Random or Repeat hold toggles the strip at runtime
+without touching the stored brightness or palette; the enabled state is
+runtime-only and returns to enabled on power cycle. There is no brightness
+configure mode.
