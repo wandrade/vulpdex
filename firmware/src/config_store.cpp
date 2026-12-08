@@ -17,6 +17,14 @@ constexpr const char* kLegacyNamespace = "jukeslot";
 constexpr const char* kNetworkNamespace = "net";
 constexpr const char* kMqttNamespace = "mqtt";
 
+// nvs keys for the eight palette mains, animation order
+const char* const kPaletteKeys[LedConfig::kAnimationCount][2] = {
+    {"lp_idle_a", "lp_idle_b"},
+    {"lp_norm_a", "lp_norm_b"},
+    {"lp_rand_a", "lp_rand_b"},
+    {"lp_enh_a", "lp_enh_b"},
+};
+
 
 
 
@@ -200,7 +208,7 @@ bool ConfigStore::migrateLegacyNamespace() {
     ++copied;
   }
   if (legacy.isKey("led_brightness")) {
-    ok = prefs_.putUChar("led_brightness", legacy.getUChar("led_brightness", 100)) && ok;
+    ok = prefs_.putUChar("led_brightness", legacy.getUChar("led_brightness", 20)) && ok;
     ++copied;
   }
   if (legacy.isKey("repeat")) {
@@ -263,11 +271,20 @@ void ConfigStore::loadExisting() {
   copyString(config_.user, sizeof(config_.user), prefs_.getString("user", ""));
   copyString(config_.device, sizeof(config_.device), prefs_.getString("device", ""));
   config_.play_mode = prefs_.getUChar("play_mode", 0);
-  config_.led_brightness = prefs_.getUChar("led_brightness", 100);
+  config_.led_brightness = prefs_.getUChar("led_brightness", 20);
   config_.stored_volume = prefs_.getFloat("stored_volume", 0.5f);
   config_.shuffle = prefs_.getBool("shuffle", false);
   config_.repeat = prefs_.getUChar("repeat", 0);
   config_.web_pin_enabled = prefs_.getBool("web_pin_enabled", false);
+  config_.led_count = prefs_.getUChar("led_count", LedConfig::kDefaultCount);
+  for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
+    for (uint8_t slot = 0; slot < 2; ++slot) {
+      config_.led_palette[anim][slot] =
+          prefs_.getULong(kPaletteKeys[anim][slot],
+                          LedConfig::kDefaultPalette[anim][slot]) &
+          0x00FFFFFFu;
+    }
+  }
   copyString(pin_, sizeof(pin_), prefs_.getString("pin", "000000"));
   if (!validPinString(pin_)) {
     snprintf(pin_, sizeof(pin_), "000000");
@@ -275,6 +292,10 @@ void ConfigStore::loadExisting() {
 
   if (config_.led_brightness > 100) {
     config_.led_brightness = 100;
+  }
+  if (config_.led_count < LedConfig::kMinCount ||
+      config_.led_count > LedConfig::kMaxCount) {
+    config_.led_count = LedConfig::kDefaultCount;
   }
   if (config_.stored_volume < 0.0f || config_.stored_volume > 1.0f) {
     config_.stored_volume = 0.5f;
@@ -316,6 +337,14 @@ bool ConfigStore::writeDefaults() {
   ok = prefs_.putBool("shuffle", config_.shuffle) && ok;
   ok = prefs_.putUChar("repeat", config_.repeat) && ok;
   ok = prefs_.putBool("web_pin_enabled", config_.web_pin_enabled) && ok;
+  ok = prefs_.putUChar("led_count", config_.led_count) && ok;
+  for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
+    for (uint8_t slot = 0; slot < 2; ++slot) {
+      ok = prefs_.putULong(kPaletteKeys[anim][slot],
+                           config_.led_palette[anim][slot]) &&
+           ok;
+    }
+  }
   if (strcmp(kept_pin, "000000") != 0) {
     ok = prefs_.putString("pin", kept_pin) && ok;
   }
@@ -363,6 +392,41 @@ bool ConfigStore::setLedBrightness(uint8_t value) {
   ++revision_;
   return ready_ && NvsGuard::allowWrite(log_, kNamespace, "led_brightness") &&
          prefs_.putUChar("led_brightness", value);
+}
+
+bool ConfigStore::setLedCount(uint8_t value) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (value < LedConfig::kMinCount || value > LedConfig::kMaxCount) {
+    return false;
+  }
+  config_.led_count = value;
+  ++revision_;
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "led_count") &&
+         prefs_.putUChar("led_count", value);
+}
+
+bool ConfigStore::setLedPalette(
+    const uint32_t palette[LedConfig::kAnimationCount][2]) {
+  StateGuard guard(__FILE__, __LINE__);
+  bool ok = true;
+  for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
+    for (uint8_t slot = 0; slot < 2; ++slot) {
+      config_.led_palette[anim][slot] = palette[anim][slot] & 0x00FFFFFFu;
+    }
+  }
+  ++revision_;
+  if (!ready_ ||
+      !NvsGuard::allowWrite(log_, kNamespace, "led_palette")) {
+    return false;
+  }
+  for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
+    for (uint8_t slot = 0; slot < 2; ++slot) {
+      ok = prefs_.putULong(kPaletteKeys[anim][slot],
+                           config_.led_palette[anim][slot]) &&
+           ok;
+    }
+  }
+  return ok;
 }
 
 bool ConfigStore::setStoredVolume(float value) {
@@ -722,12 +786,13 @@ bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
 
 void ConfigStore::logSummary() const {
   log_.info("NVS",
-            "schema=%u user='%s' device='%s' play=%u bright=%u volume=%.2f "
-            "shuffle=%d repeat=%u web_pin=%d boot=%lu defaults_written=%d "
-            "pin_set=%d",
+            "schema=%u user='%s' device='%s' play=%u bright=%u led=%u "
+            "volume=%.2f shuffle=%d repeat=%u web_pin=%d boot=%lu "
+            "defaults_written=%d pin_set=%d",
             static_cast<unsigned>(config_.schema), config_.user, config_.device,
             static_cast<unsigned>(config_.play_mode),
             static_cast<unsigned>(config_.led_brightness),
+            static_cast<unsigned>(config_.led_count),
             static_cast<double>(config_.stored_volume), config_.shuffle ? 1 : 0,
             static_cast<unsigned>(config_.repeat),
             config_.web_pin_enabled ? 1 : 0,

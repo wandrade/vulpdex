@@ -6,26 +6,14 @@
 class ConfigStore;
 class LogService;
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-// led animation service for the fifteen pixel strip
+// led animation service with a configurable pixel count and per-animation
+// palettes
 class LedService {
  public:
-  // strip size and timing defaults
-  static constexpr uint8_t kPixelCount = 15;
+  // strip limits and timing defaults
+  static constexpr uint8_t kMinPixelCount = 1;
+  static constexpr uint8_t kMaxPixelCount = 64;
+  static constexpr uint8_t kDefaultPixelCount = 26;
   static constexpr uint8_t kDataPin = 21;
   static constexpr uint32_t kTickMs = 50;
   static constexpr uint32_t kDeriveMs = 100;
@@ -33,44 +21,43 @@ class LedService {
   static constexpr uint32_t kPulseHalfMs = 250;
   static constexpr uint8_t kPulseCount = 3;
 
-  
-  // colour families shown on the strip
+  // animations shown on the strip
   enum Family : uint8_t {
     kFamilyOff = 0,
-    kFamilyCyan = 1,
-    kFamilyPurple = 2,
-    kFamilyBlue = 3,
-    kFamilyWhite = 4,
+    kFamilyIdle = 1,
+    kFamilyNormal = 2,
+    kFamilyRandom = 3,
+    kFamilyEnhanced = 4,
   };
+
+  // number of palette animations, in family order Idle..Enhanced
+  static constexpr uint8_t kAnimationCount = 4;
+  // six derived tones per animation: A, A light, B light, B, B dark, A dark
+  static constexpr uint8_t kPaletteSize = 6;
 
   void begin(LogService& log, ConfigStore& config);
   void loop();
 
-  
-  
   // follow real playback state
   void setPlaybackPlaying(bool playing);
 
-  
-  
-  
   // show an expected family before playback confirms
   void onOptimisticPlay(bool playing, uint8_t play_mode);
   void setOptimisticFamily(uint8_t family);
   void clearOptimistic();
 
-  
-  
-  
   void acknowledge();
   void reject();
   void clearTagFeedback();
+
+  // hidden seasonal pattern driven by the active cartridge name
+  void setActiveCartridge(const String& name);
+  void clearActiveCartridge();
 
   bool ackActive() const { return ack_active_; }
   bool rejectActive() const { return reject_active_; }
   uint8_t effectiveFamily() const;
 
-  
   // diagnostic responses
   String debugJson() const;
   String statusJson() const;
@@ -82,7 +69,7 @@ class LedService {
   // one recorded pulse edge
   struct Transition {
     uint32_t elapsed_ms = 0;
-    uint8_t kind = 0;  
+    uint8_t kind = 0;
     bool on = false;
   };
 
@@ -91,6 +78,7 @@ class LedService {
   void updateDerived();
   uint8_t familyFor(bool playing, uint8_t play_mode) const;
   void writeAnimation(uint32_t now, uint8_t family, uint8_t brightness);
+  void writeChristmas(uint32_t now, uint8_t brightness);
   void writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b);
   void paintBlack(uint32_t now);
   void resetTransitions();
@@ -99,13 +87,21 @@ class LedService {
   bool pulseOn(uint32_t elapsed) const;
   bool optimisticValid() const;
   static const char* familyName(uint8_t family);
+  static const char* animationName(uint8_t animation);
   static float randomUnit();
+
+  // strip sizing and palette rebuild
+  void applyPixelCount(uint8_t count);
+  void seedPixels(uint8_t from, uint8_t to);
+  void rebuildPalette();
+  void fireColor(uint8_t animation, float hue, float heat,
+                 float out[3]) const;
 
   // service dependencies
   LogService* log_ = nullptr;
   ConfigStore* config_ = nullptr;
-  // strip backing the animation
-  Adafruit_NeoPixel strip_{kPixelCount, kDataPin, NEO_GRB + NEO_KHZ800};
+  // strip backing the animation; the buffer is resized to the live count
+  Adafruit_NeoPixel strip_{kMaxPixelCount, kDataPin, NEO_GRB + NEO_KHZ800};
 
   // task timing and tick state
   bool begun_ = false;
@@ -113,15 +109,26 @@ class LedService {
   uint32_t last_derive_ms_ = 0;
   uint32_t ticks_ = 0;
 
+  // live pixel count and the mains the palette was built from
+  uint8_t pixel_count_ = kDefaultPixelCount;
+  uint32_t palette_mains_[kAnimationCount][2] = {
+      {0xFF2A00u, 0xFFB000u},
+      {0x00FFFFu, 0x00BEFFu},
+      {0x8000FFu, 0xAA00DCu},
+      {0x0000FFu, 0x005AFFu},
+  };
+  // derived six-colour palette per animation, normalised 0..1
+  float palette_[kAnimationCount][kPaletteSize][3] = {};
+
   // playback state and derived family
   bool playing_ = false;
   uint8_t play_mode_cache_ = 0;
-  uint8_t derived_family_ = kFamilyWhite;
+  uint8_t derived_family_ = kFamilyIdle;
 
   // temporary family shown before playback confirms
   bool optimistic_active_ = false;
   bool optimistic_playing_ = false;
-  uint8_t optimistic_family_ = kFamilyWhite;
+  uint8_t optimistic_family_ = kFamilyIdle;
   uint32_t optimistic_until_ms_ = 0;
 
   // tag feedback pulse state
@@ -132,18 +139,24 @@ class LedService {
   uint32_t reject_start_ms_ = 0;
   bool reject_last_on_ = false;
 
+  // hidden seasonal pattern driven by the active cartridge name
+  String active_cartridge_name_;
+  String christmas_normalized_;
+  String christmas_variant_;
+  bool christmas_active_ = false;
+  bool last_christmas_ = false;
+
   // black frame already painted
   bool off_painted_ = false;
 
-  
   // per-pixel animation parameters
-  float rate_[kPixelCount] = {0};
-  float phase_[kPixelCount] = {0};
-  float drift_[kPixelCount] = {0};
+  float rate_[kMaxPixelCount] = {0};
+  float phase_[kMaxPixelCount] = {0};
+  float drift_[kMaxPixelCount] = {0};
+  float heat_[kMaxPixelCount] = {0};
 
-  
   // last painted frame for diagnostics
-  uint8_t last_rgb_[kPixelCount][3] = {{0}};
+  uint8_t last_rgb_[kMaxPixelCount][3] = {{0}};
   uint32_t last_write_ms_ = 0;
   bool last_on_ = false;
   uint8_t last_family_ = kFamilyOff;
@@ -151,6 +164,7 @@ class LedService {
   float last_wave0_ = 0.0f;
   float last_breath0_ = 0.0f;
   float last_drift0_ = 0.0f;
+  float last_heat0_ = 0.0f;
 
   // recent pulse edges for diagnostics
   Transition transitions_[kMaxTransitions];

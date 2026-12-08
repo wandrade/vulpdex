@@ -1,7 +1,7 @@
 # Bill of Materials
 
 Sourcing notes and exact part numbers live here. Wiring details are in
-[`../wiring/README_.md`](../wiring/README_.md).
+[`../wiring/README.md`](../wiring/README.md).
 
 ## Reader
 
@@ -15,8 +15,8 @@ Sourcing notes and exact part numbers live here. Wiring details are in
 
 | Part | Quantity | Specification | Notes |
 |---|---:|---|---|
-| WS2812B addressable strip | 1 | 5 V RGB 5050, 144 pixels per metre, cut to 15 pixels | Fifteen individually addressable pixels, one IC per LED. The firmware count is fixed at 15 in `firmware/src/led.h` (`kPixelCount`). |
-| Dedicated 5 V supply | 1 | 5 V, at least 1 A | Fifteen pixels at full white draw about 900 mA worst case. Do not power the strip from the board. |
+| WS2812B addressable strip | 1 | 5 V RGB 5050, 144 pixels per metre, cut to 26 pixels | Twenty-six individually addressable pixels by default, one IC per LED. The pixel count is configurable from 1 to 64 on the **LED** tab and in NVS. |
+| Dedicated 5 V supply | 1 | 5 V, at least 1.6 A | Twenty-six pixels at full white draw about 1.6 A worst case. Do not power the strip from the board. |
 | Level shifter | 1 | 74AHCT125 or equivalent | Converts the 3.3 V data signal to 5 V. Powered from the same 5 V supply as the strip. |
 | Series resistor | 1 | 330 Ω, 1/4 W | On the data line between the shifter output and strip `DIN`. |
 | Electrolytic capacitor | 1 | 1000 µF, 10 V or higher | Across strip `5V` and `GND`, close to the first pixel. |

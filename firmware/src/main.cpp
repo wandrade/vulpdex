@@ -2585,6 +2585,34 @@ void handleDebugPlaybackPost() {
   sendJson(200, body);
 }
 
+// append the eight palette mains as a flat json object
+void appendLedPaletteObject(
+    String& body, const uint32_t palette[LedConfig::kAnimationCount][2]) {
+  static const char* const kAnimationKeys[LedConfig::kAnimationCount] = {
+      "idle", "normal", "random", "enhanced"};
+  static const char* const kSlotKeys[2] = {"_a", "_b"};
+  body += "\"led_palette\":{";
+  bool first = true;
+  for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
+    for (uint8_t slot = 0; slot < 2; ++slot) {
+      if (!first) {
+        body += ',';
+      }
+      first = false;
+      body += '"';
+      body += kAnimationKeys[anim];
+      body += kSlotKeys[slot];
+      body += "\":\"";
+      char buffer[10];
+      snprintf(buffer, sizeof(buffer), "#%06lX",
+               static_cast<unsigned long>(palette[anim][slot] & 0x00FFFFFFu));
+      body += buffer;
+      body += '"';
+    }
+  }
+  body += '}';
+}
+
 void appendSettingsFields(String& body) {
   const DeviceConfig& cfg = config.config();
   // render the settings and selection fields
@@ -2596,6 +2624,8 @@ void appendSettingsFields(String& body) {
   body += static_cast<unsigned>(cfg.play_mode);
   body += ",\"led_brightness\":";
   body += static_cast<unsigned>(cfg.led_brightness);
+  body += ",\"led_count\":";
+  body += static_cast<unsigned>(cfg.led_count);
   body += ",\"stored_volume\":";
   body += String(cfg.stored_volume, 2);
   body += ",\"shuffle\":";
@@ -2604,6 +2634,8 @@ void appendSettingsFields(String& body) {
   body += static_cast<unsigned>(cfg.repeat);
   body += ",\"web_pin_enabled\":";
   body += boolJson(cfg.web_pin_enabled);
+  body += ',';
+  appendLedPaletteObject(body, cfg.led_palette);
   body += '}';
 }
 
@@ -2633,6 +2665,10 @@ struct SettingsValues {
   long play_mode = 0;
   bool has_led_brightness = false;
   long led_brightness = 0;
+  bool has_led_count = false;
+  long led_count = 0;
+  bool has_led_palette = false;
+  uint32_t led_palette[LedConfig::kAnimationCount][2] = {};
   bool has_stored_volume = false;
   double stored_volume = 0;
   bool has_shuffle = false;
@@ -2663,6 +2699,57 @@ bool parseJsonIntegerField(const JsonValue* node, long min_value, long max_value
 
 
 
+
+// parse one hex digit or return -1
+int hexDigitValue(char c) {
+  if (c >= '0' && c <= '9') {
+    return c - '0';
+  }
+  if (c >= 'a' && c <= 'f') {
+    return c - 'a' + 10;
+  }
+  if (c >= 'A' && c <= 'F') {
+    return c - 'A' + 10;
+  }
+  return -1;
+}
+
+// parse "#RRGGBB" or a 0..0xFFFFFF integer into a packed colour
+bool parseColorValue(const JsonValue* node, uint32_t& out) {
+  if (node == nullptr) {
+    return false;
+  }
+  if (node->isNumber()) {
+    const long value = static_cast<long>(node->number);
+    if (static_cast<double>(value) != node->number || value < 0 ||
+        value > 0xFFFFFF) {
+      return false;
+    }
+    out = static_cast<uint32_t>(value);
+    return true;
+  }
+  if (!node->isString()) {
+    return false;
+  }
+  String text = node->text;
+  text.trim();
+  if (text.startsWith("#")) {
+    text = text.substring(1);
+  }
+  if (text.length() != 6) {
+    return false;
+  }
+  uint32_t value = 0;
+  for (size_t i = 0; i < text.length(); ++i) {
+    const int digit = hexDigitValue(text[i]);
+    if (digit < 0) {
+      return false;
+    }
+    value = (value << 4) | static_cast<uint32_t>(digit);
+  }
+  out = value;
+  return true;
+}
 
 bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
                          // validate each settings field
@@ -2748,6 +2835,52 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.led_brightness = value;
   }
 
+  const JsonValue* led_count = node->get("led_count");
+  if (led_count != nullptr) {
+    long value = 0;
+    if (!parseJsonIntegerField(led_count, LedConfig::kMinCount,
+                               LedConfig::kMaxCount, value)) {
+      field = "led_count";
+      reason = "must be an integer 1-64";
+      return false;
+    }
+    values.has_led_count = true;
+    values.led_count = value;
+  }
+
+  const JsonValue* palette = node->get("led_palette");
+  if (palette != nullptr) {
+    if (!palette->isObject()) {
+      field = "led_palette";
+      reason = "must be an object";
+      return false;
+    }
+    // start from the current palette so a partial object keeps other colours
+    const DeviceConfig current = config.config();
+    memcpy(values.led_palette, current.led_palette,
+           sizeof(values.led_palette));
+    values.has_led_palette = true;
+    static const char* const kAnimationKeys[LedConfig::kAnimationCount] = {
+        "idle", "normal", "random", "enhanced"};
+    static const char* const kSlotKeys[2] = {"_a", "_b"};
+    for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
+      for (uint8_t slot = 0; slot < 2; ++slot) {
+        String key = String(kAnimationKeys[anim]) + kSlotKeys[slot];
+        const JsonValue* color = palette->get(key.c_str());
+        if (color == nullptr) {
+          continue;
+        }
+        uint32_t rgb = 0;
+        if (!parseColorValue(color, rgb)) {
+          field = String("led_palette.") + key;
+          reason = "must be #RRGGBB";
+          return false;
+        }
+        values.led_palette[anim][slot] = rgb;
+      }
+    }
+  }
+
   // volume, shuffle and repeat
   const JsonValue* volume = node->get("stored_volume");
   if (volume != nullptr) {
@@ -2814,6 +2947,12 @@ bool applySettingsValues(const SettingsValues& values) {
   if (values.has_led_brightness) {
     ok = config.setLedBrightness(static_cast<uint8_t>(values.led_brightness)) &&
          ok;
+  }
+  if (values.has_led_count) {
+    ok = config.setLedCount(static_cast<uint8_t>(values.led_count)) && ok;
+  }
+  if (values.has_led_palette) {
+    ok = config.setLedPalette(values.led_palette) && ok;
   }
   if (values.has_stored_volume) {
     // a web volume change is a user change: store it and push it now
@@ -2931,6 +3070,18 @@ void handleSettingsPut() {
   if (values.has_led_brightness) {
     appendAppliedNumber(body, first, "led_brightness",
                         static_cast<long>(config.config().led_brightness));
+  }
+  if (values.has_led_count) {
+    appendAppliedNumber(body, first, "led_count",
+                        static_cast<long>(config.config().led_count));
+  }
+  if (values.has_led_palette) {
+    if (!first) {
+      body += ',';
+    }
+    first = false;
+    const DeviceConfig applied = config.config();
+    appendLedPaletteObject(body, applied.led_palette);
   }
   if (values.has_stored_volume) {
     appendAppliedString(body, first, "stored_volume",
@@ -3192,6 +3343,8 @@ String buildConfigDocument() {
   out += static_cast<unsigned>(cfg.play_mode);
   out += ",\"led_brightness\":";
   out += static_cast<unsigned>(cfg.led_brightness);
+  out += ",\"led_count\":";
+  out += static_cast<unsigned>(cfg.led_count);
   out += ",\"stored_volume\":";
   out += String(cfg.stored_volume, 2);
   out += ",\"shuffle\":";
@@ -3200,6 +3353,8 @@ String buildConfigDocument() {
   out += static_cast<unsigned>(cfg.repeat);
   out += ",\"web_pin_enabled\":";
   out += boolJson(cfg.web_pin_enabled);
+  out += ',';
+  appendLedPaletteObject(out, cfg.led_palette);
   out += "}}";
   return out;
 }
@@ -4781,7 +4936,7 @@ void handleDebugLedPost() {
         const long family = jsonLong(family_node, 0, &family_ok);
         if (family_node != nullptr) {
           if (!family_ok || family < 1 || family > 4) {
-            sendError(400, "family must be 1-4");
+            sendError(400, "family must be 1-4 (idle, normal, random, enhanced)");
             return;
           }
           led.setOptimisticFamily(static_cast<uint8_t>(family));

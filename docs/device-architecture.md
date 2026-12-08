@@ -102,7 +102,7 @@ All persistent data is stored in NVS. Each namespace has a single owner.
 
 | Namespace | Owner | Contents |
 |---|---|---|
-| `vulpdex` | `ConfigStore` | settings schema, play mode, brightness, volume, shuffle, repeat, PIN gate and PIN |
+| `vulpdex` | `ConfigStore` | settings schema, play mode, brightness, LED count and palettes, volume, shuffle, repeat, PIN gate and PIN |
 | `net` | `ConfigStore` | SSID, password, static addressing |
 | `mqtt` | `ConfigStore` | broker, port, credentials, client id, discovery |
 | `slots` | `SlotStore` | 32 cartridge records |
@@ -219,8 +219,10 @@ requires `X-Vulpdex-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
 | `POST /api/factory-reset` | | result, then reboot |
 
 Settings fields are `user`, `device`, `play_mode` (0 Normal, 1 Random,
-2 Random Enhanced), `led_brightness` (0 to 100), `stored_volume` (0.0 to 1.0),
-`shuffle`, `repeat` (0 off, 1 all, 2 one) and `web_pin_enabled`.
+2 Random Enhanced), `led_brightness` (0 to 100, default 20), `led_count` (1 to 64),
+`led_palette` (eight `#RRGGBB` mains keyed `idle_a` to `enhanced_b`),
+`stored_volume` (0.0 to 1.0), `shuffle`, `repeat` (0 off, 1 all, 2 one) and
+`web_pin_enabled`.
 
 `/api/version` and `/api/status` include the boot guard state, heap floor,
 watchdog maxima, supervisor counters, task priorities and stack headroom,
@@ -255,7 +257,7 @@ The last will publishes `offline` to `availability`. The bridge snapshots
 service revision counters and publishes only the topics that changed, with a
 dirty flag retained on failure. It never polls the REST API.
 
-The PubSubClient buffer is 20,480 bytes. A table larger than the buffer is
+The PubSubClient buffer is 8,192 bytes. A table larger than the buffer is
 published as a retained manifest `{"chunked":true,"parts":n,"bytes":n}` on the
 base topic and numbered retained parts under `<topic>/1`, `<topic>/2` and so
 on.
@@ -360,27 +362,44 @@ are driven by the network service.
 
 ## LED model
 
-The strip is 15 WS2812 pixels in GRB order on GPIO21, driven through
-Adafruit NeoPixel on RMT. The LED task ticks every 50 ms and derives one of
-five families from playback state and play mode:
+The strip is a WS2812 chain in GRB order on GPIO21, driven through Adafruit
+NeoPixel on RMT. The pixel count is configurable from 1 to 64 and defaults to
+26. It is persisted in `vulpdex` and exposed as `led_count` in the settings
+API. A count change is applied from the LED task under the state lock with
+`updateLength()` and `begin()`, without a reboot.
 
-| Family | Source |
+The LED task ticks every 50 ms and selects one of four animations, or off, from
+playback state and play mode:
+
+| Animation | Source |
 |---|---|
 | Off | strip disabled or brightness 0 |
-| White | idle |
-| Cyan | playing, Normal |
-| Purple | playing, Random |
-| Blue | playing, Random Enhanced |
+| Idle (fire) | not playing |
+| Normal | playing, Normal mode |
+| Random | playing, Random mode |
+| Enhanced | playing, Random Enhanced mode |
 
-Each pixel has its own breath rate, animation offset and colour drift. The
-animation breathes over a 2 s base period and drifts through three colour
-stops over a 6 s base period. Brightness scales the whole frame from 0 to
-100 percent. At brightness 0 the strip is painted black once and held.
+Each animation stores two main colours. Two derived tones per main (one lighter
+and one darker) produce a six-colour palette: A, A light, B light, B, B dark
+and A dark. The ring wraps from A dark back to A on the same hue, so the drift
+stays smooth. Playing animations breathe over a 2 s base period and drift
+around the six-tone ring over a 6 s base period, with per-pixel rate, phase and
+drift offsets. Idle is a fire: each pixel carries a random heat value, smoothed
+at a per-pixel rate over a slow ember wave, and the heat picks a dark, main or
+light band between the two idle mains.
+
+The defaults are red-orange and amber/yellow for idle, cyan and azure for
+Normal, violet and orchid for Random, and blue and electric blue for Enhanced.
+Brightness scales the whole frame from 0 to 100 percent. At brightness 0 the
+strip is painted black once and held.
 
 Tag acknowledgement runs three green on/off pulses at 250 ms per half cycle
 and then holds solid. Rejection runs the same pulse pattern in red at full
-level. Playback changes follow a short optimistic window so the strip responds
-before Spotify confirms, then fall back to the real state.
+level. Both are uniform fixed colours and are checked before any animation.
+Playback changes follow a short optimistic window so the strip responds before
+Spotify confirms, then fall back to the real state. The `/api/debug/led`
+response includes the count, the two mains and six derived tones per animation,
+and the last written pixel buffer.
 
 ## Button model
 

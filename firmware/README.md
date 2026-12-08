@@ -23,7 +23,7 @@ MQTT topic prefix. The full MAC address is unchanged.
 | Forward button | 2 (strapping) |
 | Random button | 3 |
 | Repeat button | 8 (strapping, may drive an onboard RGB LED) |
-| LED strip DIN, 15 WS2812 pixels, GRB order | 21 |
+| LED strip DIN, configurable 1-64 WS2812 pixels (default 26), GRB order | 21 |
 | USB serial/JTAG | 18 / 19 |
 
 All five buttons are active low with the internal pull-up. Do not hold Forward
@@ -34,8 +34,8 @@ or equivalent level shifter converts the 3.3 V data line to the strip's 5 V
 logic.
 
 Wiring details and diagrams are in
-[`../hardware/wiring/README_.md`](../hardware/wiring/README_.md). The bill of
-materials is in [`../hardware/bom/README_.md`](../hardware/bom/README_.md).
+[`../hardware/wiring/README.md`](../hardware/wiring/README.md). The bill of
+materials is in [`../hardware/bom/README.md`](../hardware/bom/README.md).
 
 ## Build
 
@@ -138,8 +138,8 @@ the setup AP opens.
 Open the interface at `http://<device-ip>/` or
 `http://vulpdex-<suffix>.local/`.
 
-The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**
-and **Log**. The gear at the right opens **Settings**, which holds the
+The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**,
+**LED** and **Log**. The gear at the right opens **Settings**, which holds the
 **Network**, **MQTT**, **Web PIN**, **Config**, **Firmware/OTA** and
 **Factory reset** sections.
 
@@ -156,6 +156,9 @@ and **Log**. The gear at the right opens **Settings**, which holds the
   are added with the Spotify login flow and edited inline.
 - **Devices** lists registered players with device, name, source, state and a
   remove control. The name is a display alias. The source is read-only.
+- **LED** sets the pixel count (1 to 64) and the two main colours for each
+  animation. The six-tone palettes and the strip are updated immediately and
+  the values persist in NVS.
 - **Log** is a monospace event stream. The device keeps the last 10 warnings
   and 10 errors plus a live buffer. Error, Warning, Info and Debug toggles
   filter the stream, and the mask persists in NVS.
@@ -195,7 +198,7 @@ playback. The account that owns the developer app also needs Premium while the
 app is in development mode.
 
 The full walkthrough, including dashboard settings and error messages, is in
-[`../docs/spotify-setup_.md`](../docs/spotify-setup_.md).
+[`../docs/spotify-setup.md`](../docs/spotify-setup.md).
 
 ## Wi-Fi provisioning
 
@@ -270,22 +273,33 @@ NTP sync.
 
 ## LED
 
-The status light is a 15-pixel WS2812 strip on GPIO21 in GRB order. The LED
-task ticks every 50 ms and paints a per-pixel breathing wave with a slow colour
-drift.
+The status light is a configurable WS2812 strip on GPIO21 in GRB order. The
+default is 26 pixels and the **LED** tab accepts 1 to 64. Changing the count
+resizes the strip in place from the LED task, without a reboot. The LED task
+ticks every 50 ms and paints a per-pixel wave with a slow colour drift.
 
-| Playback state | Family |
-|---|---|
-| Idle | White |
-| Playing, Normal | Cyan |
-| Playing, Random | Purple |
-| Playing, Random Enhanced | Blue |
-| Off | Black |
+Each animation has two main colours (eight total, set in the **LED** tab). The
+firmware derives a light and a dark tone from each main, producing a six-colour
+palette per animation, and blends across it per pixel.
+
+| Playback state | Animation | Default mains |
+|---|---|---|
+| Idle | Fire heat and flicker | Red-orange and amber/yellow |
+| Playing, Normal | Wave and drift | Cyan and azure |
+| Playing, Random | Wave and drift | Violet and orchid |
+| Playing, Random Enhanced | Wave and drift | Blue and electric blue |
+| Off | Black | — |
+
+The idle animation is a fire: each pixel carries its own slow heat random walk
+over a per-pixel ember wave, and the heat selects a dark, main or light band
+between the two idle mains. Playing animations breathe and drift around the
+six-tone ring.
 
 Tag feedback runs three on/off pulses and then holds solid. An accepted tag
 shows green acknowledgement pulses. A rejected tag shows red pulses at full
-level. At brightness 0 the strip is painted black once and held. Brightness
-configure is available from a Play or Repeat hold.
+level. These are fixed uniform colours and are checked before any animation.
+At brightness 0 the strip is painted black once and held. Brightness configure
+is available from a Play or Repeat hold.
 
 ## MQTT and Home Assistant
 
@@ -307,7 +321,7 @@ Topics use the prefix `vulpdex/<suffix>/`:
 | `cmd/slot` | JSON with `slot`, `field` and `value` |
 
 The bridge publishes when a service revision counter changes, not by polling
-the REST API. Tables larger than the 20,480-byte PubSubClient buffer are
+the REST API. Tables larger than the 8,192-byte PubSubClient buffer are
 published as a manifest on the base topic plus numbered retained parts.
 
 Home Assistant discovery is published under `homeassistant/...` with the node
@@ -356,9 +370,10 @@ Data routes use slot objects keyed `"01"` through `"32"` or `"12"` or `"24"`.
 A cartridge entry has `rfid`, `name` and `playlist`. A user entry has `account`
 and `label`. A device entry has `source`, `alias`, `name`, `last_seen_day` and
 `online`. The settings document holds `user`, `device`, `play_mode` (0 Normal,
-1 Random, 2 Random Enhanced), `led_brightness` (0 to 100), `stored_volume`
-(0.0 to 1.0), `shuffle`, `repeat` (0 off, 1 all, 2 one) and
-`web_pin_enabled`.
+1 Random, 2 Random Enhanced), `led_brightness` (0 to 100, default 20), `led_count` (1 to
+64), `led_palette` (two `#RRGGBB` mains per animation, keyed `idle_a` through
+`enhanced_b`), `stored_volume` (0.0 to 1.0), `shuffle`, `repeat` (0 off, 1
+all, 2 one) and `web_pin_enabled`.
 
 The `/api/debug/*` routes expose reader, slot, registry, NVS, display, button,
 LED, log, memory and network fault hooks. They are development and recovery
@@ -370,7 +385,7 @@ Persistent data lives in NVS namespaces:
 
 | Namespace | Contents |
 |---|---|
-| `vulpdex` | settings schema, play mode, brightness, volume, shuffle, repeat, PIN gate and PIN |
+| `vulpdex` | settings schema, play mode, brightness, LED count and palettes, volume, shuffle, repeat, PIN gate and PIN |
 | `net` | SSID, password and static addressing |
 | `mqtt` | broker, credentials, client id and discovery flag |
 | `slots` | 32 cartridge records |

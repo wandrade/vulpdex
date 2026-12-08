@@ -559,8 +559,12 @@ void TagHandler::onRemoval(const String& uid, uint32_t now) {
   ++removals_;
   // only a cartridge we started should auto-pause
   const bool had_mapping = last_tag_.length() > 0;
+  const bool was_active_cartridge = uid == last_tag_;
   // clear the last tag and random pick
   last_tag_ = "";
+  if (was_active_cartridge) {
+    led_->clearActiveCartridge();
+  }
   clearRandomPick();
   log_->info("TAGS", "tag %s removed; last tag and random pick cleared",
              uid.c_str());
@@ -806,6 +810,7 @@ bool TagHandler::handleResume(const String& uid) {
   acknowledgeFor(uid, millis());
   display_->setPlaybackState("playing");
   last_tag_ = uid;
+  led_->clearActiveCartridge();
   clearRandomPick();
   ++resumes_;
   const String accepted_on =
@@ -908,6 +913,7 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
   display_->setNowPlaying(name.length() > 0 ? name : String("Starting..."));
   // record the mapping after a successful start
   last_tag_ = uid;
+  led_->setActiveCartridge(name);
   ++media_starts_;
   if (random) {
     setRandomPick(name);

@@ -36,17 +36,39 @@ struct MqttConfig {
 
 
 
+// led strip limits and palette defaults
+namespace LedConfig {
+constexpr uint8_t kMinCount = 1;
+constexpr uint8_t kMaxCount = 64;
+constexpr uint8_t kDefaultCount = 26;
+constexpr uint8_t kAnimationCount = 4;
+// two main colours per animation, in animation order
+constexpr uint32_t kDefaultPalette[kAnimationCount][2] = {
+    {0xFF2A00u, 0xFFB000u},  // idle: red-orange and amber/yellow
+    {0x00FFFFu, 0x00BEFFu},  // normal: cyan and azure
+    {0x8000FFu, 0xAA00DCu},  // random: violet and orchid
+    {0x0000FFu, 0x005AFFu},  // enhanced: blue and electric blue
+};
+}  // namespace LedConfig
+
 // persisted device settings
 struct DeviceConfig {
   uint16_t schema = 1;
   char user[3] = "";
   char device[3] = "";
-  uint8_t play_mode = 0;        
-  uint8_t led_brightness = 100; 
-  float stored_volume = 0.5f;   
+  uint8_t play_mode = 0;
+  uint8_t led_brightness = 20;
+  float stored_volume = 0.5f;
   bool shuffle = false;
-  uint8_t repeat = 0;           
-  bool web_pin_enabled = false; 
+  uint8_t repeat = 0;
+  bool web_pin_enabled = false;
+  uint8_t led_count = LedConfig::kDefaultCount;
+  uint32_t led_palette[LedConfig::kAnimationCount][2] = {
+      {0xFF2A00u, 0xFFB000u},
+      {0x00FFFFu, 0x00BEFFu},
+      {0x8000FFu, 0xAA00DCu},
+      {0x0000FFu, 0x005AFFu},
+  };
 };
 
 // nvs backed settings store
@@ -70,6 +92,9 @@ class ConfigStore {
   bool setDevice(const char* value);
   bool setPlayMode(uint8_t value);
   bool setLedBrightness(uint8_t value);
+  bool setLedCount(uint8_t value);
+  bool setLedPalette(
+      const uint32_t palette[LedConfig::kAnimationCount][2]);
   bool setStoredVolume(float value);
   bool setShuffle(bool value);
   bool setRepeat(uint8_t value);

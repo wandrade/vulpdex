@@ -117,6 +117,7 @@ input,select,button{font:inherit}
 /* text inputs and selects */
 input,select{padding:7px 8px;border:1px solid var(--black);border-radius:7px;background:var(--field);color:var(--fg);min-width:0}
 input[type=range]{padding:0;accent-color:var(--accent)}
+input[type=color]{height:38px;padding:2px;cursor:pointer}
 input[type=checkbox]{accent-color:var(--accent)}
 input:focus,select:focus,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 a:visited{color:var(--accent)}
@@ -199,6 +200,7 @@ a{color:var(--accent)}
 <button data-tab="cartridges">Cartridges</button>
 <button data-tab="spotify">Spotify</button>
 <button data-tab="devices">Devices</button>
+<button data-tab="led">LED</button>
 <button data-tab="log">Log</button>
 <button data-tab="settings" id="settings-tab" class="gear" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false"><path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.5.5 0 0 0 .12-.64l-1.92-3.32a.5.5 0 0 0-.6-.22l-2.39.96a7.03 7.03 0 0 0-1.63-.94l-.36-2.54a.5.5 0 0 0-.5-.42h-3.84a.5.5 0 0 0-.5.42l-.36 2.54c-.59.24-1.13.56-1.63.94l-2.39-.96a.5.5 0 0 0-.6.22L2.65 8.84a.5.5 0 0 0 .12.64l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.5.5 0 0 0-.12.64l1.92 3.32a.5.5 0 0 0 .6.22l2.39-.96c.5.38 1.04.7 1.63.94l.36 2.54a.5.5 0 0 0 .5.42h3.84a.5.5 0 0 0 .5-.42l.36-2.54c.59-.24 1.13-.56 1.63-.94l2.39.96a.5.5 0 0 0 .6-.22l1.92-3.32a.5.5 0 0 0-.12-.64l-2.03-1.58zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></svg></button>
 </nav>
@@ -274,7 +276,7 @@ a{color:var(--accent)}
 <li>Paste the Client ID and secret here, Save, Test.</li>
 <li>Add User with Spotify for each person, then continue to Cartridges.</li>
 </ol>
-<p class="hint">Full setup: <code>docs/spotify-setup_.md</code>.</p>
+<p class="hint">Full setup: <code>docs/spotify-setup.md</code>.</p>
 </div>
 <!-- credential inputs -->
 <div class="spotify-fields">
@@ -298,6 +300,41 @@ a{color:var(--accent)}
 <p id="device-refresh-msg" class="msg"></p>
 <p class="hint">Name is an alias. Source is read-only. Remove with the bin.</p>
 <p id="device-msg" class="msg"></p>
+</div>
+</section>
+
+<!-- led panel -->
+<section id="panel-led">
+<div class="card"><h2>Strip</h2>
+<div class="grid">
+<label>Pixel count<input id="led-count" type="number" min="1" max="64" step="1"></label>
+</div>
+<div class="row"><button id="led-save" class="primary" disabled>Save LED settings</button></div>
+<p id="led-msg" class="msg"></p>
+</div>
+<div class="card"><h2>Idle</h2>
+<div class="grid">
+<label>Main A<input id="led-idle-a" type="color"></label>
+<label>Main B<input id="led-idle-b" type="color"></label>
+</div>
+</div>
+<div class="card"><h2>Normal</h2>
+<div class="grid">
+<label>Main A<input id="led-normal-a" type="color"></label>
+<label>Main B<input id="led-normal-b" type="color"></label>
+</div>
+</div>
+<div class="card"><h2>Random</h2>
+<div class="grid">
+<label>Main A<input id="led-random-a" type="color"></label>
+<label>Main B<input id="led-random-b" type="color"></label>
+</div>
+</div>
+<div class="card"><h2>Enhanced</h2>
+<div class="grid">
+<label>Main A<input id="led-enhanced-a" type="color"></label>
+<label>Main B<input id="led-enhanced-b" type="color"></label>
+</div>
 </div>
 </section>
 
@@ -713,7 +750,15 @@ let cartDirty = {};
 let userDirty = {};
 let deviceDirty = {};
 let settingsDirty = {led: false, mode: false, volume: false};
-let settingsServer = {led: 100, mode: '0', volume: 0.5};
+let settingsServer = {led: 20, mode: '0', volume: 0.5};
+// led tab state: one dirty flag per count and palette field
+const LED_ANIMS = ['idle', 'normal', 'random', 'enhanced'];
+let ledDirty = {};
+let ledServer = {count: 26, colors: {}};
+for (const anim of LED_ANIMS) {
+  for (const slot of ['a', 'b']) ledServer.colors[anim + '_' + slot] = '#000000';
+}
+function ledInputId(key) { return 'led-' + key.replace('_', '-'); }
 
 // remember the focused input
 function captureInputFocus() {
@@ -742,7 +787,8 @@ function dirtyCount(map) {
 // check for unsaved edits
 function hasUnsavedChanges() {
   return dirtyCount(cartDirty) > 0 || dirtyCount(userDirty) > 0 ||
-    dirtyCount(deviceDirty) > 0 || settingsDirty.led || settingsDirty.mode || settingsDirty.volume;
+    dirtyCount(deviceDirty) > 0 || settingsDirty.led || settingsDirty.mode || settingsDirty.volume ||
+    Object.values(ledDirty).some(Boolean);
 }
 // enable or disable a save button
 function setSaveDisabled(id, disabled) {
@@ -1318,7 +1364,7 @@ async function loadSettings() {
     const j = await api('/api/settings');
     const s = j.settings || {};
     if (!settingsDirty.led) {
-      $('set-led').value = s.led_brightness == null ? 100 : s.led_brightness;
+      $('set-led').value = s.led_brightness == null ? 20 : s.led_brightness;
       settingsServer.led = Number($('set-led').value);
       $('set-led').classList.remove('dirty');
     }
@@ -1408,6 +1454,116 @@ async function saveEverydaySettings() {
     }
     updateSettingsSaveState();
     setMsg('settings-msg', e.message, true);
+  }
+}
+// apply led settings from a settings response to the controls
+function applyLedServerSettings(s) {
+  if (s.led_count != null) {
+    $('led-count').value = s.led_count;
+    ledServer.count = Number(s.led_count);
+  }
+  const p = s.led_palette || {};
+  for (const anim of LED_ANIMS) {
+    for (const slot of ['a', 'b']) {
+      const key = anim + '_' + slot;
+      if (p[key] == null) continue;
+      const value = String(p[key]).toLowerCase();
+      $(ledInputId(key)).value = value;
+      ledServer.colors[key] = value;
+    }
+  }
+}
+// load the led count and palettes
+async function loadLed() {
+  try {
+    const j = await api('/api/settings');
+    const s = j.settings || {};
+    if (!ledDirty.count) {
+      $('led-count').value = s.led_count == null ? 26 : s.led_count;
+      ledServer.count = Number($('led-count').value);
+      $('led-count').classList.remove('dirty');
+    }
+    const p = s.led_palette || {};
+    for (const anim of LED_ANIMS) {
+      for (const slot of ['a', 'b']) {
+        const key = anim + '_' + slot;
+        if (ledDirty[key]) continue;
+        const el = $(ledInputId(key));
+        const value = String(p[key] || '#000000').toLowerCase();
+        el.value = value;
+        ledServer.colors[key] = value;
+        el.classList.remove('dirty');
+      }
+    }
+    updateLedSaveState();
+  } catch (e) { setMsg('led-msg', e.message, true); }
+}
+// update the led save button
+function updateLedSaveState() {
+  setSaveDisabled('led-save', !Object.values(ledDirty).some(Boolean));
+}
+// record an led edit
+function markLedDirty(key) {
+  const el = key === 'count' ? $('led-count') : $(ledInputId(key));
+  const dirty = key === 'count'
+    ? Number(el.value) !== Number(ledServer.count)
+    : String(el.value).toLowerCase() !== String(ledServer.colors[key] || '').toLowerCase();
+  ledDirty[key] = dirty;
+  el.classList.toggle('dirty', dirty);
+  updateLedSaveState();
+}
+// save the led count and palettes
+async function saveLed() {
+  const count = Number($('led-count').value);
+  if (!Number.isInteger(count) || count < 1 || count > 64) {
+    setMsg('led-msg', 'Pixel count must be a whole number from 1 to 64.', true);
+    return;
+  }
+  const palette = {};
+  for (const anim of LED_ANIMS) {
+    for (const slot of ['a', 'b']) {
+      palette[anim + '_' + slot] = $('led-' + anim + '-' + slot).value;
+    }
+  }
+  // apply the edit optimistically before the request finishes
+  const prevServer = {count: ledServer.count, colors: Object.assign({}, ledServer.colors)};
+  const prevDirty = Object.assign({}, ledDirty);
+  ledServer = {count, colors: {}};
+  for (const anim of LED_ANIMS) {
+    for (const slot of ['a', 'b']) {
+      const key = anim + '_' + slot;
+      ledServer.colors[key] = String(palette[key]).toLowerCase();
+    }
+  }
+  ledDirty = {};
+  $('led-count').classList.remove('dirty');
+  for (const anim of LED_ANIMS) for (const slot of ['a', 'b']) $('led-' + anim + '-' + slot).classList.remove('dirty');
+  updateLedSaveState();
+  setMsg('led-msg', 'Saving...', false);
+  try {
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_palette: palette}})});
+    if (j.settings) applyLedServerSettings(j.settings);
+    ledDirty = {};
+    $('led-count').classList.remove('dirty');
+    for (const anim of LED_ANIMS) for (const slot of ['a', 'b']) $('led-' + anim + '-' + slot).classList.remove('dirty');
+    updateLedSaveState();
+    setMsg('led-msg', 'Saved: ' + ledServer.count + ' pixels, four palettes.', false);
+  } catch (e) {
+    // restore the server values so the controls reflect the failed save
+    ledServer = prevServer;
+    ledDirty = prevDirty;
+    $('led-count').value = prevServer.count;
+    $('led-count').classList.toggle('dirty', !!ledDirty.count);
+    for (const anim of LED_ANIMS) {
+      for (const slot of ['a', 'b']) {
+        const key = anim + '_' + slot;
+        const el = $('led-' + anim + '-' + slot);
+        el.value = prevServer.colors[key];
+        el.classList.toggle('dirty', !!ledDirty[key]);
+      }
+    }
+    updateLedSaveState();
+    setMsg('led-msg', e.message, true);
   }
 }
 // save the web pin gate
@@ -1865,6 +2021,7 @@ const loaders = {
   cartridges: loadCartridges,
   spotify: () => { loadUsers(); loadSpotify(); },
   devices: loadDevices,
+  led: loadLed,
   log: loadLog,
   settings: () => showSettingsSub(settingsSub)
 };
@@ -2210,6 +2367,15 @@ $('adv-toggle').addEventListener('change', () => {
 });
 // settings save
 $('settings-save').addEventListener('click', saveEverydaySettings);
+// led tab controls
+$('led-count').addEventListener('input', () => markLedDirty('count'));
+for (const anim of LED_ANIMS) {
+  for (const slot of ['a', 'b']) {
+    const key = anim + '_' + slot;
+    $('led-' + anim + '-' + slot).addEventListener('input', () => markLedDirty(key));
+  }
+}
+$('led-save').addEventListener('click', saveLed);
 // pin and reset buttons
 $('pin-save').addEventListener('click', savePinGate);
 $('net-only-reset').addEventListener('click', clearNetworkOnly);

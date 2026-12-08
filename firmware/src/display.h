@@ -199,7 +199,7 @@ class DisplayService {
     bool spotify_unreachable = false;
     bool spotify_token_present = false;
     uint32_t spotify_unreachable_since = 0;
-    uint8_t led_brightness = 100;
+    uint8_t led_brightness = 20;
     float stored_volume = 0.5f;
     uint8_t play_mode = 0;
     uint8_t repeat = 0;

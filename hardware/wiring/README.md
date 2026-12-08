@@ -2,7 +2,7 @@
 
 Pinouts, schematics, and wiring photos live here.
 
-The pin map is in the top-level `README.md`, in `firmware/README_.md` and in `docs/device-architecture_.md`. Keep a photo of each finished harness here so the wiring can be reproduced.
+The pin map is in the top-level `README.md`, in `firmware/README.md` and in `docs/device-architecture.md`. Keep a photo of each finished harness here so the wiring can be reproduced.
 
 ## PN532 reader
 
@@ -74,9 +74,9 @@ GPIO2 is Forward and GPIO8 is Repeat. Both are strapping pins. Do not hold Forwa
 
 ## Status strip
 
-The status light is a 5 V WS2812B RGB 5050 strip cut to fifteen individually addressable pixels. Every LED has its own controller IC.
+The status light is a 5 V WS2812B RGB 5050 strip, cut to 26 individually addressable pixels by default. Every LED has its own controller IC.
 
-The data line is GPIO21. The pixel count is fixed at 15 in `firmware/src/led.h` (`kPixelCount`). A shorter strip needs only that constant changed and a rebuild. The extra pixel bytes are simply not consumed by a shorter strip. A longer strip leaves pixels beyond the constant dark.
+The data line is GPIO21. The pixel count is configurable from 1 to 64 on the **LED** tab and is stored in NVS, so a shorter or longer strip needs no rebuild. The strip is reinitialised in place when the count changes.
 
 A 3.3 V data signal into a 5 V WS2812B strip is marginal, so use a 74AHCT125 or equivalent level shifter powered from the same 5 V supply as the strip.
 
@@ -115,7 +115,7 @@ ESP32-C3 GND ───────────── strip GND
 
 ### Power budget
 
-Fifteen WS2812B pixels at full white draw about 900 mA worst case. Size the 5 V supply at 1 A or more. The strip is not powered from the ESP32-C3 regulator.
+Twenty-six WS2812B pixels at full white draw about 1.6 A worst case. Size the 5 V supply at 1.6 A or more. The strip is not powered from the ESP32-C3 regulator. A longer configured strip needs a proportionally larger supply.
 
 ### Colour order
 

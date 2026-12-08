@@ -26,7 +26,7 @@ class TagHandler;
 class MqttBridge {
  public:
   // client buffer and retry timing
-  static constexpr uint16_t kBufferSize = 20480;
+  static constexpr uint16_t kBufferSize = 8192;
   static constexpr uint32_t kMinBackoffMs = 1000;
   static constexpr uint32_t kMaxBackoffMs = 30000;
   static constexpr uint32_t kChangeCheckMs = 200;
