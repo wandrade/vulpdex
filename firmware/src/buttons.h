@@ -204,6 +204,9 @@ class ButtonService {
   bool optimistic_playing_ = false;
   uint32_t optimistic_valid_until_ = 0;
 
+  // true while the Random+Repeat combo holds the splash
+  bool combo_splash_active_ = false;
+
   // count of synthetic edges queued
   uint32_t injected_edges_ = 0;
 };

@@ -191,6 +191,7 @@ class DisplayService {
     uint32_t brightness_until = 0;
     bool volume_ramp = false;
     uint32_t splash_until = 0;
+    uint32_t manual_splash_until = 0;
     bool splash_shown = false;
     uint32_t debug_reject_until = 0;
     String debug_reject_tag;
@@ -357,9 +358,10 @@ class DisplayService {
   uint32_t debug_state_until_[kStateCount] = {0};
 
   
-  // splash timing for the boot and double-tap splash
+  // splash timing for the boot and manual Play-hold splash
   bool splash_shown_ = false;
   uint32_t splash_until_ = 0;
+  uint32_t manual_splash_until_ = 0;
 
   
   // warning and rejection timing

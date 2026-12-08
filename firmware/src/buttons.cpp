@@ -21,11 +21,37 @@ const char* const kNames[] = {"play", "backward", "forward", "random",
 
 
 
-// how long the splash stays up while Play is held
+// how long the combo splash stays up while both buttons are held
 constexpr uint32_t kSplashHoldMs = 3600000UL;
 
 // safety release for injected holds without a release
 constexpr uint32_t kInjectSafetyMs = 30000UL;
+
+// readable name for a play mode
+const char* playModeName(uint8_t mode) {
+  switch (mode) {
+    case 1:
+      return "Random";
+    case 2:
+      return "Enhanced";
+    case 0:
+    default:
+      return "Normal";
+  }
+}
+
+// readable name for a repeat mode
+const char* repeatName(uint8_t repeat) {
+  switch (repeat) {
+    case 1:
+      return "all";
+    case 2:
+      return "one";
+    case 0:
+    default:
+      return "off";
+  }
+}
 
 }
 
@@ -226,10 +252,15 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play hold shows the splash until the button is released
+    // play hold toggles the strip at runtime
     case ButtonId::Play:
-      display_->showSplash(kSplashHoldMs);
-      log_->debug("BTN", "Play hold shows splash while held");
+      if (led_ != nullptr) {
+        led_->toggleEnabled();
+        const bool enabled = led_->isEnabled();
+        recordEvent(in, enabled ? "leds_on" : "leds_off", now);
+        log_->debug("BTN", "Play hold toggles LEDs -> %s",
+                   enabled ? "on" : "off");
+      }
       break;
 
     // holds ramp volume only
@@ -238,17 +269,34 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
       startVolumeRamp(button == ButtonId::Forward ? 1 : -1, now);
       break;
 
-    // random and repeat holds toggle the strip at runtime
+    // random/repeat hold alone opens its menu; both held shows the splash
     case ButtonId::Random:
-    case ButtonId::Repeat:
-      if (led_ != nullptr) {
-        led_->toggleEnabled();
-        const bool enabled = led_->isEnabled();
-        recordEvent(in, enabled ? "leds_on" : "leds_off", now);
-        log_->debug("BTN", "%s hold toggles LEDs -> %s", buttonName(button),
-                   enabled ? "on" : "off");
+    case ButtonId::Repeat: {
+      const ButtonId other = button == ButtonId::Random ? ButtonId::Repeat
+                                                       : ButtonId::Random;
+      const Input& other_in = inputs_[static_cast<int>(other)];
+      if (other_in.stable_pressed && other_in.hold_fired) {
+        // the second hold of the combo: close a menu the first hold opened,
+        // then show the splash once for this combo
+        display_->closeMenu();
+        if (!combo_splash_active_) {
+          display_->showSplash(kSplashHoldMs);
+          combo_splash_active_ = true;
+          log_->debug("BTN", "Random+Repeat hold shows splash");
+        }
+        break;
+      }
+      const bool device = button == ButtonId::Repeat;
+      if (!display_->openMenu(device)) {
+        in.refused++;
+        log_->debug("BTN", "%s hold: %s menu unavailable",
+                   buttonName(button), device ? "device" : "user");
+      } else {
+        log_->debug("BTN", "%s hold opens the %s menu", buttonName(button),
+                   device ? "device" : "user");
       }
       break;
+    }
 
     case ButtonId::Count:
       break;
@@ -263,19 +311,15 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play hold hides the splash; a tap commits a menu or toggles playback
+    // play hold toggles the LEDs; a tap is suppressed while a menu is open
     case ButtonId::Play:
       if (in.hold_fired) {
-        display_->showSplash(0);
-        log_->debug("BTN", "Play release hides splash");
         return;
       }
       if (menuOpen()) {
-        const bool committed = display_->commitMenu();
-        recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
-        log_->debug("BTN", "Play tap commits %s menu: %s",
-                   display_->menuIsDevice() ? "device" : "user",
-                   committed ? "selection changed" : "no change");
+        in.suppressed++;
+        recordEvent(in, "tap_suppressed_menu", now);
+        log_->debug("BTN", "Play tap suppressed: a menu is open");
         return;
       }
       tapPlay(now);
@@ -295,48 +339,48 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       fireTap(button, now);
       return;
 
-    // random tap opens the user menu, or commits it when already open
+    // random release commits its user menu, otherwise toggles the play mode
     case ButtonId::Random:
-      if (in.hold_fired) {
+      if (combo_splash_active_) {
+        display_->showSplash(0);
+        combo_splash_active_ = false;
+        recordEvent(in, "splash_hide", now);
+        log_->debug("BTN", "Random+Repeat combo hides splash");
         return;
       }
-      in.taps++;
       if (menuOpen() && !display_->menuIsDevice()) {
         const bool committed = display_->commitMenu();
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
-        log_->debug("BTN", "Random tap commits user menu: %s",
+        log_->debug("BTN", "Random release commits user menu: %s",
                    committed ? "selection changed" : "no change");
         return;
       }
-      recordEvent(in, "tap", now);
-      if (!display_->openMenu(false)) {
-        in.refused++;
-        log_->debug("BTN", "Random tap: user menu unavailable");
-      } else {
-        log_->debug("BTN", "Random tap opens the user menu");
-      }
-      return;
-
-    // repeat tap opens the device menu, or commits it when already open
-    case ButtonId::Repeat:
       if (in.hold_fired) {
         return;
       }
-      in.taps++;
+      fireTap(ButtonId::Random, now);
+      return;
+
+    // repeat release commits its device menu, otherwise cycles repeat
+    case ButtonId::Repeat:
+      if (combo_splash_active_) {
+        display_->showSplash(0);
+        combo_splash_active_ = false;
+        recordEvent(in, "splash_hide", now);
+        log_->debug("BTN", "Random+Repeat combo hides splash");
+        return;
+      }
       if (menuOpen() && display_->menuIsDevice()) {
         const bool committed = display_->commitMenu();
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
-        log_->debug("BTN", "Repeat tap commits device menu: %s",
+        log_->debug("BTN", "Repeat release commits device menu: %s",
                    committed ? "selection changed" : "no change");
         return;
       }
-      recordEvent(in, "tap", now);
-      if (!display_->openMenu(true)) {
-        in.refused++;
-        log_->debug("BTN", "Repeat tap: device menu unavailable");
-      } else {
-        log_->debug("BTN", "Repeat tap opens the device menu");
+      if (in.hold_fired) {
+        return;
       }
+      fireTap(ButtonId::Repeat, now);
       return;
 
     case ButtonId::Count:
@@ -435,9 +479,31 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       return;
     }
 
+    // random tap toggles the play mode
+    case ButtonId::Random: {
+      in.taps++;
+      recordEvent(in, "tap", now);
+      const uint8_t mode = config_->config().play_mode;
+      const uint8_t next = mode == 1 ? 0 : 1;
+      config_->setPlayMode(next);
+      log_->debug("BTN", "Random tap: play mode %s -> %s",
+                 playModeName(mode), playModeName(next));
+      return;
+    }
+
+    // repeat tap cycles off, all and one
+    case ButtonId::Repeat: {
+      in.taps++;
+      recordEvent(in, "tap", now);
+      const uint8_t repeat = config_->config().repeat;
+      const uint8_t next = static_cast<uint8_t>((repeat + 1) % 3);
+      config_->setRepeat(next);
+      log_->debug("BTN", "Repeat tap: repeat %s -> %s", repeatName(repeat),
+                 repeatName(next));
+      return;
+    }
+
     case ButtonId::Play:
-    case ButtonId::Random:
-    case ButtonId::Repeat:
     case ButtonId::Count:
       return;
   }

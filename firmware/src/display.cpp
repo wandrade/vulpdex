@@ -372,6 +372,7 @@ void DisplayService::captureInputs(uint32_t now) {
   in.brightness_until = brightness_until_;
   in.volume_ramp = volume_ramp_;
   in.splash_until = splash_until_;
+  in.manual_splash_until = manual_splash_until_;
   in.splash_shown = splash_shown_;
   in.debug_reject_until = debug_reject_until_;
   in.debug_reject_tag = debug_reject_tag_;
@@ -757,10 +758,13 @@ void DisplayService::setVolumeRampActive(bool active) {
   requestRefresh();
 }
 
-// hold Play or Repeat to show the brightness screen
+// show the splash, optionally above the normal screens while a button is held
 void DisplayService::showSplash(uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
   splash_until_ = millis() + duration_ms;
+  // a manual splash (Play hold) outranks menus; the boot splash does not set
+  // this field and keeps the normal priority
+  manual_splash_until_ = splash_until_;
   requestRefresh();
 }
 
