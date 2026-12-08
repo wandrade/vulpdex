@@ -118,6 +118,28 @@ input,select,button{font:inherit}
 input,select{padding:7px 8px;border:1px solid var(--black);border-radius:7px;background:var(--field);color:var(--fg);min-width:0}
 input[type=range]{padding:0;accent-color:var(--accent)}
 input[type=color]{height:38px;padding:2px;cursor:pointer}
+/* led preview and palette editor */
+.led-preview{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.led-preview-label{font-size:.8rem;color:var(--muted);white-space:nowrap}
+.led-preview-dots{display:flex;gap:4px;flex-wrap:wrap;min-height:14px;align-items:center}
+.led-dot{width:12px;height:12px;border-radius:50%;border:1px solid var(--black);background:var(--soft)}
+.led-palette-table{table-layout:fixed}
+.led-palette-table th,.led-palette-table td{padding:7px 6px;vertical-align:middle}
+.led-palette-table th:nth-child(1){width:36%}
+.led-palette-table th:nth-child(2),.led-palette-table th:nth-child(3){width:14%}
+.led-palette-table th:nth-child(4){width:36%}
+.led-palette-table input[type=color]{width:52px;height:32px;padding:2px}
+.led-mode{display:block;font-weight:650;color:var(--fg)}
+.led-trigger{display:block;font-size:.72rem;line-height:1.25;color:var(--muted);margin-top:1px}
+.led-tones{display:flex;gap:3px;flex-wrap:wrap}
+.led-tone{width:14px;height:14px;border-radius:3px;border:1px solid var(--black);flex:none}
+@media(max-width:640px){
+  .led-palette-table .led-tones-col{display:none}
+  .led-palette-table th:nth-child(1){width:52%}
+  .led-palette-table th:nth-child(2),.led-palette-table th:nth-child(3){width:24%}
+  .led-palette-table th,.led-palette-table td{padding:6px 3px}
+  .led-palette-table input[type=color]{width:100%;min-width:44px}
+}
 input[type=checkbox]{accent-color:var(--accent)}
 input:focus,select:focus,button:focus-visible,summary:focus-visible,a:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 a:visited{color:var(--accent)}
@@ -306,36 +328,52 @@ a{color:var(--accent)}
 <!-- led panel -->
 <section id="panel-led">
 <div class="card"><h2>Strip</h2>
+<div class="led-preview">
+<span id="led-preview-label" class="led-preview-label">Preview: Idle</span>
+<div id="led-preview-dots" class="led-preview-dots" aria-hidden="true"></div>
+</div>
 <div class="grid">
-<label>Pixel count<input id="led-count" type="number" min="1" max="64" step="1"></label>
+<label>LEDs<input id="led-count" type="number" min="1" max="64" step="1"></label>
+<label>Brightness <span id="led-brightness-out" class="muted"></span><input id="led-brightness" type="range" min="0" max="100" step="1"></label>
+</div>
+<p class="hint">26 LEDs can exceed a USB port at high brightness.</p>
+</div>
+<div class="card"><h2>Colors</h2>
+<div class="scroll">
+<table class="led-palette-table">
+<thead><tr><th>Mode</th><th>Primary</th><th>Secondary</th><th class="led-tones-col">Tones</th></tr></thead>
+<tbody>
+<tr>
+<td><span class="led-mode">Idle</span><span class="led-trigger">fire when stopped</span></td>
+<td><input id="led-idle-a" type="color" aria-label="Idle primary"></td>
+<td><input id="led-idle-b" type="color" aria-label="Idle secondary"></td>
+<td class="led-tones-col"><div class="led-tones" data-anim="idle"></div></td>
+</tr>
+<tr>
+<td><span class="led-mode">Normal</span><span class="led-trigger">playing, Normal mode</span></td>
+<td><input id="led-normal-a" type="color" aria-label="Normal primary"></td>
+<td><input id="led-normal-b" type="color" aria-label="Normal secondary"></td>
+<td class="led-tones-col"><div class="led-tones" data-anim="normal"></div></td>
+</tr>
+<tr>
+<td><span class="led-mode">Random</span><span class="led-trigger">playing, Random mode</span></td>
+<td><input id="led-random-a" type="color" aria-label="Random primary"></td>
+<td><input id="led-random-b" type="color" aria-label="Random secondary"></td>
+<td class="led-tones-col"><div class="led-tones" data-anim="random"></div></td>
+</tr>
+<tr>
+<td><span class="led-mode">Enhanced</span><span class="led-trigger">playing, Random Enhanced mode</span></td>
+<td><input id="led-enhanced-a" type="color" aria-label="Enhanced primary"></td>
+<td><input id="led-enhanced-b" type="color" aria-label="Enhanced secondary"></td>
+<td class="led-tones-col"><div class="led-tones" data-anim="enhanced"></div></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p class="hint">Each mode mixes a six-tone palette from its primary and secondary colors.</p>
 </div>
 <div class="row"><button id="led-save" class="primary" disabled>Save LED settings</button></div>
 <p id="led-msg" class="msg"></p>
-</div>
-<div class="card"><h2>Idle</h2>
-<div class="grid">
-<label>Main A<input id="led-idle-a" type="color"></label>
-<label>Main B<input id="led-idle-b" type="color"></label>
-</div>
-</div>
-<div class="card"><h2>Normal</h2>
-<div class="grid">
-<label>Main A<input id="led-normal-a" type="color"></label>
-<label>Main B<input id="led-normal-b" type="color"></label>
-</div>
-</div>
-<div class="card"><h2>Random</h2>
-<div class="grid">
-<label>Main A<input id="led-random-a" type="color"></label>
-<label>Main B<input id="led-random-b" type="color"></label>
-</div>
-</div>
-<div class="card"><h2>Enhanced</h2>
-<div class="grid">
-<label>Main A<input id="led-enhanced-a" type="color"></label>
-<label>Main B<input id="led-enhanced-b" type="color"></label>
-</div>
-</div>
 </section>
 
 <!-- device log panel -->
@@ -751,10 +789,12 @@ let userDirty = {};
 let deviceDirty = {};
 let settingsDirty = {led: false, mode: false, volume: false};
 let settingsServer = {led: 20, mode: '0', volume: 0.5};
-// led tab state: one dirty flag per count and palette field
+// led tab state: one dirty flag per count, brightness and palette field
 const LED_ANIMS = ['idle', 'normal', 'random', 'enhanced'];
+const LED_ANIM_LABELS = {idle: 'Idle', normal: 'Normal', random: 'Random', enhanced: 'Enhanced'};
 let ledDirty = {};
-let ledServer = {count: 26, colors: {}};
+let ledServer = {count: 26, brightness: 20, colors: {}};
+let ledPreviewAnim = 'idle';
 for (const anim of LED_ANIMS) {
   for (const slot of ['a', 'b']) ledServer.colors[anim + '_' + slot] = '#000000';
 }
@@ -1456,11 +1496,73 @@ async function saveEverydaySettings() {
     setMsg('settings-msg', e.message, true);
   }
 }
+// led palette helpers matching the firmware
+function ledHexToRgb(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || ''));
+  if (!m) return [0, 0, 0];
+  const n = parseInt(m[1], 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+function ledRgbToHex(rgb) {
+  const vals = rgb.map(v => Math.max(0, Math.min(255, Math.round(v * 255))));
+  return '#' + vals.map(v => v.toString(16).padStart(2, '0')).join('');
+}
+function ledTones(anim) {
+  const a = ledHexToRgb($(ledInputId(anim + '_a')).value);
+  const b = ledHexToRgb($(ledInputId(anim + '_b')).value);
+  const lighten = (c, amount) => c + (1 - c) * amount;
+  // the firmware darkenColor multiplies by the factor (0.55)
+  const darken = (c, factor) => c * factor;
+  return [
+    a,
+    a.map(c => lighten(c, 0.45)),
+    b.map(c => lighten(c, 0.45)),
+    b,
+    b.map(c => darken(c, 0.55)),
+    a.map(c => darken(c, 0.55))
+  ].map(ledRgbToHex);
+}
+function renderLedTones(anim) {
+  const box = document.querySelector('.led-tones[data-anim="' + anim + '"]');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const hex of ledTones(anim)) {
+    const chip = document.createElement('span');
+    chip.className = 'led-tone';
+    chip.style.background = hex;
+    chip.title = hex;
+    box.appendChild(chip);
+  }
+}
+function renderLedPreview() {
+  const dots = $('led-preview-dots');
+  if (!dots) return;
+  const count = Math.max(1, Math.min(64, Number($('led-count').value) || 1));
+  const shown = Math.min(count, 32);
+  const tones = ledTones(ledPreviewAnim);
+  const label = $('led-preview-label');
+  if (label) label.textContent = 'Preview: ' + LED_ANIM_LABELS[ledPreviewAnim];
+  dots.innerHTML = '';
+  for (let i = 0; i < shown; i++) {
+    const dot = document.createElement('span');
+    dot.className = 'led-dot';
+    dot.style.background = tones[i % tones.length];
+    dots.appendChild(dot);
+  }
+}
+function updateLedBrightnessLabel() {
+  const out = $('led-brightness-out');
+  if (out) out.textContent = $('led-brightness').value + '%';
+}
 // apply led settings from a settings response to the controls
 function applyLedServerSettings(s) {
   if (s.led_count != null) {
     $('led-count').value = s.led_count;
     ledServer.count = Number(s.led_count);
+  }
+  if (s.led_brightness != null) {
+    $('led-brightness').value = s.led_brightness;
+    ledServer.brightness = Number(s.led_brightness);
   }
   const p = s.led_palette || {};
   for (const anim of LED_ANIMS) {
@@ -1472,16 +1574,27 @@ function applyLedServerSettings(s) {
       ledServer.colors[key] = value;
     }
   }
+  updateLedBrightnessLabel();
+  for (const anim of LED_ANIMS) renderLedTones(anim);
+  renderLedPreview();
 }
-// load the led count and palettes
+// load the led count, brightness and palettes
 async function loadLed() {
   try {
-    const j = await api('/api/settings');
+    const [j, status] = await Promise.all([
+      api('/api/settings'),
+      api('/api/status').catch(() => ({}))
+    ]);
     const s = j.settings || {};
     if (!ledDirty.count) {
       $('led-count').value = s.led_count == null ? 26 : s.led_count;
       ledServer.count = Number($('led-count').value);
       $('led-count').classList.remove('dirty');
+    }
+    if (!ledDirty.brightness) {
+      $('led-brightness').value = s.led_brightness == null ? 20 : s.led_brightness;
+      ledServer.brightness = Number($('led-brightness').value);
+      $('led-brightness').classList.remove('dirty');
     }
     const p = s.led_palette || {};
     for (const anim of LED_ANIMS) {
@@ -1495,6 +1608,11 @@ async function loadLed() {
         el.classList.remove('dirty');
       }
     }
+    const family = status && status.led ? Number(status.led.family) : 0;
+    ledPreviewAnim = family >= 1 && family <= LED_ANIMS.length ? LED_ANIMS[family - 1] : (ledPreviewAnim || 'idle');
+    updateLedBrightnessLabel();
+    for (const anim of LED_ANIMS) renderLedTones(anim);
+    renderLedPreview();
     updateLedSaveState();
   } catch (e) { setMsg('led-msg', e.message, true); }
 }
@@ -1504,19 +1622,32 @@ function updateLedSaveState() {
 }
 // record an led edit
 function markLedDirty(key) {
-  const el = key === 'count' ? $('led-count') : $(ledInputId(key));
-  const dirty = key === 'count'
-    ? Number(el.value) !== Number(ledServer.count)
-    : String(el.value).toLowerCase() !== String(ledServer.colors[key] || '').toLowerCase();
+  let el;
+  let dirty;
+  if (key === 'count') {
+    el = $('led-count');
+    dirty = Number(el.value) !== Number(ledServer.count);
+  } else if (key === 'brightness') {
+    el = $('led-brightness');
+    dirty = Number(el.value) !== Number(ledServer.brightness);
+  } else {
+    el = $(ledInputId(key));
+    dirty = String(el.value).toLowerCase() !== String(ledServer.colors[key] || '').toLowerCase();
+  }
   ledDirty[key] = dirty;
-  el.classList.toggle('dirty', dirty);
+  if (el) el.classList.toggle('dirty', dirty);
   updateLedSaveState();
 }
-// save the led count and palettes
+// save the led count, brightness and palettes
 async function saveLed() {
   const count = Number($('led-count').value);
   if (!Number.isInteger(count) || count < 1 || count > 64) {
-    setMsg('led-msg', 'Pixel count must be a whole number from 1 to 64.', true);
+    setMsg('led-msg', 'LEDs must be a whole number from 1 to 64.', true);
+    return;
+  }
+  const brightness = Number($('led-brightness').value);
+  if (!Number.isInteger(brightness) || brightness < 0 || brightness > 100) {
+    setMsg('led-msg', 'Brightness must be a whole number from 0 to 100.', true);
     return;
   }
   const palette = {};
@@ -1526,9 +1657,9 @@ async function saveLed() {
     }
   }
   // apply the edit optimistically before the request finishes
-  const prevServer = {count: ledServer.count, colors: Object.assign({}, ledServer.colors)};
+  const prevServer = {count: ledServer.count, brightness: ledServer.brightness, colors: Object.assign({}, ledServer.colors)};
   const prevDirty = Object.assign({}, ledDirty);
-  ledServer = {count, colors: {}};
+  ledServer = {count, brightness, colors: {}};
   for (const anim of LED_ANIMS) {
     for (const slot of ['a', 'b']) {
       const key = anim + '_' + slot;
@@ -1537,23 +1668,36 @@ async function saveLed() {
   }
   ledDirty = {};
   $('led-count').classList.remove('dirty');
+  $('led-brightness').classList.remove('dirty');
   for (const anim of LED_ANIMS) for (const slot of ['a', 'b']) $('led-' + anim + '-' + slot).classList.remove('dirty');
   updateLedSaveState();
   setMsg('led-msg', 'Saving...', false);
   try {
-    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_palette: palette}})});
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_brightness: brightness, led_palette: palette}})});
     if (j.settings) applyLedServerSettings(j.settings);
     ledDirty = {};
     $('led-count').classList.remove('dirty');
+    $('led-brightness').classList.remove('dirty');
     for (const anim of LED_ANIMS) for (const slot of ['a', 'b']) $('led-' + anim + '-' + slot).classList.remove('dirty');
     updateLedSaveState();
-    setMsg('led-msg', 'Saved: ' + ledServer.count + ' pixels, four palettes.', false);
+    // keep the dashboard brightness slider in sync
+    if ($('set-led')) {
+      $('set-led').value = brightness;
+      settingsServer.led = brightness;
+      settingsDirty.led = false;
+      $('set-led').classList.remove('dirty');
+      updateSettingLabels();
+      updateSettingsSaveState();
+    }
+    setMsg('led-msg', 'Saved: ' + count + ' LEDs at ' + brightness + '%.', false);
   } catch (e) {
     // restore the server values so the controls reflect the failed save
     ledServer = prevServer;
     ledDirty = prevDirty;
     $('led-count').value = prevServer.count;
+    $('led-brightness').value = prevServer.brightness;
     $('led-count').classList.toggle('dirty', !!ledDirty.count);
+    $('led-brightness').classList.toggle('dirty', !!ledDirty.brightness);
     for (const anim of LED_ANIMS) {
       for (const slot of ['a', 'b']) {
         const key = anim + '_' + slot;
@@ -1562,6 +1706,9 @@ async function saveLed() {
         el.classList.toggle('dirty', !!ledDirty[key]);
       }
     }
+    updateLedBrightnessLabel();
+    for (const anim of LED_ANIMS) renderLedTones(anim);
+    renderLedPreview();
     updateLedSaveState();
     setMsg('led-msg', e.message, true);
   }
@@ -2368,11 +2515,17 @@ $('adv-toggle').addEventListener('change', () => {
 // settings save
 $('settings-save').addEventListener('click', saveEverydaySettings);
 // led tab controls
-$('led-count').addEventListener('input', () => markLedDirty('count'));
+$('led-count').addEventListener('input', () => { markLedDirty('count'); renderLedPreview(); });
+$('led-brightness').addEventListener('input', () => { updateLedBrightnessLabel(); markLedDirty('brightness'); });
 for (const anim of LED_ANIMS) {
   for (const slot of ['a', 'b']) {
     const key = anim + '_' + slot;
-    $('led-' + anim + '-' + slot).addEventListener('input', () => markLedDirty(key));
+    $('led-' + anim + '-' + slot).addEventListener('input', () => {
+      markLedDirty(key);
+      ledPreviewAnim = anim;
+      renderLedTones(anim);
+      renderLedPreview();
+    });
   }
 }
 $('led-save').addEventListener('click', saveLed);
