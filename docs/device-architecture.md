@@ -409,19 +409,19 @@ stable state. A tap fires once on release before 600 ms. A hold fires once at
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | commit an open menu, otherwise play or pause | show splash while held |
+| Play/Stop | play or pause | toggle LEDs |
 | Backward | previous track, menu scroll while pressed | volume down |
 | Forward | next track, menu scroll while pressed | volume up |
-| Random | open user menu, or commit it when already open | toggle LEDs |
-| Repeat | open device menu, or commit it when already open | toggle LEDs |
+| Random | cycle play mode Normal and Random | open user menu |
+| Repeat | cycle repeat off, all, one | open device menu |
 
-A Play tap commits an open menu, otherwise it toggles playback. A Play hold
-shows the splash for as long as it is held and hides it on release, with or
-without an open menu. Random opens the user menu and Repeat opens the device
-menu; tapping the same button again commits it, and opening the other menu
-replaces the current one. Backward and Forward scroll an open menu on press and
-do not change track; with no menu they change track. Their holds ramp volume in
-2 percent steps every 200 ms. Random or Repeat hold toggles the strip at runtime
-without touching the stored brightness or palette; the enabled state is
-runtime-only and returns to enabled on power cycle. There is no brightness
-configure mode.
+A Play tap toggles playback and is suppressed while a menu is open. A Play hold
+toggles the strip at runtime without touching the stored brightness or palette;
+the enabled state is runtime-only and returns to enabled on power cycle. Random
+and Repeat holds open the user and device menus respectively; releasing the same
+button commits that menu, and opening the other menu replaces the current one.
+Backward and Forward scroll an open menu on press and do not change track while
+it is open; with no menu they change track. Their holds ramp volume in 2 percent
+steps every 200 ms. Holding Random and Repeat together shows the splash while
+both are held and hides it when either is released; a menu opened by the first
+hold is closed without commit.

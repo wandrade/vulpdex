@@ -508,6 +508,14 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
     }
   }
 
+  // a manual Random+Repeat splash outranks menus and other timed screens
+  if (deadlineActive(now, in.manual_splash_until)) {
+    if (reason != nullptr) {
+      *reason = "splash";
+    }
+    return State::Splash;
+  }
+
   for (int i = 0; i < kStateCount; ++i) {
     // return the first active state
     if (active[i]) {

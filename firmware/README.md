@@ -230,21 +230,21 @@ once at 600 ms. A release after a hold does nothing.
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | commit an open menu, otherwise play or pause | show the splash while held |
+| Play/Stop | play or pause | toggle the LEDs |
 | Backward | previous track (menu scroll while pressed) | volume down |
 | Forward | next track (menu scroll while pressed) | volume up |
-| Random | open the user menu, or commit it when already open | toggle the LEDs |
-| Repeat | open the device menu, or commit it when already open | toggle the LEDs |
+| Random | cycle play mode Normal and Random | open the user menu |
+| Repeat | cycle repeat off, all, one | open the device menu |
 
-A Play tap commits an open user or device menu, otherwise it toggles playback.
-A Play hold shows the splash screen for as long as the button is held and hides
-it on release, whether or not a menu is open. Random opens the user menu and
-Repeat opens the device menu. Tapping the same button again commits that menu.
-Opening the other menu replaces the current one. Backward and Forward scroll an
-open menu on press and do not change track; with no menu they change track.
-Their holds ramp volume in 2 percent steps per 200 ms. Random or Repeat hold
+A Play tap toggles playback and is suppressed while a menu is open. A Play hold
 toggles the strip at runtime without changing the stored brightness or palette;
-the strip starts enabled and stays as set until the next power cycle.
+it starts enabled after every power cycle. Random opens the user menu and
+Repeat opens the device menu; the release of the same button commits that menu,
+and opening the other menu replaces it. Backward and Forward scroll an open menu
+on press and do not change track while it is open; with no menu they change
+track. Their holds ramp volume in 2 percent steps per 200 ms. Holding Random and
+Repeat together shows the splash while both are held and hides it when either
+is released; a menu opened by the first hold is closed without commit.
 
 ## Display
 
@@ -298,9 +298,9 @@ six-tone ring.
 Tag feedback runs three on/off pulses and then holds solid. An accepted tag
 shows green acknowledgement pulses. A rejected tag shows red pulses at full
 level. These are fixed uniform colours and are checked before any animation.
-At brightness 0 the strip is painted black once and held. A Random or Repeat
-hold toggles the strip at runtime without changing the stored brightness or
-palette; it starts enabled after every power cycle.
+At brightness 0 the strip is painted black once and held. A Play hold toggles
+the strip at runtime without changing the stored brightness or palette; it
+starts enabled after every power cycle.
 
 ## MQTT and Home Assistant
 
