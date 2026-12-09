@@ -908,7 +908,8 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
   }
   // accept the tag immediately: optimistic display start
   display_->setPlaybackState("playing");
-  display_->setNowPlaying(name.length() > 0 ? name : String("Starting..."));
+  // line two stays empty until the player reports the actual track
+  display_->setNowPlaying("");
   // record the mapping after a successful start
   last_tag_ = uid;
   led_->setActiveCartridge(name);
