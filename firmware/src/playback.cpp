@@ -1550,6 +1550,8 @@ void PlaybackController::onTransportResult(bool ok) {
 }
 
 void PlaybackController::onCommand(const SpotifyResult& result) {
+  // every action pulls fresh state out of cycle, whether it succeeded or not
+  requestImmediatePoll();
   if (result.ok) {
     // the pause request itself confirms the stop; don't wait for the next
     // player poll before clearing the status text
@@ -1573,6 +1575,8 @@ void PlaybackController::onCommand(const SpotifyResult& result) {
 }
 
 void PlaybackController::onJobCommand(const SpotifyResult& result) {
+  // job steps also pull state out of cycle after each command
+  requestImmediatePoll();
   // a superseded command must not keep retrying or apply its result
   if (job_.kind != JobKind::None && job_.gen != command_gen_) {
     finishJob();
@@ -2170,6 +2174,12 @@ uint32_t PlaybackController::pollIntervalMs() const {
     return 60000;
   }
   return 30000;
+}
+
+void PlaybackController::requestImmediatePoll() {
+  StateGuard guard(__FILE__, __LINE__);
+  next_poll_ms_ = 0;
+  have_polled_ = false;
 }
 
 void PlaybackController::maybePoll() {

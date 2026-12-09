@@ -35,7 +35,7 @@ class PlaybackController : public DeviceSourceProvider,
  public:
   // timing constants for polling and job waits
   static constexpr uint32_t kDeviceRefreshMs = 30000;
-  static constexpr uint32_t kPollPlayingMs = 2500;
+  static constexpr uint32_t kPollPlayingMs = 5000;
   static constexpr uint32_t kPollExternalMs = 5000;
   static constexpr uint32_t kPollIdleMs = 30000;
   static constexpr uint32_t kSourceWaitMs = 10000;
@@ -192,6 +192,8 @@ class PlaybackController : public DeviceSourceProvider,
   void detectTargetChange();
   void maybeRefreshDevices();
   void maybePoll();
+  // pull player state immediately instead of waiting for the next interval
+  void requestImmediatePoll();
   void maybeSendVolumeStep();
   void maybePushRepeat();
   void maybePushShuffle();
