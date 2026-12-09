@@ -96,6 +96,9 @@ code{font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;background:rgba(1
 #cart-table input.cart-rfid{min-width:150px;font:12px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace}
 #cart-table input[readonly]{color:var(--muted);background:var(--soft)}
 #cart-table input.bad{border-color:var(--danger);box-shadow:0 0 0 1px var(--danger)}
+/* cartridges whose tag is currently on the reader */
+#cart-table tr.inserted td{background:var(--soft)}
+#cart-table tr.inserted td.slot{color:var(--accent);font-weight:600;box-shadow:inset 3px 0 0 var(--accent)}
 /* inline field errors */
 .cart-err,.inline-err{color:var(--danger);font-size:.75rem;line-height:1.2;min-height:1em;margin-top:2px;overflow-wrap:anywhere}
 /* user and device table sizing */
@@ -723,6 +726,7 @@ function renderStatusData(s, v) {
       '<dt>MQTT</dt><dd>' + (mqtt.enabled ? esc(mqtt.state || 'enabled') + (mqtt.connected ? ' (connected)' : '') : 'off') + '</dd>';
 // update device id and boot tag
     $('devid').textContent = s.id || '';
+    notePresentTags(s.tag1, s.tag2);
     const initial = (s.tag_handler && s.tag_handler.initial) || [];
     const last = (s.tag_handler && s.tag_handler.last_tag) || '';
     const pairs = [{uid: s.tag1, kind: s.kind1}, {uid: s.tag2, kind: s.kind2}];
@@ -859,7 +863,12 @@ function cartFieldInput(key, field, value, opts) {
 function cartRow(key, r) {
   const err = field => '<div class="cart-err" data-err="' + key + ':' + field + '"></div>';
   const conflict = !!cartDirty[key] && !slotsCache[key];
-  return '<tr data-slot="' + key + '"' + (conflict ? ' class="conflict"' : '') + '>'
+  const inserted = tagPresent(r.rfid);
+  let cls = '';
+  if (conflict) cls += ' conflict';
+  if (inserted) cls += ' inserted';
+  const rowAttrs = (cls ? ' class="' + cls.trim() + '"' : '') + (inserted ? ' title="Tag is on the reader"' : '');
+  return '<tr data-slot="' + key + '"' + rowAttrs + '>'
     + '<td class="slot">' + key + (conflict ? '<div class="conflict-note">removed elsewhere</div>' : '') + '</td>'
     + '<td>' + cartFieldInput(key, 'name', r.name || '', {placeholder: 'Name'}) + err('name') + '</td>'
     + '<td>' + cartFieldInput(key, 'playlist', r.playlist || '', {placeholder: 'playlist:... / user:... / random'}) + err('playlist') + '</td>'
@@ -869,6 +878,24 @@ function cartRow(key, r) {
 }
 // build a group divider row
 function cartSep(label) { return '<tr class="sep"><td colspan="5">' + esc(label) + '</td></tr>'; }
+// tags currently on the reader, from the status feed
+let presentTagsKey = '';
+function normalizeTagUid(uid) {
+  return String(uid || '').toUpperCase().replace(/[^0-9A-F]/g, '');
+}
+function tagPresent(uid) {
+  const want = normalizeTagUid(uid);
+  if (!want) return false;
+  return presentTagsKey.split('|').some(t => t && t === want);
+}
+function notePresentTags(tag1, tag2) {
+  const key = normalizeTagUid(tag1) + '|' + normalizeTagUid(tag2);
+  if (key === presentTagsKey) return;
+  presentTagsKey = key;
+  if ($('panel-cartridges') && $('panel-cartridges').classList.contains('active')) {
+    renderCartridges(true);
+  }
+}
 // render the cartridge table
 function renderCartridges(preserveFocus) {
   const focus = preserveFocus ? captureInputFocus() : null;
@@ -1012,6 +1039,7 @@ async function loadCartridges() {
     slotsCache = s.slots || {};
     usersCache = u.users || {};
     devicesCache = d.devices || {};
+    notePresentTags(st.tag1, st.tag2);
     renderCartridges(true);
     updateCartStatus(st);
     updateCartSaveState();

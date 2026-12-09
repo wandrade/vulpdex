@@ -1078,21 +1078,36 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
       return;
     }
     if (job_.step == JobStep::WaitPlayingResult) {
-      if (static_cast<int32_t>(millis() - job_.deadline) >= 0) {
-        notifications_->emit("play.start_failed", job_.target_name.c_str());
-        last_error_ = String("play did not start on ") + job_.target_name;
-        log_->warn("PLAY", "playback did not start on '%s'",
-                   job_.target_name.c_str());
-        finishJob();
-        return;
-      }
       if (state.valid && state.playing && state.device_id == job_.target_id) {
         log_->info("PLAY", "playback confirmed on '%s'",
                    job_.target_name.c_str());
         noteTagPlaying(job_.tag_ms);
         finishJob();
+        return;
+      }
+      if (static_cast<int32_t>(millis() - job_.deadline) >= 0 ||
+          job_.play_attempts >= kPlayMaxAttempts) {
+        notifications_->emit("play.start_failed", job_.target_name.c_str());
+        last_error_ = String("play did not start on ") + job_.target_name;
+        log_->warn("PLAY", "playback did not start on '%s' after %u attempts",
+                   job_.target_name.c_str(),
+                   static_cast<unsigned>(job_.play_attempts));
+        finishJob();
+        return;
+      }
+      if (static_cast<int32_t>(millis() - job_.command_ms) >= 1000) {
+        // the command was sent but the player is not playing; resend to the
+        // same target and keep the job alive
+        log_->warn("PLAY",
+                   "play not confirmed on '%s'; retrying (%u/%u)",
+                   job_.target_name.c_str(),
+                   static_cast<unsigned>(job_.play_attempts + 1),
+                   static_cast<unsigned>(kPlayMaxAttempts));
+        job_.step = JobStep::StartPlay;
+        job_.play_sent = false;
+        job_.next_ms = millis();
       } else {
-        job_.next_ms = millis() + (job_.fast ? 1000 : 2500);
+        job_.next_ms = millis() + 500;
       }
       return;
     }
@@ -1572,7 +1587,7 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
         }
         job_.step = JobStep::WaitPlaying;
         job_.deadline = millis() + kPlayingWaitMs;
-        job_.next_ms = millis() + (job_.fast ? 400 : 2500);
+        job_.next_ms = millis() + (job_.fast ? 400 : 1000);
         log_->info("PLAY",
                    "play context sent to '%s'; waiting up to %lu s for playing",
                    job_.target_name.c_str(),
@@ -1843,30 +1858,43 @@ void PlaybackController::tickJobs() {
       }
       return;
     // start the playlist, resuming at a stored position
-    case JobStep::StartPlay:
-      if (job_.position_ms > 0) {
-        if (requestPlayContextAt(job_.target_id, job_.playlist,
-                                 job_.position_ms)) {
-          job_.command_ms = millis();
-          job_.play_sent = true;
-          noteTagCommand(job_.tag_ms);
-          job_.step = JobStep::PlayResult;
-        } else {
-          notifications_->emit("play.refused", job_.target_name.c_str());
-          finishJob();
-        }
+    case JobStep::StartPlay: {
+      if (job_.deadline == 0) {
+        job_.deadline = now + kPlayingWaitMs;
+      }
+      if (job_.play_attempts >= kPlayMaxAttempts ||
+          static_cast<int32_t>(now - job_.deadline) >= 0) {
+        notifications_->emit("play.refused", job_.target_name.c_str());
+        last_error_ = String("play command did not take on ") + job_.target_name;
+        log_->warn("PLAY", "play command gave up on '%s' after %u attempts",
+                   job_.target_name.c_str(),
+                   static_cast<unsigned>(job_.play_attempts));
+        finishJob();
         return;
       }
-      if (requestPlayContext(job_.target_id, job_.playlist)) {
+      if (static_cast<int32_t>(now - job_.next_ms) < 0) {
+        return;
+      }
+      bool sent = false;
+      if (job_.position_ms > 0) {
+        sent = requestPlayContextAt(job_.target_id, job_.playlist,
+                                    job_.position_ms);
+      } else {
+        sent = requestPlayContext(job_.target_id, job_.playlist);
+      }
+      if (sent) {
+        ++job_.play_attempts;
         job_.command_ms = millis();
         job_.play_sent = true;
         noteTagCommand(job_.tag_ms);
         job_.step = JobStep::PlayResult;
       } else {
-        notifications_->emit("play.refused", job_.target_name.c_str());
-        finishJob();
+        // the slot is busy with a poll or another request; wait, never start
+        // a different device or fail the tag immediately
+        job_.next_ms = millis() + 500;
       }
       return;
+    }
     // poll until playback starts or the wait expires
     case JobStep::WaitPlaying:
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
@@ -2348,6 +2376,12 @@ bool PlaybackController::pausePlayback(String& message) {
   if (rateLimited(millis())) {
     message = "rate limited";
     return false;
+  }
+  // a periodic poll must not delay the pause
+  if (request_pending_ &&
+      (request_op_ == SpotifyOp::FetchPlayer ||
+       request_op_ == SpotifyOp::FetchDevices)) {
+    spotify_->cancelPendingPoll();
   }
   const String device = commandDeviceId();
   if (requestPause(device)) {

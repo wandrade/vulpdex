@@ -42,6 +42,7 @@ class PlaybackController : public DeviceSourceProvider,
   static constexpr uint32_t kPlayingWaitMs = 30000;
   static constexpr uint32_t kRecordPlayingMs = 30000;
   static constexpr uint8_t kRepeatMaxAttempts = 3;
+  static constexpr uint8_t kPlayMaxAttempts = 5;
 
   // wire up the controller with its services
   void begin(LogService& log, NotificationService& notifications,
@@ -159,6 +160,7 @@ class PlaybackController : public DeviceSourceProvider,
     bool fast_fallback = false;
     bool play_sent = false;
     bool shuffle_sent = false;
+    uint8_t play_attempts = 0;
     uint32_t tag_ms = 0;
     uint32_t command_ms = 0;
     uint32_t result_ms = 0;
