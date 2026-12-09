@@ -376,6 +376,8 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
         log_->debug("BTN", "Repeat release commits device menu: %s",
                    committed ? "selection changed" : "no change");
+        // closing the device menu always moves playback to the selected device
+        sink_->ensureSelectedDevicePlaying();
         return;
       }
       if (in.hold_fired) {

@@ -67,6 +67,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool previous() override;
   bool volumeStep(float delta) override;
   bool toggleShuffle() override;
+  void ensureSelectedDevicePlaying() override;
   String playbackStateLabel() const override;
 
 

@@ -726,6 +726,9 @@ void PlaybackController::detectTargetChange() {
       current_.device_id != target_.id &&
       (current_.playing || current_.track_name.length() > 0)) {
     if (requestTransfer(target_.id, true)) {
+      // trust the transfer: show the selected device as the one now playing
+      display_->setPlaybackState("playing");
+      display_->setActivePlaybackDevice(String(), false);
       log_->info("PLAY", "moving the session to the new target '%s'",
                  target_.name.c_str());
     } else {
@@ -2738,6 +2741,31 @@ bool PlaybackController::volumeStep(float delta) {
   volume_step_pending_ = true;
   volume_step_retry_ms_ = 0;
   return true;
+}
+
+void PlaybackController::ensureSelectedDevicePlaying() {
+  StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
+  if (!targetOnline() || target_.id.length() == 0) {
+    return;
+  }
+  if (!current_.valid || current_.device_id.length() == 0 ||
+      current_.device_id == target_.id) {
+    return;
+  }
+  if (!current_.playing && current_.track_name.length() == 0) {
+    return;
+  }
+  if (requestTransfer(target_.id, true)) {
+    // trust the transfer: show the selected device as the one now playing
+    display_->setPlaybackState("playing");
+    display_->setActivePlaybackDevice(String(), false);
+    log_->info("PLAY", "device menu closed; session moved to '%s'",
+               target_.name.c_str());
+  } else {
+    log_->warn("PLAY", "device menu transfer to '%s' could not be queued",
+               target_.name.c_str());
+  }
 }
 
 bool PlaybackController::toggleShuffle() {

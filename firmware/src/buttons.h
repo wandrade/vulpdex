@@ -53,6 +53,8 @@ class PlaybackCommandSink {
   virtual bool volumeStep(float delta) = 0;
   // flip shuffle using the smart/normal/off cycle
   virtual bool toggleShuffle() { return false; }
+  // after the device menu closes, move playback to the selected device
+  virtual void ensureSelectedDevicePlaying() {}
 
   // real playback label used when an optimistic window expires
   virtual String playbackStateLabel() const { return "stopped"; }
