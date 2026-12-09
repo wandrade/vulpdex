@@ -431,6 +431,12 @@ void DisplayService::publishFrame() {
   out.l2_mode = l2_mode_;
   out.l2_x = l2_x_;
   out.l2_offset = l2_offset_;
+  out.l2_split_active = l2_split_active_;
+  out.l2_split_clip = l2_split_clip_;
+  out.l2_split_icon_x = l2_split_icon_x_;
+  out.l2_split_name_x = l2_split_name_x_;
+  out.l2_split_name = l2_split_name_;
+  out.l2_split_name_clipped = l2_split_name_clipped_;
   out.l3_user = l3_user_;
   out.l3_user_x = l3_user_x_;
   out.l3_user_clipped = l3_user_clipped_;
@@ -439,14 +445,6 @@ void DisplayService::publishFrame() {
   out.l3_device_right = l3_device_right_;
   out.l3_device_offline = l3_device_offline_;
   out.l3_device_clipped = l3_device_clipped_;
-  out.l3_two_device = l3_two_device_;
-  out.l3_target_row = l3_target_row_;
-  out.l3_active_row = l3_active_row_;
-  out.l3_target_y = l3_target_y_;
-  out.l3_active_y = l3_active_y_;
-  out.l3_target_clipped = l3_target_clipped_;
-  out.l3_active_clipped = l3_active_clipped_;
-  out.l3_active_inverse = l3_active_inverse_;
   out.menu = menu_model_;
   out.icon_present = icon_present_;
   out.icon_visible = icon_visible_;
@@ -559,13 +557,8 @@ bool DisplayService::linkDown() const {
   if (debug_link_down_) {
     return true;
   }
-  // spotify unreachable for a full minute
-  if (spotify_unreachable_ && spotify_token_present_) {
-    const uint32_t elapsed = millis() - spotify_unreachable_since_;
-    if (elapsed >= 60000UL) {
-      return true;
-    }
-  }
+  // a Spotify outage never maps to the link-down screen; the status screen
+  // stays visible and the Wi-Fi/link state is the only spinner trigger
   return false;
 }
 
@@ -1625,6 +1618,7 @@ bool DisplayService::selectedDeviceOffline() const {
 
 // draw the status screen
 void DisplayService::renderStatus(uint32_t now) {
+  CrashBreadcrumb::Guard crumb("display_status", "main");
   // use the captured cartridge and selection snapshot
   const String& tag = inputs_.cart_tag;
   const int slot = inputs_.cart_slot;
@@ -1733,133 +1727,121 @@ void DisplayService::renderStatus(uint32_t now) {
 
   
   // in the two-device state the song occupies only the upper half of the band
-  // with the smaller 5x8 font, leaving the lower half for the device rows
+  // only when the playing device differs from the selected target does line
+  // two split into a left song half and a right playing-device half
   const bool two_device = inputs_.active_device_differs &&
                           inputs_.active_device_name.length() > 0;
+  l2_split_active_ = false;
+  l2_split_clip_ = 0;
+  l2_split_icon_x_ = 0;
+  l2_split_name_x_ = 0;
+  l2_split_name_ = "";
+  l2_split_name_clipped_ = false;
 
   // draw line two whenever the selected user's player reports a track,
   // regardless of which device or app started playback
   if (inputs_.now_playing.length() > 0) {
     const String song = inputs_.now_playing;
     l2_text_ = song;
-    if (two_device) {
-      bool clipped = false;
-      const String shown = fitText(song, kFont8, kWidth, clipped);
-      const int width = textWidth(kFont8, shown);
-      g_display.setClipWindow(0, 13, 127, 22);
-      l2_mode_ = clipped ? "truncate" : "fit";
-      l2_x_ = (kWidth - width) / 2;
+    const int song_limit = two_device ? 64 : 128;
+    const int width = textWidth(kFont10, song);
+    g_display.setClipWindow(0, 13, two_device ? 63 : 127, 38);
+    // center short titles within the available half
+    if (width <= song_limit) {
+      l2_mode_ = "fit";
+      l2_x_ = (song_limit - width) / 2;
       l2_offset_ = 0;
-      textTopCenter(13, kFont8, shown);
-      g_display.setMaxClipWindow();
+      textTop(l2_x_, 13, kFont10, song);
     } else {
-      const int width = textWidth(kFont10, song);
-      g_display.setClipWindow(0, 13, 127, 38);
-      // center short titles
-      if (width <= 128) {
-        l2_mode_ = "fit";
-        l2_x_ = (128 - width) / 2;
-        l2_offset_ = 0;
-        textTopCenter(13, kFont10, song);
+      // marquee long titles, confined to the available half
+      const uint32_t span = static_cast<uint32_t>(song_limit) +
+                            static_cast<uint32_t>(width);
+      const uint32_t offset = (now / 50UL) % span;
+      const int x = song_limit - static_cast<int>(offset);
+      l2_mode_ = "marquee";
+      l2_x_ = x;
+      l2_offset_ = static_cast<int>(offset);
+      drawScrolledString(13, kFont10, song, x);
+    }
+    g_display.setMaxClipWindow();
+    if (two_device) {
+      // right half follows the line-three selected-device label: kFont10,
+      // right aligned when the icon+gap+name block fits, otherwise the icon
+      // stays at the left of the half and the name is clipped on the right
+      l2_split_active_ = true;
+      l2_split_clip_ = 64;
+      constexpr int kIconWidth = 6;
+      constexpr int kIconGap = 2;
+      const int name_width = textWidth(kFont10, inputs_.active_device_name);
+      const int block = kIconWidth + kIconGap + name_width;
+      l2_split_name_ = inputs_.active_device_name;
+      g_display.setClipWindow(64, 13, 127, 38);
+      if (block <= 64) {
+        const int x = 128 - block;
+        l2_split_icon_x_ = x;
+        l2_split_name_x_ = x + kIconWidth + kIconGap;
+        l2_split_name_clipped_ = false;
+        g_display.drawTriangle(x, 14, x, 21, x + kIconWidth, 17);
+        textTop(l2_split_name_x_, 13, kFont10, inputs_.active_device_name);
       } else {
-        // marquee long titles
-        const uint32_t span = 128UL + static_cast<uint32_t>(width);
-        const uint32_t offset = (now / 50UL) % span;
-        const int x = 128 - static_cast<int>(offset);
-        l2_mode_ = "marquee";
-        l2_x_ = x;
-        l2_offset_ = static_cast<int>(offset);
-        drawScrolledString(13, kFont10, song, x);
+        l2_split_icon_x_ = 64;
+        l2_split_name_x_ = 64 + kIconWidth + kIconGap;
+        l2_split_name_clipped_ = true;
+        g_display.drawTriangle(64, 14, 64, 21, 64 + kIconWidth, 17);
+        textTop(l2_split_name_x_, 13, kFont10, inputs_.active_device_name);
       }
       g_display.setMaxClipWindow();
     }
   }
 
+  // line three stays the normal user / selected-device line
+  l3_user_ = user_label;
+  l3_device_ = device_label;
+  g_display.setClipWindow(0, 26, 56, 38);
+  // user label on the left
+  if (user_label.length() > 0) {
+    l3_user_x_ = 0;
+    l3_user_clipped_ = textWidth(kFont10, user_label) > 56;
+    textTop(0, 26, kFont10, user_label);
+  }
+  g_display.setMaxClipWindow();
 
-  // draw line three
-  l3_two_device_ = two_device;
-  l3_active_inverse_ = false;
-  if (two_device) {
-    // top row is the device actually playing, marked by a filled play
-    // triangle; bottom row is where a cartridge would play. Both are plain
-    // white text on black, with the names aligned under the icon.
-    l3_user_ = "";
-    l3_device_ = device_label;
-    const int name_x = 9;
-    bool clipped = false;
-    l3_active_row_ = inputs_.active_device_name;
-    l3_active_clipped_ = textWidth(kFont7, l3_active_row_) > kWidth - name_x;
-    l3_active_row_ = fitText(l3_active_row_, kFont7, kWidth - name_x, clipped);
-    l3_active_clipped_ = l3_active_clipped_ || clipped;
-    l3_active_y_ = 23;
-    l3_target_row_ = device_label.length() > 0 ? device_label : String("none");
-    l3_target_clipped_ = textWidth(kFont7, l3_target_row_) > kWidth - name_x;
-    l3_target_row_ = fitText(l3_target_row_, kFont7, kWidth - name_x, clipped);
-    l3_target_clipped_ = l3_target_clipped_ || clipped;
-    l3_target_y_ = 32;
-
-    g_display.setClipWindow(0, 22, 127, 31);
-    g_display.drawTriangle(0, 23, 0, 30, 6, 26);
-    textTop(name_x, l3_active_y_, kFont7, l3_active_row_);
-    g_display.setMaxClipWindow();
-    g_display.setClipWindow(0, 31, 127, 40);
-    textTop(name_x, l3_target_y_, kFont7, l3_target_row_);
-    g_display.setMaxClipWindow();
-  } else {
-    l3_target_row_ = "";
-    l3_active_row_ = "";
-    l3_target_clipped_ = false;
-    l3_active_clipped_ = false;
-    l3_target_y_ = 0;
-    l3_active_y_ = 0;
-    l3_user_ = user_label;
-    l3_device_ = device_label;
-    g_display.setClipWindow(0, 26, 56, 38);
-    // user label on the left
-    if (user_label.length() > 0) {
-      l3_user_x_ = 0;
-      l3_user_clipped_ = textWidth(kFont10, user_label) > 56;
-      textTop(0, 26, kFont10, user_label);
-    }
-    g_display.setMaxClipWindow();
-
-    g_display.setClipWindow(72, 26, 127, 38);
-    // device label on the right
-    if (device_label.length() > 0) {
-      const int device_width = textWidth(kFont10, device_label);
-      l3_device_offline_ = device_offline;
-      if (device_offline) {
-        const int marker_width = zzWidth(0);
-        const int block = marker_width + device_width;
-        if (block <= 56) {
-          const int x = 127 - block;
-          l3_device_x_ = x;
-          l3_device_right_ = true;
-          l3_device_clipped_ = false;
-          drawZz(x, 26, 0);
-          textTop(x + marker_width, 26, kFont10, device_label);
-        } else {
-          l3_device_x_ = 72;
-          l3_device_right_ = false;
-          l3_device_clipped_ = true;
-          drawZz(72, 26, 0);
-          textTop(72 + marker_width, 26, kFont10, device_label);
-        }
-      } else if (device_width <= 56) {
-        const int x = 127 - device_width;
+  g_display.setClipWindow(72, 26, 127, 38);
+  // device label on the right
+  if (device_label.length() > 0) {
+    const int device_width = textWidth(kFont10, device_label);
+    l3_device_offline_ = device_offline;
+    if (device_offline) {
+      const int marker_width = zzWidth(0);
+      const int block = marker_width + device_width;
+      if (block <= 56) {
+        const int x = 127 - block;
         l3_device_x_ = x;
         l3_device_right_ = true;
         l3_device_clipped_ = false;
-        textTop(x, 26, kFont10, device_label);
+        drawZz(x, 26, 0);
+        textTop(x + marker_width, 26, kFont10, device_label);
       } else {
         l3_device_x_ = 72;
         l3_device_right_ = false;
         l3_device_clipped_ = true;
-        textTop(72, 26, kFont10, device_label);
+        drawZz(72, 26, 0);
+        textTop(72 + marker_width, 26, kFont10, device_label);
       }
+    } else if (device_width <= 56) {
+      const int x = 127 - device_width;
+      l3_device_x_ = x;
+      l3_device_right_ = true;
+      l3_device_clipped_ = false;
+      textTop(x, 26, kFont10, device_label);
+    } else {
+      l3_device_x_ = 72;
+      l3_device_right_ = false;
+      l3_device_clipped_ = true;
+      textTop(72, 26, kFont10, device_label);
     }
-    g_display.setMaxClipWindow();
   }
+  g_display.setMaxClipWindow();
 
   // divider above the icon bar
   g_display.drawLine(0, kDividerY, 127, kDividerY);
@@ -2197,10 +2179,20 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(mirror_.l2_x);
   out += ",\"offset_px\":";
   out += String(mirror_.l2_offset);
-  out += ",\"font_px\":";
-  out += mirror_.l3_two_device ? "8" : "10";
-  out += ",\"bottom_y\":";
-  out += mirror_.l3_two_device ? "21" : "37";
+  out += ",\"font_px\":10,\"bottom_y\":37";
+  out += ",\"split\":{\"active\":";
+  out += mirror_.l2_split_active ? "true" : "false";
+  out += ",\"clip_width\":";
+  out += String(mirror_.l2_split_clip);
+  out += ",\"icon_x\":";
+  out += String(mirror_.l2_split_icon_x);
+  out += ",\"name_x\":";
+  out += String(mirror_.l2_split_name_x);
+  out += ",\"name\":\"";
+  appendEscaped(out, mirror_.l2_split_name);
+  out += "\",\"name_clipped\":";
+  out += mirror_.l2_split_name_clipped ? "true" : "false";
+  out += '}';
   out += '}';
 
   // third status line
@@ -2220,23 +2212,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += mirror_.l3_device_clipped ? "true" : "false";
   out += ",\"offline\":";
   out += mirror_.l3_device_offline ? "true" : "false";
-  out += "},\"two_device\":{\"active\":";
-  out += mirror_.l3_two_device ? "true" : "false";
-  out += ",\"target\":\"";
-  appendEscaped(out, mirror_.l3_target_row);
-  out += "\",\"playing\":\"";
-  appendEscaped(out, mirror_.l3_active_row);
-  out += "\",\"target_y\":";
-  out += String(mirror_.l3_target_y);
-  out += ",\"playing_y\":";
-  out += String(mirror_.l3_active_y);
-  out += ",\"playing_inverse\":";
-  out += mirror_.l3_active_inverse ? "true" : "false";
-  out += ",\"playing_icon\":true,\"name_x\":9";
-  out += ",\"target_clipped\":";
-  out += mirror_.l3_target_clipped ? "true" : "false";
-  out += ",\"playing_clipped\":";
-  out += mirror_.l3_active_clipped ? "true" : "false";
   out += "}}";
 
   // menu model

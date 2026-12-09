@@ -44,7 +44,7 @@ JsonDoc::~JsonDoc() { delete root_; }
 namespace {
 
 // every node allocation is allowed to fail without aborting
-JsonValue* allocValue() { return new (std::nothrow) JsonValue(); }
+JsonValue* allocValue() { return jsonNewValue(); }
 
 // recursive descent json parser
 class Parser {

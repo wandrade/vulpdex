@@ -6,6 +6,7 @@
 #include <math.h>
 #include <new>
 #include <stdio.h>
+#include <time.h>
 #include <string.h>
 
 #include <utility>
@@ -24,8 +25,9 @@ namespace {
 const char kApiHost[] = "api.spotify.com";
 const char kAccountsHost[] = "accounts.spotify.com";
 
-// measured worker high-water was ~5.5 KB; 8 KB keeps a 2.6 KB reserve
-constexpr uint32_t kWorkerStack = 8192;
+// measured worker high-water was ~5.5 KB before the recursive JSON parse;
+// 12 KB keeps a safe reserve for the deepest player documents
+constexpr uint32_t kWorkerStack = 16384;
 
 // detect a tls allocation failure so it can be reported clearly
 bool isAllocError(const String& error) {
@@ -530,15 +532,16 @@ bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
   }
   busy_ = true;
   unlockState();
-  // copy the arguments onto the heap for the worker; the allocation must not
-  // abort under memory pressure, so use nothrow and report failure
-  Job* job = new (std::nothrow) Job();
-  if (job == nullptr) {
+  // copy the arguments onto the heap for the worker; malloc keeps a failed
+  // allocation from reaching the aborting global operator new
+  void* raw = malloc(sizeof(Job));
+  if (raw == nullptr) {
     lockState();
     busy_ = false;
     unlockState();
     return false;
   }
+  Job* job = new (raw) Job();
   job->op = op;
   job->a = a;
   job->b = b;
@@ -1527,6 +1530,11 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
                 address.toString().c_str(),
                 static_cast<unsigned long>(millis() - started));
   }
+  // free the MQTT publish buffer before a tight TLS handshake; the MQTT task
+  // will not reallocate while this worker is busy
+  if (MemoryGuard::low() || ESP.getMaxAllocHeap() < 24576UL) {
+    releaseMqttForHandshake(150);
+  }
   // one connect attempt per request; the caller owns any retry policy
   const String ip = cache.ip.toString();
   log_->debug("SPOT",
@@ -1582,6 +1590,89 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
   return true;
 }
 
+bool SpotifyClient::connectWithRecovery(WiFiClientSecure& client,
+                                         const String& host, HostCache& cache,
+                                         String& error) {
+  if (connectHost(client, host, cache, error)) {
+    return true;
+  }
+  if (!isAllocError(error)) {
+    return false;
+  }
+  // free the MQTT publish buffer and every cached TLS/HTTP allocation, give
+  // the allocator a moment, then retry the handshake exactly once
+  releaseMqttForHandshake(250);
+  releaseTransports("TLS allocation retry");
+  client.stop();
+  vTaskDelay(pdMS_TO_TICKS(120));
+  error = "";
+  if (connectHost(client, host, cache, error)) {
+    return true;
+  }
+  if (isAllocError(error)) {
+    scheduleTlsRestart("handshake allocation");
+  }
+  return false;
+}
+
+void SpotifyClient::releaseMqttForHandshake(uint32_t wait_ms) {
+  if (memory_release_hook_ == nullptr) {
+    return;
+  }
+  const bool ok = memory_release_hook_(wait_ms, memory_release_ctx_);
+  if (log_ != nullptr) {
+    log_->debug("SPOT", "mqtt buffer release for TLS handshake: %s",
+                ok ? "ok" : "timeout");
+  }
+}
+
+void SpotifyClient::scheduleTlsRestart(const char* reason) {
+  if (tls_restart_scheduled_) {
+    return;
+  }
+  const time_t now = time(nullptr);
+  if (now < 1600000000) {
+    log_->warn("SPOT",
+               "TLS allocation failure but the clock is not valid; restart "
+               "not scheduled");
+    return;
+  }
+  Preferences prefs;
+  if (prefs.begin("spotify", false)) {
+    const uint32_t last = prefs.getULong("tls_rst", 0);
+    const uint32_t stamp = static_cast<uint32_t>(now);
+    if (last != 0 && stamp - last < 1800UL) {
+      prefs.end();
+      log_->warn("SPOT",
+                 "TLS allocation failure; recovery restart suppressed (%lu s "
+                 "since the last one)",
+                 static_cast<unsigned long>(stamp - last));
+      return;
+    }
+    if (!prefs.putULong("tls_rst", stamp)) {
+      log_->warn("SPOT", "cannot persist the TLS restart timestamp");
+    }
+    prefs.end();
+  } else {
+    log_->warn("SPOT", "cannot open Spotify NVS for the TLS restart timestamp");
+  }
+  tls_restart_scheduled_ = true;
+  lockState();
+  restart_requested_ = true;
+  unlockState();
+  log_->error("SPOT",
+              "TLS allocation failure (%s); scheduling a recovery restart",
+              reason != nullptr ? reason : "handshake");
+}
+
+bool SpotifyClient::takeRestartRequest() {
+  lockState();
+  const bool requested = restart_requested_;
+  restart_requested_ = false;
+  unlockState();
+  return requested;
+}
+
 SpotifyClient::Result SpotifyClient::doRequest(
     const String& host, WiFiClientSecure& client, const char* method,
     const String& path, const String& body, const char* content_type,
@@ -1631,7 +1722,7 @@ SpotifyClient::Result SpotifyClient::doRequest(
   HostCache& cache = (host == kAccountsHost) ? accounts_cache_ : api_cache_;
   HTTPClient& http = (host == kAccountsHost) ? accounts_http_ : api_http_;
   String connect_error;
-  if (!connectHost(client, host, cache, connect_error)) {
+  if (!connectWithRecovery(client, host, cache, connect_error)) {
     last_transport_ = false;
     last_attempted_ = true;
     result.transport = false;
@@ -1664,7 +1755,7 @@ SpotifyClient::Result SpotifyClient::doRequest(
       // the dropped socket cannot be reused
       client.stop();
       String retry_error;
-      if (!connectHost(client, host, cache, retry_error)) {
+      if (!connectWithRecovery(client, host, cache, retry_error)) {
         transport_fail = true;
         failure_error = retry_error;
         break;
@@ -2260,7 +2351,15 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   CrashBreadcrumb::Guard guard("spot_parse_player", "spotify");
   JsonDoc doc;
   String parse_error;
-  if (!doc.parse(result.body, parse_error)) {
+  bool parsed = doc.parse(result.body, parse_error);
+  if (!parsed && parse_error == "out of memory") {
+    // the keep-alive TLS session can hold the contiguous block the player
+    // tree needs; release it and retry once with the body already copied
+    releaseTransports("player parse");
+    parse_error = "";
+    parsed = doc.parse(result.body, parse_error);
+  }
+  if (!parsed) {
     error = String("player response is not valid JSON: ") + parse_error;
     return false;
   }

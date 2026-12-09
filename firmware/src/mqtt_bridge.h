@@ -33,7 +33,7 @@ class MqttBridge {
   static constexpr uint32_t kChangeCheckMs = 200;
   static constexpr uint16_t kKeepAliveSec = 15;
   static constexpr uint32_t kBrokerCacheMs = 600000;
-  static constexpr uint32_t kTaskStack = 8192;
+  static constexpr uint32_t kTaskStack = 12288;
   static constexpr UBaseType_t kTaskPriority = 1;
   // do not start a publish below this heap floor. The gate is deliberately
   // stricter than MemoryGuard's low threshold so a large state payload never
@@ -55,6 +55,10 @@ class MqttBridge {
 
   // react to settings changes without blocking the caller
   void onConfigChanged();
+
+  // release the publish buffer when Spotify needs a TLS handshake; called
+  // from the Spotify worker and serviced by the MQTT task
+  bool releaseForMemory(uint32_t wait_ms);
 
   String statusJson();
 
@@ -154,6 +158,8 @@ class MqttBridge {
   PubSubClient* client_ = nullptr;
   TaskHandle_t task_ = nullptr;
   SemaphoreHandle_t lock_ = nullptr;
+  SemaphoreHandle_t release_sem_ = nullptr;
+  volatile bool release_requested_ = false;
 
   // last applied configuration and dirty marker
   MqttConfig cfg_;

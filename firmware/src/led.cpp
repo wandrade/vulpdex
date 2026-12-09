@@ -432,6 +432,7 @@ void LedService::fireColor(uint8_t animation, float hue, float out[3]) const {
 }
 
 void LedService::tick(uint32_t now) {
+  CrashBreadcrumb::Guard crumb("led_tick", "led");
   ++ticks_;
 
   // a runtime disable paints black before any feedback or animation

@@ -53,7 +53,7 @@
 #endif
 
 #ifndef CONFIG_ARDUINO_LOOP_STACK_SIZE
-#define CONFIG_ARDUINO_LOOP_STACK_SIZE 8192
+#define CONFIG_ARDUINO_LOOP_STACK_SIZE 12288
 #endif
 
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
@@ -193,6 +193,11 @@ LedService led;
 ButtonService buttons;
 MqttBridge mqtt;
 
+// hand the MQTT publish buffer back while a Spotify TLS handshake is tight
+bool mqttMemoryReleaseThunk(uint32_t wait_ms, void* ctx) {
+  return static_cast<MqttBridge*>(ctx)->releaseForMemory(wait_ms);
+}
+
 
 
 
@@ -214,9 +219,9 @@ constexpr UBaseType_t kSpotifyTaskPriority = 1;
 // reader 6144 -> ~2.8 KB headroom; web 9216 -> ~2.9 KB; spotify 8192 -> ~2.6 KB;
 // led 4608 -> ~2.5 KB. These keep a real reserve instead of trimming to the
 // measured high-water.
-constexpr uint32_t kReaderTaskStack = 6144;
-constexpr uint32_t kWebTaskStack = 9216;
-constexpr uint32_t kLedTaskStack = 4608;
+constexpr uint32_t kReaderTaskStack = 8192;
+constexpr uint32_t kWebTaskStack = 12288;
+constexpr uint32_t kLedTaskStack = 8192;
 
 // task handles and loop counters
 TaskHandle_t reader_task = nullptr;
@@ -793,9 +798,8 @@ void handleStatus() {
   if (!requirePin()) {
     return;
   }
-  
-  
-  
+  CrashBreadcrumb::Guard status_crumb("web_status", "web");
+
   // fast mode trims the payload for dashboards. Reserve the measured body
   // sizes (about 3.9 KB fast, 7.5 KB full) so the String does not grow through
   // several heap moves while the device is under pressure.
@@ -5610,6 +5614,7 @@ void setup() {
   // start mqtt and wifi
   mqtt.begin(Log, config, network, identity, notifications, reader, slots,
              registries, selections, playback, tag_handler, led, spotify);
+  spotify.setMemoryReleaseHook(mqttMemoryReleaseThunk, &mqtt);
 
   network.begin(WIFI_SSID, WIFI_PASSWORD, AP_PASSWORD);
 
@@ -5848,6 +5853,14 @@ void loop() {
     } else {
       network.applyStoredConfig();
     }
+  }
+
+  // a controlled restart requested by the Spotify worker after a TLS
+  // allocation failure that survived the release-and-retry recovery
+  if (spotify.takeRestartRequest()) {
+    Log.error("SPOT", "rebooting to clear TLS allocation fragmentation");
+    restart_pending = true;
+    restart_at_ms = millis() + 1500;
   }
 
   // reboot when requested

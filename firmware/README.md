@@ -276,11 +276,14 @@ Screens are selected by priority. The first active state wins:
 
 Status is the base screen. It shows the three-line playback and selection
 summary, with marquee text for long values. When playback is active on a device
-other than the selected target, the song drops to the 5x8 font in the upper
-half of its band and the bottom band shows two plain 5x7 names: a filled play
-triangle with the actual device on top, and the selected target aligned below
-it. Otherwise the normal user/device line and full-size song are shown. The
-user and device menus show up to
+other than the selected target, line two splits at the halfway point: the song
+stays in the left half at its normal size, and the right half shows a filled
+play triangle followed by the actual device name in the same font as the
+selected-device label, right-aligned when it fits and clipped at the half
+boundary when it does not. Line three
+keeps showing the selected user and the selected device. Otherwise the song
+uses the full width and the normal user/device line is shown. The user and
+device menus show up to
 five populated entries, keep the selected entry in the center row, skip empty
 registry slots, and stop scrolling at either end. The splash shows the hostname,
 the device URL and the firmware version for 4 s after the first network join and

@@ -719,7 +719,10 @@ void PlaybackController::detectTargetChange() {
     }
     repeat_push_pending_ = true;
     repeat_push_retry_ms_ = 0;
+    repeat_push_attempts_ = 0;
   }
+  // the split line must follow the selection immediately, not the next poll
+  updateActiveDisplayDevice();
 }
 
 void PlaybackController::maybeSendVolumeStep() {
@@ -788,6 +791,7 @@ void PlaybackController::maybePushRepeat() {
     last_repeat_ = repeat;
     repeat_push_pending_ = true;
     repeat_push_retry_ms_ = 0;
+    repeat_push_attempts_ = 0;
     repeat_push_no_target_stage_ = 0;
     repeat_push_no_target_retry_ms_ = 0;
     repeat_push_no_target_logged_ = false;
@@ -922,6 +926,29 @@ void PlaybackController::maybeAuthNotice() {
   }
 }
 
+void PlaybackController::updateActiveDisplayDevice() {
+  CrashBreadcrumb::Guard crumb("display_active", "main");
+  const bool active_differs =
+      current_.valid && current_.playing && current_.device_id.length() > 0 &&
+      target_.id.length() > 0 && current_.device_id != target_.id;
+  String active_name;
+  if (active_differs) {
+    active_name = current_.device_name.length() > 0 ? current_.device_name
+                                                    : current_.device_id;
+    // prefer the device alias so the screen matches the Devices tab
+    if (registries_ != nullptr) {
+      for (int i = 0; i < Registries::kDeviceCount; ++i) {
+        const DeviceRecord record = registries_->deviceAt(i);
+        if (record.source[0] != '\0' && active_name == record.source) {
+          active_name = record.displayName();
+          break;
+        }
+      }
+    }
+  }
+  display_->setActivePlaybackDevice(active_name, active_differs);
+}
+
 void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   ++state_revision_;
   current_ = state;
@@ -956,28 +983,7 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
 
   // the status screen shows the selected target and the actual playing device
   // when an external session is active on a different device
-  {
-    CrashBreadcrumb::Guard crumb("display_active", "main");
-    const bool active_differs =
-        playing && state.valid && state.device_id.length() > 0 &&
-        target_.id.length() > 0 && state.device_id != target_.id;
-    String active_name;
-    if (active_differs) {
-      active_name = state.device_name.length() > 0 ? state.device_name
-                                                  : state.device_id;
-      // prefer the device alias so the screen matches the Devices tab
-      if (registries_ != nullptr) {
-        for (int i = 0; i < Registries::kDeviceCount; ++i) {
-          const DeviceRecord record = registries_->deviceAt(i);
-          if (record.source[0] != '\0' && active_name == record.source) {
-            active_name = record.displayName();
-            break;
-          }
-        }
-      }
-    }
-    display_->setActivePlaybackDevice(active_name, active_differs);
-  }
+  updateActiveDisplayDevice();
   // external playback can arm the seasonal pattern just like a cartridge
   syncExternalCartridge(state);
 
@@ -1160,13 +1166,30 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       if (result.ok) {
         repeat_push_pending_ = false;
         repeat_push_retry_ms_ = 0;
+        repeat_push_attempts_ = 0;
         repeat_push_no_target_stage_ = 0;
         repeat_push_no_target_retry_ms_ = 0;
         repeat_push_no_target_logged_ = false;
         log_->info("PLAY", "repeat command ok");
+      } else if (++repeat_push_attempts_ >= kRepeatMaxAttempts) {
+        // stop a transport-stuck repeat from monopolizing the worker and
+        // blocking the periodic poll
+        repeat_push_pending_ = false;
+        repeat_push_retry_ms_ = 0;
+        repeat_push_no_target_stage_ = 0;
+        repeat_push_no_target_retry_ms_ = 0;
+        repeat_push_no_target_logged_ = false;
+        log_->warn("PLAY",
+                   "repeat command cancelled after %u failed attempts: %s",
+                   static_cast<unsigned>(repeat_push_attempts_),
+                   result.error.c_str());
+        repeat_push_attempts_ = 0;
       } else {
         repeat_push_retry_ms_ = millis() + 5000;
-        log_->warn("PLAY", "repeat command failed: %s", result.error.c_str());
+        log_->warn("PLAY", "repeat command failed (%u/%u): %s",
+                   static_cast<unsigned>(repeat_push_attempts_),
+                   static_cast<unsigned>(kRepeatMaxAttempts),
+                   result.error.c_str());
       }
       return;
     case SpotifyOp::SetShuffle:
@@ -1301,6 +1324,8 @@ void PlaybackController::onPlaylistName(const SpotifyResult& result) {
 
 void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) {
   CrashBreadcrumb::Guard crumb("cartridge_sync", "main");
+  // only the playlist/context name can arm a seasonal egg; the track and
+  // artist names are deliberately ignored
   const bool playing = state.valid && state.playing;
   if (!playing) {
     // stop: clear once on the falling edge, even if the tag path set the name
@@ -2023,7 +2048,14 @@ void PlaybackController::maybeRefreshDevices() {
 // poll interval grows with consecutive transport failures
 uint32_t PlaybackController::pollIntervalMs() const {
   if (transport_fail_streak_ == 0) {
-    return (current_.valid && current_.playing) ? kPollPlayingMs : kPollIdleMs;
+    if (!(current_.valid && current_.playing)) {
+      return kPollIdleMs;
+    }
+    // our own target stays responsive; an external player is throttled
+    if (target_.id.length() > 0 && current_.device_id == target_.id) {
+      return kPollPlayingMs;
+    }
+    return kPollExternalMs;
   }
   if (transport_fail_streak_ >= 3) {
     return 120000;
@@ -2054,13 +2086,6 @@ void PlaybackController::maybePoll() {
   // poll faster while something is playing, slower after transport failures
   uint32_t interval = pollIntervalMs();
   if (have_polled_ && (now - last_poll_ms_) < interval) {
-    return;
-  }
-  // under the heap floor, non-essential Spotify polls wait, but at least one
-  // poll per two minutes keeps playback state from going stale forever
-  if (MemoryGuard::low() && have_polled_ && now - last_poll_ms_ < 120000) {
-    next_poll_ms_ = now + 15000;
-    MemoryGuard::notePollDeferred();
     return;
   }
   if (rateLimited(now)) {
@@ -2661,6 +2686,7 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   config_->setRepeat(value);
   last_repeat_ = value;
   repeat_push_pending_ = true;
+  repeat_push_attempts_ = 0;
   repeat_push_no_target_stage_ = 0;
   repeat_push_no_target_retry_ms_ = 0;
   repeat_push_no_target_logged_ = false;
@@ -2857,8 +2883,7 @@ void PlaybackController::appendStatusJson(String& out) {
   out += "\"},\"stored_volume\":";
   out += String(config_->config().stored_volume, 2);
   out += ",\"poll_ms\":";
-  out += static_cast<unsigned long>(
-      (current_.valid && current_.playing) ? kPollPlayingMs : kPollIdleMs);
+  out += static_cast<unsigned long>(pollIntervalMs());
   out += ",\"last_poll_ms\":";
   out += static_cast<unsigned long>(last_poll_ms_);
   // request and last result

@@ -10,6 +10,10 @@ firmware/secrets.h
 __pycache__/
 *.pyc
 
+# Device log captures (tools/device_log_tail.py)
+tools/device-log.txt
+tools/device-debug.jsonl
+
 # Editor and OS noise
 .DS_Store
 .vscode/

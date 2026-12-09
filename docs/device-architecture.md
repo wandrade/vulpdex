@@ -327,7 +327,8 @@ task. Operations are device fetch, player fetch, test, transfer, play context,
 resume, pause, next, previous, volume, shuffle, repeat and authorize. A job has
 a bounded run time, and the supervisor recreates the worker if it overruns.
 
-Playback polls the player every 2.5 s while playing and every 30 s while idle.
+Playback polls the player every 2.5 s while playing on the selected target,
+every 5 s while an external device is playing, and every 30 s while idle.
 The device list refreshes every 30 s. Cartridge inserts start on the selected
 device. Transport and setting commands (play, pause, next, previous, volume,
 shuffle and repeat) instead follow the active playback device when the player
@@ -371,11 +372,12 @@ Screens are resolved by fixed priority. The first active state wins:
 
 Status is the base screen. It shows a three-line summary of playback and
 selection with marquees for long values. When playback is active on a device
-other than the selected target, the song is truncated into the upper half of
-its band with the 5x8 font and the bottom band becomes two 5x7 rows. The top
-row is a filled play triangle followed by the actual device name; the selected
-target name sits below it, aligned under the icon. The user label is dropped to
-keep both names readable. The user and device menus share the
+other than the selected target, line two splits at x=64: the song fills the
+left half in its normal font, and the right half holds a filled play triangle
+followed by the actual device name in the same kFont10 as the selected-device
+label, right-aligned when the block fits and clipped at x=127 otherwise. Line three keeps the
+normal user label and selected device. Otherwise the song uses the full width
+and the normal user/device line is shown. The user and device menus share the
 navigation model: up to five populated entries are shown, the selected entry is
 fixed in the center row, empty registry slots are skipped entirely, and
 scrolling stops at the first and last entry. The splash shows the hostname, URL

@@ -2,13 +2,14 @@
 
 #include <Arduino.h>
 
+#include <stdlib.h>
 #include <new>
 #include <utility>
 
 // Allocation-safe singly linked list. std::vector aborts on allocation
 // failure with -fno-exceptions, which turns a low-heap JSON parse into a
-// panic. Every node is allocated with nothrow new and insertion reports
-// failure so the parser can unwind cleanly.
+// panic. Nodes use malloc plus placement construction so a failed allocation
+// returns false instead of reaching the aborting global operator new.
 template <typename T>
 class JsonList {
  public:
@@ -99,10 +100,11 @@ class JsonList {
 
   template <typename... Args>
   bool emplace_back(Args&&... args) {
-    Node* node = new (std::nothrow) Node(std::forward<Args>(args)...);
-    if (node == nullptr) {
+    void* raw = malloc(sizeof(Node));
+    if (raw == nullptr) {
       return false;
     }
+    Node* node = new (raw) Node(std::forward<Args>(args)...);
     if (tail_ != nullptr) {
       tail_->next = node;
     } else {
@@ -119,7 +121,8 @@ class JsonList {
     Node* node = head_;
     while (node != nullptr) {
       Node* next = node->next;
-      delete node;
+      node->~Node();
+      free(node);
       node = next;
     }
     head_ = nullptr;
@@ -140,6 +143,10 @@ class JsonValue {
   ~JsonValue();
   JsonValue(const JsonValue&) = delete;
   JsonValue& operator=(const JsonValue&) = delete;
+
+  // nodes are allocated with malloc plus placement construction; the matching
+  // delete frees with free()
+  static void operator delete(void* ptr) noexcept { free(ptr); }
 
   Type type = kNull;
   bool boolean = false;
@@ -163,6 +170,16 @@ class JsonValue {
   // string value with a fallback
   String asString(const String& fallback = String()) const;
 };
+
+// allocate a json node without the global new-expression path; the matching
+// delete uses JsonValue::operator delete, which frees with free()
+inline JsonValue* jsonNewValue() {
+  void* raw = malloc(sizeof(JsonValue));
+  if (raw == nullptr) {
+    return nullptr;
+  }
+  return new (raw) JsonValue();
+}
 
 // parsed json document
 class JsonDoc {

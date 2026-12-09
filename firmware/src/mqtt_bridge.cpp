@@ -110,6 +110,10 @@ void MqttBridge::begin(LogService& log, ConfigStore& config,
   if (lock_ == nullptr) {
     log.error("MQTT", "cannot allocate bridge mutex");
   }
+  release_sem_ = xSemaphoreCreateBinary();
+  if (release_sem_ == nullptr) {
+    log.error("MQTT", "cannot allocate memory-release semaphore");
+  }
 
   g_bridge = this;
   cfg_ = config_->mqtt();
@@ -173,6 +177,22 @@ void MqttBridge::taskLoop() {
     if (!begun_) {
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
+    }
+
+    // Spotify asked for the publish buffer back for a TLS handshake
+    if (release_requested_) {
+      release_requested_ = false;
+      if (client_ != nullptr) {
+        if (client_->connected()) {
+          client_->disconnect();
+        }
+        releaseClient();
+      }
+      if (release_sem_ != nullptr) {
+        xSemaphoreGive(release_sem_);
+      }
+      // no reallocation while the Spotify worker is busy or the heap is low;
+      // ensureClient below applies that gate
     }
 
     const uint32_t revision = config_->revision();
@@ -816,13 +836,13 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
   // wrap the single field in a slot table payload
   JsonValue root_value;
   root_value.type = JsonValue::kObject;
-  JsonValue* fields = new (std::nothrow) JsonValue();
+  JsonValue* fields = jsonNewValue();
   if (fields == nullptr) {
     message = "out of memory";
     return false;
   }
   fields->type = JsonValue::kObject;
-  JsonValue* string_value = new (std::nothrow) JsonValue();
+  JsonValue* string_value = jsonNewValue();
   if (string_value == nullptr) {
     delete fields;
     message = "out of memory";
@@ -866,6 +886,7 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
 }
 
 String& MqttBridge::stateJson() {
+  CrashBreadcrumb::Guard crumb("mqtt_state", "mqtt");
   const DeviceConfig cfg = config_->config();
   // reuse the member buffer so every publish does not churn a multi-kilobyte
   // block through the heap allocator
@@ -1044,12 +1065,14 @@ void MqttBridge::publishState() {
 }
 
 void MqttBridge::publishSlots() {
+  CrashBreadcrumb::Guard crumb("mqtt_slots", "mqtt");
   if (publishTable("slots", slots_->tableJson())) {
     slots_dirty_ = false;
   }
 }
 
 void MqttBridge::publishTables() {
+  CrashBreadcrumb::Guard crumb("mqtt_tables", "mqtt");
   const bool users_ok = publishTable("users", registries_->usersTableJson());
   const bool devices_ok =
       publishTable("devices", registries_->devicesTableJson());
@@ -1199,6 +1222,24 @@ void MqttBridge::refreshSnapshot() {
   unlock();
 }
 
+bool MqttBridge::releaseForMemory(uint32_t wait_ms) {
+  if (!begun_ || task_ == nullptr) {
+    return true;  // no worker means no buffer is held
+  }
+  if (release_sem_ == nullptr) {
+    return false;
+  }
+  // drain a stale completion before arming this request
+  while (xSemaphoreTake(release_sem_, 0) == pdTRUE) {
+  }
+  release_requested_ = true;
+  if (xSemaphoreTake(release_sem_, pdMS_TO_TICKS(wait_ms)) != pdTRUE) {
+    // leave the request armed; the worker will release when it next runs
+    return false;
+  }
+  return true;
+}
+
 String MqttBridge::statusJson() {
   Snapshot snap;
   lock();
@@ -1250,6 +1291,7 @@ String MqttBridge::statusJson() {
 }
 
 bool MqttBridge::publishDiscovery() {
+  CrashBreadcrumb::Guard crumb("mqtt_discovery", "mqtt");
   bool ok = true;
   // describe the device for home assistant
   const String node = String("vulpdex_") + identity_->suffixLower();

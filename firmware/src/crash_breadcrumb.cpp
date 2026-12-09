@@ -241,6 +241,15 @@ uint32_t mark(const char* operation, const char* task) {
       now - g_last_persist_ms >= kPressurePersistMs) {
     persist = true;
   }
+  // only the network tasks back the marker up to NVS; main/web/led marks are
+  // RTC-only so a state-lock holder never waits on a flash write
+  const bool persistable =
+      task != nullptr &&
+      (strcmp(task, "mqtt") == 0 || strcmp(task, "spotify") == 0);
+  if (!persistable) {
+    xSemaphoreGive(g_mutex);
+    return seq;
+  }
   if (persist) {
     // copy before releasing: the value is small and the mutex keeps g_rtc
     // stable while NVS is written

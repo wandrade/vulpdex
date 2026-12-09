@@ -9,6 +9,8 @@
 #include <freertos/semphr.h>
 #include <freertos/task.h>
 
+#include <new>
+#include <stdlib.h>
 #include <vector>
 
 class LogService;
@@ -103,6 +105,16 @@ class SpotifyClient {
  public:
   void begin(LogService& log);
 
+  // the owner loop can hand the MQTT bridge's publish buffer back to the
+  // system while a Spotify TLS handshake is tight on contiguous memory
+  using MemoryReleaseHook = bool (*)(uint32_t wait_ms, void* ctx);
+  void setMemoryReleaseHook(MemoryReleaseHook hook, void* ctx) {
+    memory_release_hook_ = hook;
+    memory_release_ctx_ = ctx;
+  }
+  // a rate-limited TLS allocation recovery restart requested by the worker
+  bool takeRestartRequest();
+
   bool configured() const { return configured_; }
 
   bool appCredentialsSet() const;
@@ -121,7 +133,7 @@ class SpotifyClient {
   int lastStatus() const;
 
   uint32_t workerStackFree() const;
-  uint32_t workerStackSize() const { return 8192; }
+  uint32_t workerStackSize() const { return 16384; }
   // debug: whether a TLS session is currently held on the heap
   bool apiTlsConnected() { return api_client_.connected() != 0; }
   bool accountsTlsConnected() { return accounts_client_.connected() != 0; }
@@ -235,6 +247,10 @@ class SpotifyClient {
     int number = 0;
     bool flag = false;
     uint32_t seq = 0;
+
+    // jobs are allocated with malloc plus placement construction; the
+    // matching delete frees with free()
+    static void operator delete(void* ptr) noexcept { free(ptr); }
   };
 
   // status snapshot published to the ui
@@ -318,6 +334,10 @@ class SpotifyClient {
   bool fetchPlayer(SpotifyPlayerState& out, String& error);
   bool fetchPlaylistName(const String& context_uri, String& name,
                          String& error);
+  void releaseMqttForHandshake(uint32_t wait_ms);
+  void scheduleTlsRestart(const char* reason);
+  bool connectWithRecovery(WiFiClientSecure& client, const String& host,
+                           HostCache& cache, String& error);
   bool transfer(const String& device_id, bool play, String& error);
   bool playContext(const String& device_id, const String& context_uri,
                    long position_ms, String& error);
@@ -345,6 +365,11 @@ class SpotifyClient {
   // nvs storage for credentials
   Preferences prefs_;
   bool nvs_open_ = false;
+  // TLS allocation recovery and MQTT buffer release
+  MemoryReleaseHook memory_release_hook_ = nullptr;
+  void* memory_release_ctx_ = nullptr;
+  volatile bool restart_requested_ = false;
+  bool tls_restart_scheduled_ = false;
 
   // stored credentials and active token (guarded by state_mutex_)
   String client_id_;

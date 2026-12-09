@@ -36,10 +36,12 @@ class PlaybackController : public DeviceSourceProvider,
   // timing constants for polling and job waits
   static constexpr uint32_t kDeviceRefreshMs = 30000;
   static constexpr uint32_t kPollPlayingMs = 2500;
+  static constexpr uint32_t kPollExternalMs = 5000;
   static constexpr uint32_t kPollIdleMs = 30000;
   static constexpr uint32_t kSourceWaitMs = 10000;
   static constexpr uint32_t kPlayingWaitMs = 30000;
   static constexpr uint32_t kRecordPlayingMs = 30000;
+  static constexpr uint8_t kRepeatMaxAttempts = 3;
 
   // wire up the controller with its services
   void begin(LogService& log, NotificationService& notifications,
@@ -224,6 +226,8 @@ class PlaybackController : public DeviceSourceProvider,
 
   // apply polled state and job bookkeeping
   void applyPlayerState(const SpotifyPlayerState& state);
+  // re-evaluate the two-device split from the last known player state
+  void updateActiveDisplayDevice();
   // store the device-reported volume; negative means no valid reading
   void adoptVolume(int percent);
   void recordTick();
@@ -352,6 +356,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool volume_inflight_step_ = false;
   bool repeat_push_pending_ = false;
   uint32_t repeat_push_retry_ms_ = 0;
+  uint8_t repeat_push_attempts_ = 0;
   bool shuffle_push_pending_ = false;
   bool shuffle_push_from_config_ = false;
   uint8_t shuffle_pending_mode_ = 0;
