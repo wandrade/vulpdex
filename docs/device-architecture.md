@@ -328,15 +328,19 @@ resume, pause, next, previous, volume, shuffle, repeat and authorize. A job has
 a bounded run time, and the supervisor recreates the worker if it overruns.
 
 Playback polls the player every 2.5 s while playing and every 30 s while idle.
-The device list refreshes every 30 s. The selected device is the only playback
-target. If it is offline or missing, a command is refused with
-`device.unavailable`. The user's player is used only when no device is
-selected.
+The device list refreshes every 30 s. Cartridge inserts start on the selected
+device. Transport and setting commands (play, pause, next, previous, volume,
+shuffle and repeat) instead follow the active playback device when the player
+state is valid, even when playback was started outside the device. They fall
+back to the selected device only when no player state exists. If neither is
+available, a command is refused with `device.unavailable`. The user's player is
+used only when no device is selected.
 
-Stored volume is Vulpdex's value while the user controls it. A player poll or a
-target change stores the device's reported volume, including zero. User volume
-changes set the device and persist the value. Tag start, play, resume and
-transfer do not change the volume unless the user changed it.
+Stored volume is Vulpdex's value while the user controls it. A player poll
+stores the active device's reported volume, including zero, and a target change
+does so only while the target is the active player. User volume changes set the
+command device and persist the value. Tag start, play, resume and transfer do
+not change the volume unless the user changed it.
 
 The Spotify API uses pinned roots in `src/spotify_ca.h`, a single request in
 flight and backoff that honours `Retry-After`. The access token refreshes 60 s
@@ -366,7 +370,12 @@ Screens are resolved by fixed priority. The first active state wins:
 12. Status
 
 Status is the base screen. It shows a three-line summary of playback and
-selection with marquees for long values. The user and device menus share the
+selection with marquees for long values. When playback is active on a device
+other than the selected target, the song is truncated into the upper half of
+its band with the 5x8 font and the bottom band becomes two 5x7 rows. The top
+row is a filled play triangle followed by the actual device name; the selected
+target name sits below it, aligned under the icon. The user label is dropped to
+keep both names readable. The user and device menus share the
 navigation model: up to five populated entries are shown, the selected entry is
 fixed in the center row, empty registry slots are skipped entirely, and
 scrolling stops at the first and last entry. The splash shows the hostname, URL

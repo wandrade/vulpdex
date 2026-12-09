@@ -84,6 +84,7 @@ class LedService {
   uint8_t familyFor(bool playing, uint8_t play_mode) const;
   void writeAnimation(uint32_t now, uint8_t family, uint8_t brightness);
   void writeChristmas(uint32_t now, uint8_t brightness);
+  void writeNewYear(uint32_t now, uint8_t brightness);
   void writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b);
   void paintBlack(uint32_t now);
   void resetTransitions();
@@ -147,11 +148,18 @@ class LedService {
   bool reject_last_on_ = false;
 
   // hidden seasonal pattern driven by the active cartridge name
+  enum class Seasonal : uint8_t {
+    None = 0,
+    Christmas,
+    NewYear,
+  };
+  Seasonal seasonal_ = Seasonal::None;
   String active_cartridge_name_;
   String christmas_normalized_;
   String christmas_variant_;
-  bool christmas_active_ = false;
-  bool last_christmas_ = false;
+  String newyear_normalized_;
+  String newyear_variant_;
+  Seasonal last_seasonal_ = Seasonal::None;
 
   // black frame already painted
   bool off_painted_ = false;

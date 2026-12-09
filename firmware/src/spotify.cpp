@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <mbedtls/sha256.h>
 #include <math.h>
+#include <new>
 #include <stdio.h>
 #include <string.h>
 
@@ -529,8 +530,9 @@ bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
   }
   busy_ = true;
   unlockState();
-  // copy the arguments onto the heap for the worker
-  Job* job = new Job();
+  // copy the arguments onto the heap for the worker; the allocation must not
+  // abort under memory pressure, so use nothrow and report failure
+  Job* job = new (std::nothrow) Job();
   if (job == nullptr) {
     lockState();
     busy_ = false;

@@ -7,6 +7,7 @@
 
 #include "config_store.h"
 #include "identity.h"
+#include "crash_breadcrumb.h"
 #include "log.h"
 #include "state_lock.h"
 #include "mdi_icons.h"
@@ -1731,68 +1732,78 @@ void DisplayService::renderStatus(uint32_t now) {
   g_display.setMaxClipWindow();
 
   
+  // in the two-device state the song occupies only the upper half of the band
+  // with the smaller 5x8 font, leaving the lower half for the device rows
+  const bool two_device = inputs_.active_device_differs &&
+                          inputs_.active_device_name.length() > 0;
+
   // draw line two whenever the selected user's player reports a track,
   // regardless of which device or app started playback
   if (inputs_.now_playing.length() > 0) {
     const String song = inputs_.now_playing;
     l2_text_ = song;
-    const int width = textWidth(kFont10, song);
-    g_display.setClipWindow(0, 13, 127, 38);
-    // center short titles
-    if (width <= 128) {
-      l2_mode_ = "fit";
-      l2_x_ = (128 - width) / 2;
+    if (two_device) {
+      bool clipped = false;
+      const String shown = fitText(song, kFont8, kWidth, clipped);
+      const int width = textWidth(kFont8, shown);
+      g_display.setClipWindow(0, 13, 127, 22);
+      l2_mode_ = clipped ? "truncate" : "fit";
+      l2_x_ = (kWidth - width) / 2;
       l2_offset_ = 0;
-      textTopCenter(13, kFont10, song);
+      textTopCenter(13, kFont8, shown);
+      g_display.setMaxClipWindow();
     } else {
-      // marquee long titles
-      const uint32_t span = 128UL + static_cast<uint32_t>(width);
-      const uint32_t offset = (now / 50UL) % span;
-      const int x = 128 - static_cast<int>(offset);
-      l2_mode_ = "marquee";
-      l2_x_ = x;
-      l2_offset_ = static_cast<int>(offset);
-      drawScrolledString(13, kFont10, song, x);
+      const int width = textWidth(kFont10, song);
+      g_display.setClipWindow(0, 13, 127, 38);
+      // center short titles
+      if (width <= 128) {
+        l2_mode_ = "fit";
+        l2_x_ = (128 - width) / 2;
+        l2_offset_ = 0;
+        textTopCenter(13, kFont10, song);
+      } else {
+        // marquee long titles
+        const uint32_t span = 128UL + static_cast<uint32_t>(width);
+        const uint32_t offset = (now / 50UL) % span;
+        const int x = 128 - static_cast<int>(offset);
+        l2_mode_ = "marquee";
+        l2_x_ = x;
+        l2_offset_ = static_cast<int>(offset);
+        drawScrolledString(13, kFont10, song, x);
+      }
+      g_display.setMaxClipWindow();
     }
-    g_display.setMaxClipWindow();
   }
 
-  
+
   // draw line three
-  const bool two_device = inputs_.active_device_differs &&
-                          inputs_.active_device_name.length() > 0;
   l3_two_device_ = two_device;
-  l3_active_inverse_ = two_device;
+  l3_active_inverse_ = false;
   if (two_device) {
-    // the selected target and the external device that is actually playing
+    // top row is the device actually playing, marked by a filled play
+    // triangle; bottom row is where a cartridge would play. Both are plain
+    // white text on black, with the names aligned under the icon.
     l3_user_ = "";
     l3_device_ = device_label;
-    l3_target_row_ = "Target: ";
-    l3_target_row_ += device_label.length() > 0 ? device_label : String("none");
-    l3_target_clipped_ =
-        textWidth(kFont7, l3_target_row_) > kWidth;
+    const int name_x = 9;
     bool clipped = false;
-    l3_target_row_ = fitText(l3_target_row_, kFont7, kWidth, clipped);
-    l3_target_clipped_ = l3_target_clipped_ || clipped;
-    l3_target_y_ = 24;
-    l3_active_row_ = "Playing: ";
-    l3_active_row_ += inputs_.active_device_name;
-    l3_active_clipped_ = textWidth(kFont7, l3_active_row_) > kWidth;
-    l3_active_row_ = fitText(l3_active_row_, kFont7, kWidth, clipped);
+    l3_active_row_ = inputs_.active_device_name;
+    l3_active_clipped_ = textWidth(kFont7, l3_active_row_) > kWidth - name_x;
+    l3_active_row_ = fitText(l3_active_row_, kFont7, kWidth - name_x, clipped);
     l3_active_clipped_ = l3_active_clipped_ || clipped;
-    l3_active_y_ = 32;
+    l3_active_y_ = 23;
+    l3_target_row_ = device_label.length() > 0 ? device_label : String("none");
+    l3_target_clipped_ = textWidth(kFont7, l3_target_row_) > kWidth - name_x;
+    l3_target_row_ = fitText(l3_target_row_, kFont7, kWidth - name_x, clipped);
+    l3_target_clipped_ = l3_target_clipped_ || clipped;
+    l3_target_y_ = 32;
 
-    g_display.setClipWindow(0, 23, 127, 31);
-    textTop(0, l3_target_y_, kFont7, l3_target_row_);
+    g_display.setClipWindow(0, 22, 127, 31);
+    g_display.drawTriangle(0, 23, 0, 30, 6, 26);
+    textTop(name_x, l3_active_y_, kFont7, l3_active_row_);
     g_display.setMaxClipWindow();
-
-    // inverse video makes the playing row unmistakable
     g_display.setClipWindow(0, 31, 127, 40);
-    g_display.setDrawColor(1);
-    g_display.drawBox(0, 31, 128, 9);
-    g_display.setDrawColor(0);
-    textTop(0, l3_active_y_, kFont7, l3_active_row_);
-    g_display.setDrawColor(1);
+    textTop(name_x, l3_target_y_, kFont7, l3_target_row_);
     g_display.setMaxClipWindow();
   } else {
     l3_target_row_ = "";
@@ -2186,6 +2197,10 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(mirror_.l2_x);
   out += ",\"offset_px\":";
   out += String(mirror_.l2_offset);
+  out += ",\"font_px\":";
+  out += mirror_.l3_two_device ? "8" : "10";
+  out += ",\"bottom_y\":";
+  out += mirror_.l3_two_device ? "21" : "37";
   out += '}';
 
   // third status line
@@ -2217,6 +2232,7 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(mirror_.l3_active_y);
   out += ",\"playing_inverse\":";
   out += mirror_.l3_active_inverse ? "true" : "false";
+  out += ",\"playing_icon\":true,\"name_x\":9";
   out += ",\"target_clipped\":";
   out += mirror_.l3_target_clipped ? "true" : "false";
   out += ",\"playing_clipped\":";

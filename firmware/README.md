@@ -247,6 +247,12 @@ track. Their holds ramp volume in 2 percent steps per 200 ms. Holding Random and
 Repeat together shows the splash while both are held and hides it when either
 is released; a menu opened by the first hold is closed without commit.
 
+Transport and setting commands (play, pause, next, previous, volume, shuffle
+and repeat) follow the device that is actually playing, even when playback was
+started outside the device. A cartridge insert still targets the selected
+device. When no player state is known, commands fall back to the selected
+device.
+
 ## Display
 
 The display is a 128x64 SSD1306 OLED on I2C. The renderer refreshes every
@@ -269,7 +275,12 @@ Screens are selected by priority. The first active state wins:
 12. Status
 
 Status is the base screen. It shows the three-line playback and selection
-summary, with marquee text for long values. The user and device menus show up to
+summary, with marquee text for long values. When playback is active on a device
+other than the selected target, the song drops to the 5x8 font in the upper
+half of its band and the bottom band shows two plain 5x7 names: a filled play
+triangle with the actual device on top, and the selected target aligned below
+it. Otherwise the normal user/device line and full-size song are shown. The
+user and device menus show up to
 five populated entries, keep the selected entry in the center row, skip empty
 registry slots, and stop scrolling at either end. The splash shows the hostname,
 the device URL and the firmware version for 4 s after the first network join and

@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "config_store.h"
+#include "crash_breadcrumb.h"
 #include "log.h"
 #include "state_lock.h"
 
@@ -65,15 +66,58 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
+// map common UTF-8 accented Latin letters to their ASCII base so Portuguese
+// and Spanish names survive normalization
+char foldAccent(unsigned char lead, unsigned char trail) {
+  if (lead != 0xC3) {
+    return '\0';
+  }
+  switch (trail) {
+    case 0x81:
+    case 0xA1:
+      return 'a';
+    case 0x87:
+    case 0xA7:
+      return 'c';
+    case 0x89:
+    case 0xA9:
+      return 'e';
+    case 0x8D:
+    case 0xAD:
+      return 'i';
+    case 0x91:
+    case 0xB1:
+      return 'n';
+    case 0x93:
+    case 0xB3:
+      return 'o';
+    case 0x9A:
+    case 0xBA:
+    case 0x9C:
+    case 0xBC:
+      return 'u';
+    default:
+      return '\0';
+  }
+}
+
 // lowercase, drop punctuation and collapse repeated letters so spacing,
 // hyphens and a doubled x or s still match the known spellings
-String normalizeChristmasName(const String& input) {
+String normalizeSeasonalName(const String& input) {
   String out;
   out.reserve(input.length());
   char last = '\0';
   for (size_t i = 0; i < input.length(); ++i) {
+    unsigned char uc = static_cast<unsigned char>(input[i]);
     char c = input[i];
-    if (c >= 'A' && c <= 'Z') {
+    if (uc == 0xC3 && i + 1 < input.length()) {
+      const char folded =
+          foldAccent(uc, static_cast<unsigned char>(input[i + 1]));
+      if (folded != '\0') {
+        c = folded;
+        ++i;
+      }
+    } else if (c >= 'A' && c <= 'Z') {
       c = static_cast<char>(c - 'A' + 'a');
     }
     if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) {
@@ -90,8 +134,35 @@ String normalizeChristmasName(const String& input) {
 
 // return the matched variant, or an empty string
 String christmasVariantFor(const String& normalized) {
-  static const char* const kVariants[] = {"xmas", "christmas", "xristmas",
-                                          "xhirstmas", "xhristmas"};
+  static const char* const kVariants[] = {
+      "feliznatal", "navidad", "navideno", "navidena", "papanoel",
+      "xmas",       "christmas", "xristmas", "xhirstmas", "xhristmas",
+      "natal"};
+  for (const char* variant : kVariants) {
+    // keep "natal" from matching names such as Natalie
+    if (strcmp(variant, "natal") == 0) {
+      int pos = normalized.indexOf(variant);
+      while (pos >= 0) {
+        const size_t after = static_cast<size_t>(pos) + 5;
+        if (after >= normalized.length() || normalized[after] != 'i') {
+          return String(variant);
+        }
+        pos = normalized.indexOf(variant, static_cast<unsigned int>(pos + 1));
+      }
+      continue;
+    }
+    if (normalized.indexOf(variant) >= 0) {
+      return String(variant);
+    }
+  }
+  return String();
+}
+
+// return the matched new-year variant, or an empty string
+String newYearVariantFor(const String& normalized) {
+  static const char* const kVariants[] = {"newyear", "anonovo", "reveillon",
+                                          "reveilon", "anonuevo",
+                                          "nochevieja"};
   for (const char* variant : kVariants) {
     if (normalized.indexOf(variant) >= 0) {
       return String(variant);
@@ -440,10 +511,14 @@ void LedService::tick(uint32_t now) {
   }
   off_painted_ = false;
 
-  // the hidden seasonal pattern overrides the family and optimistic colour but
-  // sits below acknowledgement/rejection and the brightness setting
-  if (christmas_active_) {
+  // the hidden seasonal patterns override the family and optimistic colour but
+  // sit below acknowledgement/rejection and the brightness setting
+  if (seasonal_ == Seasonal::Christmas) {
     writeChristmas(now, brightness);
+    return;
+  }
+  if (seasonal_ == Seasonal::NewYear) {
+    writeNewYear(now, brightness);
     return;
   }
 
@@ -579,24 +654,48 @@ void LedService::clearTagFeedback() {
 void LedService::setActiveCartridge(const String& name) {
   StateGuard guard(__FILE__, __LINE__);
   active_cartridge_name_ = name;
-  christmas_normalized_ = normalizeChristmasName(name);
-  christmas_variant_ = christmasVariantFor(christmas_normalized_);
-  christmas_active_ = christmas_variant_.length() > 0;
-  if (christmas_active_) {
-    log_->info("LED", "seasonal pattern armed for cartridge '%s' (matched %s)",
-               active_cartridge_name_.c_str(), christmas_variant_.c_str());
+  const String normalized = normalizeSeasonalName(name);
+  christmas_normalized_ = normalized;
+  newyear_normalized_ = normalized;
+  christmas_variant_ = christmasVariantFor(normalized);
+  newyear_variant_ = newYearVariantFor(normalized);
+  Seasonal next = Seasonal::None;
+  if (christmas_variant_.length() > 0) {
+    next = Seasonal::Christmas;
+    newyear_variant_ = "";
+  } else if (newyear_variant_.length() > 0) {
+    next = Seasonal::NewYear;
+  } else {
+    christmas_normalized_ = "";
+    newyear_normalized_ = "";
+  }
+  if (next != seasonal_) {
+    seasonal_ = next;
+    if (next == Seasonal::Christmas) {
+      log_->info("LED",
+                 "seasonal pattern armed for cartridge '%s' (matched %s, "
+                 "christmas)",
+                 active_cartridge_name_.c_str(), christmas_variant_.c_str());
+    } else if (next == Seasonal::NewYear) {
+      log_->info("LED",
+                 "seasonal pattern armed for cartridge '%s' (matched %s, "
+                 "new year)",
+                 active_cartridge_name_.c_str(), newyear_variant_.c_str());
+    }
   }
 }
 
 void LedService::clearActiveCartridge() {
   StateGuard guard(__FILE__, __LINE__);
-  if (christmas_active_) {
+  if (seasonal_ != Seasonal::None) {
     log_->debug("LED", "seasonal pattern cleared");
   }
   active_cartridge_name_ = "";
   christmas_normalized_ = "";
   christmas_variant_ = "";
-  christmas_active_ = false;
+  newyear_normalized_ = "";
+  newyear_variant_ = "";
+  seasonal_ = Seasonal::None;
 }
 
 void LedService::setEnabled(bool enabled) {
@@ -669,8 +768,49 @@ void LedService::writeChristmas(uint32_t now, uint8_t brightness) {
   strip_.show();
   last_write_ms_ = now;
   last_on_ = true;
-  last_christmas_ = true;
+  last_seasonal_ = Seasonal::Christmas;
   last_base_ = static_cast<float>(brightness) / 100.0f;
+  last_wave0_ = 0.0f;
+  last_breath0_ = 0.0f;
+  last_drift0_ = 0.0f;
+  last_heat0_ = 0.0f;
+}
+
+void LedService::writeNewYear(uint32_t now, uint8_t brightness) {
+  // soft white base with sparse warm-gold twinkles. The white stays around a
+  // quarter of the configured level; each pixel blinks on its own period so
+  // the pattern is irregular and never synchronized.
+  const float base = static_cast<float>(brightness) / 100.0f;
+  const uint8_t white = toByte(base * 0.25f * 255.0f);
+  for (uint8_t i = 0; i < pixel_count_; ++i) {
+    const float period = 1800.0f * rate_[i];
+    float t =
+        static_cast<float>(now % static_cast<uint32_t>(period)) / period +
+        phase_[i] + drift_[i];
+    t -= floorf(t);
+    float twinkle = 0.0f;
+    if (t < 0.08f) {
+      twinkle = sinf(kPi * (t / 0.08f));
+    }
+    uint8_t r = white;
+    uint8_t g = white;
+    uint8_t b = white;
+    if (twinkle > 0.0f) {
+      const float level = base * twinkle;
+      r = toByte(level * 255.0f);
+      g = toByte(level * 196.0f);  // warm gold
+      b = 0;
+    }
+    last_rgb_[i][0] = r;
+    last_rgb_[i][1] = g;
+    last_rgb_[i][2] = b;
+    strip_.setPixelColor(i, r, g, b);
+  }
+  strip_.show();
+  last_write_ms_ = now;
+  last_on_ = true;
+  last_seasonal_ = Seasonal::NewYear;
+  last_base_ = base;
   last_wave0_ = 0.0f;
   last_breath0_ = 0.0f;
   last_drift0_ = 0.0f;
@@ -794,7 +934,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
   last_on_ = true;
   last_family_ = family;
   last_base_ = base;
-  last_christmas_ = false;
+  last_seasonal_ = Seasonal::None;
 }
 
 void LedService::writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b) {
@@ -808,7 +948,7 @@ void LedService::writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b) {
   strip_.show();
   last_write_ms_ = now;
   last_on_ = true;
-  last_christmas_ = false;
+  last_seasonal_ = Seasonal::None;
 }
 
 void LedService::paintBlack(uint32_t now) {
@@ -828,7 +968,7 @@ void LedService::paintBlack(uint32_t now) {
   last_breath0_ = 0.0f;
   last_drift0_ = 0.0f;
   last_heat0_ = 0.0f;
-  last_christmas_ = false;
+  last_seasonal_ = Seasonal::None;
 }
 
 void LedService::resetTransitions() {
@@ -956,15 +1096,23 @@ String LedService::debugJson() const {
   }
   out += '}';
 
-  // report the hidden seasonal trigger, if any
+  // report the hidden seasonal triggers, if any
   out += ",\"christmas\":{\"active\":";
-  out += christmas_active_ ? "true" : "false";
+  out += seasonal_ == Seasonal::Christmas ? "true" : "false";
   out += ",\"name\":\"";
   appendEscaped(out, active_cartridge_name_);
   out += "\",\"normalized\":\"";
   appendEscaped(out, christmas_normalized_);
   out += "\",\"matched\":\"";
   appendEscaped(out, christmas_variant_);
+  out += "\"},\"new_year\":{\"active\":";
+  out += seasonal_ == Seasonal::NewYear ? "true" : "false";
+  out += ",\"name\":\"";
+  appendEscaped(out, active_cartridge_name_);
+  out += "\",\"normalized\":\"";
+  appendEscaped(out, newyear_normalized_);
+  out += "\",\"matched\":\"";
+  appendEscaped(out, newyear_variant_);
   out += "\"}";
 
   // report brightness and playback state
@@ -1034,7 +1182,9 @@ String LedService::debugJson() const {
   out += "\",\"base\":";
   appendFixed(out, last_base_, 3);
   out += ",\"christmas\":";
-  out += last_christmas_ ? "true" : "false";
+  out += last_seasonal_ == Seasonal::Christmas ? "true" : "false";
+  out += ",\"new_year\":";
+  out += last_seasonal_ == Seasonal::NewYear ? "true" : "false";
   out += ",\"wave_p0\":";
   appendFixed(out, last_wave0_, 4);
   out += ",\"breath_p0\":";

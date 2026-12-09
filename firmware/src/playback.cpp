@@ -9,6 +9,7 @@
 #include "display.h"
 #include "json_util.h"
 #include "led.h"
+#include "crash_breadcrumb.h"
 #include "log.h"
 #include "memory_guard.h"
 #include "nvs_guard.h"
@@ -955,14 +956,28 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
 
   // the status screen shows the selected target and the actual playing device
   // when an external session is active on a different device
-  const bool active_differs =
-      playing && state.valid && state.device_id.length() > 0 &&
-      target_.id.length() > 0 && state.device_id != target_.id;
-  const String active_name =
-      active_differs
-          ? (state.device_name.length() > 0 ? state.device_name : state.device_id)
-          : String();
-  display_->setActivePlaybackDevice(active_name, active_differs);
+  {
+    CrashBreadcrumb::Guard crumb("display_active", "main");
+    const bool active_differs =
+        playing && state.valid && state.device_id.length() > 0 &&
+        target_.id.length() > 0 && state.device_id != target_.id;
+    String active_name;
+    if (active_differs) {
+      active_name = state.device_name.length() > 0 ? state.device_name
+                                                  : state.device_id;
+      // prefer the device alias so the screen matches the Devices tab
+      if (registries_ != nullptr) {
+        for (int i = 0; i < Registries::kDeviceCount; ++i) {
+          const DeviceRecord record = registries_->deviceAt(i);
+          if (record.source[0] != '\0' && active_name == record.source) {
+            active_name = record.displayName();
+            break;
+          }
+        }
+      }
+    }
+    display_->setActivePlaybackDevice(active_name, active_differs);
+  }
   // external playback can arm the seasonal pattern just like a cartridge
   syncExternalCartridge(state);
 
@@ -1192,6 +1207,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
 }
 
 void PlaybackController::onDevices(const SpotifyResult& result) {
+  CrashBreadcrumb::Guard crumb("play_devices", "main");
   ++state_revision_;
   devices_last_ms_ = millis();
   // keep the last known devices on error
@@ -1258,6 +1274,7 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
 }
 
 void PlaybackController::onPlaylistName(const SpotifyResult& result) {
+  CrashBreadcrumb::Guard crumb("playlist_result", "main");
   // a result for an older context must not overwrite the current name
   if (result.context_uri.length() == 0 ||
       result.context_uri != external_context_uri_) {
@@ -1283,6 +1300,7 @@ void PlaybackController::onPlaylistName(const SpotifyResult& result) {
 }
 
 void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) {
+  CrashBreadcrumb::Guard crumb("cartridge_sync", "main");
   const bool playing = state.valid && state.playing;
   if (!playing) {
     // stop: clear once on the falling edge, even if the tag path set the name
@@ -1318,6 +1336,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
 
   if (uri != external_context_uri_) {
     // a new context resets the one cached name
+    const bool had_previous = external_context_uri_.length() > 0;
     external_context_uri_ = uri;
     external_context_name_ = "";
     external_context_pending_ = false;
@@ -1343,6 +1362,11 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
     }
 
     if (uri.startsWith("spotify:playlist:")) {
+      // do not leave the previous seasonal pattern on an unresolved context
+      if (had_previous) {
+        external_cartridge_name_ = "";
+        led_->clearActiveCartridge();
+      }
       external_context_pending_ = true;
       maybeFetchContextName();
     } else {
@@ -2974,6 +2998,35 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
       return false;
     }
     return setRepeatNow(static_cast<uint8_t>(value), message);
+  }
+  // debug-only state injection for the two-device display and routing checks
+  if (op == "inject_player") {
+    auto boolMember = [&](const char* key, bool fallback) {
+      const JsonValue* value = root->get(key);
+      return value != nullptr && value->type == JsonValue::kBool
+                 ? value->boolean
+                 : fallback;
+    };
+    SpotifyPlayerState state;
+    state.valid = boolMember("valid", true);
+    state.playing = boolMember("playing", true);
+    state.device_id = jsonString(root->get("device_id"), "");
+    state.device_name = jsonString(root->get("device_name"), "");
+    state.track_name = jsonString(root->get("track"), "Injected Track");
+    state.artist_name = jsonString(root->get("artist"), "");
+    state.context_uri = jsonString(root->get("context"), "");
+    state.volume_percent =
+        static_cast<int>(jsonLong(root->get("volume"), -1));
+    applyPlayerState(state);
+    message = "player state injected";
+    return true;
+  }
+  if (op == "command_route") {
+    const String id = commandDeviceId();
+    const String name = commandDeviceName(id);
+    message = String("command device ") +
+              (name.length() > 0 ? name : String("unknown")) + " (" + id + ")";
+    return true;
   }
   // status and refresh operations
   if (op == "poll") {
