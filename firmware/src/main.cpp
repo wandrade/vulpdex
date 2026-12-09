@@ -2652,6 +2652,8 @@ void appendSettingsFields(String& body) {
   body += static_cast<unsigned>(cfg.led_brightness);
   body += ",\"led_count\":";
   body += static_cast<unsigned>(cfg.led_count);
+  body += ",\"led_progress_bar\":";
+  body += boolJson(cfg.led_progress_bar);
   body += ",\"stored_volume\":";
   body += String(cfg.stored_volume, 2);
   body += ",\"shuffle\":";
@@ -2693,6 +2695,8 @@ struct SettingsValues {
   long led_brightness = 0;
   bool has_led_count = false;
   long led_count = 0;
+  bool has_led_progress_bar = false;
+  bool led_progress_bar = false;
   bool has_led_palette = false;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {};
   bool has_stored_volume = false;
@@ -2874,6 +2878,17 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.led_count = value;
   }
 
+  const JsonValue* led_progress_bar = node->get("led_progress_bar");
+  if (led_progress_bar != nullptr) {
+    if (led_progress_bar->type != JsonValue::kBool) {
+      field = "led_progress_bar";
+      reason = "must be true or false";
+      return false;
+    }
+    values.has_led_progress_bar = true;
+    values.led_progress_bar = led_progress_bar->boolean;
+  }
+
   const JsonValue* palette = node->get("led_palette");
   if (palette != nullptr) {
     if (!palette->isObject()) {
@@ -2976,6 +2991,9 @@ bool applySettingsValues(const SettingsValues& values) {
   }
   if (values.has_led_count) {
     ok = config.setLedCount(static_cast<uint8_t>(values.led_count)) && ok;
+  }
+  if (values.has_led_progress_bar) {
+    ok = config.setLedProgressBar(values.led_progress_bar) && ok;
   }
   if (values.has_led_palette) {
     ok = config.setLedPalette(values.led_palette) && ok;
@@ -3100,6 +3118,14 @@ void handleSettingsPut() {
   if (values.has_led_count) {
     appendAppliedNumber(body, first, "led_count",
                         static_cast<long>(config.config().led_count));
+  }
+  if (values.has_led_progress_bar) {
+    if (!first) {
+      body += ',';
+    }
+    first = false;
+    body += "\"led_progress_bar\":";
+    body += boolJson(config.config().led_progress_bar);
   }
   if (values.has_led_palette) {
     if (!first) {
@@ -3371,6 +3397,8 @@ String buildConfigDocument() {
   out += static_cast<unsigned>(cfg.led_brightness);
   out += ",\"led_count\":";
   out += static_cast<unsigned>(cfg.led_count);
+  out += ",\"led_progress_bar\":";
+  out += boolJson(cfg.led_progress_bar);
   out += ",\"stored_volume\":";
   out += String(cfg.stored_volume, 2);
   out += ",\"shuffle\":";

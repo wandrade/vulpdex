@@ -63,6 +63,7 @@ struct DeviceConfig {
   uint8_t repeat = 0;
   bool web_pin_enabled = false;
   uint8_t led_count = LedConfig::kDefaultCount;
+  bool led_progress_bar = true;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {
       {0xFF2A00u, 0xFFB000u},
       {0x00FFFFu, 0x00BEFFu},
@@ -93,6 +94,7 @@ class ConfigStore {
   bool setPlayMode(uint8_t value);
   bool setLedBrightness(uint8_t value);
   bool setLedCount(uint8_t value);
+  bool setLedProgressBar(bool value);
   bool setLedPalette(
       const uint32_t palette[LedConfig::kAnimationCount][2]);
   bool setStoredVolume(float value);

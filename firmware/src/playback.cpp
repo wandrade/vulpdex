@@ -992,6 +992,7 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     display_->setNowPlaying(text);
   }
   display_->setPlaybackProgress(state.progress_ms, state.duration_ms);
+  led_->setPlaybackProgress(state.progress_ms, state.duration_ms, playing);
   led_->setPlaybackPlaying(playing);
 
   // the status screen shows the selected target and the actual playing device
@@ -2145,12 +2146,15 @@ void PlaybackController::maybePoll() {
     return;
   }
   uint32_t now = millis();
-  if (next_poll_ms_ != 0 && static_cast<int32_t>(now - next_poll_ms_) < 0) {
+  // the LED progress bar asks for a prompt poll as the song reaches its end
+  const bool end_of_song = led_->takeEndPollRequest();
+  if (!end_of_song && next_poll_ms_ != 0 &&
+      static_cast<int32_t>(now - next_poll_ms_) < 0) {
     return;
   }
   // poll faster while something is playing, slower after transport failures
   uint32_t interval = pollIntervalMs();
-  if (have_polled_ && (now - last_poll_ms_) < interval) {
+  if (!end_of_song && have_polled_ && (now - last_poll_ms_) < interval) {
     return;
   }
   if (rateLimited(now)) {

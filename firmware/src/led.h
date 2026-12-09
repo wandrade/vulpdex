@@ -44,6 +44,10 @@ class LedService {
 
   // follow real playback state
   void setPlaybackPlaying(bool playing);
+  // song progress for the playback progress filter
+  void setPlaybackProgress(long progress_ms, long duration_ms, bool playing);
+  // true once when the song is about to end, so playback can poll early
+  bool takeEndPollRequest();
 
   // show an expected family before playback confirms
   void onOptimisticPlay(bool playing, uint8_t play_mode);
@@ -131,6 +135,14 @@ class LedService {
 
   // playback state and derived family
   bool playing_ = false;
+  // local clock for the song progress bar; rebased on every player poll
+  bool progress_valid_ = false;
+  bool progress_playing_ = false;
+  uint32_t progress_base_ms_ = 0;
+  uint32_t progress_base_at_ = 0;
+  uint32_t progress_duration_ms_ = 0;
+  bool end_poll_requested_ = false;
+  bool end_poll_fired_ = false;
   uint8_t play_mode_cache_ = 0;
   uint8_t derived_family_ = kFamilyIdle;
 

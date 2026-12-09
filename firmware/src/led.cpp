@@ -417,11 +417,17 @@ void LedService::rebuildPalette() {
     // scale the colour up in value instead of mixing toward white, so the
     // chosen hue survives at every ring stop.
     memcpy(palette_[anim][0], a, sizeof(a));
-    lightenColor(a, 0.45f, palette_[anim][1]);
-    lightenColor(b, 0.45f, palette_[anim][2]);
+    // light tones lift the value and pull toward the other main, so the ring
+    // spans a wider hue range instead of fading toward white
+    float la[3];
+    float lb[3];
+    lightenColor(a, 0.35f, la);
+    lightenColor(b, 0.35f, lb);
+    mixColor(la, b, 0.25f, palette_[anim][1]);
+    mixColor(lb, a, 0.25f, palette_[anim][2]);
     memcpy(palette_[anim][3], b, sizeof(b));
-    darkenColor(b, 0.55f, palette_[anim][4]);
-    darkenColor(a, 0.55f, palette_[anim][5]);
+    darkenColor(b, 0.65f, palette_[anim][4]);
+    darkenColor(a, 0.65f, palette_[anim][5]);
   }
 }
 
@@ -572,6 +578,31 @@ uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
     default:
       return kFamilyNormal;
   }
+}
+
+void LedService::setPlaybackProgress(long progress_ms, long duration_ms,
+                                     bool playing) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (duration_ms <= 0 || progress_ms < 0) {
+    progress_valid_ = false;
+    return;
+  }
+  progress_base_ms_ = static_cast<uint32_t>(progress_ms);
+  progress_base_at_ = millis();
+  progress_duration_ms_ = static_cast<uint32_t>(duration_ms);
+  progress_playing_ = playing;
+  progress_valid_ = true;
+  // a new or restarted track re-arms the end-of-song poll
+  if (progress_base_ms_ + 2000U < progress_duration_ms_) {
+    end_poll_fired_ = false;
+  }
+}
+
+bool LedService::takeEndPollRequest() {
+  StateGuard guard(__FILE__, __LINE__);
+  const bool due = end_poll_requested_;
+  end_poll_requested_ = false;
+  return due;
 }
 
 void LedService::setPlaybackPlaying(bool playing) {
@@ -838,6 +869,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
   const uint8_t animation = family - kFamilyIdle;
   const float base = static_cast<float>(brightness) / 100.0f;
   const bool fire = family == kFamilyIdle;
+  const bool progress_bar = config_->config().led_progress_bar;
 
   for (uint8_t i = 0; i < pixel_count_; ++i) {
     const float period_mult = rate_[i];
@@ -931,9 +963,41 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
     }
 
     // scale the colour and write the pixel
-    const uint8_t r8 = toByte(r * level * 255.0f);
-    const uint8_t g8 = toByte(g * level * 255.0f);
-    const uint8_t b8 = toByte(b * level * 255.0f);
+    float mask = 1.0f;
+    if (!fire && progress_bar && progress_valid_ &&
+        progress_duration_ms_ > 0) {
+      const uint32_t position =
+          progress_base_ms_ +
+          (progress_playing_ ? now - progress_base_at_ : 0U);
+      float progress =
+          static_cast<float>(position) /
+          static_cast<float>(progress_duration_ms_);
+      if (progress > 1.0f) {
+        progress = 1.0f;
+      }
+      // ask playback for a prompt poll as the song reaches its end
+      if (progress_playing_ && !end_poll_fired_ &&
+          position + 1000U >= progress_duration_ms_) {
+        end_poll_fired_ = true;
+        end_poll_requested_ = true;
+      }
+      // the first LED is always on; the rest fill in by whole buckets and the
+      // bucket in progress brightens as it fills
+      if (i > 0) {
+        const float bucket = 1.0f / static_cast<float>(pixel_count_);
+        const float start = static_cast<float>(i) * bucket;
+        if (progress <= start) {
+          mask = 0.0f;
+        } else if (progress >= start + bucket) {
+          mask = 1.0f;
+        } else {
+          mask = (progress - start) / bucket;
+        }
+      }
+    }
+    const uint8_t r8 = toByte(r * level * mask * 255.0f);
+    const uint8_t g8 = toByte(g * level * mask * 255.0f);
+    const uint8_t b8 = toByte(b * level * mask * 255.0f);
 
     last_rgb_[i][0] = r8;
     last_rgb_[i][1] = g8;

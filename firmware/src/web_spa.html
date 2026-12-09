@@ -334,6 +334,7 @@ a{color:var(--accent)}
 <label>LEDs<input id="led-count" type="number" min="1" max="64" step="1"></label>
 <label>Brightness <span id="led-brightness-out" class="muted"></span><input id="led-brightness" type="range" min="0" max="100" step="1"></label>
 </div>
+<label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="led-progress-bar" type="checkbox"> Music progress bar</label>
 </div>
 <div class="card"><h2>Colors</h2>
 <div class="scroll">
@@ -1587,6 +1588,9 @@ function applyLedServerSettings(s) {
     $('led-brightness').value = s.led_brightness;
     ledServer.brightness = Number(s.led_brightness);
   }
+  if (s.led_progress_bar != null) {
+    $('led-progress-bar').checked = !!s.led_progress_bar;
+  }
   const p = s.led_palette || {};
   for (const anim of LED_ANIMS) {
     for (const slot of ['a', 'b']) {
@@ -1644,7 +1648,7 @@ async function applyLedNow() {
   }
   ledApplyInFlight = true;
   try {
-    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_brightness: brightness, led_palette: palette}})});
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_brightness: brightness, led_progress_bar: $('led-progress-bar').checked, led_palette: palette}})});
     const s = j.settings || {};
     // update the stored values only; never write back into controls mid-drag
     if (s.led_count != null) ledServer.count = Number(s.led_count);
@@ -2475,6 +2479,7 @@ $('led-count').addEventListener('input', () => { renderLedPreview(); queueLedApp
 $('led-count').addEventListener('change', () => queueLedApply(true));
 $('led-brightness').addEventListener('input', () => { updateLedBrightnessLabel(); queueLedApply(false); });
 $('led-brightness').addEventListener('change', () => queueLedApply(true));
+$('led-progress-bar').addEventListener('change', () => queueLedApply(true));
 for (const anim of LED_ANIMS) {
   for (const slot of ['a', 'b']) {
     $('led-' + anim + '-' + slot).addEventListener('input', () => {
