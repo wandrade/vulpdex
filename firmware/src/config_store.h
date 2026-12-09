@@ -44,10 +44,10 @@ constexpr uint8_t kDefaultCount = 26;
 constexpr uint8_t kAnimationCount = 4;
 // two main colours per animation, in animation order
 constexpr uint32_t kDefaultPalette[kAnimationCount][2] = {
-    {0xFF2A00u, 0xFFB000u},  // idle: red-orange and amber/yellow
-    {0x00FFFFu, 0x00BEFFu},  // normal: cyan and azure
-    {0x8000FFu, 0xAA00DCu},  // random: violet and orchid
-    {0x0000FFu, 0x005AFFu},  // enhanced: blue and electric blue
+    {0xFF0000u, 0xE16D0Eu},  // idle: red and ember orange
+    {0x00FFFFu, 0x00FF40u},  // normal: cyan and green
+    {0x8000FFu, 0x2C14E1u},  // random: violet and deep blue
+    {0xFF00AEu, 0x00FF04u},  // enhanced: magenta and green
 };
 }  // namespace LedConfig
 
@@ -65,10 +65,10 @@ struct DeviceConfig {
   uint8_t led_count = LedConfig::kDefaultCount;
   bool led_progress_bar = true;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {
-      {0xFF2A00u, 0xFFB000u},
-      {0x00FFFFu, 0x00BEFFu},
-      {0x8000FFu, 0xAA00DCu},
-      {0x0000FFu, 0x005AFFu},
+      {0xFF0000u, 0xE16D0Eu},
+      {0x00FFFFu, 0x00FF40u},
+      {0x8000FFu, 0x2C14E1u},
+      {0xFF00AEu, 0x00FF04u},
   };
 };
 
