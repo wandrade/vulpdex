@@ -20,6 +20,10 @@ class LedService {
   static constexpr uint32_t kOptimisticMs = 5000;
   static constexpr uint32_t kPulseHalfMs = 250;
   static constexpr uint8_t kPulseCount = 3;
+  // green config-tag acknowledgement: two short blinks
+  static constexpr uint32_t kAckOnMs = 100;
+  static constexpr uint32_t kAckOffMs = 50;
+  static constexpr uint8_t kAckBlinks = 2;
 
   // animations shown on the strip
   enum Family : uint8_t {

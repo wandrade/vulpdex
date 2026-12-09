@@ -806,8 +806,7 @@ bool TagHandler::handleResume(const String& uid) {
     log_->warn("TAGS", "resume refused: %s", message.c_str());
     return false;
   }
-  // accept the tag immediately: green ack and an optimistic display start
-  acknowledgeFor(uid, millis());
+  // accept the tag immediately: optimistic display start
   display_->setPlaybackState("playing");
   last_tag_ = uid;
   led_->clearActiveCartridge();
@@ -907,8 +906,7 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
                message.c_str());
     return false;
   }
-  // accept the tag immediately: green ack and an optimistic display start
-  acknowledgeFor(uid, millis());
+  // accept the tag immediately: optimistic display start
   display_->setPlaybackState("playing");
   display_->setNowPlaying(name.length() > 0 ? name : String("Starting..."));
   // record the mapping after a successful start

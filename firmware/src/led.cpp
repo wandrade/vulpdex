@@ -475,12 +475,24 @@ void LedService::tick(uint32_t now) {
                 static_cast<unsigned long>(kOptimisticMs));
   }
 
+  // a green config-tag ack is exactly two short blinks, then it clears
+  if (ack_active_ &&
+      now - ack_start_ms_ >=
+          kAckOnMs * kAckBlinks + kAckOffMs * (kAckBlinks - 1)) {
+    ack_active_ = false;
+    ack_last_on_ = false;
+    log_->debug("LED", "acknowledgement finished after %lu ms",
+                static_cast<unsigned long>(now - ack_start_ms_));
+  }
+
   // blink the active acknowledgement or rejection pattern first
   if (reject_active_ || ack_active_) {
     const uint8_t kind = reject_active_ ? 2 : 1;
     const uint32_t start = reject_active_ ? reject_start_ms_ : ack_start_ms_;
     const uint32_t elapsed = now - start;
-    const bool on = pulseOn(elapsed);
+    const bool on = reject_active_
+                        ? pulseOn(elapsed)
+                        : (elapsed % (kAckOnMs + kAckOffMs)) < kAckOnMs;
     bool& last_on = reject_active_ ? reject_last_on_ : ack_last_on_;
     if (on != last_on) {
       last_on = on;
@@ -1159,9 +1171,12 @@ String LedService::debugJson() const {
   out += ",\"elapsed_ms\":";
   out += static_cast<unsigned long>(ack_elapsed);
   out += ",\"on\":";
-  out += ack_active_ && pulseOn(ack_elapsed) ? "true" : "false";
-  out += ",\"solid_at_ms\":";
-  out += static_cast<unsigned long>(kPulseHalfMs * 2U * kPulseCount);
+  out += ack_active_ && (ack_elapsed % (kAckOnMs + kAckOffMs)) < kAckOnMs
+             ? "true"
+             : "false";
+  out += ",\"end_at_ms\":";
+  out += static_cast<unsigned long>(
+      kAckOnMs * kAckBlinks + kAckOffMs * (kAckBlinks - 1));
   out += '}';
 
   // report rejection pulse state
