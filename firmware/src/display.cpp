@@ -1737,18 +1737,39 @@ void DisplayService::renderLockout(uint32_t now) {
     g_display.drawLine(100 + dx, 24, 97 + dx, 28);
     g_display.drawLine(100 + dx, 24, 103 + dx, 28);
   } else {
-    // two speaker icons facing each other; each emits a music note that
-    // travels to the center, collides and sparks, then repeats
+    // two volume-high style speakers facing each other: cabinet, horn and
+    // sound-wave arcs. Each emits a music note that travels to the center,
+    // collides and sparks, then repeats.
     const uint32_t cycle = now % 1200UL;
     const bool spark = cycle >= 900UL;
-    g_display.drawFrame(6 - dx, 10, 8, 12);
-    g_display.drawTriangle(14 - dx, 8, 14 - dx, 24, 21 - dx, 16);
-    g_display.drawFrame(114 + dx, 10, 8, 12);
-    g_display.drawTriangle(114 + dx, 8, 114 + dx, 24, 107 + dx, 16);
+    // left speaker, facing right
+    g_display.drawBox(7 - dx, 13, 4, 6);
+    g_display.drawLine(11 - dx, 13, 17 - dx, 10);
+    g_display.drawLine(17 - dx, 10, 17 - dx, 22);
+    g_display.drawLine(17 - dx, 22, 11 - dx, 19);
+    g_display.drawLine(11 - dx, 19, 11 - dx, 13);
+    g_display.drawLine(19 - dx, 12, 21 - dx, 14);
+    g_display.drawLine(21 - dx, 14, 21 - dx, 18);
+    g_display.drawLine(21 - dx, 18, 19 - dx, 20);
+    g_display.drawLine(22 - dx, 10, 24 - dx, 13);
+    g_display.drawLine(24 - dx, 13, 24 - dx, 19);
+    g_display.drawLine(24 - dx, 19, 22 - dx, 22);
+    // right speaker, facing left
+    g_display.drawBox(117 + dx, 13, 4, 6);
+    g_display.drawLine(117 + dx, 13, 111 + dx, 10);
+    g_display.drawLine(111 + dx, 10, 111 + dx, 22);
+    g_display.drawLine(111 + dx, 22, 117 + dx, 19);
+    g_display.drawLine(117 + dx, 19, 117 + dx, 13);
+    g_display.drawLine(109 + dx, 12, 107 + dx, 14);
+    g_display.drawLine(107 + dx, 14, 107 + dx, 18);
+    g_display.drawLine(107 + dx, 18, 109 + dx, 20);
+    g_display.drawLine(106 + dx, 10, 104 + dx, 13);
+    g_display.drawLine(104 + dx, 13, 104 + dx, 19);
+    g_display.drawLine(104 + dx, 19, 106 + dx, 22);
     if (!spark) {
       const int travel = static_cast<int>((cycle * 38UL) / 900UL);
-      const int left_note_x = 24 + travel;
-      const int right_note_x = 104 - travel;
+      const int left_note_x = 26 + travel;
+      const int right_note_x = 102 - travel;
       g_display.drawDisc(left_note_x, 14, 2);
       g_display.drawLine(left_note_x + 2, 14, left_note_x + 2, 8);
       g_display.drawDisc(right_note_x, 18, 2);
