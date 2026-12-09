@@ -43,6 +43,9 @@ JsonDoc::~JsonDoc() { delete root_; }
 
 namespace {
 
+// every node allocation is allowed to fail without aborting
+JsonValue* allocValue() { return new (std::nothrow) JsonValue(); }
+
 // recursive descent json parser
 class Parser {
  public:
@@ -121,7 +124,11 @@ class Parser {
   }
 
   JsonValue* parseObject(int depth, String& error) {
-    JsonValue* value = new JsonValue();
+    JsonValue* value = allocValue();
+    if (value == nullptr) {
+      error = "out of memory";
+      return nullptr;
+    }
     value->type = JsonValue::kObject;
     ++pos_;  
     skipWhitespace();
@@ -156,7 +163,12 @@ class Parser {
         return nullptr;
       }
       // store the member and continue after a comma
-      value->members.emplace_back(key, child);
+      if (!value->members.emplace_back(key, child)) {
+        error = "out of memory";
+        delete child;
+        delete value;
+        return nullptr;
+      }
       skipWhitespace();
       if (pos_ < s_.length() && s_[pos_] == ',') {
         ++pos_;
@@ -173,7 +185,11 @@ class Parser {
   }
 
   JsonValue* parseArray(int depth, String& error) {
-    JsonValue* value = new JsonValue();
+    JsonValue* value = allocValue();
+    if (value == nullptr) {
+      error = "out of memory";
+      return nullptr;
+    }
     value->type = JsonValue::kArray;
     ++pos_;  
     skipWhitespace();
@@ -189,7 +205,12 @@ class Parser {
         delete value;
         return nullptr;
       }
-      value->items.push_back(child);
+      if (!value->items.push_back(child)) {
+        error = "out of memory";
+        delete child;
+        delete value;
+        return nullptr;
+      }
       skipWhitespace();
       if (pos_ < s_.length() && s_[pos_] == ',') {
         ++pos_;
@@ -206,8 +227,12 @@ class Parser {
   }
 
   JsonValue* parseString(String& error) {
-    ++pos_;  
-    JsonValue* value = new JsonValue();
+    ++pos_;
+    JsonValue* value = allocValue();
+    if (value == nullptr) {
+      error = "out of memory";
+      return nullptr;
+    }
     value->type = JsonValue::kString;
     if (!parseStringBody(value->text, error)) {
       delete value;
@@ -329,7 +354,11 @@ class Parser {
   }
 
   JsonValue* parseLiteral(String& error) {
-    JsonValue* value = new JsonValue();
+    JsonValue* value = allocValue();
+    if (value == nullptr) {
+      error = "out of memory";
+      return nullptr;
+    }
     if (s_.startsWith("true", pos_)) {
       value->type = JsonValue::kBool;
       value->boolean = true;
@@ -371,7 +400,11 @@ class Parser {
       error = "invalid number";
       return nullptr;
     }
-    JsonValue* value = new JsonValue();
+    JsonValue* value = allocValue();
+    if (value == nullptr) {
+      error = "out of memory";
+      return nullptr;
+    }
     value->type = JsonValue::kNumber;
     value->number = s_.substring(start, pos_).toDouble();
     return value;

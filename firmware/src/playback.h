@@ -104,6 +104,9 @@ class PlaybackController : public DeviceSourceProvider,
 
   // status and debug entry points
   String statusJson();
+  // append the same status object to an existing json buffer to avoid a
+  // second multi-kilobyte temporary on the mqtt publish path
+  void appendStatusJson(String& out);
   bool debugCommand(const JsonValue* root, String& message);
 
   // true when spotify reports playback

@@ -2510,10 +2510,15 @@ bool PlaybackController::transferTo(const String& source_name,
 }
 
 String PlaybackController::statusJson() {
-  StateGuard guard(__FILE__, __LINE__);
   // build the json response
   String out;
   out.reserve(1600);
+  appendStatusJson(out);
+  return out;
+}
+
+void PlaybackController::appendStatusJson(String& out) {
+  StateGuard guard(__FILE__, __LINE__);
   out += "{\"available\":";
   out += available() ? "true" : "false";
   out += ",\"devices\":[";
@@ -2642,7 +2647,6 @@ String PlaybackController::statusJson() {
   out += "},\"last_error\":\"";
   appendEscaped(out, last_error_);
   out += "\"}";
-  return out;
 }
 
 bool PlaybackController::debugCommand(const JsonValue* root, String& message) {

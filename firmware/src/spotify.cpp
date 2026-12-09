@@ -9,6 +9,7 @@
 
 #include <utility>
 
+#include "crash_breadcrumb.h"
 #include "json_util.h"
 #include "log.h"
 #include "memory_guard.h"
@@ -40,6 +41,27 @@ bool statusOk(int status) {
 
 // accept only responses that carry json
 bool statusJsonOk(int status) { return status == 200; }
+
+// rate-limited heap trace for the request path. The task name makes it easy to
+// separate the worker from the web and mqtt tasks in the log.
+uint32_t g_last_heap_log_ms = 0;
+void logRequestHeap(LogService* log, const char* phase, const char* method,
+                    const String& path, uint32_t bytes) {
+  if (log == nullptr) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (g_last_heap_log_ms != 0 && now - g_last_heap_log_ms < 5000) {
+    return;
+  }
+  g_last_heap_log_ms = now;
+  log->debug("SPOT", "%s %s %s %uB free=%lu largest=%lu task=spotify",
+             phase != nullptr ? phase : "request",
+             method != nullptr ? method : "GET", path.c_str(),
+             static_cast<unsigned>(bytes),
+             static_cast<unsigned long>(ESP.getFreeHeap()),
+             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+}
 
 // map an operation to a short log label
 const char* opName(SpotifyOp op) {
@@ -1496,6 +1518,12 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
   }
   // one connect attempt per request; the caller owns any retry policy
   const String ip = cache.ip.toString();
+  log_->debug("SPOT",
+              "TLS connect begin %s at %s heap free=%lu largest=%lu "
+              "task=spotify",
+              host.c_str(), ip.c_str(),
+              static_cast<unsigned long>(ESP.getFreeHeap()),
+              static_cast<unsigned long>(ESP.getMaxAllocHeap()));
   if (!client.connect(cache.ip, 443, host.c_str(), kSpotifyCaBundle, nullptr,
                       nullptr)) {
     // keep the resolved address for the error report before invalidating
@@ -1584,6 +1612,11 @@ SpotifyClient::Result SpotifyClient::doRequest(
   }
 
   // pick the host cache and issue exactly one connect attempt
+  char crumb_op[32];
+  snprintf(crumb_op, sizeof(crumb_op), "spot %s %.16s", method_text.c_str(),
+           path_prefix.c_str());
+  CrashBreadcrumb::Guard crumb(crumb_op, "spotify");
+  logRequestHeap(log_, "begin", method_text.c_str(), path_prefix, 0);
   HostCache& cache = (host == kAccountsHost) ? accounts_cache_ : api_cache_;
   HTTPClient& http = (host == kAccountsHost) ? accounts_http_ : api_http_;
   String connect_error;
@@ -1787,6 +1820,8 @@ SpotifyClient::Result SpotifyClient::doRequest(
                 path_prefix.c_str(), result.status,
                 static_cast<unsigned long>(last_request_ms_));
   }
+  logRequestHeap(log_, "end", method_text.c_str(), path_prefix,
+                 static_cast<uint32_t>(result.body.length()));
   return result;
 }
 
@@ -2155,6 +2190,7 @@ bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
     error = result.transport ? String("HTTP ") + result.status : result.error;
     return false;
   }
+  CrashBreadcrumb::Guard guard("spot_parse_devices", "spotify");
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
@@ -2210,6 +2246,7 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   if (result.body.length() == 0) {
     return true;
   }
+  CrashBreadcrumb::Guard guard("spot_parse_player", "spotify");
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {

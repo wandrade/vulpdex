@@ -1691,8 +1691,9 @@ void DisplayService::renderStatus(uint32_t now) {
   g_display.setMaxClipWindow();
 
   
-  // draw line two for the current track
-  if (present && inputs_.now_playing.length() > 0) {
+  // draw line two whenever the selected user's player reports a track,
+  // regardless of which device or app started playback
+  if (inputs_.now_playing.length() > 0) {
     const String song = inputs_.now_playing;
     l2_text_ = song;
     const int width = textWidth(kFont10, song);

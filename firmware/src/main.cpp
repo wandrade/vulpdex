@@ -23,6 +23,7 @@
 #include "buttons.h"
 #include "config_store.h"
 #include "counter_store.h"
+#include "crash_breadcrumb.h"
 #include "display.h"
 #include "identity.h"
 #include "json_util.h"
@@ -837,6 +838,27 @@ void handleStatus() {
   body += static_cast<unsigned long>(MemoryGuard::lowEntries());
   body += ",\"polls_deferred\":";
   body += static_cast<unsigned long>(MemoryGuard::pollsDeferred());
+  CrashBreadcrumb::Marker crumb;
+  if (CrashBreadcrumb::last(crumb)) {
+    body += "},\"breadcrumb\":{\"seq\":";
+    body += static_cast<unsigned long>(crumb.seq);
+    body += ",\"running\":";
+    body += boolJson(crumb.running);
+    body += ",\"operation\":\"";
+    body += jsonEscape(crumb.operation);
+    body += "\",\"task\":\"";
+    body += jsonEscape(crumb.task);
+    body += "\",\"free\":";
+    body += static_cast<unsigned long>(crumb.free_heap);
+    body += ",\"largest\":";
+    body += static_cast<unsigned long>(crumb.largest);
+    body += ",\"writes\":";
+    body += static_cast<unsigned long>(CrashBreadcrumb::writes());
+    body += ",\"skipped\":";
+    body += static_cast<unsigned long>(CrashBreadcrumb::skipped());
+    body += ",\"write_failures\":";
+    body += static_cast<unsigned long>(CrashBreadcrumb::writeFailures());
+  }
   body += "},\"log\":{\"mask\":";
   body += static_cast<unsigned>(Log.mask());
   body += ",\"error\":";
@@ -5458,6 +5480,7 @@ void setup() {
   NvsGuard::begin(Log);
   BootGuard::begin(Log);
   MemoryGuard::begin(Log);
+  CrashBreadcrumb::begin(Log);
 #ifdef CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE
   Log.info("OTA", "bootloader rollback support enabled");
 #else
@@ -5586,7 +5609,7 @@ void setup() {
   
   // start mqtt and wifi
   mqtt.begin(Log, config, network, identity, notifications, reader, slots,
-             registries, selections, playback, tag_handler, led);
+             registries, selections, playback, tag_handler, led, spotify);
 
   network.begin(WIFI_SSID, WIFI_PASSWORD, AP_PASSWORD);
 

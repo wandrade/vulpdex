@@ -20,13 +20,14 @@ class ReaderService;
 class Registries;
 class SelectionStore;
 class SlotStore;
+class SpotifyClient;
 class TagHandler;
 
 // mqtt bridge for retained state and commands
 class MqttBridge {
  public:
   // client buffer and retry timing
-  static constexpr uint16_t kBufferSize = 8192;
+  static constexpr uint16_t kBufferSize = 4096;
   static constexpr uint32_t kMinBackoffMs = 1000;
   static constexpr uint32_t kMaxBackoffMs = 30000;
   static constexpr uint32_t kChangeCheckMs = 200;
@@ -34,12 +35,18 @@ class MqttBridge {
   static constexpr uint32_t kBrokerCacheMs = 600000;
   static constexpr uint32_t kTaskStack = 8192;
   static constexpr UBaseType_t kTaskPriority = 1;
+  // do not start a publish below this heap floor. The gate is deliberately
+  // stricter than MemoryGuard's low threshold so a large state payload never
+  // consumes the last block a TLS handshake needs.
+  static constexpr uint32_t kPublishMinFree = 28672;
+  static constexpr uint32_t kPublishMinLargest = 20480;
 
   void begin(LogService& log, ConfigStore& config, NetworkService& network,
              Identity& identity, NotificationService& notifications,
              ReaderService& reader, SlotStore& slots, Registries& registries,
              SelectionStore& selections, PlaybackController& playback,
-             TagHandler& tag_handler, LedService& led);
+             TagHandler& tag_handler, LedService& led,
+             SpotifyClient& spotify);
   // main-loop entry point; all socket work runs in the bridge task
   void loop();
 
@@ -73,6 +80,7 @@ class MqttBridge {
     uint32_t last_payload_bytes = 0;
     uint32_t max_payload_bytes = 0;
     uint32_t oversized_skips = 0;
+    uint32_t deferred_publishes = 0;
     uint32_t backoff_ms = kMinBackoffMs;
     uint16_t buffer_size = 0;
     String last_error;
@@ -100,7 +108,10 @@ class MqttBridge {
   String topicId() const;
   String topic(const char* suffix) const;
   String clientId() const;
-  String stateJson();
+  String& stateJson();
+  bool canPublishNow();
+  void noteDeferredPublish();
+  void logHeapSample(const char* phase, size_t bytes);
   bool publish(const String& topic, const String& payload, bool retained);
   bool publishBytes(const String& topic, const uint8_t* payload, size_t length,
                     bool retained);
@@ -109,7 +120,7 @@ class MqttBridge {
   void publishState();
   void publishSlots();
   void publishTables();
-  void publishDiscovery();
+  bool publishDiscovery();
   void clearDiscovery();
   void snapshotBaselines();
   void checkChanges();
@@ -136,6 +147,7 @@ class MqttBridge {
   PlaybackController* playback_ = nullptr;
   TagHandler* tag_handler_ = nullptr;
   LedService* led_ = nullptr;
+  SpotifyClient* spotify_ = nullptr;
 
   // transport and lazily allocated mqtt client
   WiFiClient wifi_;
@@ -168,6 +180,7 @@ class MqttBridge {
   uint32_t next_subscribe_ms_ = 0;
   bool subscriptions_ok_ = false;
   bool discovery_published_ = false;
+  bool discovery_dirty_ = false;
 
   // last seen revisions for change detection
   uint32_t last_reader_rev_ = 0;
@@ -194,6 +207,12 @@ class MqttBridge {
   uint32_t last_payload_bytes_ = 0;
   uint32_t max_payload_bytes_ = 0;
   uint32_t oversized_skips_ = 0;
+  uint32_t deferred_publishes_ = 0;
+  uint32_t last_heap_log_ms_ = 0;
+
+  // reused state payload buffer; keeping it alive avoids a multi-kilobyte
+  // alloc/free cycle on every retained state publish
+  String state_buffer_;
 
   // snapshot guarded by lock_
   Snapshot snapshot_;
