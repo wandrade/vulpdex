@@ -245,7 +245,6 @@ a{color:var(--accent)}
 <label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
 </div>
 <div class="row"><button id="settings-save" class="primary" disabled>Save playback settings</button></div>
-<p class="hint">Network, MQTT, Spotify, PIN and maintenance are under the gear.</p>
 <p id="settings-msg" class="msg"></p>
 </div>
 <!-- advanced status -->
@@ -264,7 +263,6 @@ a{color:var(--accent)}
 <button id="cart-save" class="primary" disabled>Save cartridges</button>
 </div>
 <div id="cart-table"><span class="muted">loading...</span></div>
-<p class="hint">Place a tag on the reader to add a cartridge. RFID is fixed; remove with the bin.</p>
 <p id="cart-msg" class="msg"></p>
 </div>
 </section>
@@ -298,7 +296,6 @@ a{color:var(--accent)}
 <li>Paste the Client ID and secret here, Save, Test.</li>
 <li>Add User with Spotify for each person, then continue to Cartridges.</li>
 </ol>
-<p class="hint">Full setup: <code>docs/spotify-setup.md</code>.</p>
 </div>
 <!-- credential inputs -->
 <div class="spotify-fields">
@@ -307,7 +304,6 @@ a{color:var(--accent)}
 <div class="row"><label class="grow">Client secret<input id="spotify-client-secret" type="password" maxlength="256" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><label class="grow">Refresh token<input id="spotify-refresh-token" type="password" maxlength="512" placeholder="leave blank to keep stored" autocomplete="new-password"></label></div>
 <div class="row"><button id="spotify-save" class="primary">Save credentials</button><button id="spotify-test">Test connection</button></div>
-<p class="hint">Secrets are never shown; an empty field keeps the stored value.</p>
 <p id="spotify-msg" class="msg"></p>
 </div>
 </div>
@@ -320,7 +316,6 @@ a{color:var(--accent)}
 <div class="card"><h2>Devices</h2><div id="device-table"><span class="muted">loading...</span></div>
 <div class="row"><button id="device-refresh">Refresh from player source</button><button id="device-save" class="primary" disabled>Save aliases</button></div>
 <p id="device-refresh-msg" class="msg"></p>
-<p class="hint">Name is an alias. Source is read-only. Remove with the bin.</p>
 <p id="device-msg" class="msg"></p>
 </div>
 </section>
@@ -336,7 +331,6 @@ a{color:var(--accent)}
 <label>LEDs<input id="led-count" type="number" min="1" max="64" step="1"></label>
 <label>Brightness <span id="led-brightness-out" class="muted"></span><input id="led-brightness" type="range" min="0" max="100" step="1"></label>
 </div>
-<p class="hint">26 LEDs can exceed a USB port at high brightness.</p>
 </div>
 <div class="card"><h2>Colors</h2>
 <div class="scroll">
@@ -412,7 +406,6 @@ a{color:var(--accent)}
 <label class="grow">Password<input id="wifi-password" type="password" maxlength="63" placeholder="blank keeps the stored one" autocomplete="new-password"></label>
 </div>
 <div class="row"><button id="wifi-save" class="primary">Save and connect</button><button id="wifi-scan">Scan networks</button></div>
-<p class="hint" id="wifi-pw-hint">Leave the password blank to keep the stored one.</p>
 <div id="scan-msg" class="msg"></div>
 <!-- scanned networks -->
 <div id="wifi-scan-list" class="scan-list"></div>
@@ -437,9 +430,8 @@ a{color:var(--accent)}
 <!-- provisioning controls -->
 <div class="card" id="network-maintenance-card"><h2>Provisioning</h2>
 <div class="row"><a href="/network">Open the provisioning page</a><button id="net-portal">Open setup AP</button><button id="net-refresh">Refresh</button></div>
-<p class="hint">Setup AP: <code id="ap-ssid-label">vulpdex</code> at <code>http://192.168.4.1/</code>. The password is on the OLED. These routes need no PIN.</p>
+<p class="hint">Setup AP: <code id="ap-ssid-label">vulpdex</code> at <code>http://192.168.4.1/</code>. The password is on the OLED.</p>
 <div class="row"><button id="net-only-reset" class="danger">Clear network settings only</button></div>
-<p class="hint">Clears Wi-Fi only; everything else is kept.</p>
 <p id="net-msg" class="msg"></p>
 <p id="net-reset-msg" class="msg"></p>
 </div>
@@ -467,7 +459,6 @@ a{color:var(--accent)}
 <label class="grow"><input id="mqtt-discovery" type="checkbox"> Home Assistant discovery</label>
 </div>
 <div class="row"><button id="mqtt-save" class="primary">Save MQTT settings</button><button id="mqtt-refresh">Refresh</button></div>
-<p class="hint">Publishes vulpdex/&lt;id&gt;/state, slots, users and devices, retained. Commands: cmd/play, cmd/pause, cmd/next, cmd/previous, cmd/volume, cmd/user, cmd/device, cmd/slot.</p>
 <p id="mqtt-msg" class="msg"></p>
 </div>
 </div>
@@ -478,7 +469,7 @@ a{color:var(--accent)}
 <div class="card"><h2>Web PIN</h2>
 <div class="row"><label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="set-pin-enabled" type="checkbox"> Require a web PIN (off by default)</label></div>
 <div class="row"><button id="pin-save" class="primary">Save PIN gate</button><button id="set-pin-change" disabled>Change PIN</button></div>
-<p class="hint">With the PIN off, the page and API are open. The factory PIN <code>000000</code> must be changed when enabled.</p>
+<p class="hint">Factory PIN <code>000000</code> must be changed when enabled.</p>
 <p id="pin-msg" class="msg"></p>
 </div>
 </div>
@@ -487,12 +478,12 @@ a{color:var(--accent)}
 <div class="settings-pane" id="settings-pane-config">
 <!-- export configuration -->
 <div class="card"><h2>Export</h2>
-<p class="muted">Downloads the full configuration document: format vulpdex-config, version 1, captured_at, slots, users, devices and settings.</p>
+<p class="muted">Cartridges, users, devices and settings.</p>
 <div class="row"><button id="export-btn" class="primary">Download configuration</button></div>
 <p id="export-msg" class="msg"></p></div>
 <!-- import configuration -->
 <div class="card"><h2>Import</h2>
-<p class="muted">The whole document is validated first. A rejected document changes nothing. Unknown top-level keys such as "note" are tolerated. Import replaces the tables.</p>
+<p class="muted">Validated first; a rejected file changes nothing. Import replaces the tables.</p>
 <div class="row"><input id="import-file" type="file" accept="application/json,.json"><button id="import-btn" class="primary">Validate and import</button></div>
 <div id="import-report"></div>
 <p id="import-msg" class="msg"></p></div>
@@ -503,7 +494,7 @@ a{color:var(--accent)}
 <!-- ota upload -->
 <div class="card"><h2>Firmware</h2>
 <div id="firmware-state" class="kv"><span class="muted">loading...</span></div>
-<p class="muted">Upload a firmware .bin. The device writes it with the Update library, replies, then reboots. The page waits for the new version.</p>
+<p class="muted">Upload a .bin; the device reboots into it.</p>
 <div class="row"><input id="ota-file" type="file" accept=".bin,application/octet-stream"></div>
 <div class="row"><button id="ota-btn" class="primary">Upload and install</button></div>
 <div class="progress"><i id="ota-bar"></i></div>
@@ -516,7 +507,7 @@ a{color:var(--accent)}
 <!-- full factory reset -->
 <div class="card"><h2>Factory reset</h2>
 <div class="row"><button id="factory-reset" class="danger">Fully factory reset EVERYTHING</button></div>
-<p class="hint">Erases all tables and settings, resets the PIN to <code>000000</code>, and reboots to compiled Wi-Fi. Holding Random for 10 s at boot does the same.</p>
+<p class="hint">Erases all tables and settings, resets the PIN to <code>000000</code>, and reboots. Holding Random for 10 s at boot does the same.</p>
 <p id="factory-msg" class="msg"></p>
 </div>
 </div>
@@ -530,7 +521,7 @@ a{color:var(--accent)}
 <div id="gate" class="modal hidden">
 <div class="card">
 <h2>Unlock Vulpdex</h2>
-<p class="muted">Enter the six-digit PIN. The factory PIN is 000000 and must be changed on first login.</p>
+<p class="muted">Enter the six-digit PIN.</p>
 <input id="gate-pin" type="password" inputmode="numeric" autocomplete="current-password" maxlength="6" placeholder="000000">
 <p id="gate-msg" class="msg"></p>
 <button id="gate-btn" class="primary">Unlock</button>
@@ -541,7 +532,7 @@ a{color:var(--accent)}
 <div id="change" class="modal hidden">
 <div class="card">
 <h2>Set a new PIN</h2>
-<p class="muted">The default PIN cannot be used for other actions. Choose six digits other than 000000.</p>
+<p class="muted">Choose six digits other than 000000.</p>
 <input id="change-new" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="new PIN">
 <input id="change-confirm" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" placeholder="confirm PIN" style="margin-top:8px">
 <p id="change-msg" class="msg"></p>
@@ -1007,7 +998,7 @@ function updateCartStatus(s) {
     state.textContent = '';
     return;
   }
-  text.textContent = 'To register a new cartridge or configure a token, place it on the reader.';
+  text.textContent = 'Place a tag on the reader to add a cartridge.';
   const r = (s && s.reader) || {};
   if (!r.enabled) { state.textContent = 'Reader state: stopped.'; return; }
   if (!r.initialized) { state.textContent = 'Reader state: not initialised.'; return; }
@@ -1824,9 +1815,6 @@ async function loadNetwork() {
     const n = j.network || {}, s = j.state || {};
     if (!$('wifi-ssid').value) $('wifi-ssid').value = n.ssid || '';
     $('wifi-password').placeholder = n.password_set ? 'stored password set (blank keeps it)' : 'network password';
-    $('wifi-pw-hint').textContent = n.password_set
-      ? 'A stored password is set for this SSID. Leave the field blank to keep it, or type a new one.'
-      : 'No password is stored yet. Type the network password.';
     $('wifi-static').checked = !!n.static;
     $('wifi-ip').value = n.ip || '';
     $('wifi-mask').value = n.mask || '';
@@ -1932,7 +1920,7 @@ async function scanWifi() {
     const j = await api('/api/network/scan');
     const networks = j.networks || [];
     renderWifiScan(networks);
-    setMsg('scan-msg', networks.length ? 'Tap a network to fill the SSID. The password is still yours to type.' : 'No networks found. You can still type the SSID manually.', false);
+    setMsg('scan-msg', networks.length ? 'Tap a network to fill the SSID.' : 'No networks found.', false);
   } catch (e) { setMsg('scan-msg', 'Scan failed: ' + e.message, true); }
 }
 // open the setup access point

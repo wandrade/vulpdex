@@ -257,6 +257,7 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
       if (led_ != nullptr) {
         led_->toggleEnabled();
         const bool enabled = led_->isEnabled();
+        display_->showLedState(enabled, config_->config().led_brightness, 2000);
         recordEvent(in, enabled ? "leds_on" : "leds_off", now);
         log_->debug("BTN", "Play hold toggles LEDs -> %s",
                    enabled ? "on" : "off");

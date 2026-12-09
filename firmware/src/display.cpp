@@ -44,6 +44,8 @@ const uint8_t* const kFont9 = u8g2_font_5x8_tf;
 const uint8_t* const kFont8 = u8g2_font_5x8_tf;
 const uint8_t* const kFont12 = u8g2_font_6x12_tf;
 const uint8_t* const kFont7 = u8g2_font_5x7_tf;
+const uint8_t* const kFont13 = u8g2_font_7x13_tf;
+const uint8_t* const kFont15B = u8g2_font_9x15B_tf;
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_display(U8G2_R0, U8X8_PIN_NONE);
 
@@ -120,7 +122,7 @@ void appendEscaped(String& out, const String& value) {
 const char* kStateNames[] = {
     "provisioning", "connecting", "user_menu",   "device_menu",
     "rejection",    "warning",    "brightness",  "volume",
-    "splash",       "link_down",  "status",
+    "led_state",    "splash",     "link_down",   "status",
 };
 
 }  
@@ -371,6 +373,9 @@ void DisplayService::captureInputs(uint32_t now) {
   in.warning_until = warning_until_;
   in.brightness_until = brightness_until_;
   in.volume_ramp = volume_ramp_;
+  in.led_state_until = led_state_until_;
+  in.led_state_on = led_state_on_;
+  in.led_state_brightness = led_state_brightness_;
   in.splash_until = splash_until_;
   in.manual_splash_until = manual_splash_until_;
   in.splash_shown = splash_shown_;
@@ -497,6 +502,8 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   active[static_cast<int>(State::Brightness)] =
       deadlineActive(now, in.brightness_until);
   active[static_cast<int>(State::Volume)] = in.volume_ramp;
+  active[static_cast<int>(State::LedState)] =
+      deadlineActive(now, in.led_state_until);
   active[static_cast<int>(State::Splash)] = deadlineActive(now, in.splash_until);
   active[static_cast<int>(State::LinkDown)] = in.link_down;
   active[static_cast<int>(State::Status)] = true;
@@ -759,6 +766,20 @@ void DisplayService::showBrightness(uint32_t duration_ms) {
   requestRefresh();
 }
 
+// show the LED on/off confirmation for a short time
+void DisplayService::showLedState(bool on, uint8_t brightness,
+                                  uint32_t duration_ms) {
+  StateGuard guard(__FILE__, __LINE__);
+  led_state_on_ = on;
+  led_state_brightness_ = brightness > 100 ? 100 : brightness;
+  led_state_until_ = millis() + duration_ms;
+  requestRefresh();
+  log_->debug("DISP", "LED state screen %s %u%% for %lu ms",
+              on ? "on" : "off",
+              static_cast<unsigned>(led_state_brightness_),
+              static_cast<unsigned long>(duration_ms));
+}
+
 // track manual volume ramping
 void DisplayService::setVolumeRampActive(bool active) {
   StateGuard guard(__FILE__, __LINE__);
@@ -933,9 +954,10 @@ void DisplayService::buildMenuModel() {
   menu_model_.selected = 0;
   menu_model_.start = menu_start_ >= 0 ? menu_start_ + 1 : 0;
 
-  // fixed row geometry: y and the font height used in each slot
-  const int row_y[5] = {3, 12, 23, 38, 49};
-  const int row_font_px[5] = {7, 10, 12, 10, 7};
+  // fixed row geometry: contrasting fonts and non-overlapping tops
+  const int row_y[5] = {1, 10, 24, 41, 56};
+  const int row_font_px[5] = {7, 13, 15, 13, 7};
+  const uint8_t* row_fonts[5] = {kFont7, kFont13, kFont15B, kFont13, kFont7};
   for (int row = 0; row < 5; ++row) {
     MenuRow& out = menu_model_.rows[row];
     out.row = row;
@@ -943,6 +965,7 @@ void DisplayService::buildMenuModel() {
     out.font_px = row_font_px[row];
     out.blank = true;
     out.index = 0;
+    out.badge_x = 26;
     out.name_x = 26;
   }
   if (!menu_open_) {
@@ -1014,8 +1037,13 @@ void DisplayService::buildMenuModel() {
       const UserRecord& user = registries_->userAt(index);
       out.name = user.label[0] != '\0' ? user.label : user.account;
     }
+    // measure the selector with this row's font so larger digits never clip
+    // or collide with the badge or name
+    const int selector_end =
+        10 + textWidth(row_fonts[row], twoDigit(out.index));
+    out.badge_x = selector_end + 2;
     const int level = row == 2 ? 0 : 1;
-    out.name_x = 26 + (out.offline ? zzWidth(level) : 0);
+    out.name_x = out.badge_x + (out.offline ? zzWidth(level) + 2 : 0);
   }
 }
 
@@ -1284,6 +1312,9 @@ void DisplayService::render(uint32_t now) {
     case State::Volume:
       renderVolume();
       break;
+    case State::LedState:
+      renderLedState();
+      break;
     case State::Splash:
       renderSplash();
       break;
@@ -1329,8 +1360,8 @@ void DisplayService::renderConnecting() {
 // scrolled menu of entries with the selected row fixed in the center
 void DisplayService::renderMenu() {
   const MenuModel& model = inputs_.menu;
-  // fixed fonts per slot: small outside, medium next to center, large center
-  const uint8_t* row_fonts[5] = {kFont7, kFont10, kFont12, kFont10, kFont7};
+  // contrasting fonts: small outside, medium next to center, bold center
+  const uint8_t* row_fonts[5] = {kFont7, kFont13, kFont15B, kFont13, kFont7};
   const bool has_selection = model.selected > 0;
   for (int row = 0; row < 5; ++row) {
     const MenuRow& item = model.rows[row];
@@ -1341,14 +1372,14 @@ void DisplayService::renderMenu() {
     const uint8_t* font = row_fonts[row];
     textTop(10, item.y, font, twoDigit(item.index));
     if (item.offline) {
-      drawZz(26, item.y, row == 2 ? 0 : 1);
+      drawZz(item.badge_x, item.y, row == 2 ? 0 : 1);
     }
     if (item.name.length() > 0) {
       textTop(item.name_x, item.y, font, item.name);
     }
     // mark the selected row in the fixed center slot
     if (row == 2 && has_selection) {
-      g_display.drawDisc(4, item.y + 6, 2);
+      g_display.drawDisc(4, item.y + 7, 2);
     }
   }
 }
@@ -1426,6 +1457,22 @@ void DisplayService::renderVolume() {
   snprintf(percent, sizeof(percent), "%d%%",
            static_cast<int>(level * 100.0f + 0.5f));
   textTopCenter(51, kFont10, percent);
+}
+
+// LED on/off confirmation with the configured brightness
+void DisplayService::renderLedState() {
+  const String title = String(identity_->deviceName()) + ".local";
+  textTopCenter(0, kFont10, title);
+  g_display.drawLine(0, 13, 127, 13);
+  textTopCenter(18, kFont12, "LEDs");
+  char state[16];
+  if (inputs_.led_state_on) {
+    snprintf(state, sizeof(state), "On %u%%",
+             static_cast<unsigned>(inputs_.led_state_brightness));
+  } else {
+    snprintf(state, sizeof(state), "Off");
+  }
+  textTopCenter(40, kFont10, state);
 }
 
 // host, ip and version at boot
@@ -2108,6 +2155,8 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
     out += item.offline ? "true" : "false";
     out += ",\"font_px\":";
     out += String(item.font_px);
+    out += ",\"badge_x\":";
+    out += String(item.badge_x);
     out += ",\"name_x\":";
     out += String(item.name_x);
     out += ",\"name\":\"";
@@ -2207,8 +2256,18 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
     out += ",\"bar\":[8,34,112,14],\"title_y\":0,\"label_y\":18,"
            "\"percent_y\":51";
   }
+  // led on/off confirmation
+  out += "},\"led_state\":{\"active\":";
+  out += deadlineActive(millis(), led_state_until_) ? "true" : "false";
+  out += ",\"on\":";
+  out += led_state_on_ ? "true" : "false";
+  out += ",\"brightness\":";
+  out += String(led_state_brightness_);
+  out += ",\"until_ms\":";
+  out += String(led_state_until_);
+  out += ",\"title_y\":0,\"label_y\":18,\"state_y\":40}";
   // splash screen
-  out += "},\"splash\":{\"shown\":";
+  out += ",\"splash\":{\"shown\":";
   out += splash_shown_ ? "true" : "false";
   out += ",\"active\":";
   out += deadlineActive(millis(), splash_until_) ? "true" : "false";

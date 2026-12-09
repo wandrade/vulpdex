@@ -349,9 +349,10 @@ Screens are resolved by fixed priority. The first active state wins:
 6. Warning
 7. Brightness
 8. Volume
-9. Splash
-10. Link down
-11. Status
+9. LED state
+10. Splash
+11. Link down
+12. Status
 
 Status is the base screen. It shows a three-line summary of playback and
 selection with marquees for long values. The user and device menus share the
@@ -411,15 +412,16 @@ stable state. A tap fires once on release before 600 ms. A hold fires once at
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | play or pause | toggle LEDs |
+| Play/Stop | play or pause | toggle LEDs (On/Off screen) |
 | Backward | previous track, menu scroll while pressed | volume down |
 | Forward | next track, menu scroll while pressed | volume up |
 | Random | cycle play mode Normal and Random | open user menu |
 | Repeat | cycle repeat off, all, one | open device menu |
 
 A Play tap toggles playback and is suppressed while a menu is open. A Play hold
-toggles the strip at runtime without touching the stored brightness or palette;
-the enabled state is runtime-only and returns to enabled on power cycle. Random
+toggles the strip at runtime without touching the stored brightness or palette
+and shows a short On/Off confirmation screen; the enabled state is runtime-only
+and returns to enabled on power cycle. Random
 and Repeat holds open the user and device menus respectively; releasing the same
 button commits that menu, and opening the other menu replaces the current one.
 Backward and Forward scroll an open menu on press and do not change track while

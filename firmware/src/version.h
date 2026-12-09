@@ -4,5 +4,5 @@
 
 // build version reported by the api
 #ifndef VULPDEX_VERSION
-#define VULPDEX_VERSION "0.22.3"
+#define VULPDEX_VERSION "0.22.4"
 #endif

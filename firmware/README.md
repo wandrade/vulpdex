@@ -230,15 +230,16 @@ once at 600 ms. A release after a hold does nothing.
 
 | Button | Tap | Hold |
 |---|---|---|
-| Play/Stop | play or pause | toggle the LEDs |
+| Play/Stop | play or pause | toggle the LEDs (On/Off screen) |
 | Backward | previous track (menu scroll while pressed) | volume down |
 | Forward | next track (menu scroll while pressed) | volume up |
 | Random | cycle play mode Normal and Random | open the user menu |
 | Repeat | cycle repeat off, all, one | open the device menu |
 
 A Play tap toggles playback and is suppressed while a menu is open. A Play hold
-toggles the strip at runtime without changing the stored brightness or palette;
-it starts enabled after every power cycle. Random opens the user menu and
+toggles the strip at runtime without changing the stored brightness or palette
+and shows a short On/Off confirmation screen; it starts enabled after every
+power cycle. Random opens the user menu and
 Repeat opens the device menu; the release of the same button commits that menu,
 and opening the other menu replaces it. Backward and Forward scroll an open menu
 on press and do not change track while it is open; with no menu they change
@@ -262,9 +263,10 @@ Screens are selected by priority. The first active state wins:
 6. Warning
 7. Brightness
 8. Volume
-9. Splash
-10. Link down
-11. Status
+9. LED state
+10. Splash
+11. Link down
+12. Status
 
 Status is the base screen. It shows the three-line playback and selection
 summary, with marquee text for long values. The user and device menus show up to

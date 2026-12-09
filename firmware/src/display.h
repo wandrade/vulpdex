@@ -41,11 +41,12 @@ class DisplayService {
     Warning = 5,
     Brightness = 6,
     Volume = 7,
-    Splash = 8,
-    LinkDown = 9,
-    Status = 10,
+    LedState = 8,
+    Splash = 9,
+    LinkDown = 10,
+    Status = 11,
   };
-  static constexpr int kStateCount = 11;
+  static constexpr int kStateCount = 12;
 
   // state name lookup
   static const char* stateName(State state);
@@ -89,6 +90,7 @@ class DisplayService {
   // timed overlay screens
   void showBrightness(uint32_t duration_ms);
   void setVolumeRampActive(bool active);
+  void showLedState(bool on, uint8_t brightness, uint32_t duration_ms);
   void showSplash(uint32_t duration_ms);
 
   
@@ -133,6 +135,7 @@ class DisplayService {
     bool blank = true;
     bool offline = false;
     int font_px = 7;
+    int badge_x = 26;
     int name_x = 26;
     String name;
   };
@@ -190,6 +193,9 @@ class DisplayService {
     uint32_t warning_until = 0;
     uint32_t brightness_until = 0;
     bool volume_ramp = false;
+    uint32_t led_state_until = 0;
+    bool led_state_on = false;
+    uint8_t led_state_brightness = 0;
     uint32_t splash_until = 0;
     uint32_t manual_splash_until = 0;
     bool splash_shown = false;
@@ -277,6 +283,7 @@ class DisplayService {
   void renderWarning();
   void renderBrightness();
   void renderVolume();
+  void renderLedState();
   void renderSplash();
   void renderLinkDown();
   void renderStatus(uint32_t now);
@@ -376,6 +383,11 @@ class DisplayService {
   // brightness and volume timers
   uint32_t brightness_until_ = 0;
   bool volume_ramp_ = false;
+
+  // LED on/off confirmation timer
+  uint32_t led_state_until_ = 0;
+  bool led_state_on_ = false;
+  uint8_t led_state_brightness_ = 0;
 
   
   // menu state
