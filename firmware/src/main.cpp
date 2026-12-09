@@ -5569,8 +5569,8 @@ void setup() {
   // start spotify and playback
   spotify.begin(Log);
   MemoryGuard::registerEviction(memoryEvictionThunk, nullptr);
-  playback.begin(Log, notifications, config, registries, selections, display,
-                 led, spotify);
+  playback.begin(Log, notifications, config, registries, selections, slots,
+                 display, led, spotify);
   registries.setProvider(&playback);
 
   

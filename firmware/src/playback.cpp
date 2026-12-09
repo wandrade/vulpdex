@@ -3,6 +3,7 @@
 #include <WiFi.h>
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "config_store.h"
 #include "display.h"
@@ -15,6 +16,7 @@
 #include "state_lock.h"
 #include "notification.h"
 #include "selections.h"
+#include "slots.h"
 
 namespace {
 
@@ -139,13 +141,15 @@ const char* opName(SpotifyOp op) {
 
 void PlaybackController::begin(LogService& log, NotificationService& notifications,
                                ConfigStore& config, Registries& registries,
-                               SelectionStore& selections, DisplayService& display,
-                               LedService& led, SpotifyClient& spotify) {
+                               SelectionStore& selections, SlotStore& slots,
+                               DisplayService& display, LedService& led,
+                               SpotifyClient& spotify) {
   log_ = &log;
   notifications_ = &notifications;
   config_ = &config;
   registries_ = &registries;
   selections_ = &selections;
+  slots_ = &slots;
   display_ = &display;
   led_ = &led;
   spotify_ = &spotify;
@@ -271,6 +275,15 @@ bool PlaybackController::targetOnline() const {
          target_.id.length() > 0;
 }
 
+// transport and setting commands can follow an external active device even
+// when the selected target is offline
+bool PlaybackController::commandDeviceAvailable() const {
+  if (current_.valid && current_.device_id.length() > 0) {
+    return true;
+  }
+  return targetOnline();
+}
+
 String PlaybackController::targetName() const {
   StateGuard guard(__FILE__, __LINE__);
   return target_.found ? target_.name : String("none");
@@ -389,6 +402,34 @@ String PlaybackController::transportDeviceId() const {
     return current_.device_id;
   }
   return target_.id;
+}
+
+String PlaybackController::commandDeviceId() const {
+  // transport and setting commands follow the active playback device, whether
+  // it is playing or paused. Only when no player state is known do they fall
+  // back to the selected target.
+  if (current_.valid && current_.device_id.length() > 0) {
+    return current_.device_id;
+  }
+  return transportDeviceId();
+}
+
+String PlaybackController::commandDeviceName(const String& id) const {
+  if (current_.valid && current_.device_id == id &&
+      current_.device_name.length() > 0) {
+    return current_.device_name;
+  }
+  if (target_.id == id && target_.name.length() > 0) {
+    return target_.name;
+  }
+  return String();
+}
+
+void PlaybackController::logCommandRoute(const char* op, const String& id) const {
+  const String name = commandDeviceName(id);
+  log_->debug("PLAY", "command %s -> %s (%s)",
+              op != nullptr ? op : "unknown",
+              name.length() > 0 ? name.c_str() : "unknown", id.c_str());
 }
 
 // remember when a tag intent reached the HTTP stage
@@ -661,12 +702,18 @@ void PlaybackController::detectTargetChange() {
   } else {
     log_->info("PLAY", "target none");
   }
+  const bool external_active =
+      current_.valid && current_.playing && current_.device_id.length() > 0 &&
+      current_.device_id != target_.id;
   if (targetOnline()) {
-    // adopt the selected device's reported volume; there is no engage push
-    for (const SpotifyDeviceInfo& device : devices_) {
-      if (device.id == target_.id) {
-        adoptVolume(device.volume_percent);
-        break;
+    // adopt the selected device's reported volume only when it is the active
+    // player; the external active device owns the stored volume otherwise
+    if (!external_active) {
+      for (const SpotifyDeviceInfo& device : devices_) {
+        if (device.id == target_.id) {
+          adoptVolume(device.volume_percent);
+          break;
+        }
       }
     }
     repeat_push_pending_ = true;
@@ -680,7 +727,7 @@ void PlaybackController::maybeSendVolumeStep() {
   if (!volume_step_pending_ || request_pending_ || spotify_->busy()) {
     return;
   }
-  if (!targetOnline() || rateLimited(millis())) {
+  if (!commandDeviceAvailable() || rateLimited(millis())) {
     return;
   }
   const uint32_t now = millis();
@@ -689,12 +736,13 @@ void PlaybackController::maybeSendVolumeStep() {
   }
   // send the queued step; the pending flag clears only on success
   const int percent = volume_step_percent_;
-  const String device = transportDeviceId();
+  const String device = commandDeviceId();
   if (requestVolume(device, percent)) {
     volume_inflight_step_ = true;
     volume_step_retry_ms_ = now + 5000;
+    const String route = commandDeviceName(device);
     log_->info("PLAY", "volume step %d%% queued for '%s'", percent,
-               target_.name.c_str());
+               route.length() > 0 ? route.c_str() : device.c_str());
   } else {
     volume_step_retry_ms_ = now + 2000;
   }
@@ -723,8 +771,12 @@ void PlaybackController::adoptVolume(int percent) {
   // update RAM under the lock; the NVS write runs in flushDeferredWrites
   config_->setStoredVolumeLive(level);
   volume_save_pending_ = true;
+  const String source = current_.valid && current_.device_name.length() > 0
+                            ? current_.device_name
+                            : target_.name;
   log_->debug("PLAY", "stored volume %.2f from device '%s'",
-              static_cast<double>(level), target_.name.c_str());
+              static_cast<double>(level),
+              source.length() > 0 ? source.c_str() : "unknown");
 }
 
 void PlaybackController::maybePushRepeat() {
@@ -744,7 +796,7 @@ void PlaybackController::maybePushRepeat() {
   }
   const uint32_t now = millis();
   // keep the value latched while there is no target; back off and log once
-  if (!targetOnline()) {
+  if (!commandDeviceAvailable()) {
     deferPushWithoutTarget("repeat", repeat_push_no_target_stage_,
                            repeat_push_no_target_retry_ms_,
                            repeat_push_no_target_logged_);
@@ -758,10 +810,12 @@ void PlaybackController::maybePushRepeat() {
   }
   // queue the repeat state; the pending flag clears only on success
   const char* state = repeatStateName(repeat);
-  if (requestRepeat(target_.id, state)) {
+  const String device = commandDeviceId();
+  if (requestRepeat(device, state)) {
     repeat_push_retry_ms_ = now + 5000;
+    const String route = commandDeviceName(device);
     log_->info("PLAY", "repeat %s queued for '%s'", state,
-               target_.name.c_str());
+               route.length() > 0 ? route.c_str() : device.c_str());
   } else {
     repeat_push_retry_ms_ = now + 5000;
   }
@@ -794,7 +848,7 @@ void PlaybackController::maybePushShuffle() {
   }
   const uint32_t now = millis();
   // keep the mode latched while there is no target; back off and log once
-  if (!targetOnline()) {
+  if (!commandDeviceAvailable()) {
     deferPushWithoutTarget("shuffle", shuffle_no_target_stage_,
                            shuffle_no_target_retry_ms_,
                            shuffle_no_target_logged_);
@@ -811,10 +865,12 @@ void PlaybackController::maybePushShuffle() {
     return;
   }
   const bool on = shuffle_pending_mode_ == 1;
-  if (requestShuffle(target_.id, on)) {
+  const String device = commandDeviceId();
+  if (requestShuffle(device, on)) {
     shuffle_retry_ms_ = now + 5000;
+    const String route = commandDeviceName(device);
     log_->info("PLAY", "shuffle %s queued for '%s'", on ? "on" : "off",
-               target_.name.c_str());
+               route.length() > 0 ? route.c_str() : device.c_str());
   } else {
     shuffle_retry_ms_ = now + 5000;
   }
@@ -897,6 +953,19 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   display_->setPlaybackProgress(state.progress_ms, state.duration_ms);
   led_->setPlaybackPlaying(playing);
 
+  // the status screen shows the selected target and the actual playing device
+  // when an external session is active on a different device
+  const bool active_differs =
+      playing && state.valid && state.device_id.length() > 0 &&
+      target_.id.length() > 0 && state.device_id != target_.id;
+  const String active_name =
+      active_differs
+          ? (state.device_name.length() > 0 ? state.device_name : state.device_id)
+          : String();
+  display_->setActivePlaybackDevice(active_name, active_differs);
+  // external playback can arm the seasonal pattern just like a cartridge
+  syncExternalCartridge(state);
+
   // track the last played player after a job starts
   if (record_pending_) {
     uint32_t now = millis();
@@ -928,8 +997,9 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     }
   }
 
-  // adopt the engaged device's reported volume on the normal poll
-  if (targetOnline() && state.valid && state.device_id == target_.id) {
+  // adopt the active device's reported volume on the normal poll, whether it
+  // is the selected target or an external player
+  if (state.valid && state.volume_percent >= 0) {
     adoptVolume(state.volume_percent);
   }
 }
@@ -1054,6 +1124,9 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       return;
     case SpotifyOp::FetchPlayer:
       onPlayer(result);
+      return;
+    case SpotifyOp::FetchPlaylistName:
+      onPlaylistName(result);
       return;
     case SpotifyOp::SetVolume:
       if (result.ok) {
@@ -1182,6 +1255,153 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
   last_error_.clear();
   rate_limit_notified_ = false;
   advanceJobAfterPlayer(result.player);
+}
+
+void PlaybackController::onPlaylistName(const SpotifyResult& result) {
+  // a result for an older context must not overwrite the current name
+  if (result.context_uri.length() == 0 ||
+      result.context_uri != external_context_uri_) {
+    log_->debug("PLAY", "stale context name result ignored");
+    return;
+  }
+  if (!result.ok) {
+    external_context_pending_ = false;
+    external_context_failed_ = true;
+    external_context_retry_ms_ = millis() + 30000;
+    external_cartridge_name_ = "";
+    led_->clearActiveCartridge();
+    log_->debug("PLAY", "context name fetch failed for '%s': %s",
+                external_context_uri_.c_str(), result.error.c_str());
+    return;
+  }
+  external_context_pending_ = false;
+  external_context_failed_ = false;
+  external_context_name_ = result.display_name;
+  applyExternalCartridge(external_context_name_);
+  log_->debug("PLAY", "external context '%s' resolved to '%s'",
+              external_context_uri_.c_str(), external_context_name_.c_str());
+}
+
+void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) {
+  const bool playing = state.valid && state.playing;
+  if (!playing) {
+    // stop: clear once on the falling edge, even if the tag path set the name
+    if (external_context_playing_ || external_context_pending_ ||
+        external_cartridge_name_.length() > 0) {
+      external_context_playing_ = false;
+      external_context_uri_ = "";
+      external_context_name_ = "";
+      external_context_pending_ = false;
+      external_context_failed_ = false;
+      external_context_retry_ms_ = 0;
+      external_cartridge_name_ = "";
+      led_->clearActiveCartridge();
+    }
+    return;
+  }
+
+  external_context_playing_ = true;
+  const String& uri = state.context_uri;
+  if (uri.length() == 0) {
+    if (external_context_uri_.length() > 0 || external_context_pending_ ||
+        external_cartridge_name_.length() > 0) {
+      external_context_uri_ = "";
+      external_context_name_ = "";
+      external_context_pending_ = false;
+      external_context_failed_ = false;
+      external_context_retry_ms_ = 0;
+      external_cartridge_name_ = "";
+      led_->clearActiveCartridge();
+    }
+    return;
+  }
+
+  if (uri != external_context_uri_) {
+    // a new context resets the one cached name
+    external_context_uri_ = uri;
+    external_context_name_ = "";
+    external_context_pending_ = false;
+    external_context_failed_ = false;
+    external_context_retry_ms_ = 0;
+
+    // every cartridge the device already knows resolves without a request
+    bool matched = false;
+    if (slots_ != nullptr) {
+      for (int i = 0; i < slots_->count(); ++i) {
+        const SlotRecord record = slots_->at(i);
+        if (record.playlist[0] != '\0' &&
+            strcmp(record.playlist, uri.c_str()) == 0) {
+          external_context_name_ = String(record.name);
+          matched = true;
+          break;
+        }
+      }
+    }
+    if (matched && external_context_name_.length() > 0) {
+      applyExternalCartridge(external_context_name_);
+      return;
+    }
+
+    if (uri.startsWith("spotify:playlist:")) {
+      external_context_pending_ = true;
+      maybeFetchContextName();
+    } else {
+      // album, artist, show or a non-matching context: no seasonal name
+      external_context_failed_ = true;
+      external_cartridge_name_ = "";
+      led_->clearActiveCartridge();
+    }
+    return;
+  }
+
+  // the same context can retry a fetch that the heap floor or a busy worker
+  // postponed; a failed fetch is not retried for this context
+  if (external_context_pending_ && !external_context_failed_) {
+    maybeFetchContextName();
+  }
+}
+
+void PlaybackController::maybeFetchContextName() {
+  if (!external_context_pending_ || external_context_failed_ ||
+      external_context_uri_.length() == 0) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (static_cast<int32_t>(now - external_context_retry_ms_) < 0) {
+    return;
+  }
+  // retry later rather than adding a request under the heap floor
+  if (MemoryGuard::low()) {
+    return;
+  }
+  if (rateLimited(now)) {
+    return;
+  }
+  if (spotify_ == nullptr || !spotify_->configured() ||
+      !spotify_->hasSessionToken() || spotify_->busy()) {
+    return;
+  }
+  if (request_pending_) {
+    return;
+  }
+  if (!spotify_->startFetchPlaylistName(external_context_uri_)) {
+    external_context_retry_ms_ = now + 2000;
+    return;
+  }
+  // one in-flight fetch per context; results carry the uri back
+  external_context_retry_ms_ = now + 2000;
+}
+
+void PlaybackController::applyExternalCartridge(const String& name) {
+  if (name == external_cartridge_name_) {
+    return;
+  }
+  external_cartridge_name_ = name;
+  if (name.length() > 0) {
+    led_->setActiveCartridge(name);
+  } else {
+    led_->clearActiveCartridge();
+  }
 }
 
 // track the transport failure streak and arm the next poll
@@ -1388,6 +1608,7 @@ bool PlaybackController::requestResume(const String& device_id) {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("play", device_id);
   if (!spotify_->startResume(device_id)) {
     return false;
   }
@@ -1400,6 +1621,7 @@ bool PlaybackController::requestPause(const String& device_id) {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("pause", device_id);
   if (!spotify_->startPause(device_id)) {
     return false;
   }
@@ -1413,6 +1635,7 @@ bool PlaybackController::requestNext(const String& device_id) {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("next", device_id);
   if (!spotify_->startNext(device_id)) {
     return false;
   }
@@ -1425,6 +1648,7 @@ bool PlaybackController::requestPrevious(const String& device_id) {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("previous", device_id);
   if (!spotify_->startPrevious(device_id)) {
     return false;
   }
@@ -1438,6 +1662,7 @@ bool PlaybackController::requestVolume(const String& device_id, int percent) {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("volume", device_id);
   if (!spotify_->startSetVolume(device_id, percent)) {
     return false;
   }
@@ -1450,6 +1675,7 @@ bool PlaybackController::requestShuffle(const String& device_id, bool on) {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("shuffle", device_id);
   if (!spotify_->startSetShuffle(device_id, on)) {
     return false;
   }
@@ -1464,6 +1690,7 @@ bool PlaybackController::requestRepeat(const String& device_id,
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
+  logCommandRoute("repeat", device_id);
   if (!spotify_->startSetRepeat(device_id, state)) {
     return false;
   }
@@ -1560,7 +1787,7 @@ void PlaybackController::tickJobs() {
         return;
       }
       job_.shuffle_sent = true;
-      if (requestShuffle(job_.target_id, job_.mode == 1)) {
+      if (requestShuffle(commandDeviceId(), job_.mode == 1)) {
         job_.step = JobStep::ShuffleResult;
       } else {
         job_.step = job_.play_sent ? JobStep::WaitPlaying : JobStep::StartPlay;
@@ -1674,8 +1901,8 @@ void PlaybackController::maybeSendUserCommands() {
   if (rateLimited(millis())) {
     return;
   }
-  if (!targetOnline()) {
-    // the target vanished; drop the intent rather than retry forever
+  if (!commandDeviceAvailable()) {
+    // no command device remains; drop the intent rather than retry forever
     if (pending_pause_ || pending_resume_ || pending_next_ ||
         pending_previous_) {
       notifications_->emit("play.no_target", "command");
@@ -1692,7 +1919,7 @@ void PlaybackController::maybeSendUserCommands() {
   // play or pause first, then skips
   if (pending_pause_) {
     const String id = pending_pause_id_.length() > 0 ? pending_pause_id_
-                                                      : transportDeviceId();
+                                                      : commandDeviceId();
     if (requestPause(id)) {
       pending_pause_ = false;
       pending_pause_id_ = "";
@@ -1712,14 +1939,14 @@ void PlaybackController::maybeSendUserCommands() {
     return;
   }
   if (pending_next_) {
-    if (requestNext(transportDeviceId())) {
+    if (requestNext(commandDeviceId())) {
       pending_next_ = false;
       log_->info("PLAY", "latched next accepted");
     }
     return;
   }
   if (pending_previous_) {
-    if (requestPrevious(transportDeviceId())) {
+    if (requestPrevious(commandDeviceId())) {
       pending_previous_ = false;
       log_->info("PLAY", "latched previous accepted");
     }
@@ -2002,8 +2229,8 @@ bool PlaybackController::resumeSession(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
-  // refuse when the target is missing or rate limited
-  if (!targetOnline()) {
+  // refuse when no command device is available or rate limited
+  if (!commandDeviceAvailable()) {
     tag_origin_ms_ = 0;
     message = deviceSelected() ? selectedDeviceUnavailable()
                                : String("no target player");
@@ -2045,7 +2272,7 @@ bool PlaybackController::resumeSession(String& message) {
       tag_origin_ms_ != 0
           ? tag_origin_ms_
           : (pending_resume_tag_ms_ != 0 ? pending_resume_tag_ms_ : millis());
-  if (requestResume(transportDeviceId())) {
+  if (requestResume(commandDeviceId())) {
     tag_origin_ms_ = 0;
     pending_resume_tag_ms_ = origin;
     message = "resume queued";
@@ -2064,7 +2291,7 @@ bool PlaybackController::pausePlayback(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
-  if (!targetOnline()) {
+  if (!commandDeviceAvailable()) {
     message = deviceSelected() ? selectedDeviceUnavailable()
                                : String("no target player");
     return false;
@@ -2073,14 +2300,15 @@ bool PlaybackController::pausePlayback(String& message) {
     message = "rate limited";
     return false;
   }
-  const String device = transportDeviceId();
+  const String device = commandDeviceId();
   if (requestPause(device)) {
     message = "pause queued";
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // the request slot is busy; latch the intent for the next free slot and
+  // re-resolve the active device when the latch fires
   pending_pause_ = true;
-  pending_pause_id_ = device;
+  pending_pause_id_ = "";
   message = "pause queued";
   return true;
 }
@@ -2244,8 +2472,8 @@ bool PlaybackController::pauseDeviceByName(const String& name,
 bool PlaybackController::playPause(bool playing) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
-  // allow optimistic play when no target is known
-  if (!targetOnline()) {
+  // allow optimistic play when no command device is known
+  if (!commandDeviceAvailable()) {
     if (deviceSelected()) {
       log_->warn("PLAY", "play/pause refused: %s",
                  selectedDeviceUnavailable().c_str());
@@ -2266,8 +2494,8 @@ bool PlaybackController::playPause(bool playing) {
 bool PlaybackController::next() {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
-  // refuse without a target or during backoff
-  if (!targetOnline()) {
+  // refuse without a command device or during backoff
+  if (!commandDeviceAvailable()) {
     notifications_->emit("play.no_target", "next track");
     return false;
   }
@@ -2276,7 +2504,7 @@ bool PlaybackController::next() {
     return false;
   }
   // queue the skip when the worker is free
-  if (requestNext(transportDeviceId())) {
+  if (requestNext(commandDeviceId())) {
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
@@ -2288,8 +2516,8 @@ bool PlaybackController::next() {
 bool PlaybackController::previous() {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
-  // refuse without a target or during backoff
-  if (!targetOnline()) {
+  // refuse without a command device or during backoff
+  if (!commandDeviceAvailable()) {
     notifications_->emit("play.no_target", "previous track");
     return false;
   }
@@ -2298,7 +2526,7 @@ bool PlaybackController::previous() {
     return false;
   }
   // queue the skip when the worker is free
-  if (requestPrevious(transportDeviceId())) {
+  if (requestPrevious(commandDeviceId())) {
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
@@ -2340,7 +2568,7 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
   volume_step_retry_ms_ = 0;
-  if (!targetOnline()) {
+  if (!commandDeviceAvailable()) {
     message = deviceSelected() ? selectedDeviceUnavailable() + "; stored"
                                : String("stored, no target");
     return true;
@@ -2353,7 +2581,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
-  if (!targetOnline()) {
+  if (!commandDeviceAvailable()) {
     message = deviceSelected() ? selectedDeviceUnavailable()
                                : String("no target player");
     return false;
@@ -2370,7 +2598,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
     return false;
   }
   // queue the shuffle state; remember the target mode until it confirms
-  if (requestShuffle(target_.id, on)) {
+  if (requestShuffle(commandDeviceId(), on)) {
     shuffle_push_pending_ = true;
     shuffle_push_from_config_ = false;
     shuffle_pending_mode_ = on ? 1 : 0;
@@ -2401,7 +2629,7 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   if (value > 2) {
     value = 2;
   }
-  if (!targetOnline() && deviceSelected()) {
+  if (!commandDeviceAvailable() && deviceSelected()) {
     // refuse a repeat push to a selected-but-offline device
     message = selectedDeviceUnavailable();
     return false;
@@ -2557,6 +2785,25 @@ void PlaybackController::appendStatusJson(String& out) {
   appendEscaped(out, target_.source);
   out += "\",\"id_set\":";
   out += target_.id.length() > 0 ? "true" : "false";
+  out += ",\"id\":\"";
+  appendEscaped(out, target_.id);
+  // resolved command route: active playback device, else the target
+  const String command_id = commandDeviceId();
+  const String command_name = commandDeviceName(command_id);
+  const bool command_active =
+      current_.valid && current_.device_id.length() > 0;
+  const bool command_differs =
+      command_active && target_.id.length() > 0 &&
+      current_.device_id != target_.id;
+  out += "\"},\"command_device\":{\"id\":\"";
+  appendEscaped(out, command_id);
+  out += "\",\"name\":\"";
+  appendEscaped(out, command_name.length() > 0 ? command_name
+                                               : String("none"));
+  out += "\",\"active\":";
+  out += command_active ? "true" : "false";
+  out += ",\"differs\":";
+  out += command_differs ? "true" : "false";
   // current player state
   out += "},\"playing\":";
   out += (current_.valid && current_.playing) ? "true" : "false";
@@ -2564,6 +2811,8 @@ void PlaybackController::appendStatusJson(String& out) {
   out += current_.valid ? "true" : "false";
   out += ",\"device\":\"";
   appendEscaped(out, current_.device_name);
+  out += "\",\"device_id\":\"";
+  appendEscaped(out, current_.device_id);
   out += "\",\"track\":\"";
   appendEscaped(out, current_.track_name);
   out += "\",\"artist\":\"";

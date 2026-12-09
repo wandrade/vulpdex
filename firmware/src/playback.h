@@ -17,6 +17,7 @@ class LedService;
 class LogService;
 class NotificationService;
 class SelectionStore;
+class SlotStore;
 
 
 
@@ -43,8 +44,9 @@ class PlaybackController : public DeviceSourceProvider,
   // wire up the controller with its services
   void begin(LogService& log, NotificationService& notifications,
              ConfigStore& config, Registries& registries,
-             SelectionStore& selections, DisplayService& display,
-             LedService& led, SpotifyClient& spotify);
+             SelectionStore& selections, SlotStore& slots,
+             DisplayService& display, LedService& led,
+             SpotifyClient& spotify);
   void setButtonService(ButtonService* buttons) { buttons_ = buttons; }
   void loop();
 
@@ -192,9 +194,18 @@ class PlaybackController : public DeviceSourceProvider,
   void handleSpotifyResult(const SpotifyResult& result);
   void onDevices(const SpotifyResult& result);
   void onPlayer(const SpotifyResult& result);
+  void onPlaylistName(const SpotifyResult& result);
   void onCommand(const SpotifyResult& result);
   void onJobCommand(const SpotifyResult& result);
   void advanceJobAfterPlayer(const SpotifyPlayerState& state);
+  // resolve the device that should receive transport and setting commands
+  String commandDeviceId() const;
+  String commandDeviceName(const String& id) const;
+  void logCommandRoute(const char* op, const String& id) const;
+  // external playback cartridge name for the seasonal led pattern
+  void syncExternalCartridge(const SpotifyPlayerState& state);
+  void maybeFetchContextName();
+  void applyExternalCartridge(const String& name);
 
   // start a spotify request
   bool requestDevices();
@@ -240,6 +251,7 @@ class PlaybackController : public DeviceSourceProvider,
   void loadLastPlayed();
   void saveLastPlayed();
   bool targetOnline() const;
+  bool commandDeviceAvailable() const;
   // hold a pending push while no target exists; log once per episode
   bool deferPushWithoutTarget(const char* label, uint8_t& stage,
                               uint32_t& retry_ms, bool& logged);
@@ -250,6 +262,7 @@ class PlaybackController : public DeviceSourceProvider,
   ConfigStore* config_ = nullptr;
   Registries* registries_ = nullptr;
   SelectionStore* selections_ = nullptr;
+  SlotStore* slots_ = nullptr;
   DisplayService* display_ = nullptr;
   LedService* led_ = nullptr;
   SpotifyClient* spotify_ = nullptr;
@@ -282,6 +295,15 @@ class PlaybackController : public DeviceSourceProvider,
   String poll_error_;
   bool real_state_seen_ = false;
   bool last_real_playing_ = false;
+
+  // external playback context -> seasonal cartridge name
+  String external_context_uri_;
+  String external_context_name_;
+  String external_cartridge_name_;
+  bool external_context_pending_ = false;
+  bool external_context_failed_ = false;
+  bool external_context_playing_ = false;
+  uint32_t external_context_retry_ms_ = 0;
 
   // rate limit backoff
   uint32_t next_allowed_ms_ = 0;

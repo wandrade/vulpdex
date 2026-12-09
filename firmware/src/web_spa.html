@@ -366,7 +366,6 @@ a{color:var(--accent)}
 </div>
 <p class="hint">Each mode mixes a six-tone palette from its primary and secondary colors.</p>
 </div>
-<div class="row"><button id="led-save" class="primary" disabled>Save LED settings</button></div>
 <p id="led-msg" class="msg"></p>
 </section>
 
@@ -783,7 +782,6 @@ let settingsServer = {led: 20, mode: '0', volume: 0.5};
 // led tab state: one dirty flag per count, brightness and palette field
 const LED_ANIMS = ['idle', 'normal', 'random', 'enhanced'];
 const LED_ANIM_LABELS = {idle: 'Idle', normal: 'Normal', random: 'Random', enhanced: 'Enhanced'};
-let ledDirty = {};
 let ledServer = {count: 26, brightness: 20, colors: {}};
 let ledPreviewAnim = 'idle';
 for (const anim of LED_ANIMS) {
@@ -818,8 +816,7 @@ function dirtyCount(map) {
 // check for unsaved edits
 function hasUnsavedChanges() {
   return dirtyCount(cartDirty) > 0 || dirtyCount(userDirty) > 0 ||
-    dirtyCount(deviceDirty) > 0 || settingsDirty.led || settingsDirty.mode || settingsDirty.volume ||
-    Object.values(ledDirty).some(Boolean);
+    dirtyCount(deviceDirty) > 0 || settingsDirty.led || settingsDirty.mode || settingsDirty.volume;
 }
 // enable or disable a save button
 function setSaveDisabled(id, disabled) {
@@ -1501,13 +1498,20 @@ function ledRgbToHex(rgb) {
 function ledTones(anim) {
   const a = ledHexToRgb($(ledInputId(anim + '_a')).value);
   const b = ledHexToRgb($(ledInputId(anim + '_b')).value);
-  const lighten = (c, amount) => c + (1 - c) * amount;
+  // the firmware lighten scales the channels up in value without adding
+  // white; saturated colours already have a full channel and stay unchanged
+  const lighten = (rgb, amount) => {
+    const max = Math.max(rgb[0], rgb[1], rgb[2]);
+    if (max <= 0 || max >= 1) return rgb;
+    const scale = 1 + ((1 / max) - 1) * amount;
+    return rgb.map(c => Math.min(1, c * scale));
+  };
   // the firmware darkenColor multiplies by the factor (0.55)
   const darken = (c, factor) => c * factor;
   return [
     a,
-    a.map(c => lighten(c, 0.45)),
-    b.map(c => lighten(c, 0.45)),
+    lighten(a, 0.45),
+    lighten(b, 0.45),
     b,
     b.map(c => darken(c, 0.55)),
     a.map(c => darken(c, 0.55))
@@ -1576,102 +1580,54 @@ async function loadLed() {
       api('/api/settings'),
       api('/api/status').catch(() => ({}))
     ]);
-    const s = j.settings || {};
-    if (!ledDirty.count) {
-      $('led-count').value = s.led_count == null ? 26 : s.led_count;
-      ledServer.count = Number($('led-count').value);
-      $('led-count').classList.remove('dirty');
-    }
-    if (!ledDirty.brightness) {
-      $('led-brightness').value = s.led_brightness == null ? 20 : s.led_brightness;
-      ledServer.brightness = Number($('led-brightness').value);
-      $('led-brightness').classList.remove('dirty');
-    }
-    const p = s.led_palette || {};
-    for (const anim of LED_ANIMS) {
-      for (const slot of ['a', 'b']) {
-        const key = anim + '_' + slot;
-        if (ledDirty[key]) continue;
-        const el = $(ledInputId(key));
-        const value = String(p[key] || '#000000').toLowerCase();
-        el.value = value;
-        ledServer.colors[key] = value;
-        el.classList.remove('dirty');
-      }
-    }
+    applyLedServerSettings(j.settings || {});
     const family = status && status.led ? Number(status.led.family) : 0;
     ledPreviewAnim = family >= 1 && family <= LED_ANIMS.length ? LED_ANIMS[family - 1] : (ledPreviewAnim || 'idle');
     updateLedBrightnessLabel();
     for (const anim of LED_ANIMS) renderLedTones(anim);
     renderLedPreview();
-    updateLedSaveState();
   } catch (e) { setMsg('led-msg', e.message, true); }
 }
-// update the led save button
-function updateLedSaveState() {
-  setSaveDisabled('led-save', !Object.values(ledDirty).some(Boolean));
-}
-// record an led edit
-function markLedDirty(key) {
-  let el;
-  let dirty;
-  if (key === 'count') {
-    el = $('led-count');
-    dirty = Number(el.value) !== Number(ledServer.count);
-  } else if (key === 'brightness') {
-    el = $('led-brightness');
-    dirty = Number(el.value) !== Number(ledServer.brightness);
-  } else {
-    el = $(ledInputId(key));
-    dirty = String(el.value).toLowerCase() !== String(ledServer.colors[key] || '').toLowerCase();
+// live apply is throttled while a control is dragged
+let ledApplyTimer = null;
+let ledApplyInFlight = false;
+let ledApplyPending = false;
+function queueLedApply(immediate) {
+  if (immediate) {
+    if (ledApplyTimer) { clearTimeout(ledApplyTimer); ledApplyTimer = null; }
+    applyLedNow();
+    return;
   }
-  ledDirty[key] = dirty;
-  if (el) el.classList.toggle('dirty', dirty);
-  updateLedSaveState();
+  if (ledApplyTimer) return;
+  ledApplyTimer = setTimeout(() => { ledApplyTimer = null; applyLedNow(); }, 200);
 }
-// save the led count, brightness and palettes
-async function saveLed() {
+// send the current led settings to the device, no save button
+async function applyLedNow() {
+  if (ledApplyInFlight) { ledApplyPending = true; return; }
   const count = Number($('led-count').value);
-  if (!Number.isInteger(count) || count < 1 || count > 64) {
-    setMsg('led-msg', 'LEDs must be a whole number from 1 to 64.', true);
-    return;
-  }
   const brightness = Number($('led-brightness').value);
-  if (!Number.isInteger(brightness) || brightness < 0 || brightness > 100) {
-    setMsg('led-msg', 'Brightness must be a whole number from 0 to 100.', true);
-    return;
-  }
+  if (!Number.isInteger(count) || count < 1 || count > 64) return;
+  if (!Number.isInteger(brightness) || brightness < 0 || brightness > 100) return;
   const palette = {};
   for (const anim of LED_ANIMS) {
     for (const slot of ['a', 'b']) {
       palette[anim + '_' + slot] = $('led-' + anim + '-' + slot).value;
     }
   }
-  // apply the edit optimistically before the request finishes
-  const prevServer = {count: ledServer.count, brightness: ledServer.brightness, colors: Object.assign({}, ledServer.colors)};
-  const prevDirty = Object.assign({}, ledDirty);
-  ledServer = {count, brightness, colors: {}};
-  for (const anim of LED_ANIMS) {
-    for (const slot of ['a', 'b']) {
-      const key = anim + '_' + slot;
-      ledServer.colors[key] = String(palette[key]).toLowerCase();
-    }
-  }
-  ledDirty = {};
-  $('led-count').classList.remove('dirty');
-  $('led-brightness').classList.remove('dirty');
-  for (const anim of LED_ANIMS) for (const slot of ['a', 'b']) $('led-' + anim + '-' + slot).classList.remove('dirty');
-  updateLedSaveState();
-  setMsg('led-msg', 'Saving...', false);
+  ledApplyInFlight = true;
   try {
     const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_brightness: brightness, led_palette: palette}})});
-    if (j.settings) applyLedServerSettings(j.settings);
-    ledDirty = {};
-    $('led-count').classList.remove('dirty');
-    $('led-brightness').classList.remove('dirty');
-    for (const anim of LED_ANIMS) for (const slot of ['a', 'b']) $('led-' + anim + '-' + slot).classList.remove('dirty');
-    updateLedSaveState();
-    // keep the dashboard brightness slider in sync
+    const s = j.settings || {};
+    // update the stored values only; never write back into controls mid-drag
+    if (s.led_count != null) ledServer.count = Number(s.led_count);
+    if (s.led_brightness != null) ledServer.brightness = Number(s.led_brightness);
+    const p = s.led_palette || {};
+    for (const anim of LED_ANIMS) {
+      for (const slot of ['a', 'b']) {
+        const key = anim + '_' + slot;
+        if (p[key] != null) ledServer.colors[key] = String(p[key]).toLowerCase();
+      }
+    }
     if ($('set-led')) {
       $('set-led').value = brightness;
       settingsServer.led = brightness;
@@ -1680,28 +1636,12 @@ async function saveLed() {
       updateSettingLabels();
       updateSettingsSaveState();
     }
-    setMsg('led-msg', 'Saved: ' + count + ' LEDs at ' + brightness + '%.', false);
+    setMsg('led-msg', '', false);
   } catch (e) {
-    // restore the server values so the controls reflect the failed save
-    ledServer = prevServer;
-    ledDirty = prevDirty;
-    $('led-count').value = prevServer.count;
-    $('led-brightness').value = prevServer.brightness;
-    $('led-count').classList.toggle('dirty', !!ledDirty.count);
-    $('led-brightness').classList.toggle('dirty', !!ledDirty.brightness);
-    for (const anim of LED_ANIMS) {
-      for (const slot of ['a', 'b']) {
-        const key = anim + '_' + slot;
-        const el = $('led-' + anim + '-' + slot);
-        el.value = prevServer.colors[key];
-        el.classList.toggle('dirty', !!ledDirty[key]);
-      }
-    }
-    updateLedBrightnessLabel();
-    for (const anim of LED_ANIMS) renderLedTones(anim);
-    renderLedPreview();
-    updateLedSaveState();
     setMsg('led-msg', e.message, true);
+  } finally {
+    ledApplyInFlight = false;
+    if (ledApplyPending) { ledApplyPending = false; queueLedApply(false); }
   }
 }
 // save the web pin gate
@@ -2502,21 +2442,22 @@ $('adv-toggle').addEventListener('change', () => {
 });
 // settings save
 $('settings-save').addEventListener('click', saveEverydaySettings);
-// led tab controls
-$('led-count').addEventListener('input', () => { markLedDirty('count'); renderLedPreview(); });
-$('led-brightness').addEventListener('input', () => { updateLedBrightnessLabel(); markLedDirty('brightness'); });
+// led tab controls apply live; the slider updates while the mouse is down
+$('led-count').addEventListener('input', () => { renderLedPreview(); queueLedApply(false); });
+$('led-count').addEventListener('change', () => queueLedApply(true));
+$('led-brightness').addEventListener('input', () => { updateLedBrightnessLabel(); queueLedApply(false); });
+$('led-brightness').addEventListener('change', () => queueLedApply(true));
 for (const anim of LED_ANIMS) {
   for (const slot of ['a', 'b']) {
-    const key = anim + '_' + slot;
     $('led-' + anim + '-' + slot).addEventListener('input', () => {
-      markLedDirty(key);
       ledPreviewAnim = anim;
       renderLedTones(anim);
       renderLedPreview();
+      queueLedApply(false);
     });
+    $('led-' + anim + '-' + slot).addEventListener('change', () => queueLedApply(true));
   }
 }
-$('led-save').addEventListener('click', saveLed);
 // pin and reset buttons
 $('pin-save').addEventListener('click', savePinGate);
 $('net-only-reset').addEventListener('click', clearNetworkOnly);

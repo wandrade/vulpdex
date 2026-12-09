@@ -131,11 +131,30 @@ void mixColor(const float from[3], const float to[3], float t, float out[3]) {
   out[2] = from[2] + (to[2] - from[2]) * t;
 }
 
-// mix a colour toward white
+// brighten a colour without adding white: scale all channels up so the
+// strongest one approaches full value. A saturated colour already has a full
+// channel and is left unchanged, which keeps every light tone on its hue.
 void lightenColor(const float in[3], float amount, float out[3]) {
-  out[0] = in[0] + (1.0f - in[0]) * amount;
-  out[1] = in[1] + (1.0f - in[1]) * amount;
-  out[2] = in[2] + (1.0f - in[2]) * amount;
+  float max_channel = in[0];
+  if (in[1] > max_channel) {
+    max_channel = in[1];
+  }
+  if (in[2] > max_channel) {
+    max_channel = in[2];
+  }
+  if (max_channel <= 0.0f || max_channel >= 1.0f) {
+    memcpy(out, in, sizeof(float) * 3);
+    return;
+  }
+  const float scale = 1.0f + ((1.0f / max_channel) - 1.0f) * amount;
+  out[0] = in[0] * scale;
+  out[1] = in[1] * scale;
+  out[2] = in[2] * scale;
+  for (uint8_t i = 0; i < 3; ++i) {
+    if (out[i] > 1.0f) {
+      out[i] = 1.0f;
+    }
+  }
 }
 
 // scale a colour toward black
@@ -323,8 +342,9 @@ void LedService::rebuildPalette() {
     unpackColor(palette_mains_[anim][0], a);
     unpackColor(palette_mains_[anim][1], b);
 
-    // ring order: A, A light, B light, B, B dark, A dark. The wrap from the
-    // dark A tone back to A stays on the same hue, so drift is smooth.
+    // ring order: A, A light, B light, B, B dark, A dark. The light tones
+    // scale the colour up in value instead of mixing toward white, so the
+    // chosen hue survives at every ring stop.
     memcpy(palette_[anim][0], a, sizeof(a));
     lightenColor(a, 0.45f, palette_[anim][1]);
     lightenColor(b, 0.45f, palette_[anim][2]);
@@ -334,20 +354,10 @@ void LedService::rebuildPalette() {
   }
 }
 
-void LedService::fireColor(uint8_t animation, float hue, float heat,
-                           float out[3]) const {
-  // blend the two mains by hue, then pick the dark, main or light band by heat
-  float base[3];
-  float dark[3];
-  float light[3];
-  mixColor(palette_[animation][0], palette_[animation][3], hue, base);
-  mixColor(palette_[animation][5], palette_[animation][4], hue, dark);
-  mixColor(palette_[animation][1], palette_[animation][2], hue, light);
-  if (heat < 0.5f) {
-    mixColor(dark, base, heat * 2.0f, out);
-  } else {
-    mixColor(base, light, (heat - 0.5f) * 2.0f, out);
-  }
+void LedService::fireColor(uint8_t animation, float hue, float out[3]) const {
+  // the fire colour only travels between the two main hues; heat controls
+  // brightness, never a mix toward white
+  mixColor(palette_[animation][0], palette_[animation][3], hue, out);
 }
 
 void LedService::tick(uint32_t now) {
@@ -719,11 +729,11 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
       }
       drift_value = drift_phase * 6.0f;
       float color[3];
-      fireColor(animation, drift_phase, heat, color);
+      fireColor(animation, drift_phase, color);
       r = color[0];
       g = color[1];
       b = color[2];
-      level = base * (0.30f + 0.70f * heat);
+      level = base * (0.25f + 0.75f * heat);
 
       if (i == 0) {
         last_wave0_ = 0.0f;

@@ -358,6 +358,8 @@ void DisplayService::captureInputs(uint32_t now) {
   in.device_offline = offline;
 
   in.now_playing = now_playing_;
+  in.active_device_name = active_device_name_;
+  in.active_device_differs = active_device_differs_;
   in.random_pick = random_pick_;
   in.resume_context = resume_context_;
   in.playback_state = playback_state_;
@@ -436,6 +438,14 @@ void DisplayService::publishFrame() {
   out.l3_device_right = l3_device_right_;
   out.l3_device_offline = l3_device_offline_;
   out.l3_device_clipped = l3_device_clipped_;
+  out.l3_two_device = l3_two_device_;
+  out.l3_target_row = l3_target_row_;
+  out.l3_active_row = l3_active_row_;
+  out.l3_target_y = l3_target_y_;
+  out.l3_active_y = l3_active_y_;
+  out.l3_target_clipped = l3_target_clipped_;
+  out.l3_active_clipped = l3_active_clipped_;
+  out.l3_active_inverse = l3_active_inverse_;
   out.menu = menu_model_;
   out.icon_present = icon_present_;
   out.icon_visible = icon_visible_;
@@ -710,6 +720,16 @@ void DisplayService::setResumeContext(const String& text) {
 void DisplayService::setPlaybackState(const String& text) {
   StateGuard guard(__FILE__, __LINE__);
   playback_state_ = text;
+  requestRefresh();
+}
+
+void DisplayService::setActivePlaybackDevice(const String& name, bool differs) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (active_device_name_ == name && active_device_differs_ == differs) {
+    return;
+  }
+  active_device_name_ = name;
+  active_device_differs_ = differs;
   requestRefresh();
 }
 
@@ -1060,6 +1080,26 @@ int DisplayService::textWidth(const uint8_t* font, const String& text) {
 int DisplayService::textWidth(const uint8_t* font, const char* text) {
   g_display.setFont(font);
   return static_cast<int>(g_display.getUTF8Width(text));
+}
+
+String DisplayService::fitText(const String& text, const uint8_t* font,
+                               int max_width, bool& clipped) {
+  clipped = false;
+  if (textWidth(font, text) <= max_width) {
+    return text;
+  }
+  String shown = text;
+  while (shown.length() > 0) {
+    String candidate = shown;
+    candidate += "..";
+    if (textWidth(font, candidate) <= max_width) {
+      clipped = true;
+      return candidate;
+    }
+    popUtf8(shown);
+  }
+  clipped = true;
+  return String();
 }
 
 // draw text from its top edge
@@ -1488,8 +1528,8 @@ void DisplayService::renderSplash() {
 
 // animated connection lost notice: spinner only, no logo or caption
 void DisplayService::renderLinkDown() {
-  const int cx = 96;
-  const int cy = 26;
+  const int cx = 64;
+  const int cy = 32;
   const int radius = 16;
   constexpr int kPositions = 16;
   // 16 positions at 62.5 ms each keeps one revolution at about one second
@@ -1719,53 +1759,96 @@ void DisplayService::renderStatus(uint32_t now) {
 
   
   // draw line three
-  l3_user_ = user_label;
-  l3_device_ = device_label;
-  g_display.setClipWindow(0, 26, 56, 38);
-  // user label on the left
-  if (user_label.length() > 0) {
-    l3_user_x_ = 0;
-    l3_user_clipped_ = textWidth(kFont10, user_label) > 56;
-    textTop(0, 26, kFont10, user_label);
-  }
-  g_display.setMaxClipWindow();
+  const bool two_device = inputs_.active_device_differs &&
+                          inputs_.active_device_name.length() > 0;
+  l3_two_device_ = two_device;
+  l3_active_inverse_ = two_device;
+  if (two_device) {
+    // the selected target and the external device that is actually playing
+    l3_user_ = "";
+    l3_device_ = device_label;
+    l3_target_row_ = "Target: ";
+    l3_target_row_ += device_label.length() > 0 ? device_label : String("none");
+    l3_target_clipped_ =
+        textWidth(kFont7, l3_target_row_) > kWidth;
+    bool clipped = false;
+    l3_target_row_ = fitText(l3_target_row_, kFont7, kWidth, clipped);
+    l3_target_clipped_ = l3_target_clipped_ || clipped;
+    l3_target_y_ = 24;
+    l3_active_row_ = "Playing: ";
+    l3_active_row_ += inputs_.active_device_name;
+    l3_active_clipped_ = textWidth(kFont7, l3_active_row_) > kWidth;
+    l3_active_row_ = fitText(l3_active_row_, kFont7, kWidth, clipped);
+    l3_active_clipped_ = l3_active_clipped_ || clipped;
+    l3_active_y_ = 32;
 
-  g_display.setClipWindow(72, 26, 127, 38);
-  // device label on the right
-  if (device_label.length() > 0) {
-    const int device_width = textWidth(kFont10, device_label);
-    l3_device_offline_ = device_offline;
-    if (device_offline) {
-      const int marker_width = zzWidth(0);
-      const int block = marker_width + device_width;
-      if (block <= 56) {
-        const int x = 127 - block;
+    g_display.setClipWindow(0, 23, 127, 31);
+    textTop(0, l3_target_y_, kFont7, l3_target_row_);
+    g_display.setMaxClipWindow();
+
+    // inverse video makes the playing row unmistakable
+    g_display.setClipWindow(0, 31, 127, 40);
+    g_display.setDrawColor(1);
+    g_display.drawBox(0, 31, 128, 9);
+    g_display.setDrawColor(0);
+    textTop(0, l3_active_y_, kFont7, l3_active_row_);
+    g_display.setDrawColor(1);
+    g_display.setMaxClipWindow();
+  } else {
+    l3_target_row_ = "";
+    l3_active_row_ = "";
+    l3_target_clipped_ = false;
+    l3_active_clipped_ = false;
+    l3_target_y_ = 0;
+    l3_active_y_ = 0;
+    l3_user_ = user_label;
+    l3_device_ = device_label;
+    g_display.setClipWindow(0, 26, 56, 38);
+    // user label on the left
+    if (user_label.length() > 0) {
+      l3_user_x_ = 0;
+      l3_user_clipped_ = textWidth(kFont10, user_label) > 56;
+      textTop(0, 26, kFont10, user_label);
+    }
+    g_display.setMaxClipWindow();
+
+    g_display.setClipWindow(72, 26, 127, 38);
+    // device label on the right
+    if (device_label.length() > 0) {
+      const int device_width = textWidth(kFont10, device_label);
+      l3_device_offline_ = device_offline;
+      if (device_offline) {
+        const int marker_width = zzWidth(0);
+        const int block = marker_width + device_width;
+        if (block <= 56) {
+          const int x = 127 - block;
+          l3_device_x_ = x;
+          l3_device_right_ = true;
+          l3_device_clipped_ = false;
+          drawZz(x, 26, 0);
+          textTop(x + marker_width, 26, kFont10, device_label);
+        } else {
+          l3_device_x_ = 72;
+          l3_device_right_ = false;
+          l3_device_clipped_ = true;
+          drawZz(72, 26, 0);
+          textTop(72 + marker_width, 26, kFont10, device_label);
+        }
+      } else if (device_width <= 56) {
+        const int x = 127 - device_width;
         l3_device_x_ = x;
         l3_device_right_ = true;
         l3_device_clipped_ = false;
-        drawZz(x, 26, 0);
-        textTop(x + marker_width, 26, kFont10, device_label);
+        textTop(x, 26, kFont10, device_label);
       } else {
         l3_device_x_ = 72;
         l3_device_right_ = false;
         l3_device_clipped_ = true;
-        drawZz(72, 26, 0);
-        textTop(72 + marker_width, 26, kFont10, device_label);
+        textTop(72, 26, kFont10, device_label);
       }
-    } else if (device_width <= 56) {
-      const int x = 127 - device_width;
-      l3_device_x_ = x;
-      l3_device_right_ = true;
-      l3_device_clipped_ = false;
-      textTop(x, 26, kFont10, device_label);
-    } else {
-      l3_device_x_ = 72;
-      l3_device_right_ = false;
-      l3_device_clipped_ = true;
-      textTop(72, 26, kFont10, device_label);
     }
+    g_display.setMaxClipWindow();
   }
-  g_display.setMaxClipWindow();
 
   // divider above the icon bar
   g_display.drawLine(0, kDividerY, 127, kDividerY);
@@ -2122,6 +2205,22 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += mirror_.l3_device_clipped ? "true" : "false";
   out += ",\"offline\":";
   out += mirror_.l3_device_offline ? "true" : "false";
+  out += "},\"two_device\":{\"active\":";
+  out += mirror_.l3_two_device ? "true" : "false";
+  out += ",\"target\":\"";
+  appendEscaped(out, mirror_.l3_target_row);
+  out += "\",\"playing\":\"";
+  appendEscaped(out, mirror_.l3_active_row);
+  out += "\",\"target_y\":";
+  out += String(mirror_.l3_target_y);
+  out += ",\"playing_y\":";
+  out += String(mirror_.l3_active_y);
+  out += ",\"playing_inverse\":";
+  out += mirror_.l3_active_inverse ? "true" : "false";
+  out += ",\"target_clipped\":";
+  out += mirror_.l3_target_clipped ? "true" : "false";
+  out += ",\"playing_clipped\":";
+  out += mirror_.l3_active_clipped ? "true" : "false";
   out += "}}";
 
   // menu model
@@ -2295,7 +2394,7 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   } else {
     out += "none";
   }
-  out += "\",\"spinner_center\":[96,26],\"spinner_radius\":16,"
+  out += "\",\"spinner_center\":[64,32],\"spinner_radius\":16,"
          "\"spinner_positions\":16,\"spinner_phase\":";
   out += String(static_cast<int>((millis() * 16UL / 1000UL) % 16UL));
   out += ",\"spinner_step_ms\":62.5,\"spinner_text\":false}";

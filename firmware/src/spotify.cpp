@@ -70,6 +70,8 @@ const char* opName(SpotifyOp op) {
       return "fetch_devices";
     case SpotifyOp::FetchPlayer:
       return "fetch_player";
+    case SpotifyOp::FetchPlaylistName:
+      return "fetch_playlist_name";
     case SpotifyOp::Test:
       return "test";
     case SpotifyOp::Transfer:
@@ -458,6 +460,10 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
     case SpotifyOp::FetchPlayer:
       result.ok = fetchPlayer(result.player, result.error);
       break;
+    case SpotifyOp::FetchPlaylistName:
+      result.context_uri = job.a;
+      result.ok = fetchPlaylistName(job.a, result.display_name, result.error);
+      break;
     case SpotifyOp::Test:
       result.ok = test(result.error, result.account, result.scopes);
       break;
@@ -552,6 +558,9 @@ bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
 // queue read and test requests
 bool SpotifyClient::startFetchDevices() { return enqueue(SpotifyOp::FetchDevices); }
 bool SpotifyClient::startFetchPlayer() { return enqueue(SpotifyOp::FetchPlayer); }
+bool SpotifyClient::startFetchPlaylistName(const String& context_uri) {
+  return enqueue(SpotifyOp::FetchPlaylistName, context_uri);
+}
 bool SpotifyClient::startTest() { return enqueue(SpotifyOp::Test); }
 
 // queue a device transfer
@@ -2299,6 +2308,46 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   out.shuffle = shuffle != nullptr && shuffle->type == JsonValue::kBool &&
                 shuffle->boolean;
   out.repeat = jsonString(root->get("repeat_state"), "");
+  return true;
+}
+
+bool SpotifyClient::fetchPlaylistName(const String& context_uri, String& name,
+                                      String& error) {
+  name = "";
+  error = "";
+  static const char kPrefix[] = "spotify:playlist:";
+  if (!context_uri.startsWith(kPrefix)) {
+    error = "context is not a playlist uri";
+    return false;
+  }
+  const String id = context_uri.substring(sizeof(kPrefix) - 1);
+  if (id.length() == 0) {
+    error = "playlist uri has no id";
+    return false;
+  }
+  // only the name is needed; the full playlist object is large
+  Result result = request("GET", String("/v1/playlists/") + id + "?fields=name");
+  if (!result.transport || !statusJsonOk(result.status)) {
+    error = result.transport ? String("HTTP ") + result.status : result.error;
+    return false;
+  }
+  if (result.body.length() == 0) {
+    error = "empty playlist response";
+    return false;
+  }
+  CrashBreadcrumb::Guard guard("spot_parse_playlist", "spotify");
+  JsonDoc doc;
+  String parse_error;
+  if (!doc.parse(result.body, parse_error)) {
+    error = String("playlist response is not valid JSON: ") + parse_error;
+    return false;
+  }
+  name = jsonString(doc.root()->get("name"), "");
+  if (name.length() == 0) {
+    error = "playlist response missing name";
+    return false;
+  }
+  log_->debug("SPOT", "playlist %s name '%s'", id.c_str(), name.c_str());
   return true;
 }
 

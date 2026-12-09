@@ -47,6 +47,7 @@ enum class SpotifyOp : uint8_t {
   None = 0,
   FetchDevices,
   FetchPlayer,
+  FetchPlaylistName,
   Test,
   Transfer,
   PlayContext,
@@ -77,8 +78,10 @@ struct SpotifyResult {
   String error;
   std::vector<SpotifyDeviceInfo> devices;
   SpotifyPlayerState player;
-  String account;       
-  String display_name;  
+  // context uri a FetchPlaylistName result belongs to
+  String context_uri;
+  String account;
+  String display_name;
   String refresh_token;
   String scopes;
 };
@@ -152,6 +155,7 @@ class SpotifyClient {
   // queue read and test operations
   bool startFetchDevices();
   bool startFetchPlayer();
+  bool startFetchPlaylistName(const String& context_uri);
   bool startTest();
   // queue player commands
   bool startTransfer(const String& device_id, bool play);
@@ -312,6 +316,8 @@ class SpotifyClient {
                  const String& redirect_uri, SpotifyResult& out);
   bool fetchDevices(std::vector<SpotifyDeviceInfo>& out, String& error);
   bool fetchPlayer(SpotifyPlayerState& out, String& error);
+  bool fetchPlaylistName(const String& context_uri, String& name,
+                         String& error);
   bool transfer(const String& device_id, bool play, String& error);
   bool playContext(const String& device_id, const String& context_uri,
                    long position_ms, String& error);

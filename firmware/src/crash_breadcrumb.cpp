@@ -18,12 +18,14 @@ constexpr uint32_t kMagic = 0x56425042UL;  // "VBPB"
 constexpr const char* kNamespace = "crumb";
 constexpr const char* kKey = "marker";
 
-// copy the record to NVS once per interval, or once per second while the heap
-// is below the danger line. The RTC copy is updated on every mark.
-constexpr uint32_t kPersistIntervalMs = 10000;
-constexpr uint32_t kPressurePersistMs = 1000;
+// copy the record to NVS once per interval, or more often while the heap is
+// below the danger line. The RTC copy is updated on every mark, so the NVS
+// cadence only controls power-loss coverage. Keeping it coarse avoids
+// unnecessary flash wear on a device that marks every publish and request.
+constexpr uint32_t kPersistIntervalMs = 30000;
+constexpr uint32_t kPressurePersistMs = 10000;
 constexpr uint32_t kPressureFreeBytes = 32768;
-constexpr uint32_t kPressureLargestBytes = 24576;
+constexpr uint32_t kPressureLargestBytes = 18432;
 
 struct Stored {
   uint32_t magic;

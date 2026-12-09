@@ -99,8 +99,7 @@ class LedService {
   void applyPixelCount(uint8_t count);
   void seedPixels(uint8_t from, uint8_t to);
   void rebuildPalette();
-  void fireColor(uint8_t animation, float hue, float heat,
-                 float out[3]) const;
+  void fireColor(uint8_t animation, float hue, float out[3]) const;
 
   // service dependencies
   LogService* log_ = nullptr;

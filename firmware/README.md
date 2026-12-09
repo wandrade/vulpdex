@@ -284,7 +284,9 @@ ticks every 50 ms and paints a per-pixel wave with a slow colour drift.
 
 Each animation has two main colours (eight total, set in the **LED** tab). The
 firmware derives a light and a dark tone from each main, producing a six-colour
-palette per animation, and blends across it per pixel.
+palette per animation, and blends across it per pixel. The light tone scales
+the colour up in value without adding white, so it stays on the chosen hue; a
+colour that already has a full channel is left unchanged.
 
 | Playback state | Animation | Default mains |
 |---|---|---|
@@ -295,16 +297,17 @@ palette per animation, and blends across it per pixel.
 | Off | Black | — |
 
 The idle animation is a fire: each pixel carries its own slow heat random walk
-over a per-pixel ember wave, and the heat selects a dark, main or light band
-between the two idle mains. Playing animations breathe and drift around the
-six-tone ring.
+over a per-pixel ember wave. The colour is always a mix of the two idle mains,
+and heat controls only the intensity, so the fire never washes toward white.
+Playing animations breathe and drift around the six-tone ring.
 
 Tag feedback runs three on/off pulses and then holds solid. An accepted tag
 shows green acknowledgement pulses. A rejected tag shows red pulses at full
 level. These are fixed uniform colours and are checked before any animation.
 At brightness 0 the strip is painted black once and held. A Play hold toggles
 the strip at runtime without changing the stored brightness or palette; it
-starts enabled after every power cycle.
+starts enabled after every power cycle. At boot the strip is cleared to black,
+including pixels above the configured count, before the first animation frame.
 
 ## MQTT and Home Assistant
 
@@ -326,7 +329,7 @@ Topics use the prefix `vulpdex/<suffix>/`:
 | `cmd/slot` | JSON with `slot`, `field` and `value` |
 
 The bridge publishes when a service revision counter changes, not by polling
-the REST API. Tables larger than the 8,192-byte PubSubClient buffer are
+the REST API. Tables larger than the 4,096-byte PubSubClient buffer are
 published as a manifest on the base topic plus numbered retained parts.
 
 Home Assistant discovery is published under `homeassistant/...` with the node

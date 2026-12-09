@@ -82,6 +82,8 @@ The ESP32-C3 has 400 KB SRAM, about 320 KB usable. The runtime budget is:
 
 The firmware keeps one Spotify operation in flight, reserves response strings
 at their measured size, and streams large documents instead of building them.
+JSON parsing uses nothrow allocation for every node and a linked member/item
+list, so an exhausted heap becomes a parse error rather than an abort.
 `MemoryGuard` samples the heap once a second. It enters a low state below
 24,576 bytes free or 16,384 bytes in the largest block, and recovers above
 32,768 and 24,576. The low state shrinks the log live buffer from 2048 to 768
@@ -92,6 +94,13 @@ cache release.
 The log service retains the last 10 warnings and 10 errors at all times. It
 keeps a 2048-byte live ring for polling clients, reduced to 768 bytes under
 pressure. Repeated identical lines are rate-limited.
+
+A boot breadcrumb records the last risky MQTT or Spotify operation. Each mark
+stores the sequence, operation name, task, free heap and largest block in
+RTC-retained memory, and copies the same record to NVS at most every 30
+seconds (every 10 seconds while the heap is below the danger line). The next
+boot logs a running marker at error level after an abnormal reset, clears the
+record and exposes it in `/api/status` under `breadcrumb`.
 
 The flash image must fit the 1664 KiB application slot. The build uses `-Os`,
 `-fno-exceptions` and `-Wl,--relax`.
@@ -257,10 +266,12 @@ The last will publishes `offline` to `availability`. The bridge snapshots
 service revision counters and publishes only the topics that changed, with a
 dirty flag retained on failure. It never polls the REST API.
 
-The PubSubClient buffer is 8,192 bytes. A table larger than the buffer is
+The PubSubClient buffer is 4,096 bytes. A table larger than the buffer is
 published as a retained manifest `{"chunked":true,"parts":n,"bytes":n}` on the
 base topic and numbered retained parts under `<topic>/1`, `<topic>/2` and so
-on.
+on. The bridge reuses one state payload buffer and skips large publishes while
+a Spotify request is in flight or while free/largest heap is below
+28,672/20,480 bytes. Deferred topics stay dirty and retry.
 
 Home Assistant discovery is optional and uses the node `vulpdex_<suffix>`. It
 creates Play, Pause, Next and Previous buttons, a volume number bound to
@@ -384,12 +395,14 @@ playback state and play mode:
 
 Each animation stores two main colours. Two derived tones per main (one lighter
 and one darker) produce a six-colour palette: A, A light, B light, B, B dark
-and A dark. The ring wraps from A dark back to A on the same hue, so the drift
-stays smooth. Playing animations breathe over a 2 s base period and drift
-around the six-tone ring over a 6 s base period, with per-pixel rate, phase and
-drift offsets. Idle is a fire: each pixel carries a random heat value, smoothed
-at a per-pixel rate over a slow ember wave, and the heat picks a dark, main or
-light band between the two idle mains.
+and A dark. The light tone scales the colour up in value rather than mixing
+toward white, so saturated colours keep their exact hue. The ring wraps from
+A dark back to A on the same hue, so the drift stays smooth. Playing animations
+breathe over a 2 s base period and drift around the six-tone ring over a 6 s
+base period, with per-pixel rate, phase and drift offsets. Idle is a fire: each
+pixel carries a random heat value, smoothed at a per-pixel rate over a slow
+ember wave. The fire colour is a mix of the two idle mains, and heat changes
+only its intensity, never a band or a white mix.
 
 The defaults are red-orange and amber/yellow for idle, cyan and azure for
 Normal, violet and orchid for Random, and blue and electric blue for Enhanced.

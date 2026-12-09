@@ -104,6 +104,8 @@ class DisplayService {
   void setRandomPick(const String& text);
   void setResumeContext(const String& text);
   void setPlaybackState(const String& text);
+  // actual playback device when it differs from the selected target
+  void setActivePlaybackDevice(const String& name, bool differs);
 
   
   
@@ -179,6 +181,8 @@ class DisplayService {
     bool device_offline = false;
     String device_label;
     String now_playing;
+    String active_device_name;
+    bool active_device_differs = false;
     String random_pick;
     String resume_context;
     String playback_state = "stopped";
@@ -239,6 +243,14 @@ class DisplayService {
     bool l3_device_right = false;
     bool l3_device_offline = false;
     bool l3_device_clipped = false;
+    bool l3_two_device = false;
+    String l3_target_row;
+    String l3_active_row;
+    int l3_target_y = 0;
+    int l3_active_y = 0;
+    bool l3_target_clipped = false;
+    bool l3_active_clipped = false;
+    bool l3_active_inverse = false;
     MenuModel menu;
     bool icon_present = false;
     bool icon_visible = false;
@@ -293,6 +305,9 @@ class DisplayService {
   // text measurement and drawing
   int textWidth(const uint8_t* font, const String& text);
   int textWidth(const uint8_t* font, const char* text);
+  // truncate with ".." so the result fits the given width
+  String fitText(const String& text, const uint8_t* font, int max_width,
+                 bool& clipped);
   void textTop(int x, int top, const uint8_t* font, const String& text);
   void textTop(int x, int top, const uint8_t* font, const char* text);
   void textTopCenter(int top, const uint8_t* font, const String& text);
@@ -451,6 +466,16 @@ class DisplayService {
   bool l3_device_right_ = false;
   bool l3_device_offline_ = false;
   bool l3_device_clipped_ = false;
+  bool l3_two_device_ = false;
+  String l3_target_row_;
+  String l3_active_row_;
+  int l3_target_y_ = 0;
+  int l3_active_y_ = 0;
+  bool l3_target_clipped_ = false;
+  bool l3_active_clipped_ = false;
+  bool l3_active_inverse_ = false;
+  String active_device_name_;
+  bool active_device_differs_ = false;
   String active_tag_;
   int active_slot_ = 0;
   String active_playlist_;
