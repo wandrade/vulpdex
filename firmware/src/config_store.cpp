@@ -489,6 +489,16 @@ bool ConfigStore::setRepeat(uint8_t value) {
          prefs_.putUChar("repeat", value);
 }
 
+// adopt a player-reported repeat without an nvs write on every poll
+void ConfigStore::setRepeatLive(uint8_t value) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (value > 2) {
+    return;
+  }
+  config_.repeat = value;
+  ++revision_;
+}
+
 bool ConfigStore::setWebPinEnabled(bool value) {
   StateGuard guard(__FILE__, __LINE__);
   config_.web_pin_enabled = value;

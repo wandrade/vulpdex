@@ -350,7 +350,6 @@ void TagHandler::loop() {
   clearAckIfDone(now);
   processPair(now);
   processRemoval(now);
-  processFollow(now);
 }
 
 // sync presence with the published tags
@@ -738,10 +737,13 @@ bool TagHandler::applyUserCommand(const String& arg, bool pair,
   clearRandomPick();
   acknowledgeFor(trigger, millis());
   ++user_commands_;
-  // a paired command only sets the selection
-  if (pair) {
-    last_user_value_ = selections_->user();
-    user_follow_pending_ = false;
+  // every selection change takes the menu's shared optimistic route; a paired
+  // command only changes the selection and never starts playback
+  last_user_value_ = selections_->user();
+  user_follow_pending_ = false;
+  const bool moved = playback_->selectionChanged(true, false, !pair);
+  if (!pair && moved) {
+    ++user_follows_;
   }
   log_->info("TAGS", "user command '%s' -> %02d%s", arg.c_str(), user,
              pair ? " (pair: selection only)" : "");
@@ -763,10 +765,12 @@ bool TagHandler::applyDeviceCommand(const String& arg, bool pair,
   clearRandomPick();
   acknowledgeFor(trigger, millis());
   ++device_commands_;
-  // a paired command only sets the selection
-  if (pair) {
-    last_device_value_ = selections_->device();
-    device_follow_pending_ = false;
+  // same shared selection path as the device menu; pairs never start playback
+  last_device_value_ = selections_->device();
+  device_follow_pending_ = false;
+  const bool moved = playback_->selectionChanged(false, true, !pair);
+  if (!pair && moved) {
+    ++device_follows_;
   }
   log_->info("TAGS", "device command '%s' -> %02d%s", arg.c_str(), device,
              pair ? " (pair: selection only)" : "");
@@ -927,137 +931,8 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
   return true;
 }
 
-// move playback to the new user's player
-void TagHandler::followUser() {
-  // a selected device is the only target; do not move playback to a user
-  // player while one is selected
-  if (playback_->deviceSelected()) {
-    log_->debug("TAGS", "follow user skipped: a device is selected (target is "
-                       "that device only)");
-    return;
-  }
-  String playlist;
-  String media_uid;
-  // need a media cartridge present
-  if (!presentMediaPlaylist(playlist, media_uid)) {
-    log_->debug("TAGS", "follow user skipped: no media cartridge present");
-    return;
-  }
-  String playing;
-  // and something currently playing
-  if (!playback_->realPlaying(playing)) {
-    log_->debug("TAGS", "follow user skipped: nothing is playing");
-    return;
-  }
-  String new_player;
-  bool online = false;
-  // the new user's player must be online
-  if (!playback_->selectedUserPlayer(new_player, online) || !online) {
-    ++follow_refusals_;
-    notifications_->emit("play.follow_unavailable");
-    log_->warn("TAGS", "follow user refused: the new user's player is "
-                       "unavailable");
-    return;
-  }
-  // skip when it is the same player
-  if (Registries::normalizeDeviceName(new_player) ==
-      Registries::normalizeDeviceName(playing)) {
-    log_->debug("TAGS", "follow user: same player '%s', no-op",
-               new_player.c_str());
-    return;
-  }
-  String message;
-  if (!playback_->playContext(playlistUri(playlist), new_player,
-                              config_->config().play_mode, message)) {
-    ++follow_refusals_;
-    log_->warn("TAGS", "follow user failed: %s", message.c_str());
-    notifications_->emit("play.follow_unavailable");
-    return;
-  }
-  ++user_follows_;
-  log_->info("TAGS",
-             "follow user: moving '%s' from '%s' to '%s' (pause, transfer, "
-             "shuffle, restart)",
-             playlist.c_str(), playing.c_str(), new_player.c_str());
-}
-
-// move playback to the selected device
-void TagHandler::followDevice() {
-  String source;
-  // need a valid selected device
-  if (!playback_->selectedDeviceSource(source)) {
-    log_->debug("TAGS", "follow device skipped: no valid device selected");
-    return;
-  }
-  String playing;
-  // and something currently playing
-  if (!playback_->realPlaying(playing)) {
-    log_->debug("TAGS", "follow device skipped: nothing is playing");
-    return;
-  }
-  // the current user's player must be playing
-  if (!playback_->userPlayerPlaying()) {
-    log_->debug("TAGS", "follow device skipped: the selected user's player is "
-                       "not playing");
-    return;
-  }
-  // skip when it is the same player
-  if (Registries::normalizeDeviceName(source) ==
-      Registries::normalizeDeviceName(playing)) {
-    log_->debug("TAGS", "follow device: same player '%s', no-op", source.c_str());
-    return;
-  }
-  if (!playback_->deviceAvailable(source)) {
-    ++follow_refusals_;
-    display_->showWarning(1);
-    notifications_->emit("play.follow_unavailable");
-    log_->warn("TAGS", "follow device refused: '%s' is unavailable",
-               source.c_str());
-    return;
-  }
-  String message;
-  // transfer without starting playback
-  if (!playback_->transferTo(source, false, message)) {
-    ++follow_refusals_;
-    notifications_->emit("play.follow_unavailable");
-    log_->warn("TAGS", "follow device transfer failed: %s", message.c_str());
-    return;
-  }
-  ++device_follows_;
-  log_->info("TAGS", "follow device: transfer only to '%s', no start",
-             source.c_str());
-}
-
-// follow selection changes after a settle
-void TagHandler::processFollow(uint32_t now) {
-  String user = selections_->user();
-  String device = selections_->device();
-  if (user != last_user_value_) {
-    last_user_value_ = user;
-    user_follow_pending_ = true;
-    user_follow_due_ = now + kFollowSettleMs;
-    log_->debug("TAGS", "user change to '%s'; follow settles in %lu ms",
-               user.c_str(), static_cast<unsigned long>(kFollowSettleMs));
-  }
-  if (device != last_device_value_) {
-    last_device_value_ = device;
-    device_follow_pending_ = true;
-    device_follow_due_ = now + kFollowSettleMs;
-    log_->debug("TAGS", "device change to '%s'; follow settles in %lu ms",
-               device.c_str(), static_cast<unsigned long>(kFollowSettleMs));
-  }
-  // run each follow when its settle ends
-  if (user_follow_pending_ &&
-      static_cast<int32_t>(now - user_follow_due_) >= 0) {
-    user_follow_pending_ = false;
-    followUser();
-  }
-  if (device_follow_pending_ &&
-      static_cast<int32_t>(now - device_follow_due_) >= 0) {
-    device_follow_pending_ = false;
-    followDevice();
-  }
-}
+// selection changes are applied by PlaybackController::selectionChanged so
+// menus, tags, cartridges and web writes share one optimistic route
 
 bool TagHandler::playStop(String& message, bool& playing) {
   StateGuard guard(__FILE__, __LINE__);

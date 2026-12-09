@@ -106,6 +106,8 @@ class ConfigStore {
   // ram-only updates for ramps; persist the final value on release
   void setLedBrightnessLive(uint8_t value);
   void setStoredVolumeLive(float value);
+  // ram-only repeat adoption from the player state (no nvs write)
+  void setRepeatLive(uint8_t value);
 
   
   

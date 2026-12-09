@@ -48,6 +48,8 @@ class LedService {
   void setShuffleState(uint8_t state);
   // song progress for the playback progress filter
   void setPlaybackProgress(long progress_ms, long duration_ms, bool playing);
+  // drop the local progress clock while a skip waits for the immediate poll
+  void invalidateProgress();
   // true once when the song is about to end, so playback can poll early
   bool takeEndPollRequest();
 

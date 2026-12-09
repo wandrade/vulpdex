@@ -55,6 +55,8 @@ class PlaybackCommandSink {
   virtual bool toggleShuffle() { return false; }
   // after the device menu closes, move playback to the selected device
   virtual void ensureSelectedDevicePlaying() {}
+  // after the user menu closes, move playback to the selected user's player
+  virtual void ensureSelectedUserPlaying() {}
 
   // real playback label used when an optimistic window expires
   virtual String playbackStateLabel() const { return "stopped"; }
@@ -210,6 +212,8 @@ class ButtonService {
 
   // true while the Random+Repeat combo holds the splash
   bool combo_splash_active_ = false;
+  // true from the combo hold until both buttons are released; suppresses taps
+  bool combo_hold_active_ = false;
 
   // count of synthetic edges queued
   uint32_t injected_edges_ = 0;

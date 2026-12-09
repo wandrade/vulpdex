@@ -96,7 +96,6 @@ class TagHandler : public PlayStopHandler {
                          int slot);
   void processPair(uint32_t now);
   void processRemoval(uint32_t now);
-  void processFollow(uint32_t now);
 
   // command and media handlers
   bool applyUserCommand(const String& arg, bool pair, const String& trigger);
@@ -106,8 +105,6 @@ class TagHandler : public PlayStopHandler {
   bool startMedia(const String& uid, const String& playlist, const String& name,
                   bool random);
   void resumeLast(String& message, bool& ok);
-  void followUser();
-  void followDevice();
 
   // slot and playlist helpers
   String playlistForUid(const String& uid, int& slot) const;

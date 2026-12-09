@@ -2334,11 +2334,12 @@ void handleDevicesRefresh() {
   if (!requirePin()) {
     return;
   }
-  // refresh from the playback provider
+  // request a real Spotify device fetch; the cached provider list is stale
+  String message;
+  bool ok = playback.refreshDevicesNow(message);
   int added = 0;
   std::vector<String> unmapped;
-  String status;
-  bool ok = registries.refreshDevices(true, added, unmapped, status);
+  String status = message;
   String body = "{\"ok\":";
   body += boolJson(ok);
   body += ",\"status\":\"";
@@ -2976,6 +2977,8 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
 bool applySettingsValues(const SettingsValues& values) {
   // apply only the supplied fields
   bool ok = true;
+  const String before_user = selections.user();
+  const String before_device = selections.device();
   if (values.has_user) {
     ok = selections.setUser(values.user, nullptr, "settings") && ok;
   }
@@ -2983,7 +2986,11 @@ bool applySettingsValues(const SettingsValues& values) {
     ok = selections.setDevice(values.device, nullptr, "settings") && ok;
   }
   if (values.has_play_mode) {
-    ok = config.setPlayMode(static_cast<uint8_t>(values.play_mode)) && ok;
+    // go through the shared optimistic play-mode path, not a dead config store
+    String mode_message;
+    ok = playback.setPlayModeNow(static_cast<uint8_t>(values.play_mode),
+                                 mode_message) &&
+         ok;
   }
   if (values.has_led_brightness) {
     ok = config.setLedBrightness(static_cast<uint8_t>(values.led_brightness)) &&
@@ -3006,7 +3013,9 @@ bool applySettingsValues(const SettingsValues& values) {
     (void)volume_message;
   }
   if (values.has_shuffle) {
-    ok = config.setShuffle(values.shuffle) && ok;
+    // the boolean was a dead store: drive the same optimistic shuffle path
+    String shuffle_message;
+    playback.setShuffleNow(values.shuffle, shuffle_message);
   }
   if (values.has_repeat) {
     ok = config.setRepeat(static_cast<uint8_t>(values.repeat)) && ok;
@@ -3017,6 +3026,13 @@ bool applySettingsValues(const SettingsValues& values) {
   // a settings write may point at a slot that no longer exists
   registries.healUserSelection("settings");
   registries.healDeviceSelection("settings");
+  // a changed selection takes the same optimistic route as a menu commit
+  const bool user_changed = values.has_user && selections.user() != before_user;
+  const bool device_changed =
+      values.has_device && selections.device() != before_device;
+  if (user_changed || device_changed) {
+    playback.selectionChanged(user_changed, device_changed, true);
+  }
   return ok;
 }
 
@@ -3834,14 +3850,15 @@ void handleConfigImport() {
     sendError(500, "failed to apply the configuration");
     return;
   }
+  // imported users start with no per-slot spotify tokens; force a re-read
+  // before the selection-change path resolves the new target's token
+  playback.pokeUserToken();
   if (has_settings && !applySettingsValues(settings)) {
     sendError(500, "failed to apply imported settings");
     return;
   }
   registries.healUserSelection("import");
   registries.healDeviceSelection("import");
-  // imported users start with no per-slot spotify tokens
-  playback.pokeUserToken();
 
   int slot_count = 0;
   for (const SlotRecord& record : next_slots) {
@@ -4274,6 +4291,7 @@ void handleDebugReaderInject() {
   const JsonValue* clear = doc.root()->get("clear");
   if (clear != nullptr && clear->type == JsonValue::kBool && clear->boolean) {
     reader.clearInjected();
+    playback.requestPollNow();
     sendJson(200, "{\"ok\":true,\"injected\":false}");
     return;
   }
@@ -4290,6 +4308,8 @@ void handleDebugReaderInject() {
   }
   int hold = static_cast<int>(jsonLong(doc.root()->get("hold_ms"), 3000));
   reader.inject(tag->text, tag2, hold > 0 ? static_cast<uint32_t>(hold) : 3000);
+  // an injected tag is a state change: confirm it out of cycle
+  playback.requestPollNow();
   String body = "{\"ok\":true,\"tag\":\"";
   body += jsonEscape(tag->text.c_str());
   body += "\",\"tag2\":\"";
@@ -4778,7 +4798,15 @@ void handleDebugDisplayPost() {
     display.scrollMenu(scroll > 0 ? 1 : -1);
   }
   if (jsonBoolMember(root, "commit", flag) && flag) {
-    display.commitMenu();
+    const bool device_menu = display.menuIsDevice();
+    if (display.commitMenu()) {
+      // a debug commit must follow the same selection route as the buttons
+      if (device_menu) {
+        playback.ensureSelectedDevicePlaying();
+      } else {
+        playback.ensureSelectedUserPlaying();
+      }
+    }
   }
 
   const JsonValue* brightness = root->get("brightness_ms");
@@ -5039,7 +5067,9 @@ void handleDebugLedPost() {
       sendError(400, "play_mode must be 0, 1 or 2");
       return;
     }
-    config.setPlayMode(static_cast<uint8_t>(mode));
+    // share the optimistic play-mode path used by the Random button and web
+    String mode_message;
+    playback.setPlayModeNow(static_cast<uint8_t>(mode), mode_message);
     acted = true;
   }
 

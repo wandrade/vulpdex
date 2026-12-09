@@ -614,6 +614,16 @@ void LedService::setPlaybackProgress(long progress_ms, long duration_ms,
   }
 }
 
+// mark the track as refreshing until the next player poll rebases it
+void LedService::invalidateProgress() {
+  StateGuard guard(__FILE__, __LINE__);
+  progress_valid_ = false;
+  progress_playing_ = false;
+  progress_base_ms_ = 0;
+  progress_duration_ms_ = 0;
+  end_poll_fired_ = false;
+}
+
 bool LedService::takeEndPollRequest() {
   StateGuard guard(__FILE__, __LINE__);
   const bool due = end_poll_requested_;

@@ -42,6 +42,7 @@ class PlaybackController : public DeviceSourceProvider,
   static constexpr uint32_t kPlayingWaitMs = 30000;
   static constexpr uint32_t kRecordPlayingMs = 30000;
   static constexpr uint8_t kRepeatMaxAttempts = 3;
+  static constexpr uint8_t kVolumeMaxAttempts = 3;
   static constexpr uint8_t kPlayMaxAttempts = 5;
 
   // wire up the controller with its services
@@ -68,6 +69,17 @@ class PlaybackController : public DeviceSourceProvider,
   bool volumeStep(float delta) override;
   bool toggleShuffle() override;
   void ensureSelectedDevicePlaying() override;
+  // after the user menu closes, move playback to the selected user's player
+  void ensureSelectedUserPlaying();
+  // shared selection-change path for menu commits, tags, cartridges and web
+  // writes. Returns true when a play or transfer command was queued/latched.
+  bool selectionChanged(bool user_changed, bool device_changed,
+                        bool start_playback);
+  // apply a play-mode change (0 off, 1 normal shuffle, 2 smart) through the
+  // same optimistic state used by the Random button
+  bool setPlayModeNow(uint8_t mode, String& message);
+  // ask for a player poll on the next loop pass, from any task
+  void requestPollNow() { requestImmediatePoll(); }
   String playbackStateLabel() const override;
 
 
@@ -194,6 +206,21 @@ class PlaybackController : public DeviceSourceProvider,
   void maybePoll();
   // pull player state immediately instead of waiting for the next interval
   void requestImmediatePoll();
+  // transient line-two command status shared by start/stop and follows
+  void showTransientStatus(uint8_t kind, const String& text,
+                           uint32_t timeout_ms);
+  void clearTransientStatus(uint8_t kind);
+  void expireTransientStatus(uint32_t now);
+  // move the active session to the selected device, latching while busy
+  bool moveSessionToSelectedDevice();
+  // move playback to the selected user's player using the current context
+  bool followSelectedUser(String& message);
+  void latchPendingTransfer(const String& id, const String& name);
+  void maybeSendPendingTransfer();
+  String selectedUserDisplayLabel() const;
+  String selectedDeviceDisplayLabel() const;
+  // put the repeat icon back on the player's real repeat state
+  void revertRepeatFromPlayer();
   void maybeSendVolumeStep();
   void maybePushRepeat();
   void maybePushShuffle();
@@ -332,8 +359,17 @@ class PlaybackController : public DeviceSourceProvider,
   bool pending_previous_ = false;
   // every play/stop intent bumps this; stale job steps and results are dropped
   uint32_t command_gen_ = 0;
-  bool start_status_ = false;
-  bool stop_status_ = false;
+  // transient command status on line two: 0 none, 1 start, 2 stop,
+  // 3 "Playing on <device>", 4 "Playing as <user>"
+  uint8_t status_kind_ = 0;
+  uint32_t status_until_ms_ = 0;
+  // one-shot guard so a selection refresh does not start a second transfer
+  bool suppress_target_transfer_once_ = false;
+  // a transfer that could not be queued yet; retried until sent or reselected
+  bool pending_transfer_ = false;
+  String pending_transfer_id_;
+  String pending_transfer_name_;
+  uint32_t pending_transfer_retry_ms_ = 0;
   String pending_pause_id_;
 
   // shared request state
@@ -364,6 +400,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool volume_step_pending_ = false;
   uint32_t volume_step_retry_ms_ = 0;
   int volume_step_percent_ = 0;
+  uint8_t volume_step_attempts_ = 0;
   bool volume_inflight_step_ = false;
   bool repeat_push_pending_ = false;
   uint32_t repeat_push_retry_ms_ = 0;

@@ -105,6 +105,17 @@ const char* repeatStateName(uint8_t value) {
   return "off";
 }
 
+// map a spotify repeat_state string back to the stored value
+uint8_t repeatValueFromState(const String& state) {
+  if (state == "context") {
+    return 1;
+  }
+  if (state == "track") {
+    return 2;
+  }
+  return 0;
+}
+
 // spotify operation names for status and logs
 const char* opName(SpotifyOp op) {
   switch (op) {
@@ -721,10 +732,14 @@ void PlaybackController::detectTargetChange() {
     repeat_push_retry_ms_ = 0;
     repeat_push_attempts_ = 0;
   }
-  // changing the selected device takes the current session with it
-  if (targetOnline() && current_.valid && current_.device_id.length() > 0 &&
-      current_.device_id != target_.id &&
-      (current_.playing || current_.track_name.length() > 0)) {
+  // changing the selected device takes the current session with it. A
+  // selection-change refresh suppresses this once and issues its own command.
+  if (suppress_target_transfer_once_) {
+    suppress_target_transfer_once_ = false;
+    log_->debug("PLAY", "target refresh: automatic transfer suppressed");
+  } else if (targetOnline() && current_.valid &&
+             current_.device_id.length() > 0 && current_.device_id != target_.id &&
+             (current_.playing || current_.track_name.length() > 0)) {
     if (requestTransfer(target_.id, true)) {
       // trust the transfer: show the selected device as the one now playing
       display_->setPlaybackState("playing");
@@ -732,7 +747,9 @@ void PlaybackController::detectTargetChange() {
       log_->info("PLAY", "moving the session to the new target '%s'",
                  target_.name.c_str());
     } else {
-      log_->warn("PLAY", "session transfer to '%s' could not be queued",
+      // the worker slot is busy: keep the intent and retry instead of losing it
+      latchPendingTransfer(target_.id, target_.name);
+      log_->warn("PLAY", "session transfer to '%s' latched while busy",
                  target_.name.c_str());
     }
   }
@@ -746,7 +763,13 @@ void PlaybackController::maybeSendVolumeStep() {
   if (!volume_step_pending_ || request_pending_ || spotify_->busy()) {
     return;
   }
-  if (!commandDeviceAvailable() || rateLimited(millis())) {
+  if (!commandDeviceAvailable()) {
+    // no usable device: release the in-flight latch but keep the latest level
+    // so it flushes as soon as a target returns
+    volume_inflight_step_ = false;
+    return;
+  }
+  if (rateLimited(millis())) {
     return;
   }
   const uint32_t now = millis();
@@ -969,13 +992,28 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   current_ = state;
   bool playing = state.valid && state.playing;
   // clear the transient command status once the player confirms the outcome
-  if (state.valid && playing && start_status_) {
-    start_status_ = false;
-    display_->setCommandStatus("");
-  }
-  if (state.valid && !playing && stop_status_) {
-    stop_status_ = false;
-    display_->setCommandStatus("");
+  if (state.valid) {
+    if (status_kind_ == 1 && playing) {
+      // confirm on the intended device, not an older player still reporting
+      String expected = job_.kind == JobKind::Play ? job_.target_id : target_.id;
+      if (expected.length() == 0 || state.device_id.length() == 0 ||
+          state.device_id == expected) {
+        clearTransientStatus(1);
+      }
+    } else if (status_kind_ == 2 && !playing) {
+      clearTransientStatus(2);
+    } else if (status_kind_ == 3 && target_.id.length() > 0 &&
+               state.device_id == target_.id) {
+      clearTransientStatus(3);
+    } else if (status_kind_ == 4) {
+      String player;
+      bool online = false;
+      if (selectedUserPlayer(player, online) && online &&
+          Registries::normalizeDeviceName(state.device_name) ==
+              Registries::normalizeDeviceName(player)) {
+        clearTransientStatus(4);
+      }
+    }
   }
   
   
@@ -1009,6 +1047,9 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
       } else {
         shuffle_state_ = shuffle_toggle_state_;
       }
+    } else if (config_->config().play_mode == 2) {
+      // smart shuffle has no command of its own; keep its display state
+      shuffle_state_ = 2;
     } else if (!state.shuffle) {
       shuffle_state_ = 0;
     } else if (shuffle_state_ == 0) {
@@ -1017,6 +1058,19 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     }
     display_->setShuffleState(shuffle_state_);
     led_->setShuffleState(shuffle_state_);
+    // follow the player's repeat state when no local push is pending and no
+    // local change is waiting to be latched
+    if (!repeat_push_pending_ &&
+        config_->config().repeat == last_repeat_ &&
+        state.repeat.length() > 0) {
+      const uint8_t actual_repeat = repeatValueFromState(state.repeat);
+      if (actual_repeat != config_->config().repeat) {
+        config_->setRepeatLive(actual_repeat);
+        last_repeat_ = actual_repeat;
+        log_->debug("PLAY", "repeat adopted from player: %s",
+                    repeatStateName(actual_repeat));
+      }
+    }
   }
   String text;
   if (state.valid && state.track_name.length() > 0) {
@@ -1151,6 +1205,7 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
         log_->warn("PLAY", "playback did not start on '%s' after %u attempts",
                    job_.target_name.c_str(),
                    static_cast<unsigned>(job_.play_attempts));
+        display_->setPlaybackState(playbackStateLabel());
         finishJob();
         return;
       }
@@ -1224,19 +1279,39 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       onPlaylistName(result);
       return;
     case SpotifyOp::SetVolume:
+      requestImmediatePoll();
       if (result.ok) {
         ++volume_pushes_;
         volume_step_pending_ = false;
         volume_step_retry_ms_ = 0;
+        volume_step_attempts_ = 0;
         volume_inflight_step_ = false;
         log_->info("PLAY", "volume command ok");
       } else {
-        volume_step_retry_ms_ = millis() + 5000;
         volume_inflight_step_ = false;
-        log_->warn("PLAY", "volume command failed: %s", result.error.c_str());
+        ++volume_step_attempts_;
+        notifications_->emit("play.refused", target_.name.c_str());
+        if (volume_step_attempts_ >= kVolumeMaxAttempts) {
+          // stop retrying so the pending level cannot block forever; the next
+          // poll reverts the stored level to what the player reports
+          volume_step_pending_ = false;
+          volume_step_retry_ms_ = 0;
+          volume_step_attempts_ = 0;
+          log_->warn("PLAY",
+                     "volume command cancelled after %u failed attempts: %s",
+                     static_cast<unsigned>(kVolumeMaxAttempts),
+                     result.error.c_str());
+        } else {
+          volume_step_retry_ms_ = millis() + 5000;
+          log_->warn("PLAY", "volume command failed (%u/%u): %s",
+                     static_cast<unsigned>(volume_step_attempts_),
+                     static_cast<unsigned>(kVolumeMaxAttempts),
+                     result.error.c_str());
+        }
       }
       return;
     case SpotifyOp::SetRepeat:
+      requestImmediatePoll();
       if (result.ok) {
         repeat_push_pending_ = false;
         repeat_push_retry_ms_ = 0;
@@ -1247,12 +1322,14 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         log_->info("PLAY", "repeat command ok");
       } else if (++repeat_push_attempts_ >= kRepeatMaxAttempts) {
         // stop a transport-stuck repeat from monopolizing the worker and
-        // blocking the periodic poll
+        // blocking the periodic poll; put the icon back on the real state
         repeat_push_pending_ = false;
         repeat_push_retry_ms_ = 0;
         repeat_push_no_target_stage_ = 0;
         repeat_push_no_target_retry_ms_ = 0;
         repeat_push_no_target_logged_ = false;
+        revertRepeatFromPlayer();
+        notifications_->emit("play.refused", target_.name.c_str());
         log_->warn("PLAY",
                    "repeat command cancelled after %u failed attempts: %s",
                    static_cast<unsigned>(repeat_push_attempts_),
@@ -1260,6 +1337,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         repeat_push_attempts_ = 0;
       } else {
         repeat_push_retry_ms_ = millis() + 5000;
+        notifications_->emit("play.refused", target_.name.c_str());
         log_->warn("PLAY", "repeat command failed (%u/%u): %s",
                    static_cast<unsigned>(repeat_push_attempts_),
                    static_cast<unsigned>(kRepeatMaxAttempts),
@@ -1267,6 +1345,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       }
       return;
     case SpotifyOp::SetShuffle:
+      requestImmediatePoll();
       if (job_.kind == JobKind::Play && job_.step == JobStep::ShuffleResult) {
         onJobCommand(result);
       } else if (result.ok) {
@@ -1283,6 +1362,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         log_->info("PLAY", "shuffle command ok");
       } else {
         shuffle_retry_ms_ = millis() + 5000;
+        notifications_->emit("play.refused", target_.name.c_str());
         log_->warn("PLAY", "shuffle command failed: %s", result.error.c_str());
       }
       return;
@@ -1555,19 +1635,26 @@ void PlaybackController::onCommand(const SpotifyResult& result) {
   if (result.ok) {
     // the pause request itself confirms the stop; don't wait for the next
     // player poll before clearing the status text
-    if (result.op == SpotifyOp::Pause && stop_status_) {
-      stop_status_ = false;
-      display_->setCommandStatus("");
+    if (result.op == SpotifyOp::Pause && status_kind_ == 2) {
+      clearTransientStatus(2);
     }
     log_->info("PLAY", "%s command ok", opName(result.op));
     return;
   }
-  if (result.op == SpotifyOp::Pause && stop_status_) {
-    stop_status_ = false;
-    display_->setCommandStatus("");
+  if (result.op == SpotifyOp::Pause) {
+    clearTransientStatus(2);
+  } else if (result.op == SpotifyOp::Resume ||
+             result.op == SpotifyOp::PlayContext) {
+    // a failed plain resume or play clears "Starting..." and reverts the screen
+    clearTransientStatus(1);
+    display_->setPlaybackState(playbackStateLabel());
+  } else if (result.op == SpotifyOp::Transfer) {
+    clearTransientStatus(3);
+    display_->setPlaybackState(playbackStateLabel());
   }
   if (result.op == SpotifyOp::Next || result.op == SpotifyOp::Previous ||
-      result.op == SpotifyOp::Resume || result.op == SpotifyOp::Pause) {
+      result.op == SpotifyOp::Resume || result.op == SpotifyOp::Pause ||
+      result.op == SpotifyOp::Transfer) {
     notifications_->emit("play.refused", target_.name.c_str());
   }
   log_->warn("PLAY", "%s command failed: %s", opName(result.op),
@@ -1610,6 +1697,8 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
       } else {
         notifications_->emit("play.transfer_refused", job_.source_name.c_str());
         last_error_ = String("transfer refused: ") + result.error;
+        clearTransientStatus(3);
+        display_->setPlaybackState(playbackStateLabel());
         log_->warn("PLAY", "transfer to '%s' refused: %s",
                    job_.source_name.c_str(), result.error.c_str());
         finishJob();
@@ -1647,6 +1736,7 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
         last_error_ = String("play refused: ") + result.error;
         log_->warn("PLAY", "play context refused on '%s': %s",
                    job_.target_name.c_str(), result.error.c_str());
+        display_->setPlaybackState(playbackStateLabel());
         finishJob();
       } else {
         job_.result_ms = millis();
@@ -1913,6 +2003,7 @@ void PlaybackController::tickJobs() {
         last_error_ = String("play did not start on ") + job_.target_name;
         log_->warn("PLAY", "playback did not start on '%s'",
                    job_.target_name.c_str());
+        display_->setPlaybackState(playbackStateLabel());
         finishJob();
         return;
       }
@@ -1947,6 +2038,7 @@ void PlaybackController::tickJobs() {
         log_->warn("PLAY", "play command gave up on '%s' after %u attempts",
                    job_.target_name.c_str(),
                    static_cast<unsigned>(job_.play_attempts));
+        display_->setPlaybackState(playbackStateLabel());
         finishJob();
         return;
       }
@@ -1980,6 +2072,7 @@ void PlaybackController::tickJobs() {
         last_error_ = String("play did not start on ") + job_.target_name;
         log_->warn("PLAY", "playback did not start on '%s'",
                    job_.target_name.c_str());
+        display_->setPlaybackState(playbackStateLabel());
         finishJob();
         return;
       }
@@ -2003,6 +2096,7 @@ void PlaybackController::failSource() {
   last_error_ = String("source unavailable: ") + job_.source_name;
   log_->warn("PLAY", "source '%s' did not take the session",
              job_.source_name.c_str());
+  display_->setPlaybackState(playbackStateLabel());
   finishJob();
 }
 
@@ -2011,9 +2105,14 @@ void PlaybackController::finishJob() {
   if (job_.kind == JobKind::None) {
     return;
   }
-  if (job_.gen == command_gen_ && start_status_) {
-    start_status_ = false;
-    display_->setCommandStatus("");
+  if (job_.gen == command_gen_) {
+    if (status_kind_ == 1) {
+      clearTransientStatus(1);
+    } else if (status_kind_ == 3) {
+      clearTransientStatus(3);
+    } else if (status_kind_ == 4) {
+      clearTransientStatus(4);
+    }
   }
   log_->info("PLAY", "job done (%s)",
              job_.kind == JobKind::Play ? "play" : "transfer");
@@ -2031,8 +2130,9 @@ void PlaybackController::cancelJob(const char* reason) {
 
 // true when a user command is waiting for a free request slot
 bool PlaybackController::userIntentPending() const {
+  // a pending volume or setting push must never block periodic polling
   return pending_pause_ || pending_resume_ || pending_next_ ||
-         pending_previous_ || volume_step_pending_;
+         pending_previous_;
 }
 
 // send latched user commands before periodic polls
@@ -2100,6 +2200,8 @@ void PlaybackController::maybeSendUserCommands() {
   if (pending_next_) {
     if (requestNext(commandDeviceId())) {
       pending_next_ = false;
+      led_->invalidateProgress();
+      requestImmediatePoll();
       log_->info("PLAY", "latched next accepted");
     }
     return;
@@ -2107,6 +2209,8 @@ void PlaybackController::maybeSendUserCommands() {
   if (pending_previous_) {
     if (requestPrevious(commandDeviceId())) {
       pending_previous_ = false;
+      led_->invalidateProgress();
+      requestImmediatePoll();
       log_->info("PLAY", "latched previous accepted");
     }
     return;
@@ -2281,6 +2385,7 @@ void PlaybackController::loop() {
 
   // user commands first, then jobs, then periodic polls
   maybeSendUserCommands();
+  maybeSendPendingTransfer();
   tickJobs();
   maybeRefreshDevices();
   maybePoll();
@@ -2288,6 +2393,7 @@ void PlaybackController::loop() {
   maybePushRepeat();
   maybePushShuffle();
   detectTargetChange();
+  expireTransientStatus(millis());
   maybeHealth();
   maybeAuthNotice();
 }
@@ -2388,9 +2494,7 @@ bool PlaybackController::playContext(const String& playlist_uri,
   job_.gen = ++command_gen_;
   pending_pause_ = false;
   pending_resume_ = false;
-  start_status_ = true;
-  stop_status_ = false;
-  display_->setCommandStatus("Starting...");
+  showTransientStatus(1, "Starting...", 30000);
   last_job_started_ms_ = millis();
   message = String("play context queued for ") + chosen.name;
   log_->info("PLAY", "play queued: '%s' -> '%s' (mode %u, one-call)",
@@ -2446,6 +2550,8 @@ bool PlaybackController::resumeSession(String& message) {
       tag_origin_ms_ != 0
           ? tag_origin_ms_
           : (pending_resume_tag_ms_ != 0 ? pending_resume_tag_ms_ : millis());
+  // a plain resume has no job; show and clear its status from the command
+  showTransientStatus(1, "Starting...", 30000);
   if (requestResume(commandDeviceId())) {
     tag_origin_ms_ = 0;
     pending_resume_tag_ms_ = origin;
@@ -2485,9 +2591,7 @@ bool PlaybackController::pausePlayback(String& message) {
     message = "pause queued";
     ++command_gen_;
     pending_resume_ = false;
-    start_status_ = false;
-    stop_status_ = true;
-    display_->setCommandStatus("Stopping...");
+    showTransientStatus(2, "Stopping...", 30000);
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot and
@@ -2497,9 +2601,7 @@ bool PlaybackController::pausePlayback(String& message) {
   message = "pause queued";
   ++command_gen_;
   pending_resume_ = false;
-  start_status_ = false;
-  stop_status_ = true;
-  display_->setCommandStatus("Stopping...");
+  showTransientStatus(2, "Stopping...", 30000);
   return true;
 }
 
@@ -2650,9 +2752,7 @@ bool PlaybackController::pauseDeviceByName(const String& name,
     message = String("pause queued for ") + trimmed;
     ++command_gen_;
     pending_resume_ = false;
-    start_status_ = false;
-    stop_status_ = true;
-    display_->setCommandStatus("Stopping...");
+    showTransientStatus(2, "Stopping...", 30000);
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
@@ -2661,9 +2761,7 @@ bool PlaybackController::pauseDeviceByName(const String& name,
   message = String("pause queued for ") + trimmed;
   ++command_gen_;
   pending_resume_ = false;
-  start_status_ = false;
-  stop_status_ = true;
-  display_->setCommandStatus("Stopping...");
+  showTransientStatus(2, "Stopping...", 30000);
   return true;
 }
 
@@ -2705,10 +2803,15 @@ bool PlaybackController::next() {
   }
   // queue the skip when the worker is free
   if (requestNext(commandDeviceId())) {
+    // drop the local progress clock until the immediate poll rebases it
+    led_->invalidateProgress();
+    requestImmediatePoll();
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
   pending_next_ = true;
+  led_->invalidateProgress();
+  requestImmediatePoll();
   log_->info("PLAY", "next latched: Spotify request in flight");
   return true;
 }
@@ -2727,10 +2830,14 @@ bool PlaybackController::previous() {
   }
   // queue the skip when the worker is free
   if (requestPrevious(commandDeviceId())) {
+    led_->invalidateProgress();
+    requestImmediatePoll();
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
   pending_previous_ = true;
+  led_->invalidateProgress();
+  requestImmediatePoll();
   log_->info("PLAY", "previous latched: Spotify request in flight");
   return true;
 }
@@ -2749,33 +2856,254 @@ bool PlaybackController::volumeStep(float delta) {
   }
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
+  volume_step_attempts_ = 0;
   volume_step_retry_ms_ = 0;
   return true;
 }
 
-void PlaybackController::ensureSelectedDevicePlaying() {
+// transient line-two command text; the status renderer fits or marquees it
+void PlaybackController::showTransientStatus(uint8_t kind, const String& text,
+                                             uint32_t timeout_ms) {
+  status_kind_ = kind;
+  status_until_ms_ = millis() + timeout_ms;
+  display_->setCommandStatus(text);
+  log_->debug("PLAY", "transient status %u: %s", static_cast<unsigned>(kind),
+              text.c_str());
+}
+
+void PlaybackController::clearTransientStatus(uint8_t kind) {
+  if (kind != 0 && status_kind_ != kind) {
+    return;
+  }
+  status_kind_ = 0;
+  status_until_ms_ = 0;
+  display_->setCommandStatus("");
+}
+
+void PlaybackController::expireTransientStatus(uint32_t now) {
   StateGuard guard(__FILE__, __LINE__);
-  syncActiveUserToken();
+  if (status_kind_ == 0 || status_until_ms_ == 0) {
+    return;
+  }
+  if (static_cast<int32_t>(now - status_until_ms_) < 0) {
+    return;
+  }
+  clearTransientStatus(status_kind_);
+}
+
+// the selected user's label for the "Playing as" line
+String PlaybackController::selectedUserDisplayLabel() const {
+  int user = 0;
+  bool repaired = false;
+  if (!SelectionStore::parseNumber(selections_->user(), Registries::kUserCount,
+                                   user, repaired) ||
+      !registries_->userUsed(user)) {
+    return String("user");
+  }
+  const UserRecord& record = registries_->userAt(user - 1);
+  return record.label[0] != '\0' ? String(record.label)
+                                 : String(record.account);
+}
+
+// the selected device's display alias for the "Playing on" line
+String PlaybackController::selectedDeviceDisplayLabel() const {
+  int device = 0;
+  bool repaired = false;
+  if (SelectionStore::parseNumber(selections_->device(),
+                                  Registries::kDeviceCount, device, repaired) &&
+      registries_->deviceUsed(device)) {
+    const DeviceRecord& record = registries_->deviceAt(device - 1);
+    String name = record.displayName();
+    if (name.length() > 0) {
+      return name;
+    }
+  }
+  return target_.found ? target_.name : String("device");
+}
+
+// keep a transfer that could not be queued yet; retry until sent or reselected
+void PlaybackController::latchPendingTransfer(const String& id,
+                                              const String& name) {
+  pending_transfer_ = id.length() > 0;
+  pending_transfer_id_ = id;
+  pending_transfer_name_ = name;
+  pending_transfer_retry_ms_ = 0;
+}
+
+void PlaybackController::maybeSendPendingTransfer() {
+  StateGuard guard(__FILE__, __LINE__);
+  if (!pending_transfer_) {
+    return;
+  }
+  // a new online target means the selection moved somewhere else
+  if (target_.id.length() > 0 && target_.id != pending_transfer_id_) {
+    pending_transfer_ = false;
+    log_->info("PLAY", "pending transfer to '%s' dropped: selection changed",
+               pending_transfer_name_.c_str());
+    return;
+  }
   if (!targetOnline() || target_.id.length() == 0) {
     return;
   }
-  if (!current_.valid || current_.device_id.length() == 0 ||
-      current_.device_id == target_.id) {
+  if (job_.kind != JobKind::None) {
     return;
+  }
+  const uint32_t now = millis();
+  if (rateLimited(now) ||
+      static_cast<int32_t>(now - pending_transfer_retry_ms_) < 0) {
+    return;
+  }
+  if (request_pending_ || spotify_->busy()) {
+    pending_transfer_retry_ms_ = now + 500;
+    return;
+  }
+  if (requestTransfer(pending_transfer_id_, true)) {
+    pending_transfer_ = false;
+    log_->info("PLAY", "latched transfer to '%s' sent", target_.name.c_str());
+  } else {
+    pending_transfer_retry_ms_ = now + 1000;
+  }
+}
+
+// move the active session to the selected device, latching while the worker is
+// busy. Returns true when the move was queued or latched.
+bool PlaybackController::moveSessionToSelectedDevice() {
+  if (!targetOnline() || target_.id.length() == 0) {
+    log_->debug("PLAY", "device follow skipped: target unavailable");
+    return false;
+  }
+  if (!current_.valid || current_.device_id.length() == 0) {
+    return false;
+  }
+  if (current_.device_id == target_.id) {
+    return false;
   }
   if (!current_.playing && current_.track_name.length() == 0) {
-    return;
+    return false;
   }
   if (requestTransfer(target_.id, true)) {
-    // trust the transfer: show the selected device as the one now playing
+    log_->info("PLAY", "session moved to selected device '%s'",
+               target_.name.c_str());
+    return true;
+  }
+  latchPendingTransfer(target_.id, target_.name);
+  log_->info("PLAY", "transfer to '%s' latched while the worker is busy",
+             target_.name.c_str());
+  return true;
+}
+
+// move playback to the selected user's player using the current context
+bool PlaybackController::followSelectedUser(String& message) {
+  // a selected device is the only target; never move playback to a user player
+  if (deviceSelected()) {
+    log_->debug("PLAY", "user follow skipped: a device is selected");
+    return false;
+  }
+  if (selections_->user().length() == 0) {
+    log_->debug("PLAY", "user follow skipped: no user selected");
+    return false;
+  }
+  String player;
+  bool online = false;
+  if (!selectedUserPlayer(player, online) || !online) {
+    notifications_->emit("play.follow_unavailable");
+    log_->warn("PLAY", "user follow refused: the new user's player is offline");
+    return false;
+  }
+  String playing;
+  if (!realPlaying(playing)) {
+    log_->debug("PLAY", "user follow skipped: nothing is playing");
+    return false;
+  }
+  if (Registries::normalizeDeviceName(player) ==
+      Registries::normalizeDeviceName(playing)) {
+    log_->debug("PLAY", "user follow: already on '%s'", player.c_str());
+    return false;
+  }
+  String uri = current_.valid ? current_.context_uri : String();
+  if (uri.length() == 0) {
+    uri = last_playlist_;
+  }
+  if (uri.length() == 0) {
+    log_->debug("PLAY", "user follow skipped: no current context");
+    return false;
+  }
+  if (!playContext(uri, player, config_->config().play_mode, message)) {
+    notifications_->emit("play.follow_unavailable");
+    log_->warn("PLAY", "user follow failed: %s", message.c_str());
+    return false;
+  }
+  return true;
+}
+
+// put the repeat icon back on the player's real state after a failed push
+void PlaybackController::revertRepeatFromPlayer() {
+  if (!current_.valid || current_.repeat.length() == 0) {
+    return;
+  }
+  const uint8_t actual = repeatValueFromState(current_.repeat);
+  config_->setRepeatLive(actual);
+  last_repeat_ = actual;
+}
+
+// shared selection-change path for menu commits, tags, cartridges and web
+bool PlaybackController::selectionChanged(bool user_changed,
+                                          bool device_changed,
+                                          bool start_playback) {
+  StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
+  if (!user_changed && !device_changed) {
+    return false;
+  }
+  // re-resolve the target immediately and suppress the automatic transfer so
+  // this path owns the play/transfer command
+  suppress_target_transfer_once_ = true;
+  detectTargetChange();
+  suppress_target_transfer_once_ = false;
+  if (pending_transfer_ && target_.id.length() > 0 &&
+      target_.id != pending_transfer_id_) {
+    pending_transfer_ = false;
+    log_->info("PLAY", "pending transfer dropped: selection changed");
+  }
+  // optimistic line two: the selected device wins when both changed
+  if (device_changed) {
+    showTransientStatus(3, String("Playing on ") + selectedDeviceDisplayLabel(),
+                        10000);
+  } else {
+    showTransientStatus(4, String("Playing as ") + selectedUserDisplayLabel(),
+                        10000);
+  }
+  bool queued = false;
+  String message;
+  if (start_playback) {
+    queued = device_changed ? moveSessionToSelectedDevice()
+                            : followSelectedUser(message);
+  }
+  if (queued) {
+    // assume success on screen until the immediate poll confirms or reverts
     display_->setPlaybackState("playing");
     display_->setActivePlaybackDevice(String(), false);
-    log_->info("PLAY", "device menu closed; session moved to '%s'",
-               target_.name.c_str());
-  } else {
-    log_->warn("PLAY", "device menu transfer to '%s' could not be queued",
-               target_.name.c_str());
   }
+  // the follow command may have set "Starting..."; keep the selection message
+  if (device_changed) {
+    showTransientStatus(3, String("Playing on ") + selectedDeviceDisplayLabel(),
+                        10000);
+  } else {
+    showTransientStatus(4, String("Playing as ") + selectedUserDisplayLabel(),
+                        10000);
+  }
+  requestImmediatePoll();
+  return queued;
+}
+
+void PlaybackController::ensureSelectedDevicePlaying() {
+  StateGuard guard(__FILE__, __LINE__);
+  selectionChanged(false, true, true);
+}
+
+void PlaybackController::ensureSelectedUserPlaying() {
+  StateGuard guard(__FILE__, __LINE__);
+  selectionChanged(true, false, true);
 }
 
 bool PlaybackController::toggleShuffle() {
@@ -2796,19 +3124,23 @@ bool PlaybackController::toggleShuffle() {
   shuffle_toggle_state_ = next;
   shuffle_toggle_until_ = millis() + 10000;
   config_->setPlayMode(next == 0 ? 0 : 1);
+  config_->setShuffle(next != 0);
   display_->setShuffleState(next);
   led_->setShuffleState(next);
   if (!commandDeviceAvailable()) {
     log_->warn("PLAY", "shuffle toggle refused: no command device");
+    requestImmediatePoll();
     return false;
   }
   if (rateLimited(millis())) {
+    requestImmediatePoll();
     return false;
   }
   const String device = commandDeviceId();
   if (requestShuffle(device, command_on)) {
     last_mode_ = command_on ? 1 : 0;
     shuffle_push_pending_ = false;
+    requestImmediatePoll();
     log_->info("PLAY", "shuffle %s sent to '%s'",
                command_on ? "on" : "off",
                commandDeviceName(device).c_str());
@@ -2816,6 +3148,7 @@ bool PlaybackController::toggleShuffle() {
     shuffle_push_pending_ = true;
     shuffle_pending_mode_ = command_on ? 1 : 0;
     shuffle_retry_ms_ = 0;
+    requestImmediatePoll();
     log_->info("PLAY", "shuffle %s latched for retry",
                command_on ? "on" : "off");
   }
@@ -2836,6 +3169,7 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
   config_->setStoredVolume(level);
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
+  volume_step_attempts_ = 0;
   volume_step_retry_ms_ = 0;
   if (!commandDeviceAvailable()) {
     message = deviceSelected() ? selectedDeviceUnavailable() + "; stored"
@@ -2850,43 +3184,106 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  // optimistic state exactly like the Random button: on is normal shuffle,
+  // off is normal play; smart display state is the Random Enhanced mode
+  const uint8_t next = on ? 1 : 0;
+  shuffle_state_ = next;
+  config_->setShuffle(on);
+  config_->setPlayMode(next);
+  last_mode_ = next;
+  shuffle_toggle_pending_ = true;
+  shuffle_toggle_state_ = next;
+  shuffle_toggle_until_ = millis() + 10000;
+  shuffle_push_pending_ = false;
+  shuffle_push_from_config_ = false;
+  display_->setShuffleState(next);
+  led_->setShuffleState(next);
   if (!commandDeviceAvailable()) {
-    message = deviceSelected() ? selectedDeviceUnavailable()
-                               : String("no target player");
-    return false;
-  }
-  // random enhanced keeps its own shuffle handling
-  if (config_->config().play_mode == 2) {
-    last_mode_ = 2;
-    message = "shuffle skipped (Random Enhanced)";
-    log_->info("PLAY", "shuffle skipped (Random Enhanced)");
+    message = deviceSelected() ? selectedDeviceUnavailable() + "; stored"
+                               : String("stored, no target");
+    requestImmediatePoll();
     return false;
   }
   if (rateLimited(millis())) {
-    message = "rate limited";
+    message = "rate limited; stored";
+    requestImmediatePoll();
     return false;
   }
   // queue the shuffle state; remember the target mode until it confirms
+  shuffle_pending_mode_ = next;
+  shuffle_retry_ms_ = millis() + 5000;
+  shuffle_no_target_stage_ = 0;
+  shuffle_no_target_retry_ms_ = 0;
+  shuffle_no_target_logged_ = false;
   if (requestShuffle(commandDeviceId(), on)) {
-    shuffle_push_pending_ = true;
-    shuffle_push_from_config_ = false;
-    shuffle_pending_mode_ = on ? 1 : 0;
-    shuffle_retry_ms_ = millis() + 5000;
-    shuffle_no_target_stage_ = 0;
-    shuffle_no_target_retry_ms_ = 0;
-    shuffle_no_target_logged_ = false;
+    shuffle_push_pending_ = false;
     message = "shuffle queued";
+    requestImmediatePoll();
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
   shuffle_push_pending_ = true;
   shuffle_push_from_config_ = false;
-  shuffle_pending_mode_ = on ? 1 : 0;
+  message = "shuffle queued";
+  requestImmediatePoll();
+  return true;
+}
+
+// apply a web/debug play-mode change through the Random button state machine
+bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
+  StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
+  message = "";
+  if (mode > 2) {
+    message = "play mode must be 0, 1 or 2";
+    return false;
+  }
+  const uint8_t next = mode == 0 ? 0 : (mode == 1 ? 1 : 2);
+  // optimistic display first: icon and LED family before the command
+  shuffle_state_ = next;
+  config_->setPlayMode(mode);
+  config_->setShuffle(mode != 0);
+  last_mode_ = mode;
+  shuffle_push_pending_ = false;
+  shuffle_push_from_config_ = false;
+  display_->setShuffleState(next);
+  led_->setShuffleState(next);
+  if (mode == 2) {
+    // smart shuffle has no command of its own
+    shuffle_toggle_pending_ = false;
+    message = "play mode smart (no shuffle command)";
+    requestImmediatePoll();
+    return true;
+  }
+  shuffle_toggle_pending_ = true;
+  shuffle_toggle_state_ = next;
+  shuffle_toggle_until_ = millis() + 10000;
+  shuffle_pending_mode_ = next;
+  if (!commandDeviceAvailable()) {
+    message = deviceSelected() ? selectedDeviceUnavailable() + "; stored"
+                               : String("stored, no target");
+    requestImmediatePoll();
+    return true;
+  }
+  if (rateLimited(millis())) {
+    message = "rate limited; stored";
+    requestImmediatePoll();
+    return true;
+  }
   shuffle_retry_ms_ = millis() + 5000;
   shuffle_no_target_stage_ = 0;
   shuffle_no_target_retry_ms_ = 0;
   shuffle_no_target_logged_ = false;
-  message = "shuffle queued";
+  if (requestShuffle(commandDeviceId(), mode == 1)) {
+    message = "play mode queued";
+    requestImmediatePoll();
+    return true;
+  }
+  // the request slot is busy; latch the intent for the next free slot
+  shuffle_push_pending_ = true;
+  shuffle_push_from_config_ = false;
+  message = "play mode queued";
+  requestImmediatePoll();
   return true;
 }
 
@@ -2922,6 +3319,8 @@ bool PlaybackController::refreshDevicesNow(String& message) {
   if (requestDevices()) {
     devices_due_ = false;
     devices_last_ms_ = millis();
+    // a real Spotify device fetch, then confirm player state out of cycle
+    requestImmediatePoll();
     message = "device refresh queued";
     return true;
   }

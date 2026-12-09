@@ -279,7 +279,13 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
       if (other_in.stable_pressed && other_in.hold_fired) {
         // the second hold of the combo: close a menu the first hold opened,
         // then show the splash once for this combo
+        const bool device_menu = display_->menuIsDevice();
         display_->closeMenu();
+        combo_hold_active_ = true;
+        if (device_menu) {
+          // closing the device menu commits playback to the selected device
+          sink_->ensureSelectedDevicePlaying();
+        }
         if (!combo_splash_active_) {
           display_->showSplash(kSplashHoldMs);
           combo_splash_active_ = true;
@@ -345,8 +351,25 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (combo_splash_active_) {
         display_->showSplash(0);
         combo_splash_active_ = false;
+        if (!inputs_[static_cast<int>(ButtonId::Repeat)].stable_pressed) {
+          combo_hold_active_ = false;
+        }
         recordEvent(in, "splash_hide", now);
         log_->debug("BTN", "Random+Repeat combo hides splash");
+        return;
+      }
+      if (combo_hold_active_) {
+        // second release of the combo: never fire a tap
+        combo_hold_active_ = false;
+        recordEvent(in, "combo_release_suppressed", now);
+        log_->debug("BTN", "Random combo release suppressed");
+        return;
+      }
+      if (menuOpen() && display_->menuIsDevice()) {
+        // a Random tap must not cycle shuffle behind an open device menu
+        in.suppressed++;
+        recordEvent(in, "tap_suppressed_device_menu", now);
+        log_->debug("BTN", "Random tap suppressed: device menu open");
         return;
       }
       if (menuOpen() && !display_->menuIsDevice()) {
@@ -354,6 +377,10 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
         log_->debug("BTN", "Random release commits user menu: %s",
                    committed ? "selection changed" : "no change");
+        if (committed) {
+          // the same selection-change path as a user command tag
+          sink_->ensureSelectedUserPlaying();
+        }
         return;
       }
       if (in.hold_fired) {
@@ -367,8 +394,18 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       if (combo_splash_active_) {
         display_->showSplash(0);
         combo_splash_active_ = false;
+        if (!inputs_[static_cast<int>(ButtonId::Random)].stable_pressed) {
+          combo_hold_active_ = false;
+        }
         recordEvent(in, "splash_hide", now);
         log_->debug("BTN", "Random+Repeat combo hides splash");
+        return;
+      }
+      if (combo_hold_active_) {
+        // second release of the combo: never fire a tap
+        combo_hold_active_ = false;
+        recordEvent(in, "combo_release_suppressed", now);
+        log_->debug("BTN", "Repeat combo release suppressed");
         return;
       }
       if (menuOpen() && display_->menuIsDevice()) {
@@ -480,6 +517,12 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
 
     // random tap toggles the play mode
     case ButtonId::Random: {
+      if (menuOpen()) {
+        in.suppressed++;
+        recordEvent(in, "tap_suppressed_menu", now);
+        log_->debug("BTN", "Random tap suppressed: a menu is open");
+        return;
+      }
       in.taps++;
       recordEvent(in, "tap", now);
       const bool ok = sink_->toggleShuffle();
