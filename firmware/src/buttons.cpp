@@ -480,11 +480,12 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
     case ButtonId::Random: {
       in.taps++;
       recordEvent(in, "tap", now);
-      const uint8_t mode = config_->config().play_mode;
-      const uint8_t next = mode == 1 ? 0 : 1;
-      config_->setPlayMode(next);
-      log_->debug("BTN", "Random tap: play mode %s -> %s",
-                 playModeName(mode), playModeName(next));
+      const bool ok = sink_->toggleShuffle();
+      if (!ok) {
+        in.refused++;
+      }
+      log_->debug("BTN", "Random tap: shuffle cycle %s",
+                 ok ? "sent" : "refused");
       return;
     }
 

@@ -990,8 +990,31 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   // push the new state to the display and led
   display_->setPlaybackState(!state.valid ? "stopped"
                                           : (playing ? "playing" : "paused"));
-  display_->setPlayerShuffle(state.valid && state.shuffle);
-  led_->setPlayerShuffle(state.valid && state.shuffle);
+  if (state.valid) {
+    const uint32_t shuffle_now = millis();
+    if (shuffle_toggle_pending_) {
+      const bool matches =
+          (shuffle_toggle_state_ == 0 && !state.shuffle) ||
+          (shuffle_toggle_state_ != 0 && state.shuffle);
+      if (matches) {
+        shuffle_state_ = shuffle_toggle_state_;
+        shuffle_toggle_pending_ = false;
+      } else if (static_cast<int32_t>(shuffle_now - shuffle_toggle_until_) >= 0) {
+        // the command did not take: fall back to what the player reports
+        shuffle_toggle_pending_ = false;
+        shuffle_state_ = state.shuffle ? 2 : 0;
+      } else {
+        shuffle_state_ = shuffle_toggle_state_;
+      }
+    } else if (!state.shuffle) {
+      shuffle_state_ = 0;
+    } else if (shuffle_state_ == 0) {
+      // shuffle on without a local command: assume smart shuffle
+      shuffle_state_ = 2;
+    }
+    display_->setShuffleState(shuffle_state_);
+    led_->setShuffleState(shuffle_state_);
+  }
   String text;
   if (state.valid && state.track_name.length() > 0) {
     text = state.track_name;
@@ -2714,6 +2737,50 @@ bool PlaybackController::volumeStep(float delta) {
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
   volume_step_retry_ms_ = 0;
+  return true;
+}
+
+bool PlaybackController::toggleShuffle() {
+  StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
+  // cycle: smart -> normal shuffle -> off -> normal shuffle ...
+  const uint8_t current = shuffle_state_;
+  uint8_t next = 1;
+  if (current == 2) {
+    next = 1;
+  } else if (current == 1) {
+    next = 0;
+  }
+  const bool command_on = next != 0;
+  // set what we want locally and show it before the command is confirmed
+  shuffle_state_ = next;
+  shuffle_toggle_pending_ = true;
+  shuffle_toggle_state_ = next;
+  shuffle_toggle_until_ = millis() + 10000;
+  config_->setPlayMode(next == 0 ? 0 : 1);
+  display_->setShuffleState(next);
+  led_->setShuffleState(next);
+  if (!commandDeviceAvailable()) {
+    log_->warn("PLAY", "shuffle toggle refused: no command device");
+    return false;
+  }
+  if (rateLimited(millis())) {
+    return false;
+  }
+  const String device = commandDeviceId();
+  if (requestShuffle(device, command_on)) {
+    last_mode_ = command_on ? 1 : 0;
+    shuffle_push_pending_ = false;
+    log_->info("PLAY", "shuffle %s sent to '%s'",
+               command_on ? "on" : "off",
+               commandDeviceName(device).c_str());
+  } else {
+    shuffle_push_pending_ = true;
+    shuffle_pending_mode_ = command_on ? 1 : 0;
+    shuffle_retry_ms_ = 0;
+    log_->info("PLAY", "shuffle %s latched for retry",
+               command_on ? "on" : "off");
+  }
   return true;
 }
 

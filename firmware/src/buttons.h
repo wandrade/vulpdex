@@ -51,6 +51,8 @@ class PlaybackCommandSink {
   virtual bool next() = 0;
   virtual bool previous() = 0;
   virtual bool volumeStep(float delta) = 0;
+  // flip shuffle using the smart/normal/off cycle
+  virtual bool toggleShuffle() { return false; }
 
   // real playback label used when an optimistic window expires
   virtual String playbackStateLabel() const { return "stopped"; }

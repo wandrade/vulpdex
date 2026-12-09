@@ -569,10 +569,12 @@ uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
   if (!playing) {
     return kFamilyIdle;
   }
-  // the player's shuffle state reflects the actual session; enhanced shuffle
-  // is indistinguishable from normal shuffle in the Spotify API
-  if (player_shuffle_) {
+  // smart shuffle uses the enhanced family, normal shuffle the random family
+  if (shuffle_state_ == 2) {
     return kFamilyEnhanced;
+  }
+  if (shuffle_state_ == 1) {
+    return kFamilyRandom;
   }
   switch (play_mode) {
     case 1:
@@ -585,12 +587,12 @@ uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
   }
 }
 
-void LedService::setPlayerShuffle(bool shuffle) {
+void LedService::setShuffleState(uint8_t state) {
   StateGuard guard(__FILE__, __LINE__);
-  if (shuffle == player_shuffle_) {
+  if (state > 2 || state == shuffle_state_) {
     return;
   }
-  player_shuffle_ = shuffle;
+  shuffle_state_ = state;
   updateDerived();
 }
 

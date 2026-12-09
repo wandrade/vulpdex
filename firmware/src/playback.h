@@ -66,6 +66,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool next() override;
   bool previous() override;
   bool volumeStep(float delta) override;
+  bool toggleShuffle() override;
   String playbackStateLabel() const override;
 
 
@@ -367,6 +368,11 @@ class PlaybackController : public DeviceSourceProvider,
   bool shuffle_push_pending_ = false;
   bool shuffle_push_from_config_ = false;
   uint8_t shuffle_pending_mode_ = 0;
+  // 0 = off, 1 = normal shuffle, 2 = smart/enhanced shuffle
+  uint8_t shuffle_state_ = 0;
+  bool shuffle_toggle_pending_ = false;
+  uint8_t shuffle_toggle_state_ = 0;
+  uint32_t shuffle_toggle_until_ = 0;
   uint32_t shuffle_retry_ms_ = 0;
   // per-episode backoff and one-shot logging while no target is available
   uint8_t repeat_push_no_target_stage_ = 0;

@@ -44,8 +44,8 @@ class LedService {
 
   // follow real playback state
   void setPlaybackPlaying(bool playing);
-  // the player's own shuffle state; enhanced shuffle cannot be told apart
-  void setPlayerShuffle(bool shuffle);
+  // 0 = off, 1 = normal shuffle, 2 = smart/enhanced shuffle
+  void setShuffleState(uint8_t state);
   // song progress for the playback progress filter
   void setPlaybackProgress(long progress_ms, long duration_ms, bool playing);
   // true once when the song is about to end, so playback can poll early
@@ -137,7 +137,7 @@ class LedService {
 
   // playback state and derived family
   bool playing_ = false;
-  bool player_shuffle_ = false;
+  uint8_t shuffle_state_ = 0;
   // local clock for the song progress bar; rebased on every player poll
   bool progress_valid_ = false;
   bool progress_playing_ = false;

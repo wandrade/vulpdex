@@ -362,7 +362,7 @@ void DisplayService::captureInputs(uint32_t now) {
   in.command_status = command_status_;
   in.active_device_name = active_device_name_;
   in.active_device_differs = active_device_differs_;
-  in.player_shuffle = player_shuffle_;
+  in.shuffle_state = shuffle_state_;
   in.random_pick = random_pick_;
   in.resume_context = resume_context_;
   in.playback_state = playback_state_;
@@ -729,12 +729,12 @@ void DisplayService::setPlaybackState(const String& text) {
   requestRefresh();
 }
 
-void DisplayService::setPlayerShuffle(bool shuffle) {
+void DisplayService::setShuffleState(uint8_t state) {
   StateGuard guard(__FILE__, __LINE__);
-  if (player_shuffle_ == shuffle) {
+  if (shuffle_state_ == state) {
     return;
   }
-  player_shuffle_ = shuffle;
+  shuffle_state_ = state;
   requestRefresh();
 }
 
@@ -2064,10 +2064,9 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     drawTransport(38, kIconY, "paused");
   }
 
-  // shuffle mode icon: the player's own shuffle state wins so an external
-  // enhanced shuffle is visible; otherwise the local play mode applies
+  // shuffle mode icon: 0 off, 1 normal shuffle, 2 smart/enhanced shuffle
   const int play_mode = inputs_.play_mode;
-  const int shuffle_mode = inputs_.player_shuffle ? 2 : play_mode;
+  const int shuffle_mode = inputs_.shuffle_state;
   icon_shuffle_ = shuffle_mode;
   drawShuffle(70, kIconY, shuffle_mode);
 
