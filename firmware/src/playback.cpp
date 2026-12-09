@@ -246,6 +246,67 @@ void PlaybackController::workerRecovered() {
   }
 }
 
+// true while the reader lockout freezes every playback action
+bool PlaybackController::locked() const {
+  StateGuard guard(__FILE__, __LINE__);
+  return lockout_kind_ != 0;
+}
+
+// enter the lockout: freeze latched intents, commands and screen overlays
+void PlaybackController::setLockout(uint8_t kind, const String& message) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (kind == 0) {
+    clearLockout();
+    return;
+  }
+  const bool same = lockout_kind_ == kind && lockout_message_ == message;
+  lockout_kind_ = kind;
+  lockout_message_ = message;
+  if (same) {
+    return;
+  }
+  // drop every latched intent so none fires when the lock clears
+  pending_pause_ = false;
+  pending_resume_ = false;
+  pending_next_ = false;
+  pending_previous_ = false;
+  pending_pause_id_ = "";
+  pending_transfer_ = false;
+  volume_step_pending_ = false;
+  volume_inflight_step_ = false;
+  volume_step_attempts_ = 0;
+  repeat_push_pending_ = false;
+  repeat_push_attempts_ = 0;
+  shuffle_push_pending_ = false;
+  shuffle_toggle_pending_ = false;
+  if (job_.kind != JobKind::None) {
+    cancelJob("reader lockout");
+  }
+  clearTransientStatus(0);
+  // the lockout screen outranks and replaces any open overlay
+  display_->closeMenu();
+  display_->setLockout(kind, message);
+  led_->setLockoutAlarm(true);
+  log_->warn("PLAY", "reader lockout kind %u: %s",
+             static_cast<unsigned>(kind), message.c_str());
+}
+
+void PlaybackController::clearLockout() {
+  StateGuard guard(__FILE__, __LINE__);
+  if (lockout_kind_ == 0 && lockout_message_.length() == 0) {
+    display_->clearLockout();
+    led_->setLockoutAlarm(false);
+    return;
+  }
+  lockout_kind_ = 0;
+  lockout_message_ = "";
+  display_->clearLockout();
+  led_->setLockoutAlarm(false);
+  // resync the frozen screen from the next poll, not an old snapshot
+  requestImmediatePoll();
+  log_->info("PLAY", "reader lockout cleared");
+}
+
 // locked playback state getters
 bool PlaybackController::playing() const {
   StateGuard guard(__FILE__, __LINE__);
@@ -737,7 +798,7 @@ void PlaybackController::detectTargetChange() {
   if (suppress_target_transfer_once_) {
     suppress_target_transfer_once_ = false;
     log_->debug("PLAY", "target refresh: automatic transfer suppressed");
-  } else if (targetOnline() && current_.valid &&
+  } else if (!locked() && targetOnline() && current_.valid &&
              current_.device_id.length() > 0 && current_.device_id != target_.id &&
              (current_.playing || current_.track_name.length() > 0)) {
     if (requestTransfer(target_.id, true)) {
@@ -759,6 +820,9 @@ void PlaybackController::detectTargetChange() {
 
 void PlaybackController::maybeSendVolumeStep() {
   StateGuard guard(__FILE__, __LINE__);
+  if (locked()) {
+    return;
+  }
   // wait until the worker is free
   if (!volume_step_pending_ || request_pending_ || spotify_->busy()) {
     return;
@@ -823,6 +887,9 @@ void PlaybackController::adoptVolume(int percent) {
 
 void PlaybackController::maybePushRepeat() {
   StateGuard guard(__FILE__, __LINE__);
+  if (locked()) {
+    return;
+  }
   // notice a repeat change from config
   uint8_t repeat = config_->config().repeat;
   if (repeat != last_repeat_) {
@@ -866,6 +933,9 @@ void PlaybackController::maybePushRepeat() {
 
 void PlaybackController::maybePushShuffle() {
   StateGuard guard(__FILE__, __LINE__);
+  if (locked()) {
+    return;
+  }
   // react to a play mode change by latching the desired value
   uint8_t mode = config_->config().play_mode;
   if (mode != last_mode_ && !shuffle_push_pending_) {
@@ -882,10 +952,14 @@ void PlaybackController::maybePushShuffle() {
   if (!shuffle_push_pending_) {
     return;
   }
-  // random enhanced keeps its own shuffle handling
+  // random enhanced is display-only: enter SMART without any command
   if (shuffle_pending_mode_ == 2) {
     last_mode_ = 2;
     shuffle_push_pending_ = false;
+    shuffle_state_ = 2;
+    display_->setShuffleState(2);
+    led_->setShuffleState(2);
+    requestImmediatePoll();
     log_->info("PLAY", "shuffle skipped (Random Enhanced)");
     return;
   }
@@ -1041,20 +1115,21 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
         shuffle_state_ = shuffle_toggle_state_;
         shuffle_toggle_pending_ = false;
       } else if (static_cast<int32_t>(shuffle_now - shuffle_toggle_until_) >= 0) {
-        // the command did not take: fall back to what the player reports
+        // the command did not take: revert to the derived state. A shuffle-on
+        // poll is NORMAL unless the local state is already SMART.
         shuffle_toggle_pending_ = false;
-        shuffle_state_ = state.shuffle ? 2 : 0;
+        shuffle_state_ = state.shuffle ? 1 : 0;
       } else {
         shuffle_state_ = shuffle_toggle_state_;
       }
-    } else if (config_->config().play_mode == 2) {
-      // smart shuffle has no command of its own; keep its display state
-      shuffle_state_ = 2;
     } else if (!state.shuffle) {
       shuffle_state_ = 0;
-    } else if (shuffle_state_ == 0) {
-      // shuffle on without a local command: assume smart shuffle
+    } else if (shuffle_state_ == 2) {
+      // stay SMART only when the local state already is SMART
       shuffle_state_ = 2;
+    } else {
+      // a shuffle-on poll is normal shuffle, never an inferred smart mode
+      shuffle_state_ = 1;
     }
     display_->setShuffleState(shuffle_state_);
     led_->setShuffleState(shuffle_state_);
@@ -1933,6 +2008,9 @@ bool PlaybackController::requestRepeat(const String& device_id,
 
 void PlaybackController::tickJobs() {
   StateGuard guard(__FILE__, __LINE__);
+  if (locked()) {
+    return;
+  }
   // wait until the worker is free and the backoff has passed
   if (job_.kind == JobKind::None || request_pending_ || spotify_->busy()) {
     return;
@@ -2138,6 +2216,9 @@ bool PlaybackController::userIntentPending() const {
 // send latched user commands before periodic polls
 void PlaybackController::maybeSendUserCommands() {
   StateGuard guard(__FILE__, __LINE__);
+  if (locked()) {
+    return;
+  }
   if (!userIntentPending()) {
     poll_cancel_logged_ = false;
     return;
@@ -2407,6 +2488,10 @@ bool PlaybackController::playContext(const String& playlist_uri,
   const uint32_t tag_origin = tag_origin_ms_;
   tag_origin_ms_ = 0;
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   if (playlist_uri.length() == 0) {
     message = "playlist is empty";
     return false;
@@ -2507,6 +2592,11 @@ bool PlaybackController::resumeSession(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    tag_origin_ms_ = 0;
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   // refuse when no command device is available or rate limited
   if (!commandDeviceAvailable()) {
     tag_origin_ms_ = 0;
@@ -2571,6 +2661,10 @@ bool PlaybackController::pausePlayback(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   if (!commandDeviceAvailable()) {
     message = deviceSelected() ? selectedDeviceUnavailable()
                                : String("no target player");
@@ -2714,6 +2808,10 @@ bool PlaybackController::pauseDeviceByName(const String& name,
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   String trimmed = name;
   trimmed.trim();
   if (trimmed.length() == 0) {
@@ -2770,6 +2868,10 @@ bool PlaybackController::pauseDeviceByName(const String& name,
 bool PlaybackController::playPause(bool playing) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
+  if (locked()) {
+    log_->warn("PLAY", "play/pause refused: reader lockout");
+    return false;
+  }
   // allow optimistic play when no command device is known
   if (!commandDeviceAvailable()) {
     if (deviceSelected()) {
@@ -2792,6 +2894,10 @@ bool PlaybackController::playPause(bool playing) {
 bool PlaybackController::next() {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
+  if (locked()) {
+    log_->warn("PLAY", "next refused: reader lockout");
+    return false;
+  }
   // refuse without a command device or during backoff
   if (!commandDeviceAvailable()) {
     notifications_->emit("play.no_target", "next track");
@@ -2819,6 +2925,10 @@ bool PlaybackController::next() {
 bool PlaybackController::previous() {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
+  if (locked()) {
+    log_->warn("PLAY", "previous refused: reader lockout");
+    return false;
+  }
   // refuse without a command device or during backoff
   if (!commandDeviceAvailable()) {
     notifications_->emit("play.no_target", "previous track");
@@ -2846,6 +2956,9 @@ bool PlaybackController::volumeStep(float delta) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   (void)delta;
+  if (locked()) {
+    return false;
+  }
   // latch the stored level; it is sent as soon as a target is available
   float level = config_->config().stored_volume;
   if (level < 0.0f) {
@@ -2932,7 +3045,7 @@ void PlaybackController::latchPendingTransfer(const String& id,
 
 void PlaybackController::maybeSendPendingTransfer() {
   StateGuard guard(__FILE__, __LINE__);
-  if (!pending_transfer_) {
+  if (!pending_transfer_ || locked()) {
     return;
   }
   // a new online target means the selection moved somewhere else
@@ -3052,6 +3165,10 @@ bool PlaybackController::selectionChanged(bool user_changed,
                                           bool start_playback) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
+  if (locked()) {
+    log_->warn("PLAY", "selection change refused: reader lockout");
+    return false;
+  }
   if (!user_changed && !device_changed) {
     return false;
   }
@@ -3109,6 +3226,10 @@ void PlaybackController::ensureSelectedUserPlaying() {
 bool PlaybackController::toggleShuffle() {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
+  if (locked()) {
+    log_->warn("PLAY", "shuffle toggle refused: reader lockout");
+    return false;
+  }
   // cycle: smart -> normal shuffle -> off -> normal shuffle ...
   const uint8_t current = shuffle_state_;
   uint8_t next = 1;
@@ -3159,6 +3280,10 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   if (level < 0.0f) {
     level = 0.0f;
   }
@@ -3184,6 +3309,10 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   // optimistic state exactly like the Random button: on is normal shuffle,
   // off is normal play; smart display state is the Random Enhanced mode
   const uint8_t next = on ? 1 : 0;
@@ -3234,6 +3363,10 @@ bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   if (mode > 2) {
     message = "play mode must be 0, 1 or 2";
     return false;
@@ -3292,6 +3425,10 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   if (value > 2) {
     value = 2;
   }
@@ -3347,6 +3484,10 @@ bool PlaybackController::transferTo(const String& source_name,
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
   message = "";
+  if (locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   // reject bad names and supersede the current job
   if (!spotify_->configured()) {
     message = "spotify is not configured";
@@ -3563,7 +3704,13 @@ void PlaybackController::appendStatusJson(String& out) {
   // last error
   out += "},\"last_error\":\"";
   appendEscaped(out, last_error_);
+  // reader lockout state and message
+  out += "\",\"lockout\":{\"kind\":";
+  out += static_cast<unsigned>(lockout_kind_);
+  out += ",\"message\":\"";
+  appendEscaped(out, lockout_message_);
   out += "\"}";
+  out += '}';
 }
 
 bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
@@ -3577,6 +3724,15 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
   String op = jsonString(root->get("op"), "");
   if (op.length() == 0) {
     message = "op is required";
+    return false;
+  }
+  // a reader lockout refuses every playback command but keeps diagnostics
+  if (locked() &&
+      (op == "play_context" || op == "resume" || op == "play" ||
+       op == "pause" || op == "next" || op == "previous" ||
+       op == "transfer" || op == "ghost" || op == "volume" ||
+       op == "shuffle" || op == "repeat")) {
+    message = "locked: resolve the tag conflict";
     return false;
   }
 

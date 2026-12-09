@@ -62,6 +62,10 @@ class LedService {
   void reject();
   void clearTagFeedback();
 
+  // red/blue police alarm shown while the reader is locked out
+  void setLockoutAlarm(bool on);
+  bool lockoutAlarm() const { return lockout_alarm_; }
+
   // hidden seasonal pattern driven by the active cartridge name
   void setActiveCartridge(const String& name);
   void clearActiveCartridge();
@@ -95,6 +99,7 @@ class LedService {
   void updateDerived();
   uint8_t familyFor(bool playing, uint8_t play_mode) const;
   void writeAnimation(uint32_t now, uint8_t family, uint8_t brightness);
+  void writeLockoutAlarm(uint32_t now);
   void writeChristmas(uint32_t now, uint8_t brightness);
   void writeNewYear(uint32_t now, uint8_t brightness);
   void writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b);
@@ -167,6 +172,9 @@ class LedService {
   bool reject_active_ = false;
   uint32_t reject_start_ms_ = 0;
   bool reject_last_on_ = false;
+
+  // reader lockout police alarm override
+  bool lockout_alarm_ = false;
 
   // hidden seasonal pattern driven by the active cartridge name
   enum class Seasonal : uint8_t {

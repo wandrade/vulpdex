@@ -60,6 +60,8 @@ class PlaybackCommandSink {
 
   // real playback label used when an optimistic window expires
   virtual String playbackStateLabel() const { return "stopped"; }
+  // true while the reader lockout freezes every input
+  virtual bool locked() const { return false; }
 };
 
 

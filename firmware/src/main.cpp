@@ -3086,6 +3086,10 @@ void handleSettingsPut() {
   if (!requirePin()) {
     return;
   }
+  if (playback.locked()) {
+    sendError(423, "locked: resolve the tag conflict");
+    return;
+  }
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
@@ -3782,6 +3786,10 @@ void appendImportRejected(String& out,
 
 void handleConfigImport() {
   if (!requirePin()) {
+    return;
+  }
+  if (playback.locked()) {
+    sendError(423, "locked: resolve the tag conflict");
     return;
   }
   JsonDoc doc;
@@ -4798,6 +4806,10 @@ void handleDebugDisplayPost() {
     display.scrollMenu(scroll > 0 ? 1 : -1);
   }
   if (jsonBoolMember(root, "commit", flag) && flag) {
+    if (playback.locked()) {
+      sendError(423, "locked: resolve the tag conflict");
+      return;
+    }
     const bool device_menu = display.menuIsDevice();
     if (display.commitMenu()) {
       // a debug commit must follow the same selection route as the buttons
@@ -5065,6 +5077,10 @@ void handleDebugLedPost() {
     const long mode = jsonLong(mode_node, 0, &mode_ok);
     if (!mode_ok || mode < 0 || mode > 2) {
       sendError(400, "play_mode must be 0, 1 or 2");
+      return;
+    }
+    if (playback.locked()) {
+      sendError(423, "locked: resolve the tag conflict");
       return;
     }
     // share the optimistic play-mode path used by the Random button and web

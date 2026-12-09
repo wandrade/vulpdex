@@ -96,6 +96,8 @@ class TagHandler : public PlayStopHandler {
                          int slot);
   void processPair(uint32_t now);
   void processRemoval(uint32_t now);
+  // detect two same-kind tags on the reader and drive the lockout
+  void updateLockout();
 
   // command and media handlers
   bool applyUserCommand(const String& arg, bool pair, const String& trigger);
@@ -145,6 +147,8 @@ class TagHandler : public PlayStopHandler {
   // handler state
   bool begun_ = false;
   bool startup_done_ = false;
+  // 0 none, 1 media, 2 user, 3 device
+  uint8_t lockout_kind_ = 0;
   Presence presence_[2];
   String last_tag_;
   String random_pick_;

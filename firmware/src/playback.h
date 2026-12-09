@@ -80,6 +80,11 @@ class PlaybackController : public DeviceSourceProvider,
   bool setPlayModeNow(uint8_t mode, String& message);
   // ask for a player poll on the next loop pass, from any task
   void requestPollNow() { requestImmediatePoll(); }
+  // reader lockout: freeze every playback action while two same-kind tags sit
+  // on the reader. Diagnostics, polling and OTA stay available.
+  void setLockout(uint8_t kind, const String& message);
+  void clearLockout();
+  bool locked() const override;
   String playbackStateLabel() const override;
 
 
@@ -365,6 +370,9 @@ class PlaybackController : public DeviceSourceProvider,
   uint32_t status_until_ms_ = 0;
   // one-shot guard so a selection refresh does not start a second transfer
   bool suppress_target_transfer_once_ = false;
+  // reader lockout kind (0 none, 1 media, 2 user, 3 device)
+  uint8_t lockout_kind_ = 0;
+  String lockout_message_;
   // a transfer that could not be queued yet; retried until sent or reselected
   bool pending_transfer_ = false;
   String pending_transfer_id_;

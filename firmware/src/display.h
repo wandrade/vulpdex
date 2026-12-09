@@ -45,8 +45,9 @@ class DisplayService {
     Splash = 9,
     LinkDown = 10,
     Status = 11,
+    Lockout = 12,
   };
-  static constexpr int kStateCount = 12;
+  static constexpr int kStateCount = 13;
 
   // state name lookup
   static const char* stateName(State state);
@@ -99,6 +100,10 @@ class DisplayService {
   void setNowPlaying(const String& text);
   // transient line-two status shown while a play/stop command is executing
   void setCommandStatus(const String& text);
+
+  // reader lockout screen (kind 1 media, 2 user, 3 device)
+  void setLockout(uint8_t kind, const String& message);
+  void clearLockout();
 
   void setPlaybackProgress(long progress_ms, long duration_ms);
 
@@ -186,6 +191,8 @@ class DisplayService {
     String device_label;
     String now_playing;
     String command_status;
+    uint8_t lockout_kind = 0;
+    String lockout_message;
     String active_device_name;
     bool active_device_differs = false;
     uint8_t shuffle_state = 0;
@@ -269,6 +276,8 @@ class DisplayService {
     String playback_state;
     String now_playing;
     String command_status;
+    uint8_t lockout_kind = 0;
+    String lockout_message;
     long playback_progress_ms = 0;
     long playback_duration_ms = 0;
     uint32_t renders = 0;
@@ -303,6 +312,7 @@ class DisplayService {
   void renderLedState();
   void renderSplash();
   void renderLinkDown();
+  void renderLockout(uint32_t now);
   void renderStatus(uint32_t now);
   void renderIcons(uint32_t now, bool cartridge_present, int cartridge_kind);
 
@@ -422,6 +432,9 @@ class DisplayService {
   // status line text
   String now_playing_;
   String command_status_;
+  // reader lockout screen
+  uint8_t lockout_kind_ = 0;
+  String lockout_message_;
   String random_pick_;
   String resume_context_;
   String playback_state_ = "stopped";

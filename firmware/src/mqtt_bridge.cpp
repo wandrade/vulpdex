@@ -739,6 +739,11 @@ void MqttBridge::handleMessage(char* topic_name, uint8_t* payload,
 bool MqttBridge::handleCommand(const String& command, const String& payload,
                                String& message) {
   message = "";
+  // the reader lockout freezes every MQTT state change
+  if (playback_->locked()) {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   const String value = trimmed(payload);
 
   if (command == "play") {

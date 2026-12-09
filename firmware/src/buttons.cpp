@@ -163,6 +163,14 @@ void ButtonService::loop() {
     return;
   }
   const uint32_t now = millis();
+  const bool locked = sink_ != nullptr && sink_->locked();
+  if (locked && volume_ramp_active_) {
+    // freeze the ramp without persisting a new level
+    volume_ramp_active_ = false;
+    volume_ramp_direction_ = 0;
+    display_->setVolumeRampActive(false);
+    log_->debug("BTN", "volume ramp stopped by reader lockout");
+  }
 
   processEdges(now);
 
@@ -225,6 +233,14 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   in.hold_fired = false;
   recordEvent(in, "press", now);
 
+  // the reader lockout freezes every input, including menus and scroll
+  if (sink_ != nullptr && sink_->locked()) {
+    in.hold_fired = true;
+    in.suppressed++;
+    recordEvent(in, "lockout_suppressed", now);
+    return;
+  }
+
   display_->dismissWarning();
 
   // forward and back scroll an open menu
@@ -245,6 +261,11 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
 void ButtonService::onHold(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   in.hold_fired = true;
+  if (sink_ != nullptr && sink_->locked()) {
+    in.suppressed++;
+    recordEvent(in, "lockout_suppressed", now);
+    return;
+  }
   in.holds++;
   recordEvent(in, "hold", now);
 
@@ -314,6 +335,11 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
 void ButtonService::onRelease(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   recordEvent(in, "release", now);
+  if (sink_ != nullptr && sink_->locked()) {
+    in.suppressed++;
+    recordEvent(in, "lockout_suppressed", now);
+    return;
+  }
   log_->debug("BTN", "%s release after %lu ms", buttonName(button),
               static_cast<unsigned long>(now - in.press_start_ms));
 
@@ -430,6 +456,11 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
 
 void ButtonService::tapPlay(uint32_t now) {
   Input& in = inputs_[static_cast<int>(ButtonId::Play)];
+  if (sink_ != nullptr && sink_->locked()) {
+    in.suppressed++;
+    recordEvent(in, "lockout_suppressed", now);
+    return;
+  }
   in.taps++;
   recordEvent(in, "tap", now);
 
@@ -492,6 +523,11 @@ void ButtonService::noteRealPlayback(bool playing) {
 
 void ButtonService::fireTap(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
+  if (sink_ != nullptr && sink_->locked()) {
+    in.suppressed++;
+    recordEvent(in, "lockout_suppressed", now);
+    return;
+  }
   switch (button) {
     // forward and back change track when no menu is open
     case ButtonId::Forward:
@@ -555,6 +591,11 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
 void ButtonService::startVolumeRamp(int direction, uint32_t now) {
   Input& in = inputs_[static_cast<int>(direction > 0 ? ButtonId::Forward
                                                      : ButtonId::Backward)];
+  if (sink_ != nullptr && sink_->locked()) {
+    in.suppressed++;
+    recordEvent(in, "lockout_suppressed", now);
+    return;
+  }
   if (menuOpen()) {
     in.suppressed++;
     log_->debug("BTN", "volume ramp suppressed (menu open)");
@@ -580,6 +621,12 @@ void ButtonService::startVolumeRamp(int direction, uint32_t now) {
 // step volume while the ramp is active
 void ButtonService::tickVolumeRamp(uint32_t now) {
   if (!volume_ramp_active_) {
+    return;
+  }
+  if (sink_ != nullptr && sink_->locked()) {
+    volume_ramp_active_ = false;
+    volume_ramp_direction_ = 0;
+    display_->setVolumeRampActive(false);
     return;
   }
   if (!sink_->hasTarget()) {

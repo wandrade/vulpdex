@@ -124,6 +124,7 @@ const char* kStateNames[] = {
     "provisioning", "connecting", "user_menu",   "device_menu",
     "rejection",    "warning",    "brightness",  "volume",
     "led_state",    "splash",     "link_down",   "status",
+    "lockout",
 };
 
 }  
@@ -360,6 +361,8 @@ void DisplayService::captureInputs(uint32_t now) {
 
   in.now_playing = now_playing_;
   in.command_status = command_status_;
+  in.lockout_kind = lockout_kind_;
+  in.lockout_message = lockout_message_;
   in.active_device_name = active_device_name_;
   in.active_device_differs = active_device_differs_;
   in.shuffle_state = shuffle_state_;
@@ -461,6 +464,8 @@ void DisplayService::publishFrame() {
   out.playback_state = playback_state_;
   out.now_playing = now_playing_;
   out.command_status = command_status_;
+  out.lockout_kind = lockout_kind_;
+  out.lockout_message = lockout_message_;
   out.playback_progress_ms = playback_progress_ms_;
   out.playback_duration_ms = playback_duration_ms_;
   out.renders = renders_;
@@ -519,12 +524,24 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   active[static_cast<int>(State::Splash)] = deadlineActive(now, in.splash_until);
   active[static_cast<int>(State::LinkDown)] = in.link_down;
   active[static_cast<int>(State::Status)] = true;
+  active[static_cast<int>(State::Lockout)] = in.lockout_kind != 0;
 
   // debug overrides force states on
   for (int i = 0; i < kStateCount; ++i) {
     if (deadlineActive(now, in.debug_state_until[i])) {
       active[i] = true;
     }
+  }
+
+  // the lockout screen outranks menus, warnings and every timed overlay, but
+  // never hides provisioning or the initial connection screen
+  if (active[static_cast<int>(State::Lockout)] &&
+      !active[static_cast<int>(State::Provisioning)] &&
+      !active[static_cast<int>(State::Connecting)]) {
+    if (reason != nullptr) {
+      *reason = "lockout";
+    }
+    return State::Lockout;
   }
 
   // a manual Random+Repeat splash outranks menus and other timed screens
@@ -708,6 +725,30 @@ void DisplayService::setCommandStatus(const String& text) {
   }
   command_status_ = text;
   requestRefresh();
+}
+
+// full-screen reader lockout; the message is fixed for this entry
+void DisplayService::setLockout(uint8_t kind, const String& message) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (lockout_kind_ == kind && lockout_message_ == message) {
+    return;
+  }
+  lockout_kind_ = kind;
+  lockout_message_ = message;
+  requestRefresh();
+  log_->debug("DISP", "lockout kind %u: %s", static_cast<unsigned>(kind),
+              message.c_str());
+}
+
+void DisplayService::clearLockout() {
+  StateGuard guard(__FILE__, __LINE__);
+  if (lockout_kind_ == 0 && lockout_message_.length() == 0) {
+    return;
+  }
+  lockout_kind_ = 0;
+  lockout_message_ = "";
+  requestRefresh();
+  log_->debug("DISP", "lockout cleared");
 }
 
 void DisplayService::setPlaybackProgress(long progress_ms, long duration_ms) {
@@ -1376,6 +1417,9 @@ void DisplayService::render(uint32_t now) {
     case State::LinkDown:
       renderLinkDown();
       break;
+    case State::Lockout:
+      renderLockout(now);
+      break;
     case State::Status:
     default:
       renderStatus(now);
@@ -1638,6 +1682,84 @@ bool DisplayService::selectedDeviceOffline() const {
 }
 
 // draw the status screen
+// full-screen reader lockout: category illustration on the top half and one
+// fixed message on the bottom half
+void DisplayService::renderLockout(uint32_t now) {
+  const uint8_t kind = inputs_.lockout_kind;
+  // small shake/bounce shared by all three illustrations
+  const int step = static_cast<int>((now / 70UL) % 4UL);
+  const int shake = step == 0 ? 0 : (step == 1 ? 1 : (step == 2 ? 2 : 1));
+  const int dx = ((now / 280UL) % 2UL) == 0 ? shake : -shake;
+
+  g_display.setClipWindow(0, 0, 127, 31);
+  if (kind == 1) {
+    // two cartridges butting heads
+    g_display.drawFrame(20 + dx, 5, 32, 22);
+    g_display.drawFrame(76 - dx, 5, 32, 22);
+    g_display.drawBox(24 + dx, 9, 24, 3);
+    g_display.drawBox(80 - dx, 9, 24, 3);
+    g_display.drawBox(24 + dx, 21, 24, 2);
+    g_display.drawBox(80 - dx, 21, 24, 2);
+    if ((now / 120UL) % 2UL == 0) {
+      g_display.drawLine(62, 12, 66, 19);
+      g_display.drawLine(66, 12, 62, 19);
+    }
+  } else if (kind == 2) {
+    // two DJs tugging one tag
+    const int tag_x = 59 + dx;
+    g_display.drawFrame(tag_x, 8, 10, 12);
+    g_display.drawBox(tag_x + 2, 11, 6, 1);
+    // left DJ
+    g_display.drawDisc(28 - dx, 10, 4);
+    g_display.drawLine(28 - dx, 14, 28 - dx, 26);
+    g_display.drawLine(28 - dx, 17, tag_x, 13);
+    g_display.drawLine(28 - dx, 20, tag_x + 2, 17);
+    g_display.drawLine(28 - dx, 26, 24 - dx, 30);
+    g_display.drawLine(28 - dx, 26, 32 - dx, 30);
+    // right DJ
+    g_display.drawDisc(100 + dx, 10, 4);
+    g_display.drawLine(100 + dx, 14, 100 + dx, 26);
+    g_display.drawLine(100 + dx, 17, tag_x + 10, 13);
+    g_display.drawLine(100 + dx, 20, tag_x + 8, 17);
+    g_display.drawLine(100 + dx, 26, 96 + dx, 30);
+    g_display.drawLine(100 + dx, 26, 104 + dx, 30);
+  } else {
+    // two speakers facing off
+    g_display.drawFrame(22 - dx, 6, 26, 22);
+    g_display.drawFrame(80 + dx, 6, 26, 22);
+    g_display.drawDisc(42 - dx, 17, 5);
+    g_display.drawDisc(86 + dx, 17, 5);
+    g_display.drawLine(26 - dx, 10, 26 - dx, 24);
+    g_display.drawLine(30 - dx, 10, 30 - dx, 24);
+    g_display.drawLine(94 + dx, 10, 94 + dx, 24);
+    g_display.drawLine(98 + dx, 10, 98 + dx, 24);
+  }
+  g_display.setMaxClipWindow();
+
+  // bottom half: fit or marquee exactly like the song line
+  const String& message = inputs_.lockout_message;
+  l2_text_ = message;
+  if (message.length() > 0) {
+    const int width = textWidth(kFont10, message);
+    g_display.setClipWindow(0, 33, 127, 63);
+    if (width <= 128) {
+      l2_mode_ = "fit";
+      l2_x_ = (128 - width) / 2;
+      l2_offset_ = 0;
+      textTopCenter(42, kFont10, message);
+    } else {
+      const uint32_t span = 128UL + static_cast<uint32_t>(width);
+      const uint32_t offset = (now / 50UL) % span;
+      const int x = 128 - static_cast<int>(offset);
+      l2_mode_ = "marquee";
+      l2_x_ = x;
+      l2_offset_ = static_cast<int>(offset);
+      drawScrolledString(42, kFont10, message, x);
+    }
+    g_display.setMaxClipWindow();
+  }
+}
+
 void DisplayService::renderStatus(uint32_t now) {
   CrashBreadcrumb::Guard crumb("display_status", "main");
   // use the captured cartridge and selection snapshot
@@ -2185,6 +2307,22 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += ready_ ? "true" : "false";
   out += ",\"address\":";
   out += String(address_);
+  // reader lockout kind and the fixed message chosen for this entry
+  out += ",\"lockout\":{\"kind\":";
+  out += String(mirror_.lockout_kind);
+  out += ",\"kind_name\":\"";
+  if (mirror_.lockout_kind == 1) {
+    out += "media";
+  } else if (mirror_.lockout_kind == 2) {
+    out += "user";
+  } else if (mirror_.lockout_kind == 3) {
+    out += "device";
+  } else {
+    out += "none";
+  }
+  out += "\",\"message\":\"";
+  appendEscaped(out, mirror_.lockout_message);
+  out += "\"}";
   // active tag and playlist
   out += ",\"tag\":{\"active\":\"";
   appendEscaped(out, mirror_.active_tag);

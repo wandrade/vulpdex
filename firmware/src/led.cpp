@@ -481,6 +481,12 @@ void LedService::tick(uint32_t now) {
                 static_cast<unsigned long>(kOptimisticMs));
   }
 
+  // the reader lockout alarm overrides every family and the brightness level
+  if (lockout_alarm_) {
+    writeLockoutAlarm(now);
+    return;
+  }
+
   // a green config-tag ack is exactly two short blinks, then it clears
   if (ack_active_ &&
       now - ack_start_ms_ >=
@@ -565,26 +571,18 @@ void LedService::updateDerived() {
 }
 
 uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
-  // pick the family for the playback state and mode
+  // the LED family follows the three local shuffle states only
+  (void)play_mode;
   if (!playing) {
     return kFamilyIdle;
   }
-  // smart shuffle uses the enhanced family, normal shuffle the random family
   if (shuffle_state_ == 2) {
     return kFamilyEnhanced;
   }
   if (shuffle_state_ == 1) {
     return kFamilyRandom;
   }
-  switch (play_mode) {
-    case 1:
-      return kFamilyRandom;
-    case 2:
-      return kFamilyEnhanced;
-    case 0:
-    default:
-      return kFamilyNormal;
-  }
+  return kFamilyNormal;
 }
 
 void LedService::setShuffleState(uint8_t state) {
@@ -718,6 +716,21 @@ void LedService::clearTagFeedback() {
   reject_last_on_ = false;
   if (was_active) {
     log_->debug("LED", "tag feedback cleared");
+  }
+}
+
+// red/blue police alarm for the reader lockout; full output, above all families
+void LedService::setLockoutAlarm(bool on) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (lockout_alarm_ == on) {
+    return;
+  }
+  lockout_alarm_ = on;
+  off_painted_ = false;
+  if (on) {
+    log_->warn("LED", "lockout alarm on: police pattern at full output");
+  } else {
+    log_->info("LED", "lockout alarm cleared");
   }
 }
 
@@ -1054,6 +1067,86 @@ void LedService::writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b) {
   last_seasonal_ = Seasonal::None;
 }
 
+void LedService::writeLockoutAlarm(uint32_t now) {
+  // one-pixel strips alternate red and blue on the same 1 s cycle
+  if (pixel_count_ <= 1) {
+    const bool red = (now % 1000UL) < 500UL;
+    const uint8_t r = red ? 255 : 0;
+    const uint8_t b = red ? 0 : 255;
+    last_rgb_[0][0] = r;
+    last_rgb_[0][1] = 0;
+    last_rgb_[0][2] = b;
+    strip_.setPixelColor(0, r, 0, b);
+    strip_.show();
+    last_write_ms_ = now;
+    last_on_ = true;
+    last_family_ = kFamilyOff;
+    last_seasonal_ = Seasonal::None;
+    return;
+  }
+
+  // triangle wave: edge to edge and back in 1000 ms. Blue mirrors red so the
+  // dots cross in the middle.
+  const float span = static_cast<float>(pixel_count_ - 1);
+  const float phase = static_cast<float>(now % 1000UL) / 1000.0f;
+  const float p =
+      phase < 0.5f ? phase * 2.0f : (1.0f - phase) * 2.0f;
+  const float red_pos = p * span;
+  const float blue_pos = (1.0f - p) * span;
+  const float red_dir = phase < 0.5f ? 1.0f : -1.0f;
+  const float blue_dir = -red_dir;
+
+  // trail and core scale with the configured strip so 5 and 64 px both read
+  float trail = span * 0.22f;
+  if (trail < 1.5f) {
+    trail = 1.5f;
+  }
+  float core = trail * 0.30f;
+  if (core < 0.45f) {
+    core = 0.45f;
+  }
+  const float trail_span = trail - core;
+
+  for (uint8_t i = 0; i < pixel_count_; ++i) {
+    const float x = static_cast<float>(i);
+    const float rd = x - red_pos;
+    const float bd = x - blue_pos;
+    const float rdist = fabsf(rd);
+    const float bdist = fabsf(bd);
+    float ri = 0.0f;
+    float bi = 0.0f;
+    if (rdist <= core) {
+      ri = 1.0f;
+    } else if ((rd * red_dir) < 0.0f && rdist <= trail) {
+      ri = 1.0f - (rdist - core) / trail_span;
+    }
+    if (bdist <= core) {
+      bi = 1.0f;
+    } else if ((bd * blue_dir) < 0.0f && bdist <= trail) {
+      bi = 1.0f - (bdist - core) / trail_span;
+    }
+    if (ri < 0.0f) {
+      ri = 0.0f;
+    }
+    if (bi < 0.0f) {
+      bi = 0.0f;
+    }
+    const uint8_t r = static_cast<uint8_t>(ri >= 1.0f ? 255 : ri * 255.0f);
+    const uint8_t b = static_cast<uint8_t>(bi >= 1.0f ? 255 : bi * 255.0f);
+    // equal overlap adds green, so the crossing reads magenta into white
+    const uint8_t g = r < b ? r : b;
+    last_rgb_[i][0] = r;
+    last_rgb_[i][1] = g;
+    last_rgb_[i][2] = b;
+    strip_.setPixelColor(i, r, g, b);
+  }
+  strip_.show();
+  last_write_ms_ = now;
+  last_on_ = true;
+  last_family_ = kFamilyOff;
+  last_seasonal_ = Seasonal::None;
+}
+
 void LedService::paintBlack(uint32_t now) {
   // clear every pixel and the cached frame
   for (uint8_t i = 0; i < pixel_count_; ++i) {
@@ -1137,6 +1230,8 @@ String LedService::statusJson() const {
   out += ack_active_ ? "true" : "false";
   out += ",\"reject\":";
   out += reject_active_ ? "true" : "false";
+  out += ",\"lockout_alarm\":";
+  out += lockout_alarm_ ? "true" : "false";
   out += ",\"off\":";
   out += off_painted_ ? "true" : "false";
   out += ",\"pixels\":";
@@ -1175,6 +1270,8 @@ String LedService::debugJson() const {
   out += static_cast<unsigned long>(now);
   out += ",\"ticks\":";
   out += static_cast<unsigned long>(ticks_);
+  out += ",\"lockout_alarm\":";
+  out += lockout_alarm_ ? "true" : "false";
 
   // report the per-animation palettes: two mains and six derived tones
   out += ",\"palette\":{";

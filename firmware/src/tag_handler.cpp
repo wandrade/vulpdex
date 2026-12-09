@@ -64,6 +64,49 @@ String twoDigit(int number) {
   return String(value);
 }
 
+// fixed lockout messages, one chosen per entry
+const char* const kMediaLockoutMessages[] = {
+    "Two playlists? This jukebox has one mouth — keep only one music tag on "
+    "the reader.",
+    "Greedy! I can only play one song at a time — remove a music tag to "
+    "choose one playlist.",
+    "Two songs at once? Bold, but impossible — keep just one playlist tag on "
+    "the reader.",
+    "One jukebox, one song. Take one of the playlist tags off and I'll get "
+    "playing.",
+};
+const char* const kUserLockoutMessages[] = {
+    "Two users? This jukebox picks one DJ at a time — remove a user tag to "
+    "continue.",
+    "Too many cooks! Keep only one user tag so I know whose Spotify to play.",
+    "I can follow one listener at a time — take one user tag off the reader.",
+    "Two users walked in and I can only serve one — keep a single user tag on "
+    "the reader.",
+};
+const char* const kDeviceLockoutMessages[] = {
+    "Two speakers? They'll fight. Keep only one device tag so I know where to "
+    "play.",
+    "One output at a time, please — remove a device tag and pick a single "
+    "speaker.",
+    "I can't be in two rooms at once — keep just one device tag on the "
+    "reader.",
+    "Two devices, one jukebox. Take a device tag off so I know where the "
+    "music goes.",
+};
+
+String lockoutMessage(uint8_t kind) {
+  const char* const* list = kMediaLockoutMessages;
+  uint32_t count = sizeof(kMediaLockoutMessages) / sizeof(const char*);
+  if (kind == 2) {
+    list = kUserLockoutMessages;
+    count = sizeof(kUserLockoutMessages) / sizeof(const char*);
+  } else if (kind == 3) {
+    list = kDeviceLockoutMessages;
+    count = sizeof(kDeviceLockoutMessages) / sizeof(const char*);
+  }
+  return String(list[esp_random() % count]);
+}
+
 }  
 
 // wire up the services and restore selections
@@ -346,10 +389,67 @@ void TagHandler::loop() {
   }
 
   // reconcile presence then run pending actions
+  updateLockout();
+  if (lockout_kind_ != 0) {
+    // freeze every tag action until the offending tag leaves; removal is
+    // observed through the reader poll and clears the lock above
+    clearAckIfDone(now);
+    return;
+  }
   reconcile(now);
   clearAckIfDone(now);
   processPair(now);
   processRemoval(now);
+}
+
+// detect two same-kind tags and drive the full-screen lockout
+void TagHandler::updateLockout() {
+  const String tag1 = reader_->tag1();
+  const String tag2 = reader_->tag2();
+  uint8_t kind = 0;
+  if (tag1.length() > 0 && tag2.length() > 0 && tag1 != tag2) {
+    int slot1 = 0;
+    int slot2 = 0;
+    const Kind kind1 = kindOfPlaylist(playlistForUid(tag1, slot1));
+    const Kind kind2 = kindOfPlaylist(playlistForUid(tag2, slot2));
+    uint8_t category1 = 0;
+    uint8_t category2 = 0;
+    if (kind1 == Kind::Media) {
+      category1 = 1;
+    } else if (kind1 == Kind::UserCommand) {
+      category1 = 2;
+    } else if (kind1 == Kind::DeviceCommand) {
+      category1 = 3;
+    }
+    if (kind2 == Kind::Media) {
+      category2 = 1;
+    } else if (kind2 == Kind::UserCommand) {
+      category2 = 2;
+    } else if (kind2 == Kind::DeviceCommand) {
+      category2 = 3;
+    }
+    // a user + device pair is valid and must not lock
+    if (category1 != 0 && category1 == category2) {
+      kind = category1;
+    }
+  }
+  if (kind == 0) {
+    if (lockout_kind_ != 0) {
+      lockout_kind_ = 0;
+      playback_->clearLockout();
+      log_->info("TAGS", "reader lockout cleared");
+    }
+    return;
+  }
+  if (kind == lockout_kind_) {
+    // the chosen message stays fixed for this lockout entry
+    return;
+  }
+  lockout_kind_ = kind;
+  const String message = lockoutMessage(kind);
+  playback_->setLockout(kind, message);
+  log_->warn("TAGS", "reader lockout kind %u: %s",
+             static_cast<unsigned>(kind), message.c_str());
 }
 
 // sync presence with the published tags
@@ -938,6 +1038,11 @@ bool TagHandler::playStop(String& message, bool& playing) {
   StateGuard guard(__FILE__, __LINE__);
   message = "";
   playing = false;
+  if (lockout_kind_ != 0) {
+    message = "locked: resolve the tag conflict";
+    log_->warn("TAGS", "play tap ignored: reader lockout");
+    return false;
+  }
   // refuse when the tag sensor is down
   if (!readerAvailable()) {
     notifications_->emit("play.tag_sensor_unavailable");
@@ -1017,6 +1122,11 @@ bool TagHandler::command(const String& op, const String& arg, String& message,
                          const String& source) {
   StateGuard guard(__FILE__, __LINE__);
   message = "";
+  // diagnostics stay available; every playback or selection command refuses
+  if (lockout_kind_ != 0 && op != "status") {
+    message = "locked: resolve the tag conflict";
+    return false;
+  }
   // resume command
   if (op == "resume") {
     message = handleResume(source) ? "resume accepted" : "resume refused";
