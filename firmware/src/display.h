@@ -106,6 +106,8 @@ class DisplayService {
   void setRandomPick(const String& text);
   void setResumeContext(const String& text);
   void setPlaybackState(const String& text);
+  // true when the player itself reports shuffle active
+  void setPlayerShuffle(bool shuffle);
   // actual playback device when it differs from the selected target
   void setActivePlaybackDevice(const String& name, bool differs);
 
@@ -186,6 +188,7 @@ class DisplayService {
     String command_status;
     String active_device_name;
     bool active_device_differs = false;
+    bool player_shuffle = false;
     String random_pick;
     String resume_context;
     String playback_state = "stopped";
@@ -477,6 +480,7 @@ class DisplayService {
   bool l3_device_clipped_ = false;
   String active_device_name_;
   bool active_device_differs_ = false;
+  bool player_shuffle_ = false;
   String active_tag_;
   int active_slot_ = 0;
   String active_playlist_;

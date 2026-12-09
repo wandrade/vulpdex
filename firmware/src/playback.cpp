@@ -721,6 +721,18 @@ void PlaybackController::detectTargetChange() {
     repeat_push_retry_ms_ = 0;
     repeat_push_attempts_ = 0;
   }
+  // changing the selected device takes the current session with it
+  if (targetOnline() && current_.valid && current_.device_id.length() > 0 &&
+      current_.device_id != target_.id &&
+      (current_.playing || current_.track_name.length() > 0)) {
+    if (requestTransfer(target_.id, true)) {
+      log_->info("PLAY", "moving the session to the new target '%s'",
+                 target_.name.c_str());
+    } else {
+      log_->warn("PLAY", "session transfer to '%s' could not be queued",
+                 target_.name.c_str());
+    }
+  }
   // the split line must follow the selection immediately, not the next poll
   updateActiveDisplayDevice();
 }
@@ -978,6 +990,8 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   // push the new state to the display and led
   display_->setPlaybackState(!state.valid ? "stopped"
                                           : (playing ? "playing" : "paused"));
+  display_->setPlayerShuffle(state.valid && state.shuffle);
+  led_->setPlayerShuffle(state.valid && state.shuffle);
   String text;
   if (state.valid && state.track_name.length() > 0) {
     text = state.track_name;
