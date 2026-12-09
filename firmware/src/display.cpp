@@ -1686,20 +1686,26 @@ bool DisplayService::selectedDeviceOffline() const {
 // fixed message on the bottom half
 void DisplayService::renderLockout(uint32_t now) {
   const uint8_t kind = inputs_.lockout_kind;
-  // small shake/bounce shared by all three illustrations
-  const int step = static_cast<int>((now / 70UL) % 4UL);
-  const int shake = step == 0 ? 0 : (step == 1 ? 1 : (step == 2 ? 2 : 1));
-  const int dx = ((now / 280UL) % 2UL) == 0 ? shake : -shake;
+  // small shake bounded to one pixel and a shorter top illustration so the
+  // two text lines keep the full lower half at the normal font size
+  const int step = static_cast<int>((now / 90UL) % 4UL);
+  const int shake = step == 1 ? 1 : 0;
+  const int dx = ((now / 360UL) % 2UL) == 0 ? shake : -shake;
 
-  g_display.setClipWindow(0, 0, 127, 31);
+  g_display.setClipWindow(0, 0, 127, 29);
   if (kind == 1) {
-    // two cartridges butting heads
-    g_display.drawFrame(20 + dx, 5, 32, 22);
-    g_display.drawFrame(76 - dx, 5, 32, 22);
-    g_display.drawBox(24 + dx, 9, 24, 3);
-    g_display.drawBox(80 - dx, 9, 24, 3);
-    g_display.drawBox(24 + dx, 21, 24, 2);
-    g_display.drawBox(80 - dx, 21, 24, 2);
+    // two CDs colliding: outer disc plus the center hole
+    const int cy = 16;
+    const int radius = 11;
+    const int left_cx = 52 + dx;
+    const int right_cx = 76 - dx;
+    g_display.drawCircle(left_cx, cy, radius);
+    g_display.drawCircle(right_cx, cy, radius);
+    g_display.drawCircle(left_cx, cy, 3);
+    g_display.drawCircle(right_cx, cy, 3);
+    // small shine marks keep the shapes reading as discs, not boxes
+    g_display.drawLine(left_cx - 5, cy - 4, left_cx - 2, cy - 7);
+    g_display.drawLine(right_cx + 5, cy - 4, right_cx + 2, cy - 7);
     if ((now / 120UL) % 2UL == 0) {
       g_display.drawLine(62, 12, 66, 19);
       g_display.drawLine(66, 12, 62, 19);
@@ -1707,55 +1713,118 @@ void DisplayService::renderLockout(uint32_t now) {
   } else if (kind == 2) {
     // two DJs tugging one tag
     const int tag_x = 59 + dx;
-    g_display.drawFrame(tag_x, 8, 10, 12);
-    g_display.drawBox(tag_x + 2, 11, 6, 1);
+    g_display.drawFrame(tag_x, 7, 10, 11);
+    g_display.drawBox(tag_x + 2, 10, 6, 1);
     // left DJ
-    g_display.drawDisc(28 - dx, 10, 4);
-    g_display.drawLine(28 - dx, 14, 28 - dx, 26);
-    g_display.drawLine(28 - dx, 17, tag_x, 13);
-    g_display.drawLine(28 - dx, 20, tag_x + 2, 17);
-    g_display.drawLine(28 - dx, 26, 24 - dx, 30);
-    g_display.drawLine(28 - dx, 26, 32 - dx, 30);
+    g_display.drawDisc(28 - dx, 9, 3);
+    g_display.drawLine(28 - dx, 12, 28 - dx, 24);
+    g_display.drawLine(28 - dx, 15, tag_x, 11);
+    g_display.drawLine(28 - dx, 18, tag_x + 2, 15);
+    g_display.drawLine(28 - dx, 24, 25 - dx, 28);
+    g_display.drawLine(28 - dx, 24, 31 - dx, 28);
     // right DJ
-    g_display.drawDisc(100 + dx, 10, 4);
-    g_display.drawLine(100 + dx, 14, 100 + dx, 26);
-    g_display.drawLine(100 + dx, 17, tag_x + 10, 13);
-    g_display.drawLine(100 + dx, 20, tag_x + 8, 17);
-    g_display.drawLine(100 + dx, 26, 96 + dx, 30);
-    g_display.drawLine(100 + dx, 26, 104 + dx, 30);
+    g_display.drawDisc(100 + dx, 9, 3);
+    g_display.drawLine(100 + dx, 12, 100 + dx, 24);
+    g_display.drawLine(100 + dx, 15, tag_x + 10, 11);
+    g_display.drawLine(100 + dx, 18, tag_x + 8, 15);
+    g_display.drawLine(100 + dx, 24, 97 + dx, 28);
+    g_display.drawLine(100 + dx, 24, 103 + dx, 28);
   } else {
     // two speakers facing off
-    g_display.drawFrame(22 - dx, 6, 26, 22);
-    g_display.drawFrame(80 + dx, 6, 26, 22);
-    g_display.drawDisc(42 - dx, 17, 5);
-    g_display.drawDisc(86 + dx, 17, 5);
-    g_display.drawLine(26 - dx, 10, 26 - dx, 24);
-    g_display.drawLine(30 - dx, 10, 30 - dx, 24);
-    g_display.drawLine(94 + dx, 10, 94 + dx, 24);
-    g_display.drawLine(98 + dx, 10, 98 + dx, 24);
+    g_display.drawFrame(22 - dx, 8, 26, 20);
+    g_display.drawFrame(80 + dx, 8, 26, 20);
+    g_display.drawDisc(42 - dx, 18, 4);
+    g_display.drawDisc(86 + dx, 18, 4);
+    g_display.drawLine(26 - dx, 11, 26 - dx, 25);
+    g_display.drawLine(30 - dx, 11, 30 - dx, 25);
+    g_display.drawLine(94 + dx, 11, 94 + dx, 25);
+    g_display.drawLine(98 + dx, 11, 98 + dx, 25);
   }
   g_display.setMaxClipWindow();
 
-  // bottom half: fit or marquee exactly like the song line
+  // bottom half: wrap the message into two balanced lines. Each line fits or
+  // marquees independently when it still exceeds the panel width.
   const String& message = inputs_.lockout_message;
   l2_text_ = message;
+  l2_mode_ = "wrap";
   if (message.length() > 0) {
-    const int width = textWidth(kFont10, message);
-    g_display.setClipWindow(0, 33, 127, 63);
-    if (width <= 128) {
-      l2_mode_ = "fit";
-      l2_x_ = (128 - width) / 2;
-      l2_offset_ = 0;
-      textTopCenter(42, kFont10, message);
-    } else {
+    // split on single spaces, ignoring empty runs
+    std::vector<String> words;
+    size_t start = 0;
+    while (start < message.length()) {
+      int space = message.indexOf(' ', start);
+      if (space < 0) {
+        space = static_cast<int>(message.length());
+      }
+      if (space > static_cast<int>(start)) {
+        words.push_back(message.substring(start, space));
+      }
+      start = static_cast<size_t>(space) + 1;
+    }
+    // pick the word boundary with the smallest width difference, preferring a
+    // split where neither line overflows the panel
+    String line1 = message;
+    String line2;
+    if (words.size() >= 2) {
+      long best_score = -1;
+      size_t best_split = 1;
+      for (size_t split = 1; split < words.size(); ++split) {
+        String candidate1;
+        String candidate2;
+        for (size_t i = 0; i < split; ++i) {
+          if (i != 0) {
+            candidate1 += ' ';
+          }
+          candidate1 += words[i];
+        }
+        for (size_t i = split; i < words.size(); ++i) {
+          if (i != split) {
+            candidate2 += ' ';
+          }
+          candidate2 += words[i];
+        }
+        const int width1 = textWidth(kFont10, candidate1);
+        const int width2 = textWidth(kFont10, candidate2);
+        int diff = width1 - width2;
+        if (diff < 0) {
+          diff = -diff;
+        }
+        long score = diff;
+        if (width1 > 128) {
+          score += 100000;
+        }
+        if (width2 > 128) {
+          score += 100000;
+        }
+        if (best_score < 0 || score < best_score) {
+          best_score = score;
+          best_split = split;
+          line1 = candidate1;
+          line2 = candidate2;
+        }
+      }
+    }
+
+    auto renderLine = [&](const String& text, int top) {
+      if (text.length() == 0) {
+        return;
+      }
+      const int width = textWidth(kFont10, text);
+      if (width <= 128) {
+        const int x = (128 - width) / 2;
+        textTop(x, top, kFont10, text);
+        return;
+      }
       const uint32_t span = 128UL + static_cast<uint32_t>(width);
       const uint32_t offset = (now / 50UL) % span;
-      const int x = 128 - static_cast<int>(offset);
-      l2_mode_ = "marquee";
-      l2_x_ = x;
-      l2_offset_ = static_cast<int>(offset);
-      drawScrolledString(42, kFont10, message, x);
-    }
+      drawScrolledString(top, kFont10, text, 128 - static_cast<int>(offset));
+    };
+
+    g_display.setClipWindow(0, 33, 127, 45);
+    renderLine(line1, 33);
+    g_display.setMaxClipWindow();
+    g_display.setClipWindow(0, 46, 127, 63);
+    renderLine(line2, 46);
     g_display.setMaxClipWindow();
   }
 }
