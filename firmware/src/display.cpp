@@ -800,7 +800,7 @@ bool DisplayService::openMenu(bool device) {
   if (number > 0) {
     selected = number - 1;
   }
-  // find the first populated entry
+  // find the first populated entry and whether the saved selection is usable
   bool selected_populated = false;
   for (int i = 0; i < count; ++i) {
     const bool used = device ? registries_->deviceAt(i).used()
@@ -822,15 +822,9 @@ bool DisplayService::openMenu(bool device) {
     return false;
   }
 
-  // choose the starting row
-  if (device) {
-    
-    
-    menu_index_ = selection.length() == 0 ? -1
-                                          : (selected_populated ? selected : first);
-  } else {
-    menu_index_ = selected_populated ? selected : first;
-  }
+  // center the saved selection when it is populated, otherwise center the first
+  // populated entry; a menu opened without moving stays clean
+  menu_index_ = selected_populated ? selected : first;
   menu_start_ = menu_index_;
   menu_dirty_ = false;
   menu_open_ = true;
@@ -840,7 +834,7 @@ bool DisplayService::openMenu(bool device) {
   return true;
 }
 
-// move the menu selection
+// move one populated entry, without wrapping at either end
 bool DisplayService::scrollMenu(int direction) {
   StateGuard guard(__FILE__, __LINE__);
   if (!menu_open_ || direction == 0) {
@@ -848,40 +842,37 @@ bool DisplayService::scrollMenu(int direction) {
   }
   const int count = menu_device_ ? Registries::kDeviceCount
                                  : Registries::kUserCount;
-  const int from = menu_index_;
-  // device menus may start with nothing selected
-  if (menu_device_ && from < 0) {
-    for (int k = 0; k < count; ++k) {
-      const int index = direction > 0 ? k : (count - 1 - k);
-      if (!registries_->deviceAt(index).used()) {
+  const int step = direction > 0 ? 1 : -1;
+  const auto used = [&](int index) {
+    return menu_device_ ? registries_->deviceAt(index).used()
+                        : registries_->userAt(index).used();
+  };
+
+  // no current selection: pick the first populated entry in this direction
+  if (menu_index_ < 0) {
+    const int start = step > 0 ? 0 : count - 1;
+    for (int i = start; i >= 0 && i < count; i += step) {
+      if (!used(i)) {
         continue;
       }
-      menu_index_ = index;
+      menu_index_ = i;
       menu_dirty_ = menu_index_ != menu_start_;
       requestRefresh();
+      log_->debug("MENU", "%s move %d", menu_device_ ? "device" : "user", i + 1);
       return true;
     }
     return false;
   }
 
-  // wrap around the list
-  int base = from;
-  if (base < 0 || base >= count) {
-    base = 0;
-  }
-  for (int step = 1; step <= count; ++step) {
-    // walk to the next populated entry
-    const int index = ((base + direction * step) % count + count) % count;
-    const bool used = menu_device_ ? registries_->deviceAt(index).used()
-                                   : registries_->userAt(index).used();
-    if (!used) {
+  // step to the next populated entry only; do not wrap
+  for (int i = menu_index_ + step; i >= 0 && i < count; i += step) {
+    if (!used(i)) {
       continue;
     }
-    menu_index_ = index;
+    menu_index_ = i;
     menu_dirty_ = menu_index_ != menu_start_;
     requestRefresh();
-    log_->debug("MENU", "%s move %d", menu_device_ ? "device" : "user",
-               index + 1);
+    log_->debug("MENU", "%s move %d", menu_device_ ? "device" : "user", i + 1);
     return true;
   }
   return false;
@@ -933,22 +924,27 @@ void DisplayService::closeMenu() {
   requestRefresh();
 }
 
-// build the visible menu rows
+// build the visible menu rows: the selected entry always sits in row 2
 void DisplayService::buildMenuModel() {
   menu_model_ = MenuModel();
-  // seed the model from the menu state
   menu_model_.open = menu_open_;
   menu_model_.device = menu_device_;
   menu_model_.dirty = menu_dirty_;
   menu_model_.selected = 0;
   menu_model_.start = menu_start_ >= 0 ? menu_start_ + 1 : 0;
-  // fixed row positions
+
+  // fixed row geometry: y and the font height used in each slot
   const int row_y[5] = {3, 12, 23, 38, 49};
+  const int row_font_px[5] = {7, 10, 12, 10, 7};
   for (int row = 0; row < 5; ++row) {
-    menu_model_.rows[row].row = row;
-    menu_model_.rows[row].y = row_y[row];
+    MenuRow& out = menu_model_.rows[row];
+    out.row = row;
+    out.y = row_y[row];
+    out.font_px = row_font_px[row];
+    out.blank = true;
+    out.index = 0;
+    out.name_x = 26;
   }
-  // nothing to lay out when closed
   if (!menu_open_) {
     return;
   }
@@ -969,66 +965,49 @@ void DisplayService::buildMenuModel() {
     return;
   }
 
-  // locate the selected entry
-  int p = 0;
-  bool has_selection = false;
+  // locate the selected entry in the populated list
+  int position = -1;
   for (size_t k = 0; k < populated.size(); ++k) {
     if (populated[k] == menu_index_) {
-      p = static_cast<int>(k);
-      has_selection = true;
+      position = static_cast<int>(k);
       break;
     }
   }
-  if (has_selection) {
-    menu_model_.selected = menu_index_ + 1;
+  // the open path always selects a populated entry; fall back to the first
+  // entry for display if the state was changed externally
+  if (position < 0) {
+    position = 0;
   }
+  menu_model_.selected = populated[position] + 1;
 
-  // fill five rows around the selection
+  // row 2 is the fixed center; rows above and below follow the list order and
+  // stay blank past either end
   int row_index[5] = {-1, -1, -1, -1, -1};
-  if (static_cast<int>(populated.size()) >= 5) {
-    int start = p - 2;
-    if (start < 0) {
-      start = 0;
-    }
-    if (start > static_cast<int>(populated.size()) - 5) {
-      start = static_cast<int>(populated.size()) - 5;
-    }
-    for (int row = 0; row < 5; ++row) {
-      row_index[row] = populated[start + row];
-    }
-  } else {
-    // center short lists
-    int start_row = 2 - p;
-    if (start_row < 0) {
-      start_row = 0;
-    }
-    if (start_row > 5 - static_cast<int>(populated.size())) {
-      start_row = 5 - static_cast<int>(populated.size());
-    }
-    for (size_t k = 0; k < populated.size(); ++k) {
-      row_index[start_row + static_cast<int>(k)] = populated[k];
-    }
+  row_index[2] = populated[position];
+  if (position >= 1) {
+    row_index[1] = populated[position - 1];
+  }
+  if (position >= 2) {
+    row_index[0] = populated[position - 2];
+  }
+  if (position + 1 < static_cast<int>(populated.size())) {
+    row_index[3] = populated[position + 1];
+  }
+  if (position + 2 < static_cast<int>(populated.size())) {
+    row_index[4] = populated[position + 2];
   }
 
-  // fill each row
+  // fill only the populated rows; empty rows stay completely blank
   for (int row = 0; row < 5; ++row) {
-    MenuRow& out = menu_model_.rows[row];
-    out.row = row;
-    out.y = row_y[row];
-    // leave empty rows as dashes
     const int index = row_index[row];
     if (index < 0) {
-      out.dash = true;
-      out.font_px = row == 2 ? 12 : (row == 1 || row == 3 ? 8 : 7);
       continue;
     }
+    MenuRow& out = menu_model_.rows[row];
+    out.blank = false;
     out.index = index + 1;
-    out.font_px = row == 2 ? (has_selection ? 12 : 8)
-                           : (row == 1 || row == 3 ? 8 : 7);
-    // flag offline devices
-    const bool offline =
+    out.offline =
         menu_device_ && registries_->deviceAt(index).last_seen_day != 0;
-    out.offline = offline;
     if (menu_device_) {
       out.name = registries_->deviceAt(index).displayName();
     } else {
@@ -1036,7 +1015,7 @@ void DisplayService::buildMenuModel() {
       out.name = user.label[0] != '\0' ? user.label : user.account;
     }
     const int level = row == 2 ? 0 : 1;
-    out.name_x = 26 + (offline ? zzWidth(level) : 0);
+    out.name_x = 26 + (out.offline ? zzWidth(level) : 0);
   }
 }
 
@@ -1347,23 +1326,19 @@ void DisplayService::renderConnecting() {
   textTop(0, 42, kFont8, "Please wait");
 }
 
-// scrolled menu of entries
+// scrolled menu of entries with the selected row fixed in the center
 void DisplayService::renderMenu() {
   const MenuModel& model = inputs_.menu;
-  // row fonts grow toward the center
-  const uint8_t* row_fonts[5] = {kFont7, kFont8, kFont12, kFont8, kFont7};
+  // fixed fonts per slot: small outside, medium next to center, large center
+  const uint8_t* row_fonts[5] = {kFont7, kFont10, kFont12, kFont10, kFont7};
   const bool has_selection = model.selected > 0;
   for (int row = 0; row < 5; ++row) {
     const MenuRow& item = model.rows[row];
-    const uint8_t* font = row_fonts[row];
-    // shrink the center row without a selection
-    if (row == 2 && !has_selection) {
-      font = kFont8;
-    }
-    if (item.dash) {
-      textTop(10, item.y, font, "-");
+    // blank slots draw nothing at all
+    if (item.blank) {
       continue;
     }
+    const uint8_t* font = row_fonts[row];
     textTop(10, item.y, font, twoDigit(item.index));
     if (item.offline) {
       drawZz(26, item.y, row == 2 ? 0 : 1);
@@ -1371,7 +1346,7 @@ void DisplayService::renderMenu() {
     if (item.name.length() > 0) {
       textTop(item.name_x, item.y, font, item.name);
     }
-    // mark the selected row
+    // mark the selected row in the fixed center slot
     if (row == 2 && has_selection) {
       g_display.drawDisc(4, item.y + 6, 2);
     }
@@ -2127,8 +2102,8 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
     out += String(item.y);
     out += ",\"index\":";
     out += String(item.index);
-    out += ",\"dash\":";
-    out += item.dash ? "true" : "false";
+    out += ",\"blank\":";
+    out += item.blank ? "true" : "false";
     out += ",\"offline\":";
     out += item.offline ? "true" : "false";
     out += ",\"font_px\":";

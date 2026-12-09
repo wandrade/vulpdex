@@ -129,10 +129,10 @@ class DisplayService {
   struct MenuRow {
     int row = 0;
     int y = 0;
-    int index = 0;  
-    bool dash = false;
+    int index = 0;
+    bool blank = true;
     bool offline = false;
-    int font_px = 8;
+    int font_px = 7;
     int name_x = 26;
     String name;
   };

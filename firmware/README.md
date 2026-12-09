@@ -267,8 +267,10 @@ Screens are selected by priority. The first active state wins:
 11. Status
 
 Status is the base screen. It shows the three-line playback and selection
-summary, with marquee text for long values. The splash shows the hostname, the
-device URL and the firmware version for 4 s after the first network join and
+summary, with marquee text for long values. The user and device menus show up to
+five populated entries, keep the selected entry in the center row, skip empty
+registry slots, and stop scrolling at either end. The splash shows the hostname,
+the device URL and the firmware version for 4 s after the first network join and
 NTP sync.
 
 ## LED

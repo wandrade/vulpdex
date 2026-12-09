@@ -355,10 +355,12 @@ Screens are resolved by fixed priority. The first active state wins:
 
 Status is the base screen. It shows a three-line summary of playback and
 selection with marquees for long values. The user and device menus share the
-navigation model. The splash shows the hostname, URL and firmware version for
-4 s after the first join and NTP sync. A rejection screen names the refused
-tag. A warning screen carries a notification code. Link down and provisioning
-are driven by the network service.
+navigation model: up to five populated entries are shown, the selected entry is
+fixed in the center row, empty registry slots are skipped entirely, and
+scrolling stops at the first and last entry. The splash shows the hostname, URL
+and firmware version for 4 s after the first join and NTP sync. A rejection
+screen names the refused tag. A warning screen carries a notification code.
+Link down and provisioning are driven by the network service.
 
 ## LED model
 
