@@ -573,6 +573,7 @@ void TagHandler::onRemoval(const String& uid, uint32_t now) {
   if (presentPlaybackCartridge()) {
     removal_pending_ = false;
     removal_player_ = "";
+    display_->setCommandStatus("");
     log_->info("TAGS", "removal: a playback cartridge remains; no pause");
     return;
   }
@@ -603,6 +604,7 @@ void TagHandler::processRemoval(uint32_t now) {
   if (presentPlaybackCartridge()) {
     removal_pending_ = false;
     removal_player_ = "";
+    display_->setCommandStatus("");
     log_->info("TAGS", "auto-pause cancelled: a playback cartridge returned");
     return;
   }
@@ -622,6 +624,7 @@ void TagHandler::processRemoval(uint32_t now) {
   // keep the intent and retry; a transient busy slot must not lose it
   if (static_cast<int32_t>(now - removal_deadline_) >= 0) {
     removal_pending_ = false;
+    display_->setCommandStatus("");
     log_->warn("TAGS", "auto-pause failed for '%s': %s",
                removal_player_.c_str(), message.c_str());
     notifications_->emit("play.refused", removal_player_.c_str());
@@ -908,8 +911,6 @@ bool TagHandler::startMedia(const String& uid, const String& playlist,
   }
   // accept the tag immediately: optimistic display start
   display_->setPlaybackState("playing");
-  // line two stays empty until the player reports the actual track
-  display_->setNowPlaying("");
   // record the mapping after a successful start
   last_tag_ = uid;
   led_->setActiveCartridge(name);

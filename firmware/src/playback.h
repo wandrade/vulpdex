@@ -161,6 +161,7 @@ class PlaybackController : public DeviceSourceProvider,
     bool play_sent = false;
     bool shuffle_sent = false;
     uint8_t play_attempts = 0;
+    uint32_t gen = 0;
     uint32_t tag_ms = 0;
     uint32_t command_ms = 0;
     uint32_t result_ms = 0;
@@ -325,6 +326,10 @@ class PlaybackController : public DeviceSourceProvider,
   bool pending_resume_ = false;
   bool pending_next_ = false;
   bool pending_previous_ = false;
+  // every play/stop intent bumps this; stale job steps and results are dropped
+  uint32_t command_gen_ = 0;
+  bool start_status_ = false;
+  bool stop_status_ = false;
   String pending_pause_id_;
 
   // shared request state

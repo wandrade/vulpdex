@@ -469,9 +469,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
                                                    : sink_->previous();
       if (!ok) {
         in.refused++;
-      } else {
-        // clear the old song; the next poll fills in the new track
-        display_->setNowPlaying("");
       }
       log_->debug("BTN", "%s tap -> %s%s", buttonName(button),
                  button == ButtonId::Forward ? "next" : "previous",

@@ -953,6 +953,15 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   ++state_revision_;
   current_ = state;
   bool playing = state.valid && state.playing;
+  // clear the transient command status once the player confirms the outcome
+  if (state.valid && playing && start_status_) {
+    start_status_ = false;
+    display_->setCommandStatus("");
+  }
+  if (state.valid && !playing && stop_status_) {
+    stop_status_ = false;
+    display_->setCommandStatus("");
+  }
   
   
   
@@ -977,7 +986,11 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
       text += state.artist_name;
     }
   }
-  display_->setNowPlaying(text);
+  // keep the last known song on screen when a poll reports nothing; the next
+  // poll with a track replaces it
+  if (text.length() > 0) {
+    display_->setNowPlaying(text);
+  }
   display_->setPlaybackProgress(state.progress_ms, state.duration_ms);
   led_->setPlaybackPlaying(playing);
 
@@ -1047,6 +1060,11 @@ void PlaybackController::flushDeferredWrites() {
 }
 
 void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) {
+  // a superseded command must not keep retrying or apply its result
+  if (job_.kind != JobKind::None && job_.gen != command_gen_) {
+    finishJob();
+    return;
+  }
   if (job_.kind == JobKind::Play) {
     if (job_.step == JobStep::PauseOthersResult) {
       if (state.valid && state.playing && state.device_id.length() > 0 &&
@@ -1492,8 +1510,18 @@ void PlaybackController::onTransportResult(bool ok) {
 
 void PlaybackController::onCommand(const SpotifyResult& result) {
   if (result.ok) {
+    // the pause request itself confirms the stop; don't wait for the next
+    // player poll before clearing the status text
+    if (result.op == SpotifyOp::Pause && stop_status_) {
+      stop_status_ = false;
+      display_->setCommandStatus("");
+    }
     log_->info("PLAY", "%s command ok", opName(result.op));
     return;
+  }
+  if (result.op == SpotifyOp::Pause && stop_status_) {
+    stop_status_ = false;
+    display_->setCommandStatus("");
   }
   if (result.op == SpotifyOp::Next || result.op == SpotifyOp::Previous ||
       result.op == SpotifyOp::Resume || result.op == SpotifyOp::Pause) {
@@ -1504,6 +1532,11 @@ void PlaybackController::onCommand(const SpotifyResult& result) {
 }
 
 void PlaybackController::onJobCommand(const SpotifyResult& result) {
+  // a superseded command must not keep retrying or apply its result
+  if (job_.kind != JobKind::None && job_.gen != command_gen_) {
+    finishJob();
+    return;
+  }
   // fall back for results without a job
   if (job_.kind == JobKind::None) {
     onCommand(result);
@@ -1933,6 +1966,10 @@ void PlaybackController::finishJob() {
   if (job_.kind == JobKind::None) {
     return;
   }
+  if (job_.gen == command_gen_ && start_status_) {
+    start_status_ = false;
+    display_->setCommandStatus("");
+  }
   log_->info("PLAY", "job done (%s)",
              job_.kind == JobKind::Play ? "play" : "transfer");
   job_ = Job();
@@ -2294,6 +2331,12 @@ bool PlaybackController::playContext(const String& playlist_uri,
   job_.position_ms = position_ms > 0 ? position_ms : 0;
   job_.next_ms = millis();
   job_.tag_ms = tag_origin != 0 ? tag_origin : millis();
+  job_.gen = ++command_gen_;
+  pending_pause_ = false;
+  pending_resume_ = false;
+  start_status_ = true;
+  stop_status_ = false;
+  display_->setCommandStatus("Starting...");
   last_job_started_ms_ = millis();
   message = String("play context queued for ") + chosen.name;
   log_->info("PLAY", "play queued: '%s' -> '%s' (mode %u, one-call)",
@@ -2386,6 +2429,11 @@ bool PlaybackController::pausePlayback(String& message) {
   const String device = commandDeviceId();
   if (requestPause(device)) {
     message = "pause queued";
+    ++command_gen_;
+    pending_resume_ = false;
+    start_status_ = false;
+    stop_status_ = true;
+    display_->setCommandStatus("Stopping...");
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot and
@@ -2393,6 +2441,11 @@ bool PlaybackController::pausePlayback(String& message) {
   pending_pause_ = true;
   pending_pause_id_ = "";
   message = "pause queued";
+  ++command_gen_;
+  pending_resume_ = false;
+  start_status_ = false;
+  stop_status_ = true;
+  display_->setCommandStatus("Stopping...");
   return true;
 }
 
@@ -2541,12 +2594,22 @@ bool PlaybackController::pauseDeviceByName(const String& name,
   // queue the pause
   if (requestPause(id)) {
     message = String("pause queued for ") + trimmed;
+    ++command_gen_;
+    pending_resume_ = false;
+    start_status_ = false;
+    stop_status_ = true;
+    display_->setCommandStatus("Stopping...");
     return true;
   }
   // the request slot is busy; latch the intent for the next free slot
   pending_pause_ = true;
   pending_pause_id_ = id;
   message = String("pause queued for ") + trimmed;
+  ++command_gen_;
+  pending_resume_ = false;
+  start_status_ = false;
+  stop_status_ = true;
+  display_->setCommandStatus("Stopping...");
   return true;
 }
 

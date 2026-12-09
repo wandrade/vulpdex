@@ -359,6 +359,7 @@ void DisplayService::captureInputs(uint32_t now) {
   in.device_offline = offline;
 
   in.now_playing = now_playing_;
+  in.command_status = command_status_;
   in.active_device_name = active_device_name_;
   in.active_device_differs = active_device_differs_;
   in.random_pick = random_pick_;
@@ -458,6 +459,7 @@ void DisplayService::publishFrame() {
   out.tray_drawn = tray_drawn_;
   out.playback_state = playback_state_;
   out.now_playing = now_playing_;
+  out.command_status = command_status_;
   out.playback_progress_ms = playback_progress_ms_;
   out.playback_duration_ms = playback_duration_ms_;
   out.renders = renders_;
@@ -695,6 +697,15 @@ void DisplayService::setRandomPick(const String& text) {
 void DisplayService::setNowPlaying(const String& text) {
   StateGuard guard(__FILE__, __LINE__);
   now_playing_ = text;
+  requestRefresh();
+}
+
+void DisplayService::setCommandStatus(const String& text) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (command_status_ == text) {
+    return;
+  }
+  command_status_ = text;
   requestRefresh();
 }
 
@@ -1738,9 +1749,28 @@ void DisplayService::renderStatus(uint32_t now) {
   l2_split_name_ = "";
   l2_split_name_clipped_ = false;
 
-  // draw line two whenever the selected user's player reports a track,
-  // regardless of which device or app started playback
-  if (inputs_.now_playing.length() > 0) {
+  // a play/stop command shows its status instead of the song while executing
+  const String status_line = inputs_.command_status;
+  if (status_line.length() > 0) {
+    l2_text_ = status_line;
+    const int width = textWidth(kFont10, status_line);
+    g_display.setClipWindow(0, 13, 127, 38);
+    if (width <= 128) {
+      l2_mode_ = "fit";
+      l2_x_ = (128 - width) / 2;
+      l2_offset_ = 0;
+      textTopCenter(13, kFont10, status_line);
+    } else {
+      const uint32_t span = 128UL + static_cast<uint32_t>(width);
+      const uint32_t offset = (now / 50UL) % span;
+      const int x = 128 - static_cast<int>(offset);
+      l2_mode_ = "marquee";
+      l2_x_ = x;
+      l2_offset_ = static_cast<int>(offset);
+      drawScrolledString(13, kFont10, status_line, x);
+    }
+    g_display.setMaxClipWindow();
+  } else if (inputs_.now_playing.length() > 0) {
     const String song = inputs_.now_playing;
     l2_text_ = song;
     const int song_limit = two_device ? 64 : 128;
@@ -2009,17 +2039,19 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
   }
   g_display.setMaxClipWindow();
 
-  // transport icon
-  String transport = inputs_.playback_state;
-  if (transport == "playing") {
+  // transport icon: only play or pause, reflecting the requested state until
+  // the player confirms
+  const bool starting =
+      inputs_.command_status.startsWith("Stopping") ? false
+      : inputs_.command_status.startsWith("Starting")
+          ? true
+          : inputs_.playback_state == "playing";
+  if (starting) {
     icon_transport_ = 0;
     drawTransport(38, kIconY, "playing");
-  } else if (transport == "paused") {
+  } else {
     icon_transport_ = 1;
     drawTransport(38, kIconY, "paused");
-  } else {
-    icon_transport_ = 2;
-    drawTransport(38, kIconY, "stopped");
   }
 
   // shuffle mode icon
@@ -2286,6 +2318,8 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   appendEscaped(out, mirror_.playback_state);
   out += "\",\"now_playing\":\"";
   appendEscaped(out, mirror_.now_playing);
+  out += "\",\"command_status\":\"";
+  appendEscaped(out, mirror_.command_status);
   out += "\",\"progress_ms\":";
   out += String(mirror_.playback_progress_ms);
   out += ",\"duration_ms\":";

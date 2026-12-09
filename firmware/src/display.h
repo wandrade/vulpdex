@@ -97,6 +97,8 @@ class DisplayService {
   
   // status line inputs
   void setNowPlaying(const String& text);
+  // transient line-two status shown while a play/stop command is executing
+  void setCommandStatus(const String& text);
 
   void setPlaybackProgress(long progress_ms, long duration_ms);
 
@@ -181,6 +183,7 @@ class DisplayService {
     bool device_offline = false;
     String device_label;
     String now_playing;
+    String command_status;
     String active_device_name;
     bool active_device_differs = false;
     String random_pick;
@@ -262,6 +265,7 @@ class DisplayService {
     bool tray_drawn = true;
     String playback_state;
     String now_playing;
+    String command_status;
     long playback_progress_ms = 0;
     long playback_duration_ms = 0;
     uint32_t renders = 0;
@@ -414,6 +418,7 @@ class DisplayService {
   
   // status line text
   String now_playing_;
+  String command_status_;
   String random_pick_;
   String resume_context_;
   String playback_state_ = "stopped";
