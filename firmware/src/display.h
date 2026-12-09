@@ -102,7 +102,7 @@ class DisplayService {
   void setCommandStatus(const String& text);
 
   // reader lockout screen (kind 1 media, 2 user, 3 device)
-  void setLockout(uint8_t kind, const String& message);
+  void setLockout(uint8_t kind, const String& line1, const String& line2);
   void clearLockout();
 
   void setPlaybackProgress(long progress_ms, long duration_ms);
@@ -192,7 +192,8 @@ class DisplayService {
     String now_playing;
     String command_status;
     uint8_t lockout_kind = 0;
-    String lockout_message;
+    String lockout_line1;
+    String lockout_line2;
     String active_device_name;
     bool active_device_differs = false;
     uint8_t shuffle_state = 0;
@@ -277,7 +278,8 @@ class DisplayService {
     String now_playing;
     String command_status;
     uint8_t lockout_kind = 0;
-    String lockout_message;
+    String lockout_line1;
+    String lockout_line2;
     long playback_progress_ms = 0;
     long playback_duration_ms = 0;
     uint32_t renders = 0;
@@ -434,7 +436,8 @@ class DisplayService {
   String command_status_;
   // reader lockout screen
   uint8_t lockout_kind_ = 0;
-  String lockout_message_;
+  String lockout_line1_;
+  String lockout_line2_;
   String random_pick_;
   String resume_context_;
   String playback_state_ = "stopped";

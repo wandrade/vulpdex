@@ -64,47 +64,57 @@ String twoDigit(int number) {
   return String(value);
 }
 
-// fixed lockout messages, one chosen per entry
-const char* const kMediaLockoutMessages[] = {
-    "Two playlists? This jukebox has one mouth — keep only one music tag on "
-    "the reader.",
-    "Greedy! I can only play one song at a time — remove a music tag to "
-    "choose one playlist.",
-    "Two songs at once? Bold, but impossible — keep just one playlist tag on "
-    "the reader.",
-    "One jukebox, one song. Take one of the playlist tags off and I'll get "
-    "playing.",
-};
-const char* const kUserLockoutMessages[] = {
-    "Two users? This jukebox picks one DJ at a time — remove a user tag to "
-    "continue.",
-    "Too many cooks! Keep only one user tag so I know whose Spotify to play.",
-    "I can follow one listener at a time — take one user tag off the reader.",
-    "Two users walked in and I can only serve one — keep a single user tag on "
-    "the reader.",
-};
-const char* const kDeviceLockoutMessages[] = {
-    "Two speakers? They'll fight. Keep only one device tag so I know where to "
-    "play.",
-    "One output at a time, please — remove a device tag and pick a single "
-    "speaker.",
-    "I can't be in two rooms at once — keep just one device tag on the "
-    "reader.",
-    "Two devices, one jukebox. Take a device tag off so I know where the "
-    "music goes.",
+// explicit two-part lockout text, one pair chosen per entry. Line one is short
+// enough to fit 128 px at kFont10 (fixed 6 px advance) and is never marqueed.
+struct LockoutText {
+  const char* line1;
+  const char* line2;
 };
 
-String lockoutMessage(uint8_t kind) {
-  const char* const* list = kMediaLockoutMessages;
-  uint32_t count = sizeof(kMediaLockoutMessages) / sizeof(const char*);
+const LockoutText kMediaLockoutText[] = {
+    {"One song at a time.",
+     "This jukebox has one mouth — keep only one music tag on the reader."},
+    {"Greedy! One song.",
+     "Two playlists can't play at once — remove a music tag to choose one."},
+    {"Two songs? No.",
+     "I can only play one playlist — take one music tag off the reader."},
+    {"One playlist, please.",
+     "Two music tags are too many — remove one so I know what to play."},
+};
+const LockoutText kUserLockoutText[] = {
+    {"One user at a time.",
+     "This jukebox picks one DJ — remove a user tag to continue."},
+    {"Too many cooks!",
+     "Keep only one user tag so I know whose Spotify to play."},
+    {"One listener only.",
+     "Take one user tag off the reader so I can follow just one person."},
+    {"Two users? Pick one.",
+     "Remove a user tag and I'll play for a single listener."},
+};
+const LockoutText kDeviceLockoutText[] = {
+    {"One speaker only.",
+     "They'll fight over the music — keep only one device tag."},
+    {"Two speakers? No.",
+     "Remove a device tag and pick a single speaker for the music."},
+    {"One room only.",
+     "I can't be in two places at once — keep just one device tag on the "
+     "reader."},
+    {"Pick one device.",
+     "Two device tags are too many — take one off so I know where the music "
+     "goes."},
+};
+
+LockoutText lockoutText(uint8_t kind) {
+  const LockoutText* list = kMediaLockoutText;
+  uint32_t count = sizeof(kMediaLockoutText) / sizeof(LockoutText);
   if (kind == 2) {
-    list = kUserLockoutMessages;
-    count = sizeof(kUserLockoutMessages) / sizeof(const char*);
+    list = kUserLockoutText;
+    count = sizeof(kUserLockoutText) / sizeof(LockoutText);
   } else if (kind == 3) {
-    list = kDeviceLockoutMessages;
-    count = sizeof(kDeviceLockoutMessages) / sizeof(const char*);
+    list = kDeviceLockoutText;
+    count = sizeof(kDeviceLockoutText) / sizeof(LockoutText);
   }
-  return String(list[esp_random() % count]);
+  return list[esp_random() % count];
 }
 
 }  
@@ -446,10 +456,10 @@ void TagHandler::updateLockout() {
     return;
   }
   lockout_kind_ = kind;
-  const String message = lockoutMessage(kind);
-  playback_->setLockout(kind, message);
-  log_->warn("TAGS", "reader lockout kind %u: %s",
-             static_cast<unsigned>(kind), message.c_str());
+  const LockoutText text = lockoutText(kind);
+  playback_->setLockout(kind, String(text.line1), String(text.line2));
+  log_->warn("TAGS", "reader lockout kind %u: %s / %s",
+             static_cast<unsigned>(kind), text.line1, text.line2);
 }
 
 // sync presence with the published tags

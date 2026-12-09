@@ -362,7 +362,8 @@ void DisplayService::captureInputs(uint32_t now) {
   in.now_playing = now_playing_;
   in.command_status = command_status_;
   in.lockout_kind = lockout_kind_;
-  in.lockout_message = lockout_message_;
+  in.lockout_line1 = lockout_line1_;
+  in.lockout_line2 = lockout_line2_;
   in.active_device_name = active_device_name_;
   in.active_device_differs = active_device_differs_;
   in.shuffle_state = shuffle_state_;
@@ -465,7 +466,8 @@ void DisplayService::publishFrame() {
   out.now_playing = now_playing_;
   out.command_status = command_status_;
   out.lockout_kind = lockout_kind_;
-  out.lockout_message = lockout_message_;
+  out.lockout_line1 = lockout_line1_;
+  out.lockout_line2 = lockout_line2_;
   out.playback_progress_ms = playback_progress_ms_;
   out.playback_duration_ms = playback_duration_ms_;
   out.renders = renders_;
@@ -727,26 +729,31 @@ void DisplayService::setCommandStatus(const String& text) {
   requestRefresh();
 }
 
-// full-screen reader lockout; the message is fixed for this entry
-void DisplayService::setLockout(uint8_t kind, const String& message) {
+// full-screen reader lockout; both text parts are fixed for this entry
+void DisplayService::setLockout(uint8_t kind, const String& line1,
+                                const String& line2) {
   StateGuard guard(__FILE__, __LINE__);
-  if (lockout_kind_ == kind && lockout_message_ == message) {
+  if (lockout_kind_ == kind && lockout_line1_ == line1 &&
+      lockout_line2_ == line2) {
     return;
   }
   lockout_kind_ = kind;
-  lockout_message_ = message;
+  lockout_line1_ = line1;
+  lockout_line2_ = line2;
   requestRefresh();
-  log_->debug("DISP", "lockout kind %u: %s", static_cast<unsigned>(kind),
-              message.c_str());
+  log_->debug("DISP", "lockout kind %u: %s / %s", static_cast<unsigned>(kind),
+              line1.c_str(), line2.c_str());
 }
 
 void DisplayService::clearLockout() {
   StateGuard guard(__FILE__, __LINE__);
-  if (lockout_kind_ == 0 && lockout_message_.length() == 0) {
+  if (lockout_kind_ == 0 && lockout_line1_.length() == 0 &&
+      lockout_line2_.length() == 0) {
     return;
   }
   lockout_kind_ = 0;
-  lockout_message_ = "";
+  lockout_line1_ = "";
+  lockout_line2_ = "";
   requestRefresh();
   log_->debug("DISP", "lockout cleared");
 }
@@ -1730,101 +1737,59 @@ void DisplayService::renderLockout(uint32_t now) {
     g_display.drawLine(100 + dx, 24, 97 + dx, 28);
     g_display.drawLine(100 + dx, 24, 103 + dx, 28);
   } else {
-    // two speakers facing off
-    g_display.drawFrame(22 - dx, 8, 26, 20);
-    g_display.drawFrame(80 + dx, 8, 26, 20);
-    g_display.drawDisc(42 - dx, 18, 4);
-    g_display.drawDisc(86 + dx, 18, 4);
-    g_display.drawLine(26 - dx, 11, 26 - dx, 25);
-    g_display.drawLine(30 - dx, 11, 30 - dx, 25);
-    g_display.drawLine(94 + dx, 11, 94 + dx, 25);
-    g_display.drawLine(98 + dx, 11, 98 + dx, 25);
+    // two speaker icons facing each other; each emits a music note that
+    // travels to the center, collides and sparks, then repeats
+    const uint32_t cycle = now % 1200UL;
+    const bool spark = cycle >= 900UL;
+    g_display.drawFrame(6 - dx, 10, 8, 12);
+    g_display.drawTriangle(14 - dx, 8, 14 - dx, 24, 21 - dx, 16);
+    g_display.drawFrame(114 + dx, 10, 8, 12);
+    g_display.drawTriangle(114 + dx, 8, 114 + dx, 24, 107 + dx, 16);
+    if (!spark) {
+      const int travel = static_cast<int>((cycle * 38UL) / 900UL);
+      const int left_note_x = 24 + travel;
+      const int right_note_x = 104 - travel;
+      g_display.drawDisc(left_note_x, 14, 2);
+      g_display.drawLine(left_note_x + 2, 14, left_note_x + 2, 8);
+      g_display.drawDisc(right_note_x, 18, 2);
+      g_display.drawLine(right_note_x + 2, 18, right_note_x + 2, 12);
+    } else {
+      // the two notes meet at the center and spark
+      g_display.drawLine(59, 11, 69, 21);
+      g_display.drawLine(69, 11, 59, 21);
+      g_display.drawDisc(64, 16, 2);
+    }
   }
   g_display.setMaxClipWindow();
 
-  // bottom half: wrap the message into two balanced lines. Each line fits or
-  // marquees independently when it still exceeds the panel width.
-  const String& message = inputs_.lockout_message;
-  l2_text_ = message;
-  l2_mode_ = "wrap";
-  if (message.length() > 0) {
-    // split on single spaces, ignoring empty runs
-    std::vector<String> words;
-    size_t start = 0;
-    while (start < message.length()) {
-      int space = message.indexOf(' ', start);
-      if (space < 0) {
-        space = static_cast<int>(message.length());
-      }
-      if (space > static_cast<int>(start)) {
-        words.push_back(message.substring(start, space));
-      }
-      start = static_cast<size_t>(space) + 1;
+  // bottom half: explicit pair. Line one always fits and never marquees.
+  // Line two carries the remedy and may marquee when it is still too wide.
+  const String& line1 = inputs_.lockout_line1;
+  const String& line2 = inputs_.lockout_line2;
+  l2_text_ = line1.length() > 0 ? line1 + " " + line2 : line2;
+  l2_mode_ = "pair_fit";
+  if (line1.length() > 0) {
+    const int width = textWidth(kFont10, line1);
+    int x = (128 - width) / 2;
+    if (x < 0) {
+      x = 0;
     }
-    // pick the word boundary with the smallest width difference, preferring a
-    // split where neither line overflows the panel
-    String line1 = message;
-    String line2;
-    if (words.size() >= 2) {
-      long best_score = -1;
-      size_t best_split = 1;
-      for (size_t split = 1; split < words.size(); ++split) {
-        String candidate1;
-        String candidate2;
-        for (size_t i = 0; i < split; ++i) {
-          if (i != 0) {
-            candidate1 += ' ';
-          }
-          candidate1 += words[i];
-        }
-        for (size_t i = split; i < words.size(); ++i) {
-          if (i != split) {
-            candidate2 += ' ';
-          }
-          candidate2 += words[i];
-        }
-        const int width1 = textWidth(kFont10, candidate1);
-        const int width2 = textWidth(kFont10, candidate2);
-        int diff = width1 - width2;
-        if (diff < 0) {
-          diff = -diff;
-        }
-        long score = diff;
-        if (width1 > 128) {
-          score += 100000;
-        }
-        if (width2 > 128) {
-          score += 100000;
-        }
-        if (best_score < 0 || score < best_score) {
-          best_score = score;
-          best_split = split;
-          line1 = candidate1;
-          line2 = candidate2;
-        }
-      }
-    }
-
-    auto renderLine = [&](const String& text, int top) {
-      if (text.length() == 0) {
-        return;
-      }
-      const int width = textWidth(kFont10, text);
-      if (width <= 128) {
-        const int x = (128 - width) / 2;
-        textTop(x, top, kFont10, text);
-        return;
-      }
+    g_display.setClipWindow(0, 33, 127, 45);
+    textTop(x, 33, kFont10, line1);
+    g_display.setMaxClipWindow();
+  }
+  if (line2.length() > 0) {
+    const int width = textWidth(kFont10, line2);
+    g_display.setClipWindow(0, 46, 127, 63);
+    if (width <= 128) {
+      const int x = (128 - width) / 2;
+      textTop(x, 46, kFont10, line2);
+    } else {
+      l2_mode_ = "pair_marquee";
       const uint32_t span = 128UL + static_cast<uint32_t>(width);
       const uint32_t offset = (now / 50UL) % span;
-      drawScrolledString(top, kFont10, text, 128 - static_cast<int>(offset));
-    };
-
-    g_display.setClipWindow(0, 33, 127, 45);
-    renderLine(line1, 33);
-    g_display.setMaxClipWindow();
-    g_display.setClipWindow(0, 46, 127, 63);
-    renderLine(line2, 46);
+      drawScrolledString(46, kFont10, line2, 128 - static_cast<int>(offset));
+    }
     g_display.setMaxClipWindow();
   }
 }
@@ -2389,8 +2354,17 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   } else {
     out += "none";
   }
+  out += "\",\"line1\":\"";
+  appendEscaped(out, mirror_.lockout_line1);
+  out += "\",\"line2\":\"";
+  appendEscaped(out, mirror_.lockout_line2);
   out += "\",\"message\":\"";
-  appendEscaped(out, mirror_.lockout_message);
+  String combined = mirror_.lockout_line1;
+  if (combined.length() > 0 && mirror_.lockout_line2.length() > 0) {
+    combined += ' ';
+  }
+  combined += mirror_.lockout_line2;
+  appendEscaped(out, combined);
   out += "\"}";
   // active tag and playlist
   out += ",\"tag\":{\"active\":\"";

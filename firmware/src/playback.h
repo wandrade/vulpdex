@@ -82,7 +82,7 @@ class PlaybackController : public DeviceSourceProvider,
   void requestPollNow() { requestImmediatePoll(); }
   // reader lockout: freeze every playback action while two same-kind tags sit
   // on the reader. Diagnostics, polling and OTA stay available.
-  void setLockout(uint8_t kind, const String& message);
+  void setLockout(uint8_t kind, const String& line1, const String& line2);
   void clearLockout();
   bool locked() const override;
   String playbackStateLabel() const override;
@@ -372,6 +372,8 @@ class PlaybackController : public DeviceSourceProvider,
   bool suppress_target_transfer_once_ = false;
   // reader lockout kind (0 none, 1 media, 2 user, 3 device)
   uint8_t lockout_kind_ = 0;
+  String lockout_line1_;
+  String lockout_line2_;
   String lockout_message_;
   // a transfer that could not be queued yet; retried until sent or reselected
   bool pending_transfer_ = false;

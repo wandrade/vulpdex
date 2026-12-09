@@ -253,15 +253,19 @@ bool PlaybackController::locked() const {
 }
 
 // enter the lockout: freeze latched intents, commands and screen overlays
-void PlaybackController::setLockout(uint8_t kind, const String& message) {
+void PlaybackController::setLockout(uint8_t kind, const String& line1,
+                                    const String& line2) {
   StateGuard guard(__FILE__, __LINE__);
   if (kind == 0) {
     clearLockout();
     return;
   }
-  const bool same = lockout_kind_ == kind && lockout_message_ == message;
+  const bool same = lockout_kind_ == kind && lockout_line1_ == line1 &&
+                    lockout_line2_ == line2;
   lockout_kind_ = kind;
-  lockout_message_ = message;
+  lockout_line1_ = line1;
+  lockout_line2_ = line2;
+  lockout_message_ = line1.length() > 0 ? line1 + " " + line2 : line2;
   if (same) {
     return;
   }
@@ -285,10 +289,11 @@ void PlaybackController::setLockout(uint8_t kind, const String& message) {
   clearTransientStatus(0);
   // the lockout screen outranks and replaces any open overlay
   display_->closeMenu();
-  display_->setLockout(kind, message);
+  display_->setLockout(kind, lockout_line1_, lockout_line2_);
   led_->setLockoutAlarm(true);
-  log_->warn("PLAY", "reader lockout kind %u: %s",
-             static_cast<unsigned>(kind), message.c_str());
+  log_->warn("PLAY", "reader lockout kind %u: %s / %s",
+             static_cast<unsigned>(kind), lockout_line1_.c_str(),
+             lockout_line2_.c_str());
 }
 
 void PlaybackController::clearLockout() {
@@ -299,6 +304,8 @@ void PlaybackController::clearLockout() {
     return;
   }
   lockout_kind_ = 0;
+  lockout_line1_ = "";
+  lockout_line2_ = "";
   lockout_message_ = "";
   display_->clearLockout();
   led_->setLockoutAlarm(false);
@@ -3704,10 +3711,14 @@ void PlaybackController::appendStatusJson(String& out) {
   // last error
   out += "},\"last_error\":\"";
   appendEscaped(out, last_error_);
-  // reader lockout state and message
+  // reader lockout state and the explicit two-part text
   out += "\",\"lockout\":{\"kind\":";
   out += static_cast<unsigned>(lockout_kind_);
-  out += ",\"message\":\"";
+  out += ",\"line1\":\"";
+  appendEscaped(out, lockout_line1_);
+  out += "\",\"line2\":\"";
+  appendEscaped(out, lockout_line2_);
+  out += "\",\"message\":\"";
   appendEscaped(out, lockout_message_);
   out += "\"}";
   out += '}';
