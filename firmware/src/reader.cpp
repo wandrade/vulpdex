@@ -31,7 +31,7 @@ constexpr uint8_t PN532_COMMAND_IN_LIST_PASSIVE_TARGET = 0x4A;
 constexpr uint8_t PN532_RESPONSE_IN_LIST_PASSIVE_TARGET = 0x4B;
 
 // a tag must be absent this long before it drops
-constexpr uint32_t TAG_HOLD_MS = 500;
+constexpr uint32_t TAG_HOLD_MS = 900;
 
 
 

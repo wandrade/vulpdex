@@ -436,6 +436,8 @@ void SpotifyClient::workerLoop() {
       result_ = std::move(result);
       unlockState();
     }
+    // let the LED and other lower-priority work run between jobs
+    taskYIELD();
   }
 }
 
@@ -1657,12 +1659,10 @@ void SpotifyClient::scheduleTlsRestart(const char* reason) {
     log_->warn("SPOT", "cannot open Spotify NVS for the TLS restart timestamp");
   }
   tls_restart_scheduled_ = true;
-  lockState();
-  restart_requested_ = true;
-  unlockState();
-  log_->error("SPOT",
-              "TLS allocation failure (%s); scheduling a recovery restart",
-              reason != nullptr ? reason : "handshake");
+  log_->warn("SPOT",
+             "TLS allocation failure (%s); automatic restart disabled, "
+             "recovery deferred to the normal retry path",
+             reason != nullptr ? reason : "handshake");
 }
 
 bool SpotifyClient::takeRestartRequest() {

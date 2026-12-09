@@ -15,14 +15,14 @@ class LedService {
   static constexpr uint8_t kMaxPixelCount = 64;
   static constexpr uint8_t kDefaultPixelCount = 26;
   static constexpr uint8_t kDataPin = 21;
-  static constexpr uint32_t kTickMs = 50;
+  static constexpr uint32_t kTickMs = 10;
   static constexpr uint32_t kDeriveMs = 100;
   static constexpr uint32_t kOptimisticMs = 5000;
   static constexpr uint32_t kPulseHalfMs = 250;
   static constexpr uint8_t kPulseCount = 3;
   // green config-tag acknowledgement: two short blinks
-  static constexpr uint32_t kAckOnMs = 80;
-  static constexpr uint32_t kAckOffMs = 20;
+  static constexpr uint32_t kAckOnMs = 100;
+  static constexpr uint32_t kAckOffMs = 35;
   static constexpr uint8_t kAckBlinks = 2;
 
   // animations shown on the strip

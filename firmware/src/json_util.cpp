@@ -1,5 +1,6 @@
 #include "json_util.h"
 
+#include <Arduino.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -96,6 +97,10 @@ class Parser {
     if (depth > kMaxDepth) {
       error = "JSON nesting too deep";
       return nullptr;
+    }
+    // hand the CPU over regularly so a long parse cannot starve other tasks
+    if ((++yield_ops_ & 0xFFU) == 0U) {
+      taskYIELD();
     }
     skipWhitespace();
     if (pos_ >= s_.length()) {
@@ -412,6 +417,7 @@ class Parser {
 
   const String& s_;
   size_t pos_ = 0;
+  uint32_t yield_ops_ = 0;
 };
 
 }  

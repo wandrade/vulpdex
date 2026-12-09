@@ -210,7 +210,7 @@ bool mqttMemoryReleaseThunk(uint32_t wait_ms, void* ctx) {
 constexpr UBaseType_t kReaderTaskPriority = 3;
 constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
-constexpr UBaseType_t kLedTaskPriority = 0;
+constexpr UBaseType_t kLedTaskPriority = 1;
 
 constexpr UBaseType_t kSpotifyTaskPriority = 1;
 // stack sizing rule: measured worst-case high-water plus at least
@@ -5266,7 +5266,7 @@ constexpr uint32_t kReaderPublishStallMs = 10000;
 constexpr uint32_t kReaderTaskStallMs = 10000;
 constexpr uint32_t kSupervisorCooldownMs = 60000;
 constexpr uint32_t kSupervisorMaxAttempts = 3;
-constexpr uint32_t kOtaHealthStableMs = 60000;
+constexpr uint32_t kOtaHealthStableMs = 8000;
 
 uint32_t supervisor_reader_polls = 0;
 uint32_t supervisor_reader_poll_ms = 0;
