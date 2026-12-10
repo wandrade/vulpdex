@@ -226,6 +226,7 @@ void PlaybackController::pokeUserToken() {
   last_user_token_ = "";
   devices_due_ = true;
   have_polled_ = false;
+  requestImmediatePoll();
 }
 
 // a worker recreation drops the in-flight request; clear its bookkeeping so
