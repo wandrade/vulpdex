@@ -2455,6 +2455,7 @@ void handleSpotifyLogin() {
 
 // apply a finished spotify authorization on the owner loop
 volatile bool spotify_login_pending = false;
+uint32_t spotify_login_started_ms = 0;
 String spotify_login_result;
 
 void setSpotifyLoginResult(const String& value) {
@@ -2474,6 +2475,8 @@ void processSpotifyAuthorization() {
   }
   spotify.clearAuthorization();
   spotify_login_pending = false;
+  spotify_login_started_ms = 0;
+  display.setCommandStatus("");
   if (!result.ok) {
     // keep the specific authorize error visible in the login result
     setSpotifyLoginResult(String("error:") +
@@ -2544,6 +2547,8 @@ void handleSpotifyCallback() {
     return;
   }
   spotify_login_pending = true;
+  spotify_login_started_ms = millis();
+  display.setCommandStatus("Logging in...");
   setSpotifyLoginResult("");
   sendSpotifyRedirect(base, "login=pending");
 }
@@ -5942,6 +5947,11 @@ void loop() {
     registries.loop();
     buttons.loop();
     Counters.loop();
+    if (spotify_login_pending && spotify_login_started_ms != 0 &&
+        millis() - spotify_login_started_ms > 300000UL) {
+      display.setCommandStatus("");
+      spotify_login_started_ms = 0;
+    }
     display.loop();
 
     // run the mqtt bridge

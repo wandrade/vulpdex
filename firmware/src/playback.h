@@ -368,6 +368,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool pending_previous_ = false;
   // every play/stop intent bumps this; stale job steps and results are dropped
   uint32_t command_gen_ = 0;
+  bool startup_login_status_ = false;
   // transient command status on line two: 0 none, 1 start, 2 stop,
   // 3 "Playing on <device>", 4 "Playing as <user>"
   uint8_t status_kind_ = 0;

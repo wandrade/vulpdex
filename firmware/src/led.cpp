@@ -624,8 +624,28 @@ void LedService::setPlaybackProgress(long progress_ms, long duration_ms,
     progress_valid_ = false;
     return;
   }
-  progress_base_ms_ = static_cast<uint32_t>(progress_ms);
-  progress_base_at_ = millis();
+  const uint32_t now = millis();
+  const uint32_t reported = static_cast<uint32_t>(progress_ms);
+  bool rebase = !progress_valid_ || !playing;
+  if (!rebase) {
+    int32_t elapsed = static_cast<int32_t>(now - progress_base_at_);
+    if (elapsed < 0) {
+      elapsed = 0;
+    }
+    const uint32_t extrapolated =
+        progress_base_ms_ +
+        (progress_playing_ ? static_cast<uint32_t>(elapsed) : 0U);
+    // forward movement or a real backward seek rebases; a small backward value
+    // is poll latency and must not make the progress bar jump back
+    if (reported > extrapolated ||
+        static_cast<int32_t>(extrapolated - reported) > 3000) {
+      rebase = true;
+    }
+  }
+  if (rebase) {
+    progress_base_ms_ = reported;
+    progress_base_at_ = now;
+  }
   progress_duration_ms_ = static_cast<uint32_t>(duration_ms);
   progress_playing_ = playing;
   progress_valid_ = true;
@@ -1014,7 +1034,11 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
       r = from[0] + (to[0] - from[0]) * t;
       g = from[1] + (to[1] - from[1]) * t;
       b = from[2] + (to[2] - from[2]) * t;
-      level = base * wave;
+      // the progress bar must be steady; the per-pixel breathing made the
+      // lit edge flicker while the bar advanced
+      const bool steady_bar =
+          progress_bar && progress_valid_ && progress_duration_ms_ > 0;
+      level = base * (steady_bar ? 1.0f : wave);
 
       if (i == 0) {
         last_wave0_ = wave;
@@ -1028,9 +1052,13 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
     float mask = 1.0f;
     if (!fire && progress_bar && progress_valid_ &&
         progress_duration_ms_ > 0) {
+      int32_t elapsed = static_cast<int32_t>(now - progress_base_at_);
+      if (elapsed < 0) {
+        elapsed = 0;
+      }
       const uint32_t position =
           progress_base_ms_ +
-          (progress_playing_ ? now - progress_base_at_ : 0U);
+          (progress_playing_ ? static_cast<uint32_t>(elapsed) : 0U);
       float progress =
           static_cast<float>(position) /
           static_cast<float>(progress_duration_ms_);

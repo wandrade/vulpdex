@@ -1509,6 +1509,10 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
 
 void PlaybackController::onPlayer(const SpotifyResult& result) {
   last_poll_ms_ = millis();
+  if (startup_login_status_) {
+    startup_login_status_ = false;
+    display_->setCommandStatus("");
+  }
   // keep the last player state on error
   if (!result.ok) {
     if (result.attempted) {
@@ -2508,6 +2512,8 @@ void PlaybackController::loop() {
       next_poll_ms_ = 0;
       requestImmediatePoll();
       requestDevices();
+      display_->setCommandStatus("Logging in...");
+      startup_login_status_ = true;
       log_->info("PLAY", "startup sync: device refresh and immediate poll");
     }
   }
