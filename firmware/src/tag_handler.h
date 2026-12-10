@@ -31,6 +31,10 @@ class TagHandler : public PlayStopHandler {
   static constexpr uint32_t kFollowSettleMs = 1000;
   // bounded fallback for a tag acknowledgement that never leaves
   static constexpr uint32_t kAckFallbackMs = 30000;
+  // both same-kind tags must persist this long before the lockout is entered
+  static constexpr uint32_t kLockoutDebounceMs = 1500;
+  // how long boot auto-start waits for the Spotify device list
+  static constexpr uint32_t kStartupAutostartWaitMs = 30000;
 
   // wire up the services
   void begin(LogService& log, ReaderService& reader, SlotStore& slots,
@@ -98,6 +102,8 @@ class TagHandler : public PlayStopHandler {
   void processRemoval(uint32_t now);
   // detect two same-kind tags on the reader and drive the lockout
   void updateLockout();
+  // resume the boot music cartridge on the selected device once ready
+  void maybeStartupAutostart(uint32_t now);
 
   // command and media handlers
   bool applyUserCommand(const String& arg, bool pair, const String& trigger);
@@ -149,6 +155,13 @@ class TagHandler : public PlayStopHandler {
   bool startup_done_ = false;
   // 0 none, 1 media, 2 user, 3 device
   uint8_t lockout_kind_ = 0;
+  // debounce for the same-kind pair before entering the lockout
+  uint8_t lockout_candidate_kind_ = 0;
+  uint32_t lockout_candidate_since_ = 0;
+  uint32_t lockout_candidate_polls_ = 0;
+  // boot auto-start of the present music cartridge
+  bool startup_autostart_pending_ = true;
+  uint32_t startup_autostart_deadline_ = 0;
   Presence presence_[2];
   String last_tag_;
   String random_pick_;

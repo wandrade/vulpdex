@@ -2462,6 +2462,23 @@ void PlaybackController::loop() {
   }
   // refresh the token, target and worker results
   syncActiveUserToken();
+  {
+    StateGuard guard(__FILE__, __LINE__);
+    // one-shot startup sync: force a device refresh and an immediate player
+    // poll as soon as Spotify has a session token
+    if (startup_sync_pending_ && spotify_->configured() &&
+        spotify_->hasSessionToken()) {
+      startup_sync_pending_ = false;
+      devices_due_ = true;
+      devices_last_ms_ = 0;
+      have_polled_ = false;
+      last_poll_ms_ = 0;
+      next_poll_ms_ = 0;
+      requestImmediatePoll();
+      requestDevices();
+      log_->info("PLAY", "startup sync: device refresh and immediate poll");
+    }
+  }
   detectTargetChange();
 
   SpotifyResult result;
@@ -3228,6 +3245,18 @@ void PlaybackController::ensureSelectedDevicePlaying() {
 void PlaybackController::ensureSelectedUserPlaying() {
   StateGuard guard(__FILE__, __LINE__);
   selectionChanged(true, false, true);
+}
+
+// show the selected device on line two after a boot auto-start
+void PlaybackController::showPlayingOnSelectedDevice() {
+  StateGuard guard(__FILE__, __LINE__);
+  if (locked()) {
+    return;
+  }
+  showTransientStatus(3,
+                      String("Playing on ") + selectedDeviceDisplayLabel(),
+                      10000);
+  requestImmediatePoll();
 }
 
 bool PlaybackController::toggleShuffle() {

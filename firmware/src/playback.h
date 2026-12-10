@@ -85,6 +85,8 @@ class PlaybackController : public DeviceSourceProvider,
   void setLockout(uint8_t kind, const String& line1, const String& line2);
   void clearLockout();
   bool locked() const override;
+  // show the selected device on line two after an automatic boot start
+  void showPlayingOnSelectedDevice();
   String playbackStateLabel() const override;
 
 
@@ -356,6 +358,8 @@ class PlaybackController : public DeviceSourceProvider,
   uint32_t transport_fail_streak_ = 0;
   uint32_t next_poll_ms_ = 0;
   bool time_synced_seen_ = false;
+  // one-shot startup refresh of devices, player and selection token
+  bool startup_sync_pending_ = true;
 
   // latched user intentions, retried until the worker accepts them
   bool pending_pause_ = false;

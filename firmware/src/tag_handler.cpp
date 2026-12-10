@@ -400,11 +400,20 @@ void TagHandler::loop() {
 
   // reconcile presence then run pending actions
   updateLockout();
-  if (lockout_kind_ != 0) {
-    // freeze every tag action until the offending tag leaves; removal is
+  if (lockout_kind_ != 0 || lockout_candidate_kind_ != 0) {
+    // freeze every tag action during the debounce and while locked; removal is
     // observed through the reader poll and clears the lock above
+    if (startup_autostart_pending_) {
+      startup_autostart_pending_ = false;
+      log_->info("TAGS", "startup autostart cancelled: lockout wins");
+    }
     clearAckIfDone(now);
     return;
+  }
+  // a power cut must not stop the music: resume the boot cartridge once the
+  // selected device is available. No cartridge means leave everything alone.
+  if (startup_autostart_pending_) {
+    maybeStartupAutostart(now);
   }
   reconcile(now);
   clearAckIfDone(now);
@@ -417,6 +426,7 @@ void TagHandler::updateLockout() {
   const String tag1 = reader_->tag1();
   const String tag2 = reader_->tag2();
   uint8_t kind = 0;
+  // the same uid read twice is never a conflict
   if (tag1.length() > 0 && tag2.length() > 0 && tag1 != tag2) {
     int slot1 = 0;
     int slot2 = 0;
@@ -443,23 +453,121 @@ void TagHandler::updateLockout() {
       kind = category1;
     }
   }
+  const uint32_t now = millis();
   if (kind == 0) {
+    // a removed tag clears the lockout immediately, with no debounce
+    lockout_candidate_kind_ = 0;
+    lockout_candidate_polls_ = 0;
     if (lockout_kind_ != 0) {
       lockout_kind_ = 0;
       playback_->clearLockout();
-      log_->info("TAGS", "reader lockout cleared");
+      log_->info("TAGS", "reader lockout cleared immediately");
     }
     return;
   }
-  if (kind == lockout_kind_) {
-    // the chosen message stays fixed for this lockout entry
+  if (lockout_kind_ != 0) {
+    if (kind == lockout_kind_) {
+      // the chosen message stays fixed for this lockout entry
+      return;
+    }
+    // the pair changed category without a gap: clear, then debounce the new one
+    lockout_kind_ = 0;
+    playback_->clearLockout();
+    log_->info("TAGS", "reader lockout cleared: pair changed");
+    lockout_candidate_kind_ = 0;
+  }
+  const uint32_t polls = reader_->polls();
+  if (kind != lockout_candidate_kind_) {
+    lockout_candidate_kind_ = kind;
+    lockout_candidate_since_ = now;
+    lockout_candidate_polls_ = polls;
+    log_->info("TAGS",
+               "lockout candidate kind %u; waiting %lu ms of continuous "
+               "presence",
+               static_cast<unsigned>(kind),
+               static_cast<unsigned long>(kLockoutDebounceMs));
     return;
   }
+  const bool held_long_enough =
+      static_cast<int32_t>(now - lockout_candidate_since_) >=
+      static_cast<int32_t>(kLockoutDebounceMs);
+  const bool observed_new_poll = polls != lockout_candidate_polls_;
+  if (!held_long_enough || !observed_new_poll) {
+    return;
+  }
+  const uint32_t debounced_polls = polls - lockout_candidate_polls_;
   lockout_kind_ = kind;
+  lockout_candidate_kind_ = 0;
+  lockout_candidate_polls_ = 0;
   const LockoutText text = lockoutText(kind);
   playback_->setLockout(kind, String(text.line1), String(text.line2));
-  log_->warn("TAGS", "reader lockout kind %u: %s / %s",
-             static_cast<unsigned>(kind), text.line1, text.line2);
+  log_->warn("TAGS",
+             "reader lockout kind %u after %lu debounced polls: %s / %s",
+             static_cast<unsigned>(kind),
+             static_cast<unsigned long>(debounced_polls), text.line1,
+             text.line2);
+}
+
+// resume the boot music cartridge on the selected device once Spotify is ready
+void TagHandler::maybeStartupAutostart(uint32_t now) {
+  if (!startup_autostart_pending_) {
+    return;
+  }
+  if (startup_autostart_deadline_ == 0) {
+    startup_autostart_deadline_ = now + kStartupAutostartWaitMs;
+  }
+  // no music cartridge means leave the current state alone
+  String playlist;
+  String uid;
+  if (!presentMediaPlaylist(playlist, uid)) {
+    startup_autostart_pending_ = false;
+    log_->info("TAGS", "startup: no music cartridge; leaving state alone");
+    return;
+  }
+  // the owner must have selected a device
+  if (!playback_->deviceSelected()) {
+    startup_autostart_pending_ = false;
+    log_->info("TAGS", "startup: no device selected; no autostart");
+    return;
+  }
+  String source;
+  if (!playback_->selectedDeviceSource(source)) {
+    if (static_cast<int32_t>(now - startup_autostart_deadline_) < 0) {
+      return;
+    }
+    startup_autostart_pending_ = false;
+    log_->warn("TAGS", "startup autostart gave up: no selected device source");
+    return;
+  }
+  // wait for the forced device refresh to make the selected device available
+  if (!playback_->deviceAvailable(source)) {
+    if (static_cast<int32_t>(now - startup_autostart_deadline_) < 0) {
+      return;
+    }
+    startup_autostart_pending_ = false;
+    log_->warn("TAGS", "startup autostart gave up: '%s' is unavailable",
+               source.c_str());
+    return;
+  }
+  int slot = 0;
+  playlistForUid(uid, slot);
+  String name =
+      slot > 0 ? trimCopy(String(slots_->at(slot - 1).name)) : String();
+  startup_autostart_pending_ = false;
+  if (!startMedia(uid, playlist, name, false)) {
+    log_->warn("TAGS", "startup autostart refused for '%s'", uid.c_str());
+    return;
+  }
+  // mark the boot tag handled so reconcile cannot replay it
+  for (int i = 0; i < 2; ++i) {
+    if (presence_[i].uid == uid) {
+      presence_[i].since = now;
+      break;
+    }
+  }
+  playback_->showPlayingOnSelectedDevice();
+  log_->info("TAGS", "startup: resumed boot cartridge on '%s' (%s)",
+             source.c_str(), name.c_str());
 }
 
 // sync presence with the published tags
