@@ -14,7 +14,7 @@ class LedService {
   static constexpr uint8_t kMinPixelCount = 1;
   static constexpr uint8_t kMaxPixelCount = 64;
   static constexpr uint8_t kDefaultPixelCount = 26;
-  static constexpr uint8_t kDataPin = 9;
+  static constexpr uint8_t kDataPin = 21;
   static constexpr uint32_t kTickMs = 10;
   static constexpr uint32_t kDeriveMs = 100;
   static constexpr uint32_t kOptimisticMs = 5000;

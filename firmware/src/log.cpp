@@ -25,10 +25,8 @@ constexpr uint32_t kSampleMs = 250;
 }  // namespace
 
 void LogService::begin(unsigned long baud) {
-  Serial.begin(baud);
-
-  // never block the loop on a missing host
-  Serial.setTxTimeoutMs(0);
+  (void)baud;
+  // no serial output: the host reads the in-memory log over HTTP instead
   begun_ = true;
   ensureBuffers();
 
@@ -256,12 +254,6 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   }
   if (arena_ != nullptr) {
     appendLive(line, used);
-  }
-  if (begun_) {
-    size_t serial_room = static_cast<size_t>(Serial.availableForWrite());
-    if (serial_room >= used) {
-      Serial.write(reinterpret_cast<const uint8_t*>(line), used);
-    }
   }
 }
 

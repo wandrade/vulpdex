@@ -5583,11 +5583,6 @@ void startNetworkServicesOnce() {
 }  
 
 void setup() {
-  // hold the LED data line low from the first instruction so a floating line
-  // cannot make the strip latch random/white pixels during boot
-  pinMode(LedService::kDataPin, OUTPUT);
-  digitalWrite(LedService::kDataPin, LOW);
-
   // raise the main task priority and bring up logging
   stateLockBegin();
   
