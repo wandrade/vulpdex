@@ -9,10 +9,17 @@ class LogService;
 // logs once, recovery logs once when the heap climbs back.
 namespace MemoryGuard {
 
+// a hard floor for optional work: below this, defer or drop allocations
+constexpr uint32_t kOptionalMinFree = 16384;
+constexpr uint32_t kOptionalMinLargest = 8192;
+
 void begin(LogService& log);
 void loop();
 
 bool low();
+// live (uncached) headroom check for allocation gates
+bool hasHeadroom(uint32_t min_free = kOptionalMinFree,
+                 uint32_t min_largest = kOptionalMinLargest);
 uint32_t freeHeap();
 uint32_t largestBlock();
 uint32_t minFreeHeap();

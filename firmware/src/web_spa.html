@@ -904,7 +904,7 @@ function renderCartridges(preserveFocus) {
   const left = oldScroll ? oldScroll.scrollLeft : 0;
 // collect visible slot keys
   const keys = [];
-  for (let n = 1; n <= 32; n++) {
+  for (let n = 1; n <= 42; n++) {
     const key = pad2(n);
     if (!slotEmpty(slotsCache[key] || {}) || cartDirty[key]) keys.push(key);
   }

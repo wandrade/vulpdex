@@ -208,6 +208,21 @@ void MqttBridge::taskLoop() {
       continue;
     }
 
+    // low heap: release the client and publish buffer instead of holding them
+    if (client_ != nullptr && (MemoryGuard::low() || !canPublishNow())) {
+      if (client_->connected()) {
+        client_->disconnect();
+      }
+      releaseClient();
+      log_->warn("MQTT",
+                 "low heap: publish buffer released (free=%lu largest=%lu)",
+                 static_cast<unsigned long>(ESP.getFreeHeap()),
+                 static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+      refreshSnapshot();
+      vTaskDelay(pdMS_TO_TICKS(250));
+      continue;
+    }
+
     // wait for the station link without touching the socket
     if (!network_->connected()) {
       if (client_ != nullptr && client_->connected()) {
@@ -225,7 +240,8 @@ void MqttBridge::taskLoop() {
     // allocate the publish buffer only when mqtt will really be used, and
     // never while a Spotify TLS request or the heap floor is active
     if (client_ == nullptr &&
-        (MemoryGuard::low() || (spotify_ != nullptr && spotify_->busy()))) {
+        (!canPublishNow() ||
+         (spotify_ != nullptr && spotify_->busy()))) {
       refreshSnapshot();
       vTaskDelay(pdMS_TO_TICKS(250));
       continue;
@@ -344,6 +360,13 @@ bool MqttBridge::ensureClient() {
   if (client_ != nullptr) {
     return true;
   }
+  // never allocate the client or its 4 KB buffer below the publish floor
+  if (!canPublishNow()) {
+    setLastError("low heap");
+    scheduleRetry(millis());
+    setState(State::Backoff);
+    return false;
+  }
   const uint32_t before = ESP.getFreeHeap();
   client_ = new (std::nothrow) PubSubClient(wifi_);
   if (client_ == nullptr) {
@@ -394,10 +417,13 @@ void MqttBridge::releaseClient() {
   subscriptions_ok_ = false;
   // release the reused state payload as well; the next connection rebuilds it
   state_buffer_ = String();
-  log_->info("MQTT", "client released, %u-byte buffer freed (heap %lu -> %lu)",
+  log_->info("MQTT",
+             "client released, %u-byte buffer freed (heap %lu -> %lu, "
+             "largest %lu)",
              static_cast<unsigned>(freed),
              static_cast<unsigned long>(before),
-             static_cast<unsigned long>(ESP.getFreeHeap()));
+             static_cast<unsigned long>(ESP.getFreeHeap()),
+             static_cast<unsigned long>(ESP.getMaxAllocHeap()));
   refreshSnapshot();
 }
 
@@ -818,7 +844,7 @@ bool MqttBridge::handleSlotCommand(const String& payload, String& message) {
   String field = jsonString(root->get("field"), "");
   const JsonValue* value_node = root->get("value");
   if (slot < 1 || slot > SlotStore::kCount) {
-    message = "slot must be 01-32";
+    message = "slot must be 01-42";
     return false;
   }
   // resolve the field name

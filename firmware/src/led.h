@@ -176,6 +176,10 @@ class LedService {
   // reader lockout police alarm override
   bool lockout_alarm_ = false;
 
+  // critical-heap guard evidence
+  uint32_t critical_heap_skips_ = 0;
+  uint32_t last_guard_log_ms_ = 0;
+
   // hidden seasonal pattern driven by the active cartridge name
   enum class Seasonal : uint8_t {
     None = 0,

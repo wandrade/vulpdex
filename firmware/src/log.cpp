@@ -30,12 +30,64 @@ void LogService::begin(unsigned long baud) {
   // never block the loop on a missing host
   Serial.setTxTimeoutMs(0);
   begun_ = true;
+  ensureBuffers();
 
   // restore the persisted stream mask; default to errors only
   prefs_ok_ = prefs_.begin("log", false);
   if (prefs_ok_) {
     mask_ = prefs_.getUChar("mask", mask_) & 0x0F;
   }
+}
+
+// one heap arena backs the live buffer, both caches and the rate history
+bool LogService::ensureBuffers() {
+  if (arena_ != nullptr) {
+    return true;
+  }
+  void* raw = malloc(kArenaBytes);
+  if (raw == nullptr) {
+    return false;
+  }
+  memset(raw, 0, kArenaBytes);
+  char* cursor = static_cast<char*>(raw);
+  live_ = cursor;
+  cursor += kLiveSize;
+  warn_cache_ = reinterpret_cast<CachedLine*>(cursor);
+  cursor += kCacheCount * sizeof(CachedLine);
+  error_cache_ = reinterpret_cast<CachedLine*>(cursor);
+  cursor += kCacheCount * sizeof(CachedLine);
+  rate_ = reinterpret_cast<RateEntry*>(cursor);
+  arena_ = raw;
+  start_ = 0;
+  len_ = 0;
+  limit_ = kLiveSize;
+  warn_count_ = warn_next_ = 0;
+  error_count_ = error_next_ = 0;
+  rate_next_ = 0;
+  return true;
+}
+
+// release log memory first under real heap pressure
+void LogService::releaseMemory() {
+  if (arena_ == nullptr) {
+    return;
+  }
+  free(arena_);
+  arena_ = nullptr;
+  live_ = nullptr;
+  warn_cache_ = nullptr;
+  error_cache_ = nullptr;
+  rate_ = nullptr;
+  start_ = 0;
+  len_ = 0;
+  limit_ = kLiveSize;
+  warn_count_ = warn_next_ = 0;
+  error_count_ = error_next_ = 0;
+  rate_next_ = 0;
+}
+
+void LogService::restoreMemory() {
+  ensureBuffers();
 }
 
 const char* LogService::levelName(LogLevel level) {
@@ -129,40 +181,42 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
     return;
   }
   // shrink the live window first under pressure; the 10+10 cache is untouched
-  limit_ = low_now ? kLiveLowSize : kLiveSize;
-  if (len_ > limit_) {
-    while (len_ > limit_) {
-      start_ = (start_ + 1) % kLiveSize;
-      --len_;
+  if (arena_ != nullptr) {
+    limit_ = low_now ? kLiveLowSize : kLiveSize;
+    if (len_ > limit_) {
+      while (len_ > limit_) {
+        start_ = (start_ + 1) % kLiveSize;
+        --len_;
+      }
+      while (len_ > 0 && live_[start_] != '\n') {
+        start_ = (start_ + 1) % kLiveSize;
+        --len_;
+      }
+      if (len_ > 0 && live_[start_] == '\n') {
+        start_ = (start_ + 1) % kLiveSize;
+        --len_;
+      }
     }
-    while (len_ > 0 && live_[start_] != '\n') {
-      start_ = (start_ + 1) % kLiveSize;
-      --len_;
-    }
-    if (len_ > 0 && live_[start_] == '\n') {
-      start_ = (start_ + 1) % kLiveSize;
-      --len_;
-    }
-  }
 
-  // remove repeated identical lines; the first line of any repeat is shown
-  const uint32_t now = millis();
-  for (uint8_t i = 0; i < kRateSlots; ++i) {
-    const RateEntry& entry = rate_[i];
-    if (entry.ms != 0 && entry.level == static_cast<uint8_t>(level) &&
-        strncmp(tag, entry.tag, sizeof(entry.tag)) == 0 &&
-        strncmp(msg, entry.msg, sizeof(entry.msg)) == 0 &&
-        now - entry.ms < kRateLimitMs) {
-      ++repeated_dropped_;
-      return;
+    // remove repeated identical lines; the first line of any repeat is shown
+    const uint32_t now = millis();
+    for (uint8_t i = 0; i < kRateSlots; ++i) {
+      const RateEntry& entry = rate_[i];
+      if (entry.ms != 0 && entry.level == static_cast<uint8_t>(level) &&
+          strncmp(tag, entry.tag, sizeof(entry.tag)) == 0 &&
+          strncmp(msg, entry.msg, sizeof(entry.msg)) == 0 &&
+          now - entry.ms < kRateLimitMs) {
+        ++repeated_dropped_;
+        return;
+      }
     }
+    RateEntry& slot = rate_[rate_next_];
+    slot.ms = now;
+    slot.level = static_cast<uint8_t>(level);
+    snprintf(slot.tag, sizeof(slot.tag), "%s", tag);
+    snprintf(slot.msg, sizeof(slot.msg), "%s", msg);
+    rate_next_ = static_cast<uint8_t>((rate_next_ + 1) % kRateSlots);
   }
-  RateEntry& slot = rate_[rate_next_];
-  slot.ms = now;
-  slot.level = static_cast<uint8_t>(level);
-  snprintf(slot.tag, sizeof(slot.tag), "%s", tag);
-  snprintf(slot.msg, sizeof(slot.msg), "%s", msg);
-  rate_next_ = static_cast<uint8_t>((rate_next_ + 1) % kRateSlots);
 
   const uint32_t seq = nextSeq_++;
   char line[224];
@@ -186,17 +240,21 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   line[used] = '\0';
 
   // WARN/ERROR are cached even when the selected level hides them
-  if (level == LogLevel::Warn) {
-    appendCache(warn_cache_, warn_count_, warn_next_, seq, line, used);
-  } else if (level == LogLevel::Error) {
-    appendCache(error_cache_, error_count_, error_next_, seq, line, used);
+  if (arena_ != nullptr) {
+    if (level == LogLevel::Warn) {
+      appendCache(warn_cache_, warn_count_, warn_next_, seq, line, used);
+    } else if (level == LogLevel::Error) {
+      appendCache(error_cache_, error_count_, error_next_, seq, line, used);
+    }
   }
 
   // stream and mirror only the message types selected by the mask
   if ((mask_ & typeBit(level)) == 0) {
     return;
   }
-  appendLive(line, used);
+  if (arena_ != nullptr) {
+    appendLive(line, used);
+  }
   if (begun_) {
     size_t serial_room = static_cast<size_t>(Serial.availableForWrite());
     if (serial_room >= used) {
@@ -243,6 +301,9 @@ void LogService::error(const char* tag, const char* fmt, ...) {
 
 // append to the live buffer, dropping whole lines when it is full
 void LogService::appendLive(const char* line, size_t len) {
+  if (live_ == nullptr) {
+    return;
+  }
   for (size_t i = 0; i < len; ++i) {
     if (len_ == limit_) {
       start_ = (start_ + 1) % kLiveSize;
@@ -265,9 +326,12 @@ void LogService::appendLive(const char* line, size_t len) {
 }
 
 // store one WARN or ERROR line, absent its newline
-void LogService::appendCache(CachedLine (&cache)[kCacheCount], uint8_t& count,
+void LogService::appendCache(CachedLine* cache, uint8_t& count,
                              uint8_t& next, uint32_t seq, const char* line,
                              size_t len) {
+  if (cache == nullptr) {
+    return;
+  }
   if (len > 0 && line[len - 1] == '\n') {
     --len;
   }
@@ -321,6 +385,18 @@ void LogService::appendJsonEscaped(String& out, const char* s, size_t len) {
 String LogService::json(uint32_t since) const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
+  // under pressure the log arena is released; report an empty, valid payload
+  if (arena_ == nullptr) {
+    out.reserve(128);
+    out += "{\"lines\":[],\"next\":";
+    out += static_cast<unsigned long>(lastSeq());
+    out += ",\"buffered\":0,\"seeded\":";
+    out += since == 0 ? "true" : "false";
+    out += ",\"warnings\":0,\"errors\":0,\"mask\":";
+    out += static_cast<unsigned>(mask_);
+    out += ",\"truncated\":true}";
+    return out;
+  }
 
   // since == 0 seeds both caches; the page applies the per-type toggles so a
   // cached warning can appear immediately when Warning is switched on

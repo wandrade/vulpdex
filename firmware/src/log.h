@@ -53,6 +53,12 @@ class LogService {
   void setLowMemoryOverride(bool on);
   bool lowMemoryMode() const;
 
+  // the live buffer and retention caches are heap-backed. Under real heap
+  // pressure they are the first thing released, and restored on recovery.
+  void releaseMemory();
+  void restoreMemory();
+  bool buffersReady() const { return arena_ != nullptr; }
+
   // stream selection: independent on/off bits per message type. Default is
   // Error on, Warning/Info/Debug off.
   void setMask(uint8_t mask);
@@ -71,22 +77,24 @@ class LogService {
   // append one formatted line (without its trailing newline) to the live
   // buffer and, for WARN/ERROR, to the retention cache
   void appendLive(const char* line, size_t len);
-  static void appendCache(CachedLine (&cache)[kCacheCount], uint8_t& count,
+  static void appendCache(CachedLine* cache, uint8_t& count,
                           uint8_t& next, uint32_t seq, const char* line,
                           size_t len);
   static void appendJsonEscaped(String& out, const char* s, size_t len);
   static char levelChar(LogLevel level);
+  // one heap arena holds the live buffer, both caches and the rate history
+  bool ensureBuffers();
 
   // live buffer (circular)
-  char live_[kLiveSize] = {0};
+  char* live_ = nullptr;
   size_t start_ = 0;
   size_t len_ = 0;
   // effective live window; shrinks to kLiveLowSize under pressure
   size_t limit_ = kLiveSize;
 
   // retained warn/error lines (circular, oldest overwritten)
-  CachedLine warn_cache_[kCacheCount];
-  CachedLine error_cache_[kCacheCount];
+  CachedLine* warn_cache_ = nullptr;
+  CachedLine* error_cache_ = nullptr;
   uint8_t warn_count_ = 0;
   uint8_t warn_next_ = 0;
   uint8_t error_count_ = 0;
@@ -114,7 +122,11 @@ class LogService {
     char tag[16] = {0};
     char msg[160] = {0};
   };
-  RateEntry rate_[kRateSlots];
+  static constexpr size_t kArenaBytes =
+      kLiveSize + 2 * kCacheCount * sizeof(CachedLine) +
+      kRateSlots * sizeof(RateEntry);
+  RateEntry* rate_ = nullptr;
+  void* arena_ = nullptr;
   uint8_t rate_next_ = 0;
   uint32_t repeated_dropped_ = 0;
 };

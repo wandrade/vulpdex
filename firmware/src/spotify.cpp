@@ -364,6 +364,12 @@ void SpotifyClient::workerLoop() {
         drop_caches_requested_ = false;
         applyCachesDrop();
       }
+      // low heap: give the TLS buffers back immediately, not after the idle gap
+      if ((MemoryGuard::low() || !MemoryGuard::hasHeadroom()) &&
+          (api_client_.connected() || accounts_client_.connected())) {
+        releaseTransports("low memory idle");
+        logHeapEvidence("idle_low");
+      }
       // no job for a while: release the api keep-alive so its TLS buffers
       // return to the heap instead of holding the largest free block
       if (api_client_.connected() && last_api_activity_ms_ != 0 &&
@@ -381,6 +387,11 @@ void SpotifyClient::workerLoop() {
     if (drop_caches_requested_) {
       drop_caches_requested_ = false;
       applyCachesDrop();
+    }
+    // below the hard floor, drop both TLS sessions before allocating for a job
+    if (MemoryGuard::low() || !MemoryGuard::hasHeadroom()) {
+      releaseTransports("low memory before job");
+      logHeapEvidence("job_low");
     }
     SpotifyResult result;
     result.op = job->op;
@@ -409,6 +420,10 @@ void SpotifyClient::workerLoop() {
     last_op_ms_ = result.duration_ms;
     const uint32_t seq = job->seq;
     delete job;
+    // release both TLS sessions between operations when the heap is tight
+    if (MemoryGuard::low() || !MemoryGuard::hasHeadroom()) {
+      releaseTransports("low memory after job");
+    }
     // the result carries its own status; never overwrite it with a stale one
     publishSnapshot();
     // per-job outcome is debug; the playback layer reports real failures and
@@ -1532,11 +1547,22 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
                 address.toString().c_str(),
                 static_cast<unsigned long>(millis() - started));
   }
-  // free the MQTT publish buffer before a tight TLS handshake; the MQTT task
-  // will not reallocate while this worker is busy
-  if (MemoryGuard::low() || ESP.getMaxAllocHeap() < 24576UL) {
-    releaseMqttForHandshake(150);
+  // never hold two TLS sessions: drop the other host's keep-alive first
+  if (&client == &api_client_) {
+    if (accounts_client_.connected()) {
+      accounts_http_.end();
+      accounts_client_.stop();
+    }
+  } else if (&client == &accounts_client_) {
+    if (api_client_.connected()) {
+      api_http_.end();
+      api_client_.stop();
+    }
   }
+  // always free the MQTT publish buffer before a tight TLS handshake; the
+  // MQTT task will not reallocate while this worker is busy
+  releaseMqttForHandshake(150);
+  logHeapEvidence("tls_connect");
   // one connect attempt per request; the caller owns any retry policy
   const String ip = cache.ip.toString();
   log_->debug("SPOT",
@@ -1625,6 +1651,43 @@ void SpotifyClient::releaseMqttForHandshake(uint32_t wait_ms) {
   if (log_ != nullptr) {
     log_->debug("SPOT", "mqtt buffer release for TLS handshake: %s",
                 ok ? "ok" : "timeout");
+  }
+}
+
+// rate-limited evidence: free/largest now plus the running minimums
+void SpotifyClient::logHeapEvidence(const char* label) {
+  if (log_ == nullptr) {
+    return;
+  }
+  const uint32_t now = millis();
+  if (last_heap_evidence_ms_ != 0 &&
+      now - last_heap_evidence_ms_ < 10000UL) {
+    return;
+  }
+  last_heap_evidence_ms_ = now;
+  const uint32_t free_now = static_cast<uint32_t>(ESP.getFreeHeap());
+  const uint32_t largest =
+      static_cast<uint32_t>(ESP.getMaxAllocHeap());
+  if (MemoryGuard::low()) {
+    log_->warn("SPOT",
+               "heap %s free=%lu largest=%lu min_free=%lu min_largest=%lu "
+               "max_alloc=%lu",
+               label != nullptr ? label : "evidence",
+               static_cast<unsigned long>(free_now),
+               static_cast<unsigned long>(largest),
+               static_cast<unsigned long>(MemoryGuard::minFreeHeap()),
+               static_cast<unsigned long>(MemoryGuard::minLargestBlock()),
+               static_cast<unsigned long>(max_alloc_seen_));
+  } else {
+    log_->info("SPOT",
+               "heap %s free=%lu largest=%lu min_free=%lu min_largest=%lu "
+               "max_alloc=%lu",
+               label != nullptr ? label : "evidence",
+               static_cast<unsigned long>(free_now),
+               static_cast<unsigned long>(largest),
+               static_cast<unsigned long>(MemoryGuard::minFreeHeap()),
+               static_cast<unsigned long>(MemoryGuard::minLargestBlock()),
+               static_cast<unsigned long>(max_alloc_seen_));
   }
 }
 
@@ -1827,7 +1890,23 @@ SpotifyClient::Result SpotifyClient::doRequest(
       const int size = http.getSize();
       chunked = size < 0;
       if (size != 0) {
+        // defer a large response body unless there is a real contiguous block
+        if (!MemoryGuard::hasHeadroom()) {
+          releaseMqttForHandshake(50);
+          if (!MemoryGuard::hasHeadroom()) {
+            http.end();
+            client.stop();
+            transport_fail = true;
+            failure_error = "low heap for response body";
+            logHeapEvidence("resp_deferred");
+            break;
+          }
+        }
         result.body = http.getString();
+        if (result.body.length() > max_alloc_seen_) {
+          max_alloc_seen_ = result.body.length();
+        }
+        logHeapEvidence("resp_body");
       }
     }
     // a declared length that does not match means a truncated body
@@ -2293,12 +2372,22 @@ bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
     return false;
   }
   CrashBreadcrumb::Guard guard("spot_parse_devices", "spotify");
+  logHeapEvidence("devices_parse_begin");
+  if (!MemoryGuard::hasHeadroom()) {
+    releaseTransports("devices parse low");
+  }
+  if (!MemoryGuard::hasHeadroom()) {
+    error = "low memory: device parse deferred";
+    return false;
+  }
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
     error = String("devices response is not valid JSON: ") + parse_error;
     return false;
   }
+  result.body = "";
+  logHeapEvidence("devices_parse_end");
   const JsonValue* devices = doc.root()->get("devices");
   if (devices == nullptr || !devices->isArray()) {
     error = "devices response missing the devices array";
@@ -2349,6 +2438,17 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
     return true;
   }
   CrashBreadcrumb::Guard guard("spot_parse_player", "spotify");
+  logHeapEvidence("player_parse_begin");
+  if (!MemoryGuard::hasHeadroom()) {
+    // the keep-alive session can hold the contiguous block the tree needs
+    releaseTransports("player parse low");
+  }
+  if (!MemoryGuard::hasHeadroom()) {
+    error = "low memory: player parse deferred";
+    return false;
+  }
+  const uint32_t parse_free_before =
+      static_cast<uint32_t>(ESP.getFreeHeap());
   JsonDoc doc;
   String parse_error;
   bool parsed = doc.parse(result.body, parse_error);
@@ -2357,12 +2457,25 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
     // tree needs; release it and retry once with the body already copied
     releaseTransports("player parse");
     parse_error = "";
+    if (!MemoryGuard::hasHeadroom()) {
+      error = "low memory: player parse deferred";
+      return false;
+    }
     parsed = doc.parse(result.body, parse_error);
   }
   if (!parsed) {
     error = String("player response is not valid JSON: ") + parse_error;
     return false;
   }
+  const uint32_t parse_free_after =
+      static_cast<uint32_t>(ESP.getFreeHeap());
+  if (parse_free_before > parse_free_after &&
+      parse_free_before - parse_free_after > max_alloc_seen_) {
+    max_alloc_seen_ = parse_free_before - parse_free_after;
+  }
+  // the parsed tree owns its strings; release the raw body before extracting
+  result.body = "";
+  logHeapEvidence("player_parse_end");
   const JsonValue* root = doc.root();
   if (root == nullptr || !root->isObject()) {
     error = "player response is not an object";
@@ -2421,9 +2534,14 @@ bool SpotifyClient::fetchPlaylistName(const String& context_uri, String& name,
     error = "context is not a playlist uri";
     return false;
   }
-  const String id = context_uri.substring(sizeof(kPrefix) - 1);
+  String id = context_uri.substring(sizeof(kPrefix) - 1);
   if (id.length() == 0) {
     error = "playlist uri has no id";
+    return false;
+  }
+  // optional work: defer while the heap is below the hard floor
+  if (!MemoryGuard::hasHeadroom()) {
+    error = "low memory: playlist name deferred";
     return false;
   }
   // only the name is needed; the full playlist object is large
@@ -2437,12 +2555,22 @@ bool SpotifyClient::fetchPlaylistName(const String& context_uri, String& name,
     return false;
   }
   CrashBreadcrumb::Guard guard("spot_parse_playlist", "spotify");
+  logHeapEvidence("playlist_parse_begin");
+  if (!MemoryGuard::hasHeadroom()) {
+    releaseTransports("playlist parse low");
+  }
+  if (!MemoryGuard::hasHeadroom()) {
+    error = "low memory: playlist parse deferred";
+    return false;
+  }
   JsonDoc doc;
   String parse_error;
   if (!doc.parse(result.body, parse_error)) {
     error = String("playlist response is not valid JSON: ") + parse_error;
     return false;
   }
+  result.body = "";
+  logHeapEvidence("playlist_parse_end");
   name = jsonString(doc.root()->get("name"), "");
   if (name.length() == 0) {
     error = "playlist response missing name";

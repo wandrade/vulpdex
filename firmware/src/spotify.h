@@ -335,6 +335,8 @@ class SpotifyClient {
   bool fetchPlaylistName(const String& context_uri, String& name,
                          String& error);
   void releaseMqttForHandshake(uint32_t wait_ms);
+  // rate-limited free/largest evidence for allocation-sensitive paths
+  void logHeapEvidence(const char* label);
   void scheduleTlsRestart(const char* reason);
   bool connectWithRecovery(WiFiClientSecure& client, const String& host,
                            HostCache& cache, String& error);
@@ -404,6 +406,8 @@ class SpotifyClient {
   int last_retry_after_ = 0;
   uint32_t last_request_ms_ = 0;
   uint32_t last_api_activity_ms_ = 0;
+  uint32_t last_heap_evidence_ms_ = 0;
+  uint32_t max_alloc_seen_ = 0;
   volatile int forced_429_seconds_ = 0;
   volatile int forced_5xx_code_ = 0;
   volatile bool drop_caches_requested_ = false;

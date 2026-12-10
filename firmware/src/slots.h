@@ -30,11 +30,11 @@ struct SlotFieldResult {
 
 
 
-// the 32-cartridge slot table
+// the 42-cartridge slot table
 class SlotStore {
  public:
   // fixed table size and field ids
-  static constexpr int kCount = 32;
+  static constexpr int kCount = 42;
   static constexpr int kRfid = 0;
   static constexpr int kName = 1;
   static constexpr int kPlaylist = 2;

@@ -739,7 +739,9 @@ void SlotStore::runRepack() {
   packing_ = true;
 
   // classify every slot by what it holds
-  int music[32], empty[32], users[32], devices[32], randoms[32], resumes[32];
+  int music[SlotStore::kCount], empty[SlotStore::kCount],
+      users[SlotStore::kCount], devices[SlotStore::kCount],
+      randoms[SlotStore::kCount], resumes[SlotStore::kCount];
   int mc = 0, ec = 0, uc = 0, dc = 0, rc = 0, resc = 0;
 
   
@@ -1184,12 +1186,22 @@ bool SlotStore::replaceAll(const std::vector<SlotRecord>& records) {
   for (int i = 0; i < kCount; ++i) {
     slots_[i] = records[i];
   }
-  // the whole table is one journaled generation
-  int indices[kCount];
+  // write the table in small journaled batches. A single 42-blob generation
+  // would stage more entries than the 64 KB NVS partition has headroom for.
+  constexpr int kBatch = 8;
+  int batch[kBatch];
+  int batch_count = 0;
+  bool stored = true;
   for (int i = 0; i < kCount; ++i) {
-    indices[i] = i;
+    batch[batch_count++] = i;
+    if (batch_count == kBatch || i == kCount - 1) {
+      if (!persistRecords(batch, batch_count)) {
+        stored = false;
+        break;
+      }
+      batch_count = 0;
+    }
   }
-  const bool stored = persistRecords(indices, kCount);
   internal_ = false;
   scheduleRepack();
   log_->info("SLOTS", "replaced table from import, %d rfid slots used",
@@ -1473,7 +1485,7 @@ void SlotStore::repairPending() {
 String SlotStore::tableJson() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
-  out.reserve(32 * 380 + 32);
+  out.reserve(SlotStore::kCount * 380 + 32);
   out += "{\"slots\":{";
   for (int i = 0; i < kCount; ++i) {
     if (i != 0) {

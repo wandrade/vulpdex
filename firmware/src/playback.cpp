@@ -1639,6 +1639,20 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
     return;
   }
 
+  // a seasonal name deferred for memory is retried on the next poll
+  if (external_cartridge_name_.length() == 0 && !external_context_pending_ &&
+      !external_context_failed_ && slots_ != nullptr) {
+    for (int i = 0; i < slots_->count(); ++i) {
+      const SlotRecord record = slots_->at(i);
+      if (record.playlist[0] != '\0' &&
+          strcmp(record.playlist, uri.c_str()) == 0) {
+        external_context_name_ = String(record.name);
+        applyExternalCartridge(external_context_name_);
+        break;
+      }
+    }
+  }
+
   // the same context can retry a fetch that the heap floor or a busy worker
   // postponed; a failed fetch is not retried for this context
   if (external_context_pending_ && !external_context_failed_) {
@@ -1656,7 +1670,10 @@ void PlaybackController::maybeFetchContextName() {
     return;
   }
   // retry later rather than adding a request under the heap floor
-  if (MemoryGuard::low()) {
+  if (!MemoryGuard::hasHeadroom()) {
+    // ask the worker to give the TLS buffers back, then retry the context
+    spotify_->requestDropCaches();
+    external_context_retry_ms_ = now + 5000;
     return;
   }
   if (rateLimited(now)) {
@@ -1679,6 +1696,11 @@ void PlaybackController::maybeFetchContextName() {
 
 void PlaybackController::applyExternalCartridge(const String& name) {
   if (name == external_cartridge_name_) {
+    return;
+  }
+  // seasonal name detection allocates several Strings; defer below the floor
+  if (!MemoryGuard::hasHeadroom()) {
+    log_->debug("PLAY", "seasonal cartridge deferred: low heap");
     return;
   }
   external_cartridge_name_ = name;
@@ -2335,7 +2357,9 @@ void PlaybackController::maybeRefreshDevices() {
   }
   // under the heap floor, non-essential Spotify traffic waits, but never
   // longer than two minutes so a persistent floor cannot starve state
-  if (MemoryGuard::low() && now - devices_last_ms_ < 120000) {
+  if (!MemoryGuard::hasHeadroom() && now - devices_last_ms_ < 120000) {
+    // give the worker a chance to release TLS buffers, then retry later
+    spotify_->requestDropCaches();
     next_poll_ms_ = now + 15000;
     MemoryGuard::notePollDeferred();
     return;
@@ -2400,6 +2424,13 @@ void PlaybackController::maybePoll() {
     return;
   }
   if (rateLimited(now)) {
+    return;
+  }
+  // hard floor: defer the poll and ask the worker to release TLS buffers
+  if (!MemoryGuard::hasHeadroom()) {
+    spotify_->requestDropCaches();
+    next_poll_ms_ = now + 5000;
+    MemoryGuard::notePollDeferred();
     return;
   }
   if (!requestPlayer()) {
@@ -3488,6 +3519,11 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
 bool PlaybackController::refreshDevicesNow(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
+  if (!MemoryGuard::hasHeadroom()) {
+    spotify_->requestDropCaches();
+    message = "low memory";
+    return false;
+  }
   devices_due_ = true;
   if (requestDevices()) {
     devices_due_ = false;

@@ -85,8 +85,8 @@ const NotificationService::Definition kCatalogue[] = {
     
     // slot notices
     {"slot.invalid", "invalid slot", NotifyLevel::Warn, true, 3, true,
-     "'%d' is not a slot number 01-32. Nothing was removed.",
-     "'33' is not a slot number 01-32. Nothing was removed."},
+     "'%d' is not a slot number 01-42. Nothing was removed.",
+     "'33' is not a slot number 01-42. Nothing was removed."},
     {"slot.device_unavailable", "device unavailable", NotifyLevel::Warn, true,
      7, false,
      "The selected device is unavailable, so slot %02d was not removed.",
@@ -140,8 +140,8 @@ const NotificationService::Definition kCatalogue[] = {
      "Slot %02d read back '%s' after writing %s.",
      "Slot 05 read back '' after writing EE-EE-EE-EE."},
     {"add.no_free_slots", "no free slots", NotifyLevel::Warn, true, 3, true,
-     "No free slot for tag %s; all 32 RFID fields are in use.",
-     "No free slot for tag FF-FF-FF-FF; all 32 RFID fields are in use."},
+     "No free slot for tag %s; all 42 RFID fields are in use.",
+     "No free slot for tag FF-FF-FF-FF; all 42 RFID fields are in use."},
 
     
     // command notices

@@ -1,5 +1,6 @@
 #include "led.h"
 
+#include <esp_heap_caps.h>
 #include <esp_system.h>
 #include <math.h>
 #include <stdio.h>
@@ -438,6 +439,28 @@ void LedService::fireColor(uint8_t animation, float hue, float out[3]) const {
 }
 
 void LedService::tick(uint32_t now) {
+  // last-resort guard: never allocate or format text from the LED tick when
+  // the heap is exhausted. Paint black and leave immediately.
+  const uint32_t free_now = static_cast<uint32_t>(ESP.getFreeHeap());
+  const uint32_t largest_now =
+      static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
+  if (free_now < 8192UL || largest_now < 2048UL) {
+    paintBlack(now);
+    ++critical_heap_skips_;
+    const uint32_t stamp = millis();
+    if (last_guard_log_ms_ == 0 ||
+        stamp - last_guard_log_ms_ >= 30000UL) {
+      last_guard_log_ms_ = stamp;
+      log_->warn("LED",
+                 "critical heap guard: strip black free=%lu largest=%lu "
+                 "skips=%lu",
+                 static_cast<unsigned long>(free_now),
+                 static_cast<unsigned long>(largest_now),
+                 static_cast<unsigned long>(critical_heap_skips_));
+    }
+    return;
+  }
+
   CrashBreadcrumb::Guard crumb("led_tick", "led");
   ++ticks_;
 
@@ -1232,6 +1255,8 @@ String LedService::statusJson() const {
   out += reject_active_ ? "true" : "false";
   out += ",\"lockout_alarm\":";
   out += lockout_alarm_ ? "true" : "false";
+  out += ",\"critical_heap_skips\":";
+  out += static_cast<unsigned long>(critical_heap_skips_);
   out += ",\"off\":";
   out += off_painted_ ? "true" : "false";
   out += ",\"pixels\":";
@@ -1272,6 +1297,8 @@ String LedService::debugJson() const {
   out += static_cast<unsigned long>(ticks_);
   out += ",\"lockout_alarm\":";
   out += lockout_alarm_ ? "true" : "false";
+  out += ",\"critical_heap_skips\":";
+  out += static_cast<unsigned long>(critical_heap_skips_);
 
   // report the per-animation palettes: two mains and six derived tones
   out += ",\"palette\":{";

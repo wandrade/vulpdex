@@ -84,6 +84,10 @@ void loop() {
   if (!g_low && (g_free < kLowFreeBytes || g_largest < kLowLargestBytes)) {
     g_low = true;
     ++g_low_entries;
+    // take memory from the log subsystem first, before any other cache
+    if (g_log != nullptr) {
+      g_log->releaseMemory();
+    }
     // one terse pressure line per episode, never more than once a minute
     const uint32_t now_ms = millis();
     if (g_log != nullptr &&
@@ -100,6 +104,10 @@ void loop() {
   if (g_low && g_free >= kRecoverFreeBytes &&
       g_largest >= kRecoverLargestBytes) {
     g_low = false;
+    // restore the normal log buffers once there is headroom again
+    if (g_log != nullptr) {
+      g_log->restoreMemory();
+    }
     if (g_log != nullptr) {
       g_log->info("MEM", "memory recovered");
     }
@@ -107,6 +115,12 @@ void loop() {
 }
 
 bool low() { return g_low; }
+
+// live query, never the once-per-second cached sample
+bool hasHeadroom(uint32_t min_free, uint32_t min_largest) {
+  return currentFreeHeap() >= min_free &&
+         currentLargestBlock() >= min_largest;
+}
 
 uint32_t freeHeap() {
   if (!g_sampled) {
