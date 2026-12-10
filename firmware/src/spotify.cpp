@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <mbedtls/sha256.h>
 #include <math.h>
+#include <limits.h>
 #include <new>
 #include <stdio.h>
 #include <time.h>
@@ -18,6 +19,7 @@
 #include "nvs_guard.h"
 #include "network.h"
 #include "spotify_ca.h"
+#include "tls_arena.h"
 #include "version.h"
 
 namespace {
@@ -186,7 +188,619 @@ const char kAuthorizeScopes[] =
     "user-follow-read user-read-playback-state "
     "user-read-recently-played user-read-playback-position user-top-read";
 
-}  
+// ---------------------------------------------------------------------------
+// Streaming /v1/me/player extractor.
+//
+// The player document carries album images, show metadata and other nested
+// data the UI never reads. Building a JsonDoc tree for it needs one large
+// transient allocation, which is what fails first on this device. This scanner
+// walks the body exactly once, keeps only a small fixed container stack and
+// copies the handful of fields the UI uses into fixed stack buffers.
+// ---------------------------------------------------------------------------
+
+enum class PlayerContainer : uint8_t {
+  Root,
+  Device,
+  Item,
+  Context,
+  Artists,
+  Other,
+};
+
+enum : uint8_t {
+  kPlayerStateKey = 0,
+  kPlayerStateColon,
+  kPlayerStateValue,
+  kPlayerStateAfter,
+  kPlayerStateArrayValue,
+  kPlayerStateArrayAfter,
+};
+
+constexpr size_t kPlayerMaxDepth = 16;
+constexpr size_t kPlayerKeyCap = 24;
+constexpr size_t kPlayerIdCap = 64;
+constexpr size_t kPlayerNameCap = 128;
+constexpr size_t kPlayerContextCap = 160;
+constexpr size_t kPlayerRepeatCap = 16;
+
+struct PlayerFrame {
+  PlayerContainer kind = PlayerContainer::Other;
+  bool is_array = false;
+  uint8_t state = kPlayerStateValue;
+  int index = 0;
+  bool artist0 = false;
+  bool show = false;
+  bool after_comma = false;
+  char opened_key[kPlayerKeyCap] = {0};
+};
+
+bool isJsonSpace(char c) {
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+bool isJsonDigit(char c) { return c >= '0' && c <= '9'; }
+
+int jsonHexValue(char c) {
+  if (c >= '0' && c <= '9') return c - '0';
+  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+  return -1;
+}
+
+// encode one code point into a capped byte buffer
+void appendUtf8(char* out, size_t cap, size_t& len, uint32_t cp) {
+  if (out == nullptr) {
+    return;
+  }
+  if (cp <= 0x7F) {
+    if (len < cap) out[len++] = static_cast<char>(cp);
+  } else if (cp <= 0x7FF) {
+    if (len < cap) out[len++] = static_cast<char>(0xC0 | (cp >> 6));
+    if (len < cap) out[len++] = static_cast<char>(0x80 | (cp & 0x3F));
+  } else if (cp <= 0xFFFF) {
+    if (len < cap) out[len++] = static_cast<char>(0xE0 | (cp >> 12));
+    if (len < cap) out[len++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    if (len < cap) out[len++] = static_cast<char>(0x80 | (cp & 0x3F));
+  } else {
+    if (len < cap) out[len++] = static_cast<char>(0xF0 | (cp >> 18));
+    if (len < cap) out[len++] = static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+    if (len < cap) out[len++] = static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+    if (len < cap) out[len++] = static_cast<char>(0x80 | (cp & 0x3F));
+  }
+}
+
+// Read one JSON string starting at the opening quote. The value is decoded
+// into out when out is non-null, truncated to cap bytes, and never allocates.
+bool parseJsonString(const String& body, size_t& pos, char* out, size_t cap,
+                     size_t& out_len) {
+  out_len = 0;
+  if (pos >= body.length() || body[pos] != '"') {
+    return false;
+  }
+  ++pos;
+  while (pos < body.length()) {
+    const char c = body[pos++];
+    if (c == '"') {
+      if (out != nullptr) {
+        out[out_len] = '\0';
+      }
+      return true;
+    }
+    if (static_cast<unsigned char>(c) < 0x20) {
+      return false;
+    }
+    if (c != '\\') {
+      if (out != nullptr && out_len < cap) {
+        out[out_len++] = c;
+      }
+      continue;
+    }
+    if (pos >= body.length()) {
+      return false;
+    }
+    const char esc = body[pos++];
+    if (esc == 'u') {
+      if (pos + 4 > body.length()) {
+        return false;
+      }
+      uint32_t cp = 0;
+      for (int k = 0; k < 4; ++k) {
+        const int h = jsonHexValue(body[pos + k]);
+        if (h < 0) {
+          return false;
+        }
+        cp = (cp << 4) | static_cast<uint32_t>(h);
+      }
+      pos += 4;
+      // join a surrogate pair when it is well formed
+      if (cp >= 0xD800 && cp <= 0xDBFF) {
+        bool valid_low = pos + 6 <= body.length() &&
+                         body[pos] == '\\' && body[pos + 1] == 'u';
+        uint32_t low = 0;
+        if (valid_low) {
+          for (int k = 0; k < 4; ++k) {
+            const int h = jsonHexValue(body[pos + 2 + k]);
+            if (h < 0) {
+              valid_low = false;
+              break;
+            }
+            low = (low << 4) | static_cast<uint32_t>(h);
+          }
+        }
+        if (valid_low && low >= 0xDC00 && low <= 0xDFFF) {
+          cp = 0x10000 + ((cp - 0xD800) << 10) + (low - 0xDC00);
+          pos += 6;
+        } else {
+          cp = 0xFFFD;
+        }
+      } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+        cp = 0xFFFD;
+      }
+      appendUtf8(out, cap, out_len, cp);
+      continue;
+    }
+    char decoded = 0;
+    switch (esc) {
+      case '"': decoded = '"'; break;
+      case '\\': decoded = '\\'; break;
+      case '/': decoded = '/'; break;
+      case 'b': decoded = '\b'; break;
+      case 'f': decoded = '\f'; break;
+      case 'n': decoded = '\n'; break;
+      case 'r': decoded = '\r'; break;
+      case 't': decoded = '\t'; break;
+      default: return false;
+    }
+    if (out != nullptr && out_len < cap) {
+      out[out_len++] = decoded;
+    }
+  }
+  return false;
+}
+
+bool matchJsonLiteral(const String& body, size_t& pos, const char* literal) {
+  const size_t n = strlen(literal);
+  if (pos + n > body.length()) {
+    return false;
+  }
+  for (size_t k = 0; k < n; ++k) {
+    if (body[pos + k] != literal[k]) {
+      return false;
+    }
+  }
+  pos += n;
+  return true;
+}
+
+// Parse a JSON number into its integer part. Fractions and exponents are
+// validated but discarded because every tracked numeric field is integral.
+bool parseJsonNumber(const String& body, size_t& pos, long& value) {
+  const size_t len = body.length();
+  size_t p = pos;
+  bool negative = false;
+  if (p < len && body[p] == '-') {
+    negative = true;
+    ++p;
+  }
+  if (p >= len) {
+    return false;
+  }
+  long magnitude = 0;
+  if (body[p] == '0') {
+    ++p;
+  } else if (body[p] >= '1' && body[p] <= '9') {
+    while (p < len && isJsonDigit(body[p])) {
+      const int digit = body[p] - '0';
+      if (magnitude > (LONG_MAX - digit) / 10) {
+        magnitude = LONG_MAX;
+      } else {
+        magnitude = magnitude * 10 + digit;
+      }
+      ++p;
+    }
+  } else {
+    return false;
+  }
+  if (p < len && body[p] == '.') {
+    ++p;
+    if (p >= len || !isJsonDigit(body[p])) {
+      return false;
+    }
+    while (p < len && isJsonDigit(body[p])) {
+      ++p;
+    }
+  }
+  if (p < len && (body[p] == 'e' || body[p] == 'E')) {
+    ++p;
+    if (p < len && (body[p] == '+' || body[p] == '-')) {
+      ++p;
+    }
+    if (p >= len || !isJsonDigit(body[p])) {
+      return false;
+    }
+    while (p < len && isJsonDigit(body[p])) {
+      ++p;
+    }
+  }
+  value = negative ? -magnitude : magnitude;
+  pos = p;
+  return true;
+}
+
+// One-pass extractor for /v1/me/player. Returns false only for malformed or
+// truncated input. Valid follows the old contract: is_playing and item must
+// both be present for the state to be usable.
+bool parsePlayerStreaming(const String& body, SpotifyPlayerState& out,
+                          String& error) {
+  error = "";
+  char device_id[kPlayerIdCap + 1] = {0};
+  char device_name[kPlayerNameCap + 1] = {0};
+  char track_name[kPlayerNameCap + 1] = {0};
+  char artist_name[kPlayerNameCap + 1] = {0};
+  char show_name[kPlayerNameCap + 1] = {0};
+  char context_uri[kPlayerContextCap + 1] = {0};
+  char repeat_state[kPlayerRepeatCap + 1] = {0};
+  long progress_ms = 0;
+  long duration_ms = 0;
+  long volume_percent = -1;
+  bool playing = false;
+  bool shuffle = false;
+  bool saw_is_playing = false;
+  bool saw_item = false;
+
+  const size_t len = body.length();
+  size_t pos = 0;
+  while (pos < len && isJsonSpace(body[pos])) {
+    ++pos;
+  }
+  if (pos >= len || body[pos] != '{') {
+    error = "expected a json object";
+    return false;
+  }
+  ++pos;
+
+  PlayerFrame stack[kPlayerMaxDepth];
+  stack[0].kind = PlayerContainer::Root;
+  stack[0].state = kPlayerStateKey;
+  size_t depth = 1;
+  char pending_key[kPlayerKeyCap] = {0};
+
+  // Parse one value under the current container. Returns false on a malformed
+  // token or excessive nesting.
+  auto parse_value = [&]() -> bool {
+    PlayerFrame& parent = stack[depth - 1];
+    const bool in_array = parent.is_array;
+    const int element = in_array ? parent.index++ : -1;
+    parent.after_comma = false;
+    const char c = body[pos];
+    auto key_is = [&](const char* key) {
+      return !in_array && strcmp(pending_key, key) == 0;
+    };
+    if (!in_array && parent.kind == PlayerContainer::Root) {
+      if (key_is("is_playing")) {
+        saw_is_playing = true;
+      }
+      if (key_is("item")) {
+        saw_item = true;
+      }
+    }
+
+    if (c == '{' || c == '[') {
+      const bool is_array = c == '[';
+      PlayerContainer kind = PlayerContainer::Other;
+      bool show = false;
+      bool artist0 = false;
+      if (is_array) {
+        if (!in_array && parent.kind == PlayerContainer::Item &&
+            key_is("artists")) {
+          kind = PlayerContainer::Artists;
+        }
+      } else if (!in_array) {
+        if (parent.kind == PlayerContainer::Root) {
+          if (key_is("device")) {
+            kind = PlayerContainer::Device;
+          } else if (key_is("item")) {
+            kind = PlayerContainer::Item;
+          } else if (key_is("context")) {
+            kind = PlayerContainer::Context;
+          }
+        } else if (parent.kind == PlayerContainer::Item &&
+                   key_is("show")) {
+          show = true;
+        }
+      } else if (parent.kind == PlayerContainer::Artists && element == 0) {
+        artist0 = true;
+      }
+      if (depth >= kPlayerMaxDepth) {
+        error = "nesting too deep";
+        return false;
+      }
+      PlayerFrame child;
+      child.kind = kind;
+      child.is_array = is_array;
+      child.state = is_array ? kPlayerStateArrayValue : kPlayerStateKey;
+      child.artist0 = artist0;
+      child.show = show;
+      if (!in_array) {
+        strncpy(child.opened_key, pending_key, kPlayerKeyCap - 1);
+      }
+      parent.state =
+          in_array ? kPlayerStateArrayAfter : kPlayerStateAfter;
+      stack[depth++] = child;
+      ++pos;
+      return true;
+    }
+
+    if (c == '"') {
+      char* target = nullptr;
+      size_t cap = 0;
+      if (!in_array) {
+        if (parent.kind == PlayerContainer::Root &&
+            key_is("repeat_state")) {
+          target = repeat_state;
+          cap = kPlayerRepeatCap;
+        } else if (parent.kind == PlayerContainer::Context &&
+                   key_is("uri")) {
+          target = context_uri;
+          cap = kPlayerContextCap;
+        } else if (parent.kind == PlayerContainer::Device &&
+                   key_is("id")) {
+          target = device_id;
+          cap = kPlayerIdCap;
+        } else if (parent.kind == PlayerContainer::Device &&
+                   key_is("name")) {
+          target = device_name;
+          cap = kPlayerNameCap;
+        } else if (parent.kind == PlayerContainer::Item &&
+                   key_is("name")) {
+          target = track_name;
+          cap = kPlayerNameCap;
+        } else if (parent.kind == PlayerContainer::Other &&
+                   parent.artist0 && key_is("name")) {
+          target = artist_name;
+          cap = kPlayerNameCap;
+        } else if (parent.kind == PlayerContainer::Other && parent.show &&
+                   key_is("name")) {
+          target = show_name;
+          cap = kPlayerNameCap;
+        }
+      }
+      size_t captured = 0;
+      if (!parseJsonString(body, pos, target, cap, captured)) {
+        error = "invalid string";
+        return false;
+      }
+      parent.state =
+          in_array ? kPlayerStateArrayAfter : kPlayerStateAfter;
+      return true;
+    }
+
+    if (c == '-' || isJsonDigit(c)) {
+      long value = 0;
+      if (!parseJsonNumber(body, pos, value)) {
+        error = "invalid number";
+        return false;
+      }
+      if (!in_array) {
+        if (parent.kind == PlayerContainer::Root &&
+            key_is("progress_ms")) {
+          progress_ms = value;
+        } else if (parent.kind == PlayerContainer::Item &&
+                   key_is("duration_ms")) {
+          duration_ms = value;
+        } else if (parent.kind == PlayerContainer::Device &&
+                   key_is("volume_percent")) {
+          volume_percent = static_cast<int>(value);
+        }
+      }
+      parent.state =
+          in_array ? kPlayerStateArrayAfter : kPlayerStateAfter;
+      return true;
+    }
+
+    if (c == 't' || c == 'f' || c == 'n') {
+      if (c == 't') {
+        if (!matchJsonLiteral(body, pos, "true")) {
+          error = "invalid literal";
+          return false;
+        }
+        if (!in_array && parent.kind == PlayerContainer::Root &&
+            key_is("is_playing")) {
+          playing = true;
+        } else if (!in_array && parent.kind == PlayerContainer::Root &&
+                   key_is("shuffle_state")) {
+          shuffle = true;
+        }
+      } else if (c == 'f') {
+        if (!matchJsonLiteral(body, pos, "false")) {
+          error = "invalid literal";
+          return false;
+        }
+        if (!in_array && parent.kind == PlayerContainer::Root &&
+            key_is("is_playing")) {
+          playing = false;
+        } else if (!in_array && parent.kind == PlayerContainer::Root &&
+                   key_is("shuffle_state")) {
+          shuffle = false;
+        }
+      } else {
+        if (!matchJsonLiteral(body, pos, "null")) {
+          error = "invalid literal";
+          return false;
+        }
+        // a null resets the tracked field to its empty value
+        if (!in_array) {
+          if (parent.kind == PlayerContainer::Root) {
+            if (key_is("is_playing")) {
+              playing = false;
+            } else if (key_is("shuffle_state")) {
+              shuffle = false;
+            } else if (key_is("repeat_state")) {
+              repeat_state[0] = '\0';
+            } else if (key_is("progress_ms")) {
+              progress_ms = 0;
+            }
+          } else if (parent.kind == PlayerContainer::Device) {
+            if (key_is("id")) {
+              device_id[0] = '\0';
+            } else if (key_is("name")) {
+              device_name[0] = '\0';
+            } else if (key_is("volume_percent")) {
+              volume_percent = -1;
+            }
+          } else if (parent.kind == PlayerContainer::Context &&
+                     key_is("uri")) {
+            context_uri[0] = '\0';
+          } else if (parent.kind == PlayerContainer::Item) {
+            if (key_is("name")) {
+              track_name[0] = '\0';
+            } else if (key_is("duration_ms")) {
+              duration_ms = 0;
+            }
+          } else if (parent.kind == PlayerContainer::Other) {
+            if (parent.artist0 && key_is("name")) {
+              artist_name[0] = '\0';
+            } else if (parent.show && key_is("name")) {
+              show_name[0] = '\0';
+            }
+          }
+        }
+      }
+      parent.state =
+          in_array ? kPlayerStateArrayAfter : kPlayerStateAfter;
+      return true;
+    }
+
+    error = "unexpected character";
+    return false;
+  };
+
+  bool closed = false;
+  while (!closed) {
+    while (pos < len && isJsonSpace(body[pos])) {
+      ++pos;
+    }
+    if (pos >= len) {
+      error = "truncated json";
+      return false;
+    }
+    PlayerFrame& top = stack[depth - 1];
+    const char c = body[pos];
+    if (top.is_array) {
+      if (top.state == kPlayerStateArrayAfter) {
+        if (c == ',') {
+          ++pos;
+          top.state = kPlayerStateArrayValue;
+          top.after_comma = true;
+          continue;
+        }
+        if (c == ']') {
+          --depth;
+          ++pos;
+          continue;
+        }
+        error = "expected ',' or ']'";
+        return false;
+      }
+      if (c == ']') {
+        if (top.after_comma) {
+          error = "trailing comma";
+          return false;
+        }
+        --depth;
+        ++pos;
+        continue;
+      }
+      if (!parse_value()) {
+        return false;
+      }
+      continue;
+    }
+
+    if (top.state == kPlayerStateKey) {
+      if (c == '}') {
+        if (top.after_comma) {
+          error = "trailing comma";
+          return false;
+        }
+        --depth;
+        ++pos;
+        if (depth == 0) {
+          closed = true;
+        }
+        continue;
+      }
+      if (c != '"') {
+        error = "expected an object key";
+        return false;
+      }
+      size_t key_len = 0;
+      if (!parseJsonString(body, pos, pending_key, kPlayerKeyCap - 1,
+                           key_len)) {
+        error = "invalid object key";
+        return false;
+      }
+      top.state = kPlayerStateColon;
+      continue;
+    }
+    if (top.state == kPlayerStateColon) {
+      if (c != ':') {
+        error = "expected ':'";
+        return false;
+      }
+      ++pos;
+      top.state = kPlayerStateValue;
+      continue;
+    }
+    if (top.state == kPlayerStateValue) {
+      if (!parse_value()) {
+        return false;
+      }
+      continue;
+    }
+    // kPlayerStateAfter
+    if (c == ',') {
+      ++pos;
+      top.state = kPlayerStateKey;
+      top.after_comma = true;
+      continue;
+    }
+    if (c == '}') {
+      --depth;
+      ++pos;
+      if (depth == 0) {
+        closed = true;
+      }
+      continue;
+    }
+    error = "expected ',' or '}'";
+    return false;
+  }
+
+  while (pos < len && isJsonSpace(body[pos])) {
+    ++pos;
+  }
+  if (pos != len) {
+    error = "trailing content";
+    return false;
+  }
+
+  out.playing = playing;
+  out.shuffle = shuffle;
+  out.progress_ms = progress_ms;
+  out.duration_ms = duration_ms;
+  out.volume_percent = volume_percent;
+  out.device_id = device_id;
+  out.device_name = device_name;
+  out.context_uri = context_uri;
+  out.track_name = track_name;
+  out.artist_name = artist_name[0] != '\0' ? artist_name : show_name;
+  out.repeat = repeat_state;
+  out.valid = saw_is_playing && saw_item;
+  return true;
+}
+
+}
 
 void SpotifyClient::begin(LogService& log) {
   log_ = &log;
@@ -532,6 +1146,8 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
                            ? last_retry_after_
                            : 0;
   unlockState();
+  // one allocation-free boot summary once TLS has actually used the arena
+  TlsArena::logSummaryOnce();
 }
 
 bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
@@ -1357,7 +1973,15 @@ String SpotifyClient::stateJson() const {
   appendEscaped(out, s.last_error);
   out += "\",\"account\":\"";
   appendEscaped(out, s.account);
-  out += "\"}";
+  out += "\",\"tls_arena\":{\"size\":";
+  out += static_cast<unsigned long>(TlsArena::size());
+  out += ",\"used\":";
+  out += static_cast<unsigned long>(TlsArena::used());
+  out += ",\"high_water\":";
+  out += static_cast<unsigned long>(TlsArena::highWater());
+  out += ",\"failures\":";
+  out += static_cast<unsigned long>(TlsArena::failures());
+  out += "}}";
   return out;
 }
 
@@ -1563,9 +2187,10 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
   // MQTT task will not reallocate while this worker is busy
   releaseMqttForHandshake(150);
   logHeapEvidence("tls_connect");
-  // never start a handshake from a fragmented heap: it cannot get the block
-  // it needs and the failed attempt drives the heap to near zero
-  if (ESP.getMaxAllocHeap() < 28672) {
+  // TLS record buffers and handshake state come from the static arena, so
+  // heap fragmentation no longer blocks a handshake. Keep the old guard only
+  // if the arena failed to register and mbedTLS would fall back to the heap.
+  if (!TlsArena::registered() && ESP.getMaxAllocHeap() < 28672) {
     error = "TLS deferred: heap fragmented";
     log_->debug("SPOT",
                 "TLS connect deferred: largest=%lu free=%lu",
@@ -2457,89 +3082,30 @@ bool SpotifyClient::fetchPlayer(SpotifyPlayerState& out, String& error) {
   }
   CrashBreadcrumb::Guard guard("spot_parse_player", "spotify");
   logHeapEvidence("player_parse_begin");
-  if (!MemoryGuard::hasHeadroom()) {
-    // the keep-alive session can hold the contiguous block the tree needs
-    releaseTransports("player parse low");
-  }
-  if (!MemoryGuard::hasHeadroom()) {
-    error = "low memory: player parse deferred";
-    return false;
-  }
-  const uint32_t parse_free_before =
-      static_cast<uint32_t>(ESP.getFreeHeap());
-  JsonDoc doc;
+  const uint32_t body_len = static_cast<uint32_t>(result.body.length());
   String parse_error;
-  bool parsed = doc.parse(result.body, parse_error);
-  if (!parsed && parse_error == "out of memory") {
-    // the keep-alive TLS session can hold the contiguous block the player
-    // tree needs; release it and retry once with the body already copied
-    releaseTransports("player parse");
-    parse_error = "";
-    if (!MemoryGuard::hasHeadroom()) {
-      error = "low memory: player parse deferred";
-      return false;
-    }
-    parsed = doc.parse(result.body, parse_error);
-  }
-  if (!parsed) {
+  if (!parsePlayerStreaming(result.body, out, parse_error)) {
     error = String("player response is not valid JSON: ") + parse_error;
     return false;
   }
-  const uint32_t parse_free_after =
-      static_cast<uint32_t>(ESP.getFreeHeap());
-  if (parse_free_before > parse_free_after &&
-      parse_free_before - parse_free_after > max_alloc_seen_) {
-    max_alloc_seen_ = parse_free_before - parse_free_after;
-  }
-  // the parsed tree owns its strings; release the raw body before extracting
+  // the scanner copied every field it needs; release the raw body before
+  // anything else can hold it
   result.body = "";
   logHeapEvidence("player_parse_end");
-  const JsonValue* root = doc.root();
-  if (root == nullptr || !root->isObject()) {
-    error = "player response is not an object";
-    return false;
+  // rate-limited evidence of what the extractor captured
+  static uint32_t last_player_state_log_ms = 0;
+  const uint32_t now = millis();
+  if (last_player_state_log_ms == 0 ||
+      now - last_player_state_log_ms >= 10000UL) {
+    last_player_state_log_ms = now;
+    log_->debug("SPOT",
+                "player %s track='%.48s' artist='%.40s' device='%.48s' "
+                "shuffle=%d repeat='%.8s' progress=%ld body=%uB",
+                out.valid ? "ok" : "incomplete", out.track_name.c_str(),
+                out.artist_name.c_str(), out.device_name.c_str(),
+                out.shuffle ? 1 : 0, out.repeat.c_str(), out.progress_ms,
+                static_cast<unsigned>(body_len));
   }
-  out.valid = true;
-  const JsonValue* playing = root->get("is_playing");
-  out.playing = playing != nullptr && playing->type == JsonValue::kBool &&
-                playing->boolean;
-  const JsonValue* device = root->get("device");
-  if (device != nullptr && device->isObject()) {
-    out.device_id = jsonString(device->get("id"), "");
-    out.device_name = jsonString(device->get("name"), "");
-    const JsonValue* volume = device->get("volume_percent");
-    if (volume != nullptr && volume->isNumber()) {
-      out.volume_percent = static_cast<int>(volume->number);
-    }
-  }
-  out.progress_ms = jsonLong(root->get("progress_ms"), 0);
-  const JsonValue* context = root->get("context");
-  if (context != nullptr && context->isObject()) {
-    out.context_uri = jsonString(context->get("uri"), "");
-  }
-  const JsonValue* item = root->get("item");
-  if (item != nullptr && item->isObject()) {
-    out.track_name = jsonString(item->get("name"), "");
-    out.duration_ms = jsonLong(item->get("duration_ms"), 0);
-    const JsonValue* artists = item->get("artists");
-    if (artists != nullptr && artists->isArray() && !artists->items.empty()) {
-      const JsonValue* first = artists->items[0];
-      if (first != nullptr && first->isObject()) {
-        out.artist_name = jsonString(first->get("name"), "");
-      }
-    }
-    // fall back to the show name for podcasts
-    if (out.artist_name.length() == 0) {
-      const JsonValue* show = item->get("show");
-      if (show != nullptr && show->isObject()) {
-        out.artist_name = jsonString(show->get("name"), "");
-      }
-    }
-  }
-  const JsonValue* shuffle = root->get("shuffle_state");
-  out.shuffle = shuffle != nullptr && shuffle->type == JsonValue::kBool &&
-                shuffle->boolean;
-  out.repeat = jsonString(root->get("repeat_state"), "");
   return true;
 }
 

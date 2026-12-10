@@ -43,6 +43,7 @@
 #include "state_lock.h"
 #include "tag_handler.h"
 #include "tag_service.h"
+#include "tls_arena.h"
 #include "version.h"
 #include "web_spa.h"
 
@@ -281,7 +282,7 @@ void webTaskThunk(void*) {
   for (;;) {
     // never let an HTTP handler allocate while the heap is critical; requests
     // wait in lwIP and either time out or are served once memory recovers
-    if (ESP.getFreeHeap() >= 12288 && ESP.getMaxAllocHeap() >= 9216) {
+    if (ESP.getFreeHeap() >= 6144 && ESP.getMaxAllocHeap() >= 4096) {
       // serve http requests and police idle clients
       server.handleClient();
     }
@@ -1553,6 +1554,22 @@ void handleDebugMemoryGet() {
   body += boolJson(spotify.apiTlsConnected());
   body += ",\"accounts_tls\":";
   body += boolJson(spotify.accountsTlsConnected());
+  body += "},\"tls_arena\":{\"size\":";
+  body += static_cast<unsigned long>(TlsArena::size());
+  body += ",\"used\":";
+  body += static_cast<unsigned long>(TlsArena::used());
+  body += ",\"high_water\":";
+  body += static_cast<unsigned long>(TlsArena::highWater());
+  body += ",\"largest_free\":";
+  body += static_cast<unsigned long>(TlsArena::largestFree());
+  body += ",\"allocations\":";
+  body += static_cast<unsigned long>(TlsArena::allocations());
+  body += ",\"frees\":";
+  body += static_cast<unsigned long>(TlsArena::frees());
+  body += ",\"failures\":";
+  body += static_cast<unsigned long>(TlsArena::failures());
+  body += ",\"registered\":";
+  body += boolJson(TlsArena::registered());
   body += "},\"tasks\":{\"reader\":{\"size\":";
   body += static_cast<unsigned long>(kReaderTaskStack);
   body += ",\"free\":";
@@ -5573,6 +5590,12 @@ void setup() {
   vTaskPrioritySet(nullptr, kMainTaskPriority);
   Log.begin(115200);
   delay(10);
+
+  // bind the static TLS arena before any TLS client can be used. Every
+  // mbedTLS allocation now comes from this fixed block, so a fragmented heap
+  // cannot block a Spotify handshake.
+  TlsArena::begin(Log);
+
   // the state lock guards cross-task access
   if (!stateLockReady()) {
     Log.error("SYS", "shared-state mutex unavailable; cross-task state is unsafe");
