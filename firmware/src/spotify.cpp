@@ -91,6 +91,8 @@ const char* opName(SpotifyOp op) {
       return "next";
     case SpotifyOp::Previous:
       return "previous";
+    case SpotifyOp::Seek:
+      return "seek";
     case SpotifyOp::SetVolume:
       return "volume";
     case SpotifyOp::SetShuffle:
@@ -1119,6 +1121,9 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
     case SpotifyOp::Previous:
       result.ok = previous(job.a, result.error);
       break;
+    case SpotifyOp::Seek:
+      result.ok = seek(job.a, job.number, result.error);
+      break;
     case SpotifyOp::SetVolume:
       result.ok = setVolume(job.a, job.number, result.error);
       break;
@@ -1234,6 +1239,13 @@ bool SpotifyClient::startNext(const String& device_id) {
 
 bool SpotifyClient::startPrevious(const String& device_id) {
   return enqueue(SpotifyOp::Previous, device_id);
+}
+
+bool SpotifyClient::startSeek(const String& device_id, int position_ms) {
+  if (position_ms < 0) {
+    position_ms = 0;
+  }
+  return enqueue(SpotifyOp::Seek, device_id, String(), position_ms);
 }
 
 // queue volume and playback mode changes
@@ -3207,6 +3219,14 @@ bool SpotifyClient::next(const String& device_id, String& error) {
 bool SpotifyClient::previous(const String& device_id, String& error) {
   String path = "/v1/me/player/previous?device_id=" + urlEncode(device_id);
   Result result = request("POST", path, String());
+  return commandOk(result, error);
+}
+
+bool SpotifyClient::seek(const String& device_id, int position_ms,
+                         String& error) {
+  String path = "/v1/me/player/seek?position_ms=" + String(position_ms) +
+                "&device_id=" + urlEncode(device_id);
+  Result result = request("PUT", path, String());
   return commandOk(result, error);
 }
 

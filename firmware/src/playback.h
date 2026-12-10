@@ -66,6 +66,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool playPause(bool playing) override;
   bool next() override;
   bool previous() override;
+  bool restartTrack() override;
   bool volumeStep(float delta) override;
   bool toggleShuffle() override;
   void ensureSelectedDevicePlaying() override;
@@ -261,6 +262,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool requestPause(const String& device_id);
   bool requestNext(const String& device_id);
   bool requestPrevious(const String& device_id);
+  bool requestSeek(const String& device_id, int position_ms);
   bool requestVolume(const String& device_id, int percent);
   bool requestShuffle(const String& device_id, bool on);
   bool requestRepeat(const String& device_id, const String& state);
@@ -366,6 +368,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool pending_resume_ = false;
   bool pending_next_ = false;
   bool pending_previous_ = false;
+  bool pending_restart_ = false;
   // every play/stop intent bumps this; stale job steps and results are dropped
   uint32_t command_gen_ = 0;
   bool startup_login_status_ = false;

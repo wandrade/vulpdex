@@ -24,6 +24,9 @@ const char* const kNames[] = {"play", "backward", "forward", "random",
 // how long the combo splash stays up while both buttons are held
 constexpr uint32_t kSplashHoldMs = 3600000UL;
 
+// window that turns a second Back click into a previous-track command
+constexpr uint32_t kDoubleTapMs = 350UL;
+
 // safety release for injected holds without a release
 constexpr uint32_t kInjectSafetyMs = 30000UL;
 
@@ -210,6 +213,23 @@ void ButtonService::loop() {
 
   tickVolumeRamp(now);
 
+  // a single Back click restarts the track once the double-tap window ends
+  if (back_restart_pending_ && now - back_restart_ms_ >= kDoubleTapMs) {
+    back_restart_pending_ = false;
+    Input& in = inputs_[static_cast<int>(ButtonId::Backward)];
+    if (locked || menuOpen() || sink_ == nullptr) {
+      ++in.suppressed;
+      recordEvent(in, "restart_suppressed", now);
+    } else {
+      const bool ok = sink_->restartTrack();
+      recordEvent(in, "tap_restart", now);
+      if (!ok) {
+        ++in.refused;
+      }
+      log_->debug("BTN", "Back tap -> restart%s", ok ? "" : " refused");
+    }
+  }
+
   // drop the optimistic display when its window ends
   if (optimistic_valid_until_ != 0 &&
       static_cast<int32_t>(now - optimistic_valid_until_) >= 0) {
@@ -250,6 +270,15 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
     display_->scrollMenu(direction);
     log_->debug("BTN", "%s scrolls %s menu", buttonName(button),
                display_->menuIsDevice() ? "device" : "user");
+  }
+
+  // a second Back press inside the window converts the pending restart into
+  // a previous-track click on release
+  if (button == ButtonId::Backward && !menuOpen() && back_restart_pending_ &&
+      now - back_restart_ms_ <= kDoubleTapMs) {
+    back_restart_pending_ = false;
+    back_second_tap_ = true;
+    log_->debug("BTN", "Back second click: previous track");
   }
 
   log_->debug("BTN", "%s press #%lu (menu %s)", buttonName(button),
@@ -338,6 +367,10 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
   if (sink_ != nullptr && sink_->locked()) {
     in.suppressed++;
     recordEvent(in, "lockout_suppressed", now);
+    if (button == ButtonId::Backward) {
+      back_restart_pending_ = false;
+      back_second_tap_ = false;
+    }
     return;
   }
   log_->debug("BTN", "%s release after %lu ms", buttonName(button),
@@ -367,6 +400,10 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       volume_ramp_active_ = false;
       display_->setVolumeRampActive(false);
       if (in.hold_fired) {
+        // a hold is a volume ramp, not the second click of a double tap
+        if (button == ButtonId::Backward) {
+          back_second_tap_ = false;
+        }
         return;
       }
       fireTap(button, now);
@@ -529,8 +566,26 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
     return;
   }
   switch (button) {
-    // forward and back change track when no menu is open
-    case ButtonId::Forward:
+    // forward changes track when no menu is open
+    case ButtonId::Forward: {
+      if (menuOpen()) {
+        in.suppressed++;
+        recordEvent(in, "tap_suppressed_menu", now);
+        log_->debug("BTN", "%s tap suppressed: menu open", buttonName(button));
+        return;
+      }
+      in.taps++;
+      recordEvent(in, "tap", now);
+      const bool ok = sink_->next();
+      if (!ok) {
+        in.refused++;
+      }
+      log_->debug("BTN", "Forward tap -> next%s", ok ? "" : " refused");
+      return;
+    }
+
+    // back restarts the track on a single click. The second click of a double
+    // tap cancels the restart and goes to the previous track instead.
     case ButtonId::Backward: {
       if (menuOpen()) {
         in.suppressed++;
@@ -540,14 +595,21 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       }
       in.taps++;
       recordEvent(in, "tap", now);
-      const bool ok = button == ButtonId::Forward ? sink_->next()
-                                                   : sink_->previous();
-      if (!ok) {
-        in.refused++;
+      if (back_second_tap_) {
+        back_second_tap_ = false;
+        const bool ok = sink_->previous();
+        if (!ok) {
+          in.refused++;
+        }
+        log_->debug("BTN", "Back second tap -> previous%s",
+                   ok ? "" : " refused");
+        return;
       }
-      log_->debug("BTN", "%s tap -> %s%s", buttonName(button),
-                 button == ButtonId::Forward ? "next" : "previous",
-                 ok ? "" : " refused");
+      // wait out the double-tap window before restarting
+      back_restart_pending_ = true;
+      back_restart_ms_ = now;
+      log_->debug("BTN", "Back tap armed: restart in %lu ms",
+                  static_cast<unsigned long>(kDoubleTapMs));
       return;
     }
 

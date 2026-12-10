@@ -57,6 +57,7 @@ enum class SpotifyOp : uint8_t {
   Pause,
   Next,
   Previous,
+  Seek,
   SetVolume,
   SetShuffle,
   SetRepeat,
@@ -178,6 +179,7 @@ class SpotifyClient {
   bool startPause(const String& device_id);
   bool startNext(const String& device_id);
   bool startPrevious(const String& device_id);
+  bool startSeek(const String& device_id, int position_ms);
   bool startSetVolume(const String& device_id, int percent);
   bool startSetShuffle(const String& device_id, bool on);
   bool startSetRepeat(const String& device_id, const String& state);
@@ -347,6 +349,7 @@ class SpotifyClient {
   bool pause(const String& device_id, String& error);
   bool next(const String& device_id, String& error);
   bool previous(const String& device_id, String& error);
+  bool seek(const String& device_id, int position_ms, String& error);
   bool setVolume(const String& device_id, int percent, String& error);
   bool setShuffle(const String& device_id, bool on, String& error);
   bool setRepeat(const String& device_id, const String& state, String& error);

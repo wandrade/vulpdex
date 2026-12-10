@@ -137,6 +137,8 @@ const char* opName(SpotifyOp op) {
       return "next";
     case SpotifyOp::Previous:
       return "previous";
+    case SpotifyOp::Seek:
+      return "seek";
     case SpotifyOp::SetVolume:
       return "volume";
     case SpotifyOp::SetShuffle:
@@ -275,6 +277,7 @@ void PlaybackController::setLockout(uint8_t kind, const String& line1,
   pending_resume_ = false;
   pending_next_ = false;
   pending_previous_ = false;
+  pending_restart_ = false;
   pending_pause_id_ = "";
   pending_transfer_ = false;
   volume_step_pending_ = false;
@@ -1355,6 +1358,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
   } else if (result.op == SpotifyOp::Pause ||
              result.op == SpotifyOp::Next ||
              result.op == SpotifyOp::Previous ||
+             result.op == SpotifyOp::Seek ||
              result.op == SpotifyOp::SetVolume) {
     noteCommandResult(result.duration_ms);
   }
@@ -1771,8 +1775,8 @@ void PlaybackController::onCommand(const SpotifyResult& result) {
     display_->setPlaybackState(playbackStateLabel());
   }
   if (result.op == SpotifyOp::Next || result.op == SpotifyOp::Previous ||
-      result.op == SpotifyOp::Resume || result.op == SpotifyOp::Pause ||
-      result.op == SpotifyOp::Transfer) {
+      result.op == SpotifyOp::Seek || result.op == SpotifyOp::Resume ||
+      result.op == SpotifyOp::Pause || result.op == SpotifyOp::Transfer) {
     notifications_->emit("play.refused", target_.name.c_str());
   }
   log_->warn("PLAY", "%s command failed: %s", opName(result.op),
@@ -2004,6 +2008,20 @@ bool PlaybackController::requestPrevious(const String& device_id) {
   }
   request_pending_ = true;
   request_op_ = SpotifyOp::Previous;
+  return true;
+}
+
+bool PlaybackController::requestSeek(const String& device_id,
+                                     int position_ms) {
+  if (request_pending_ || spotify_->busy()) {
+    return false;
+  }
+  logCommandRoute("seek", device_id);
+  if (!spotify_->startSeek(device_id, position_ms)) {
+    return false;
+  }
+  request_pending_ = true;
+  request_op_ = SpotifyOp::Seek;
   return true;
 }
 
@@ -2253,7 +2271,7 @@ void PlaybackController::cancelJob(const char* reason) {
 bool PlaybackController::userIntentPending() const {
   // a pending volume or setting push must never block periodic polling
   return pending_pause_ || pending_resume_ || pending_next_ ||
-         pending_previous_;
+         pending_previous_ || pending_restart_;
 }
 
 // send latched user commands before periodic polls
@@ -2287,7 +2305,7 @@ void PlaybackController::maybeSendUserCommands() {
   if (!commandDeviceAvailable()) {
     // no command device remains; drop the intent rather than retry forever
     if (pending_pause_ || pending_resume_ || pending_next_ ||
-        pending_previous_) {
+        pending_previous_ || pending_restart_) {
       notifications_->emit("play.no_target", "command");
       last_error_ = "command dropped: no target player";
       log_->info("PLAY", "latched command dropped: no target player");
@@ -2296,6 +2314,7 @@ void PlaybackController::maybeSendUserCommands() {
     pending_resume_ = false;
     pending_next_ = false;
     pending_previous_ = false;
+    pending_restart_ = false;
     pending_pause_id_ = "";
     return;
   }
@@ -2336,6 +2355,15 @@ void PlaybackController::maybeSendUserCommands() {
       led_->invalidateProgress();
       requestImmediatePoll();
       log_->info("PLAY", "latched previous accepted");
+    }
+    return;
+  }
+  if (pending_restart_) {
+    if (requestSeek(commandDeviceId(), 0)) {
+      pending_restart_ = false;
+      led_->invalidateProgress();
+      requestImmediatePoll();
+      log_->info("PLAY", "latched restart accepted");
     }
     return;
   }
@@ -3020,6 +3048,34 @@ bool PlaybackController::previous() {
   led_->invalidateProgress();
   requestImmediatePoll();
   log_->info("PLAY", "previous latched: Spotify request in flight");
+  return true;
+}
+
+bool PlaybackController::restartTrack() {
+  StateGuard guard(__FILE__, __LINE__);
+  syncActiveUserToken();
+  if (locked()) {
+    log_->warn("PLAY", "restart refused: reader lockout");
+    return false;
+  }
+  if (!commandDeviceAvailable()) {
+    notifications_->emit("play.no_target", "restart track");
+    return false;
+  }
+  if (rateLimited(millis())) {
+    log_->info("PLAY", "restart skipped: rate-limit backoff");
+    return false;
+  }
+  // seek to the start of the current track
+  if (requestSeek(commandDeviceId(), 0)) {
+    led_->invalidateProgress();
+    requestImmediatePoll();
+    return true;
+  }
+  pending_restart_ = true;
+  led_->invalidateProgress();
+  requestImmediatePoll();
+  log_->info("PLAY", "restart latched: Spotify request in flight");
   return true;
 }
 

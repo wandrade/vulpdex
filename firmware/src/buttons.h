@@ -50,6 +50,8 @@ class PlaybackCommandSink {
   virtual bool playPause(bool playing) = 0;
   virtual bool next() = 0;
   virtual bool previous() = 0;
+  // seek the current track back to the start
+  virtual bool restartTrack() { return false; }
   virtual bool volumeStep(float delta) = 0;
   // flip shuffle using the smart/normal/off cycle
   virtual bool toggleShuffle() { return false; }
@@ -216,6 +218,12 @@ class ButtonService {
   bool combo_splash_active_ = false;
   // true from the combo hold until both buttons are released; suppresses taps
   bool combo_hold_active_ = false;
+
+  // Back tap: a single click restarts the track, a second click within the
+  // double-tap window goes to the previous track instead
+  bool back_restart_pending_ = false;
+  uint32_t back_restart_ms_ = 0;
+  bool back_second_tap_ = false;
 
   // count of synthetic edges queued
   uint32_t injected_edges_ = 0;
