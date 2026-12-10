@@ -66,8 +66,8 @@ struct DeviceConfig {
   bool led_progress_bar = true;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {
       {0xFF0000u, 0xE16D0Eu},
-      {0x00FFFFu, 0x00FF40u},
       {0x8000FFu, 0x2C14E1u},
+      {0x00FFFFu, 0x00FF40u},
       {0xFF00AEu, 0x00FF04u},
   };
 };

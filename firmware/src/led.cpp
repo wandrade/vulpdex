@@ -956,8 +956,8 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
   for (uint8_t i = 0; i < pixel_count_; ++i) {
     const float period_mult = rate_[i];
 
-    // per-pixel breathing or ember phase
-    const float slow_period = (fire ? 1400.0f : 2000.0f) * period_mult;
+    // per-pixel breathing or ember phase.
+    const float slow_period = (fire ? 1400.0f : 4000.0f) * period_mult;
     float breath =
         static_cast<float>(now % static_cast<uint32_t>(slow_period)) /
             slow_period +
@@ -1013,7 +1013,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
       const float wave = 0.85f + 0.15f * sinf(2.0f * kPi * breath);
 
       // drift smoothly around the six-tone palette ring
-      const float drift_period = 6000.0f * period_mult;
+      const float drift_period = 12000.0f * period_mult;
       float drift_phase =
           static_cast<float>(now % static_cast<uint32_t>(drift_period)) /
               drift_period +
