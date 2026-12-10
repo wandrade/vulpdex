@@ -1,7 +1,8 @@
 #pragma once
 
-#include <Adafruit_NeoPixel.h>
 #include <Arduino.h>
+
+#include "ws2812_bitbang.h"
 
 class ConfigStore;
 class LogService;
@@ -123,7 +124,7 @@ class LedService {
   LogService* log_ = nullptr;
   ConfigStore* config_ = nullptr;
   // strip backing the animation; the buffer is resized to the live count
-  Adafruit_NeoPixel strip_{kMaxPixelCount, kDataPin, NEO_GRB + NEO_KHZ800};
+  Ws2812Strip strip_{kMaxPixelCount, kDataPin};
 
   // task timing and tick state
   bool begun_ = false;
