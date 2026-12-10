@@ -1048,9 +1048,18 @@ void PlaybackController::maybeAuthNotice() {
 
 void PlaybackController::updateActiveDisplayDevice() {
   CrashBreadcrumb::Guard crumb("display_active", "main");
-  const bool active_differs =
-      current_.valid && current_.playing && current_.device_id.length() > 0 &&
-      target_.id.length() > 0 && current_.device_id != target_.id;
+  const bool have_player_device =
+      current_.valid && current_.playing && current_.device_id.length() > 0;
+  bool active_differs = false;
+  if (have_player_device) {
+    if (target_.id.length() > 0) {
+      active_differs = current_.device_id != target_.id;
+    } else if (target_.found && target_.name.length() > 0) {
+      active_differs =
+          Registries::normalizeDeviceName(current_.device_name) !=
+          Registries::normalizeDeviceName(target_.name);
+    }
+  }
   String active_name;
   if (active_differs) {
     active_name = current_.device_name.length() > 0 ? current_.device_name
@@ -1509,7 +1518,7 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
 
 void PlaybackController::onPlayer(const SpotifyResult& result) {
   last_poll_ms_ = millis();
-  if (startup_login_status_) {
+  if (result.ok && startup_login_status_) {
     startup_login_status_ = false;
     display_->setCommandStatus("");
   }
