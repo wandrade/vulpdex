@@ -35,8 +35,6 @@ const char* playModeName(uint8_t mode) {
   switch (mode) {
     case 1:
       return "Random";
-    case 2:
-      return "Enhanced";
     case 0:
     default:
       return "Normal";

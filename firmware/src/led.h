@@ -32,11 +32,10 @@ class LedService {
     kFamilyIdle = 1,
     kFamilyNormal = 2,
     kFamilyRandom = 3,
-    kFamilyEnhanced = 4,
   };
 
-  // number of palette animations, in family order Idle..Enhanced
-  static constexpr uint8_t kAnimationCount = 4;
+  // number of palette animations, in family order Idle..Random
+  static constexpr uint8_t kAnimationCount = 3;
   // six derived tones per animation: A, A light, B light, B, B dark, A dark
   static constexpr uint8_t kPaletteSize = 6;
 
@@ -45,7 +44,7 @@ class LedService {
 
   // follow real playback state
   void setPlaybackPlaying(bool playing);
-  // 0 = off, 1 = normal shuffle, 2 = smart/enhanced shuffle
+  // 0 = off, 1 = shuffle
   void setShuffleState(uint8_t state);
   // song progress for the playback progress filter
   void setPlaybackProgress(long progress_ms, long duration_ms, bool playing);
@@ -137,8 +136,7 @@ class LedService {
   uint32_t palette_mains_[kAnimationCount][2] = {
       {0xFF2A00u, 0xFFB000u},
       {0x00FFFFu, 0x00BEFFu},
-      {0x8000FFu, 0xAA00DCu},
-      {0x0000FFu, 0x005AFFu},
+      {0xFF00AEu, 0x00FF04u},
   };
   // derived six-colour palette per animation, normalised 0..1
   float palette_[kAnimationCount][kPaletteSize][3] = {};

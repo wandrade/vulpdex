@@ -76,8 +76,8 @@ class PlaybackController : public DeviceSourceProvider,
   // writes. Returns true when a play or transfer command was queued/latched.
   bool selectionChanged(bool user_changed, bool device_changed,
                         bool start_playback);
-  // apply a play-mode change (0 off, 1 normal shuffle, 2 smart) through the
-  // same optimistic state used by the Random button
+  // apply a play-mode change (0 normal, 1 random) through the same optimistic
+  // state used by the Random button
   bool setPlayModeNow(uint8_t mode, String& message);
   // ask for a player poll on the next loop pass, from any task
   void requestPollNow() { requestImmediatePoll(); }
@@ -426,7 +426,7 @@ class PlaybackController : public DeviceSourceProvider,
   bool shuffle_push_pending_ = false;
   bool shuffle_push_from_config_ = false;
   uint8_t shuffle_pending_mode_ = 0;
-  // 0 = off, 1 = normal shuffle, 2 = smart/enhanced shuffle
+  // 0 = off, 1 = shuffle
   uint8_t shuffle_state_ = 0;
   bool shuffle_toggle_pending_ = false;
   uint8_t shuffle_toggle_state_ = 0;

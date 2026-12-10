@@ -111,7 +111,7 @@ class DisplayService {
   void setRandomPick(const String& text);
   void setResumeContext(const String& text);
   void setPlaybackState(const String& text);
-  // 0 = off, 1 = normal shuffle, 2 = smart/enhanced shuffle
+  // 0 = off, 1 = shuffle
   void setShuffleState(uint8_t state);
   // actual playback device when it differs from the selected target
   void setActivePlaybackDevice(const String& name, bool differs);
@@ -226,7 +226,6 @@ class DisplayService {
     uint32_t spotify_unreachable_since = 0;
     uint8_t led_brightness = 20;
     float stored_volume = 0.5f;
-    uint8_t play_mode = 0;
     uint8_t repeat = 0;
     uint32_t reader_revision = 0;
     uint32_t reader_change_ms = 0;

@@ -247,8 +247,6 @@ const char* LedService::familyName(uint8_t family) {
       return "normal";
     case kFamilyRandom:
       return "random";
-    case kFamilyEnhanced:
-      return "enhanced";
     case kFamilyOff:
     default:
       return "off";
@@ -264,8 +262,6 @@ const char* LedService::animationName(uint8_t animation) {
       return "normal";
     case 2:
       return "random";
-    case 3:
-      return "enhanced";
     default:
       return "idle";
   }
@@ -347,7 +343,7 @@ void LedService::begin(LogService& log, ConfigStore& config) {
              static_cast<unsigned>(brightness));
   log_->info("LED",
              "per-pixel rate %.2f-%.2f, random phase and drift offset per boot; "
-             "six-tone palettes for idle, normal, random and enhanced",
+             "six-tone palettes for idle, normal and random",
              0.92, 1.08);
 }
 
@@ -479,16 +475,13 @@ void LedService::tick(uint32_t now) {
     memcpy(palette_mains_, cfg.led_palette, sizeof(palette_mains_));
     rebuildPalette();
     log_->info("LED", "palette updated: idle #%06lX/#%06lX normal "
-                      "#%06lX/#%06lX random #%06lX/#%06lX enhanced "
-                      "#%06lX/#%06lX",
+                      "#%06lX/#%06lX random #%06lX/#%06lX",
                static_cast<unsigned long>(palette_mains_[0][0]),
                static_cast<unsigned long>(palette_mains_[0][1]),
                static_cast<unsigned long>(palette_mains_[1][0]),
                static_cast<unsigned long>(palette_mains_[1][1]),
                static_cast<unsigned long>(palette_mains_[2][0]),
-               static_cast<unsigned long>(palette_mains_[2][1]),
-               static_cast<unsigned long>(palette_mains_[3][0]),
-               static_cast<unsigned long>(palette_mains_[3][1]));
+               static_cast<unsigned long>(palette_mains_[2][1]));
   }
 
   // refresh the derived family on its slower timer
@@ -594,13 +587,10 @@ void LedService::updateDerived() {
 }
 
 uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
-  // the LED family follows the three local shuffle states only
+  // the LED family follows the local shuffle state only
   (void)play_mode;
   if (!playing) {
     return kFamilyIdle;
-  }
-  if (shuffle_state_ == 2) {
-    return kFamilyEnhanced;
   }
   if (shuffle_state_ == 1) {
     return kFamilyRandom;
@@ -610,7 +600,7 @@ uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
 
 void LedService::setShuffleState(uint8_t state) {
   StateGuard guard(__FILE__, __LINE__);
-  if (state > 2 || state == shuffle_state_) {
+  if (state > 1 || state == shuffle_state_) {
     return;
   }
   shuffle_state_ = state;
@@ -702,7 +692,7 @@ void LedService::onOptimisticPlay(bool playing, uint8_t play_mode) {
 void LedService::setOptimisticFamily(uint8_t family) {
   StateGuard guard(__FILE__, __LINE__);
   // accept only known families
-  if (family < kFamilyIdle || family > kFamilyEnhanced) {
+  if (family < kFamilyIdle || family > kFamilyRandom) {
     return;
   }
   // hold the family for the optimistic window
@@ -945,7 +935,7 @@ void LedService::writeNewYear(uint32_t now, uint8_t brightness) {
 
 void LedService::writeAnimation(uint32_t now, uint8_t family,
                                 uint8_t brightness) {
-  if (family < kFamilyIdle || family > kFamilyEnhanced) {
+  if (family < kFamilyIdle || family > kFamilyRandom) {
     return;
   }
   const uint8_t animation = family - kFamilyIdle;

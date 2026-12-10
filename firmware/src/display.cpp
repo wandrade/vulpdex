@@ -405,7 +405,6 @@ void DisplayService::captureInputs(uint32_t now) {
   const DeviceConfig cfg = config_->config();
   in.led_brightness = cfg.led_brightness;
   in.stored_volume = cfg.stored_volume;
-  in.play_mode = cfg.play_mode;
   in.repeat = cfg.repeat;
 
   in.reader_revision = reader_->revision();
@@ -2245,8 +2244,7 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     drawTransport(38, kIconY, "paused");
   }
 
-  // shuffle mode icon: 0 off, 1 normal shuffle, 2 smart/enhanced shuffle
-  const int play_mode = inputs_.play_mode;
+  // shuffle mode icon: 0 off, 1 shuffle
   const int shuffle_mode = inputs_.shuffle_state;
   icon_shuffle_ = shuffle_mode;
   drawShuffle(70, kIconY, shuffle_mode);
@@ -2329,8 +2327,6 @@ void DisplayService::drawShuffle(int x, int y, int mode) {
   const uint8_t* icon = kMdiShuffleDisabled;
   if (mode == 1) {
     icon = kMdiShuffle;
-  } else if (mode == 2) {
-    icon = kMdiAutoFix;
   }
   drawMdiIconAt(x, y, icon);
 }

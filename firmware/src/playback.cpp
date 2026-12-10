@@ -963,17 +963,6 @@ void PlaybackController::maybePushShuffle() {
   if (!shuffle_push_pending_) {
     return;
   }
-  // random enhanced is display-only: enter SMART without any command
-  if (shuffle_pending_mode_ == 2) {
-    last_mode_ = 2;
-    shuffle_push_pending_ = false;
-    shuffle_state_ = 2;
-    display_->setShuffleState(2);
-    led_->setShuffleState(2);
-    requestImmediatePoll();
-    log_->info("PLAY", "shuffle skipped (Random Enhanced)");
-    return;
-  }
   const uint32_t now = millis();
   // keep the mode latched while there is no target; back off and log once
   if (!commandDeviceAvailable()) {
@@ -1135,21 +1124,15 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
         shuffle_state_ = shuffle_toggle_state_;
         shuffle_toggle_pending_ = false;
       } else if (static_cast<int32_t>(shuffle_now - shuffle_toggle_until_) >= 0) {
-        // the command did not take: revert to the derived state. A shuffle-on
-        // poll is NORMAL unless the local state is already SMART.
+        // the command did not take: revert to the derived state
         shuffle_toggle_pending_ = false;
         shuffle_state_ = state.shuffle ? 1 : 0;
       } else {
         shuffle_state_ = shuffle_toggle_state_;
       }
-    } else if (!state.shuffle) {
-      shuffle_state_ = 0;
-    } else if (shuffle_state_ == 2) {
-      // stay SMART only when the local state already is SMART
-      shuffle_state_ = 2;
     } else {
-      // a shuffle-on poll is normal shuffle, never an inferred smart mode
-      shuffle_state_ = 1;
+      // shuffle is a plain on/off state
+      shuffle_state_ = state.shuffle ? 1 : 0;
     }
     display_->setShuffleState(shuffle_state_);
     led_->setShuffleState(shuffle_state_);
@@ -2153,11 +2136,6 @@ void PlaybackController::tickJobs() {
       }
       return;
     case JobStep::StartShuffle:
-      if (job_.mode == 2) {
-        log_->info("PLAY", "shuffle skipped (Random Enhanced)");
-        job_.step = job_.play_sent ? JobStep::WaitPlaying : JobStep::StartPlay;
-        return;
-      }
       job_.shuffle_sent = true;
       if (requestShuffle(commandDeviceId(), job_.mode == 1)) {
         job_.step = JobStep::ShuffleResult;
@@ -3369,14 +3347,9 @@ bool PlaybackController::toggleShuffle() {
     log_->warn("PLAY", "shuffle toggle refused: reader lockout");
     return false;
   }
-  // cycle: smart -> normal shuffle -> off -> normal shuffle ...
+  // cycle: shuffle on -> off -> shuffle on ...
   const uint8_t current = shuffle_state_;
-  uint8_t next = 1;
-  if (current == 2) {
-    next = 1;
-  } else if (current == 1) {
-    next = 0;
-  }
+  const uint8_t next = current == 1 ? 0 : 1;
   const bool command_on = next != 0;
   // set what we want locally and show it before the command is confirmed
   shuffle_state_ = next;
@@ -3452,8 +3425,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
     message = "locked: resolve the tag conflict";
     return false;
   }
-  // optimistic state exactly like the Random button: on is normal shuffle,
-  // off is normal play; smart display state is the Random Enhanced mode
+  // optimistic state exactly like the Random button
   const uint8_t next = on ? 1 : 0;
   shuffle_state_ = next;
   config_->setShuffle(on);
@@ -3506,11 +3478,11 @@ bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
     message = "locked: resolve the tag conflict";
     return false;
   }
-  if (mode > 2) {
-    message = "play mode must be 0, 1 or 2";
+  if (mode > 1) {
+    message = "play mode must be 0 or 1";
     return false;
   }
-  const uint8_t next = mode == 0 ? 0 : (mode == 1 ? 1 : 2);
+  const uint8_t next = mode;
   // optimistic display first: icon and LED family before the command
   shuffle_state_ = next;
   config_->setPlayMode(mode);
@@ -3520,13 +3492,6 @@ bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
   shuffle_push_from_config_ = false;
   display_->setShuffleState(next);
   led_->setShuffleState(next);
-  if (mode == 2) {
-    // smart shuffle has no command of its own
-    shuffle_toggle_pending_ = false;
-    message = "play mode smart (no shuffle command)";
-    requestImmediatePoll();
-    return true;
-  }
   shuffle_toggle_pending_ = true;
   shuffle_toggle_state_ = next;
   shuffle_toggle_until_ = millis() + 10000;

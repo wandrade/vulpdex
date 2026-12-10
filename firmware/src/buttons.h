@@ -53,7 +53,7 @@ class PlaybackCommandSink {
   // seek the current track back to the start
   virtual bool restartTrack() { return false; }
   virtual bool volumeStep(float delta) = 0;
-  // flip shuffle using the smart/normal/off cycle
+  // flip shuffle on or off
   virtual bool toggleShuffle() { return false; }
   // after the device menu closes, move playback to the selected device
   virtual void ensureSelectedDevicePlaying() {}

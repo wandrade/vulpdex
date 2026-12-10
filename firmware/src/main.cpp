@@ -2665,7 +2665,7 @@ void handleDebugPlaybackPost() {
 void appendLedPaletteObject(
     String& body, const uint32_t palette[LedConfig::kAnimationCount][2]) {
   static const char* const kAnimationKeys[LedConfig::kAnimationCount] = {
-      "idle", "normal", "random", "enhanced"};
+      "idle", "normal", "random"};
   static const char* const kSlotKeys[2] = {"_a", "_b"};
   body += "\"led_palette\":{";
   bool first = true;
@@ -2894,9 +2894,9 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
   const JsonValue* play_mode = node->get("play_mode");
   if (play_mode != nullptr) {
     long value = 0;
-    if (!parseJsonIntegerField(play_mode, 0, 2, value)) {
+    if (!parseJsonIntegerField(play_mode, 0, 1, value)) {
       field = "play_mode";
-      reason = "must be 0, 1 or 2";
+      reason = "must be 0 or 1";
       return false;
     }
     values.has_play_mode = true;
@@ -2952,7 +2952,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
            sizeof(values.led_palette));
     values.has_led_palette = true;
     static const char* const kAnimationKeys[LedConfig::kAnimationCount] = {
-        "idle", "normal", "random", "enhanced"};
+        "idle", "normal", "random"};
     static const char* const kSlotKeys[2] = {"_a", "_b"};
     for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
       for (uint8_t slot = 0; slot < 2; ++slot) {
@@ -5078,8 +5078,8 @@ void handleDebugLedPost() {
         bool family_ok = false;
         const long family = jsonLong(family_node, 0, &family_ok);
         if (family_node != nullptr) {
-          if (!family_ok || family < 1 || family > 4) {
-            sendError(400, "family must be 1-4 (idle, normal, random, enhanced)");
+          if (!family_ok || family < 1 || family > 3) {
+            sendError(400, "family must be 1-3 (idle, normal, random)");
             return;
           }
           led.setOptimisticFamily(static_cast<uint8_t>(family));
@@ -5124,8 +5124,8 @@ void handleDebugLedPost() {
   if (mode_node != nullptr) {
     bool mode_ok = false;
     const long mode = jsonLong(mode_node, 0, &mode_ok);
-    if (!mode_ok || mode < 0 || mode > 2) {
-      sendError(400, "play_mode must be 0, 1 or 2");
+    if (!mode_ok || mode < 0 || mode > 1) {
+      sendError(400, "play_mode must be 0 or 1");
       return;
     }
     if (playback.locked()) {

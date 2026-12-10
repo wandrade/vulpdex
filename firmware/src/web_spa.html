@@ -244,7 +244,7 @@ a{color:var(--accent)}
 <div class="grid">
 <!-- brightness mode and volume -->
 <label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
-<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option><option value="2">Random Enhanced</option></select></label>
+<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option></select></label>
 <label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
 </div>
 <div class="row"><button id="settings-save" class="primary" disabled>Save playback settings</button></div>
@@ -358,12 +358,6 @@ a{color:var(--accent)}
 <td><input id="led-random-a" type="color" aria-label="Random primary"></td>
 <td><input id="led-random-b" type="color" aria-label="Random secondary"></td>
 <td class="led-tones-col"><div class="led-tones" data-anim="random"></div></td>
-</tr>
-<tr>
-<td><span class="led-mode">Enhanced</span><span class="led-trigger">playing, Random Enhanced mode</span></td>
-<td><input id="led-enhanced-a" type="color" aria-label="Enhanced primary"></td>
-<td><input id="led-enhanced-b" type="color" aria-label="Enhanced secondary"></td>
-<td class="led-tones-col"><div class="led-tones" data-anim="enhanced"></div></td>
 </tr>
 </tbody>
 </table>
@@ -785,8 +779,8 @@ let deviceDirty = {};
 let settingsDirty = {led: false, mode: false, volume: false};
 let settingsServer = {led: 20, mode: '0', volume: 0.5};
 // led tab state: one dirty flag per count, brightness and palette field
-const LED_ANIMS = ['idle', 'normal', 'random', 'enhanced'];
-const LED_ANIM_LABELS = {idle: 'Idle', normal: 'Normal', random: 'Random', enhanced: 'Enhanced'};
+const LED_ANIMS = ['idle', 'normal', 'random'];
+const LED_ANIM_LABELS = {idle: 'Idle', normal: 'Normal', random: 'Random'};
 let ledServer = {count: 26, brightness: 20, colors: {}};
 let ledPreviewAnim = 'idle';
 for (const anim of LED_ANIMS) {

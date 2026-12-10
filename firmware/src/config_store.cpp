@@ -22,7 +22,6 @@ const char* const kPaletteKeys[LedConfig::kAnimationCount][2] = {
     {"lp_idle_a", "lp_idle_b"},
     {"lp_norm_a", "lp_norm_b"},
     {"lp_rand_a", "lp_rand_b"},
-    {"lp_enh_a", "lp_enh_b"},
 };
 
 
@@ -304,8 +303,11 @@ void ConfigStore::loadExisting() {
   if (config_.repeat > 2) {
     config_.repeat = 0;
   }
+  // the old smart mode is gone; keep the random shuffle setting
   if (config_.play_mode > 2) {
     config_.play_mode = 0;
+  } else if (config_.play_mode == 2) {
+    config_.play_mode = 1;
   }
 }
 

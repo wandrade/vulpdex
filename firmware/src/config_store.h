@@ -41,13 +41,12 @@ namespace LedConfig {
 constexpr uint8_t kMinCount = 1;
 constexpr uint8_t kMaxCount = 64;
 constexpr uint8_t kDefaultCount = 26;
-constexpr uint8_t kAnimationCount = 4;
+constexpr uint8_t kAnimationCount = 3;
 // two main colours per animation, in animation order
 constexpr uint32_t kDefaultPalette[kAnimationCount][2] = {
     {0xFF0000u, 0xE16D0Eu},  // idle: red and ember orange
-    {0x00FFFFu, 0x00FF40u},  // normal: cyan and green
-    {0x8000FFu, 0x2C14E1u},  // random: violet and deep blue
-    {0xFF00AEu, 0x00FF04u},  // enhanced: magenta and green
+    {0x8000FFu, 0x2C14E1u},  // normal: violet and deep blue
+    {0xFF00AEu, 0x00FF04u},  // random: magenta and green
 };
 }  // namespace LedConfig
 
@@ -67,7 +66,6 @@ struct DeviceConfig {
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {
       {0xFF0000u, 0xE16D0Eu},
       {0x8000FFu, 0x2C14E1u},
-      {0x00FFFFu, 0x00FF40u},
       {0xFF00AEu, 0x00FF04u},
   };
 };
