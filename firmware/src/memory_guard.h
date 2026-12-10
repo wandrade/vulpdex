@@ -10,7 +10,7 @@ class LogService;
 namespace MemoryGuard {
 
 // a hard floor for optional work: below this, defer or drop allocations
-constexpr uint32_t kOptionalMinFree = 16384;
+constexpr uint32_t kOptionalMinFree = 32768;
 constexpr uint32_t kOptionalMinLargest = 8192;
 
 void begin(LogService& log);

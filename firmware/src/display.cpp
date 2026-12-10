@@ -232,6 +232,10 @@ void DisplayService::scanBus() {
 // periodic display update
 void DisplayService::loop() {
   const uint32_t now = millis();
+  // never allocate a frame when the heap is critical; keep the last frame
+  if (ESP.getFreeHeap() < 8192 || ESP.getMaxAllocHeap() < 2048) {
+    return;
+  }
   uint32_t rev_at_capture = 0;
   uint32_t publish_ms = 0;
   {

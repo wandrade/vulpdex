@@ -69,6 +69,7 @@ bool LogService::ensureBuffers() {
 
 // release log memory first under real heap pressure
 void LogService::releaseMemory() {
+  StateGuard guard(__FILE__, __LINE__);
   if (arena_ == nullptr) {
     return;
   }
@@ -87,6 +88,7 @@ void LogService::releaseMemory() {
 }
 
 void LogService::restoreMemory() {
+  StateGuard guard(__FILE__, __LINE__);
   ensureBuffers();
 }
 

@@ -278,15 +278,15 @@ void readerTaskThunk(void*) {
 }
 
 void webTaskThunk(void*) {
-  
-  
   for (;;) {
-    // serve http requests and police idle clients
-    server.handleClient();
+    // never let an HTTP handler allocate while the heap is critical; requests
+    // wait in lwIP and either time out or are served once memory recovers
+    if (ESP.getFreeHeap() >= 12288 && ESP.getMaxAllocHeap() >= 9216) {
+      // serve http requests and police idle clients
+      server.handleClient();
+    }
     httpWatchdog();
     ++web_task_loops;
-    
-    
     // yield to the rest of the system
     vTaskDelay(2);
   }
@@ -799,6 +799,24 @@ void handleStatus() {
     return;
   }
   CrashBreadcrumb::Guard status_crumb("web_status", "web");
+
+  // under critical heap pressure answer with a tiny body instead of building
+  // the full status document
+  if (ESP.getFreeHeap() < 12288 || ESP.getMaxAllocHeap() < 9216) {
+    String tiny = "{\"version\":\"";
+    tiny += VULPDEX_VERSION;
+    tiny += "\",\"id\":\"\",\"uptime\":";
+    tiny += static_cast<unsigned long>(millis() / 1000UL);
+    tiny += ",\"boot_count\":";
+    tiny += static_cast<unsigned long>(BootGuard::status().boot_count);
+    tiny += ",\"memory\":{\"free\":";
+    tiny += static_cast<unsigned long>(ESP.getFreeHeap());
+    tiny += ",\"largest\":";
+    tiny += static_cast<unsigned long>(ESP.getMaxAllocHeap());
+    tiny += ",\"low\":true},\"safe_mode\":true}";
+    server.send(200, "application/json", tiny);
+    return;
+  }
 
   // fast mode trims the payload for dashboards. Reserve the measured body
   // sizes (about 3.9 KB fast, 7.5 KB full) so the String does not grow through
@@ -1491,6 +1509,15 @@ void handleDebugNetworkLink() {
 
 void handleLog() {
   if (!requirePin()) {
+    return;
+  }
+  // never build the log body under critical heap pressure
+  if (ESP.getFreeHeap() < 8192 || ESP.getMaxAllocHeap() < 4096) {
+    String body = "{\"lines\":[],\"next\":";
+    body += static_cast<unsigned long>(Log.nextSeq());
+    body += ",\"buffered\":0,\"seeded\":false,\"warnings\":0,\"errors\":0,"
+            "\"mask\":0,\"truncated\":true}";
+    server.send(200, "application/json", body);
     return;
   }
   uint32_t since = 0;

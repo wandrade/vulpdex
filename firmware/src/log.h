@@ -42,6 +42,7 @@ class LogService {
   String json(uint32_t since = 0) const;
 
   // sequence helpers for the api
+  uint32_t nextSeq() const { return nextSeq_; }
   uint32_t lastSeq() const { return nextSeq_ - 1; }
   size_t buffered() const { return len_; }
   // total static bytes used by the live buffer and the two retention caches

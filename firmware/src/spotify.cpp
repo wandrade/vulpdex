@@ -1563,6 +1563,17 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
   // MQTT task will not reallocate while this worker is busy
   releaseMqttForHandshake(150);
   logHeapEvidence("tls_connect");
+  // never start a handshake from a fragmented heap: it cannot get the block
+  // it needs and the failed attempt drives the heap to near zero
+  if (ESP.getMaxAllocHeap() < 28672) {
+    error = "TLS deferred: heap fragmented";
+    log_->debug("SPOT",
+                "TLS connect deferred: largest=%lu free=%lu",
+                static_cast<unsigned long>(ESP.getMaxAllocHeap()),
+                static_cast<unsigned long>(ESP.getFreeHeap()));
+    cache.valid = false;
+    return false;
+  }
   // one connect attempt per request; the caller owns any retry policy
   const String ip = cache.ip.toString();
   log_->debug("SPOT",
@@ -1573,6 +1584,13 @@ bool SpotifyClient::connectHost(WiFiClientSecure& client, const String& host,
               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
   if (!client.connect(cache.ip, 443, host.c_str(), kSpotifyCaBundle, nullptr,
                       nullptr)) {
+    // under critical heap, do not build error strings or log lines; that is
+    // where the failing handshake used to take the device down
+    if (ESP.getFreeHeap() < 8192 || ESP.getMaxAllocHeap() < 2048) {
+      cache.valid = false;
+      error = "low memory";
+      return false;
+    }
     // keep the resolved address for the error report before invalidating
     cache.valid = false;
     char tls_buf[128] = {0};
