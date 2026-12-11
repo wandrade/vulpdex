@@ -160,13 +160,9 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   char msg[160];
   vsnprintf(msg, sizeof(msg), fmt, ap);
 
-  // low-memory policy is silent; DEBUG/INFO are dropped at the source, except
-  // the API timing and per-task memory telemetry the user asked to keep all day
+  // low-memory policy is silent; DEBUG/INFO are dropped at the source
   const bool low_now = lowMemoryMode();
-  const bool essential =
-      strcmp(tag, "API") == 0 || strcmp(tag, "TASK") == 0;
-  if (low_now && !essential &&
-      (level == LogLevel::Debug || level == LogLevel::Info)) {
+  if (low_now && (level == LogLevel::Debug || level == LogLevel::Info)) {
     return;
   }
   // shrink the live window first under pressure; the 10+10 cache is untouched
@@ -195,11 +191,8 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
           strncmp(tag, entry.tag, sizeof(entry.tag)) == 0 &&
           strncmp(msg, entry.msg, sizeof(entry.msg)) == 0 &&
           now - entry.ms < kRateLimitMs) {
-        // never suppress the API/TASK telemetry, even when values repeat
-        if (!essential) {
-          ++repeated_dropped_;
-          return;
-        }
+        ++repeated_dropped_;
+        return;
       }
     }
     RateEntry& slot = rate_[rate_next_];

@@ -204,8 +204,6 @@ class PlaybackController : public DeviceSourceProvider,
   bool userIntentPending() const;
   void onTransportResult(bool ok);
   uint32_t pollIntervalMs() const;
-  // true when the next player poll was asked for by a state change
-  bool poll_from_change_ = false;
   void flushDeferredWrites();
 
   // periodic work driven by loop

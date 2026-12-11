@@ -1330,28 +1330,6 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
   last_result_error_ = result.error;
   last_result_ms_ = millis();
 
-  // one line per API call: trigger, queue wait, HTTP exchange, parse time and
-  // how long the apply waited for the owner loop
-  {
-    const uint32_t apply_wait =
-        result.ready_ms != 0 ? millis() - result.ready_ms : 0;
-    const uint32_t parse_ms =
-        result.duration_ms > result.http_ms ? result.duration_ms - result.http_ms
-                                            : 0;
-    const uint32_t total =
-        result.queue_ms + result.duration_ms + apply_wait;
-    log_->info("API",
-               "%s %s q=%lu http=%lu parse=%lu apply=%lu total=%lu st=%d %s",
-               opName(result.op),
-               result.from_change ? "change" : "timer",
-               static_cast<unsigned long>(result.queue_ms),
-               static_cast<unsigned long>(result.http_ms),
-               static_cast<unsigned long>(parse_ms),
-               static_cast<unsigned long>(apply_wait),
-               static_cast<unsigned long>(total), result.status,
-               result.ok ? "ok" : "failed");
-  }
-
   if (!result.ok && result.transport && result.status == 429) {
     noteRateLimit(result.retry_after);
   }
@@ -1912,11 +1890,6 @@ bool PlaybackController::requestPlayer() {
   if (request_pending_ || spotify_->busy()) {
     return false;
   }
-  // a poll demanded by a command or state change is tagged as a change; the
-  // periodic cadence stays a timer poll
-  const bool from_change = poll_from_change_;
-  poll_from_change_ = false;
-  spotify_->setNextChange(from_change);
   if (!spotify_->startFetchPlayer()) {
     return false;
   }
@@ -2443,7 +2416,6 @@ void PlaybackController::requestImmediatePoll() {
   StateGuard guard(__FILE__, __LINE__);
   next_poll_ms_ = 0;
   have_polled_ = false;
-  poll_from_change_ = true;
 }
 
 void PlaybackController::maybePoll() {

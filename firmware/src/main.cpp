@@ -6009,42 +6009,6 @@ void loop() {
   // service the heap floor every second
   MemoryGuard::loop();
 
-  // log every task's stack high-water mark once a minute so the whole day is
-  // captured: used = stack size minus the lowest free stack ever seen
-  {
-    static uint32_t last_task_log_ms = 0;
-    const uint32_t task_now = millis();
-    if (last_task_log_ms == 0 ||
-        task_now - last_task_log_ms >= 60000UL) {
-      last_task_log_ms = task_now;
-      const unsigned main_size = CONFIG_ARDUINO_LOOP_STACK_SIZE;
-      const unsigned main_free = uxTaskGetStackHighWaterMark(nullptr);
-      const unsigned reader_free =
-          reader_task != nullptr ? uxTaskGetStackHighWaterMark(reader_task) : 0;
-      const unsigned web_free =
-          web_task != nullptr ? uxTaskGetStackHighWaterMark(web_task) : 0;
-      const unsigned led_free =
-          led_task != nullptr ? uxTaskGetStackHighWaterMark(led_task) : 0;
-      const unsigned spotify_free = spotify.workerStackFree();
-      Log.info("TASK",
-               "max used main=%lu/%lu reader=%lu/%lu web=%lu/%lu led=%lu/%lu "
-               "spotify=%lu/%lu heap=%lu/%lu",
-               static_cast<unsigned long>(main_size - main_free),
-               static_cast<unsigned long>(main_size),
-               static_cast<unsigned long>(kReaderTaskStack - reader_free),
-               static_cast<unsigned long>(kReaderTaskStack),
-               static_cast<unsigned long>(kWebTaskStack - web_free),
-               static_cast<unsigned long>(kWebTaskStack),
-               static_cast<unsigned long>(kLedTaskStack - led_free),
-               static_cast<unsigned long>(kLedTaskStack),
-               static_cast<unsigned long>(spotify.workerStackSize() -
-                                          spotify_free),
-               static_cast<unsigned long>(spotify.workerStackSize()),
-               static_cast<unsigned long>(ESP.getFreeHeap()),
-               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
-    }
-  }
-
   // record the loop duration for the watchdog budget
   const uint32_t loop_elapsed = millis() - loop_started;
   main_loop_last_ms = loop_elapsed;
