@@ -882,7 +882,7 @@ void PlaybackController::adoptVolume(int percent) {
     percent = 100;
   }
   const float level = static_cast<float>(percent) / 100.0f;
-  if (level == config_->config().stored_volume) {
+  if (level == config_->config().storedVolumeLevel()) {
     return;
   }
   // update RAM under the lock; the NVS write runs in flushDeferredWrites
@@ -1222,7 +1222,7 @@ void PlaybackController::flushDeferredWrites() {
     save_record_pending_ = false;
     save_volume = volume_save_pending_;
     volume_save_pending_ = false;
-    volume = config_->config().stored_volume;
+    volume = config_->config().storedVolumeLevel();
   }
   if (save) {
     saveLastPlayed();
@@ -3065,7 +3065,7 @@ bool PlaybackController::volumeStep(float delta) {
     return false;
   }
   // latch the stored level; it is sent as soon as a target is available
-  float level = config_->config().stored_volume;
+  float level = config_->config().storedVolumeLevel();
   if (level < 0.0f) {
     level = 0.0f;
   }
@@ -3750,7 +3750,7 @@ void PlaybackController::appendStatusJson(String& out) {
   appendEscaped(out, current_.repeat);
   // stored volume and poll timing
   out += "\"},\"stored_volume\":";
-  out += String(config_->config().stored_volume, 2);
+  out += String(config_->config().storedVolumeLevel(), 2);
   out += ",\"poll_ms\":";
   out += static_cast<unsigned long>(pollIntervalMs());
   out += ",\"last_poll_ms\":";

@@ -57,7 +57,11 @@ struct DeviceConfig {
   char device[3] = "";
   uint8_t play_mode = 0;
   uint8_t led_brightness = 20;
-  float stored_volume = 0.5f;
+  // stored as whole percent: 1% steps are enough for the volume ramp
+  uint8_t stored_volume = 50;
+  float storedVolumeLevel() const {
+    return static_cast<float>(stored_volume) / 100.0f;
+  }
   bool shuffle = false;
   uint8_t repeat = 0;
   bool web_pin_enabled = false;

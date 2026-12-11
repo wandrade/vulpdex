@@ -272,7 +272,11 @@ void ConfigStore::loadExisting() {
   copyString(config_.device, sizeof(config_.device), prefs_.getString("device", ""));
   config_.play_mode = prefs_.getUChar("play_mode", 0);
   config_.led_brightness = prefs_.getUChar("led_brightness", 20);
-  config_.stored_volume = prefs_.getFloat("stored_volume", 0.5f);
+  {
+    const float level = prefs_.getFloat("stored_volume", 0.5f);
+    config_.stored_volume =
+        static_cast<uint8_t>(level * 100.0f + 0.5f);
+  }
   config_.shuffle = prefs_.getBool("shuffle", false);
   config_.repeat = prefs_.getUChar("repeat", 0);
   config_.web_pin_enabled = prefs_.getBool("web_pin_enabled", false);
@@ -298,8 +302,8 @@ void ConfigStore::loadExisting() {
       config_.led_count > LedConfig::kMaxCount) {
     config_.led_count = LedConfig::kDefaultCount;
   }
-  if (config_.stored_volume < 0.0f || config_.stored_volume > 1.0f) {
-    config_.stored_volume = 0.5f;
+  if (config_.stored_volume > 100) {
+    config_.stored_volume = 50;
   }
   if (config_.repeat > 2) {
     config_.repeat = 0;
@@ -337,7 +341,7 @@ bool ConfigStore::writeDefaults() {
   ok = putOptionalString(prefs_, "device", config_.device) && ok;
   ok = prefs_.putUChar("play_mode", config_.play_mode) && ok;
   ok = prefs_.putUChar("led_brightness", config_.led_brightness) && ok;
-  ok = prefs_.putFloat("stored_volume", config_.stored_volume) && ok;
+  ok = prefs_.putFloat("stored_volume", config_.storedVolumeLevel()) && ok;
   ok = prefs_.putBool("shuffle", config_.shuffle) && ok;
   ok = prefs_.putUChar("repeat", config_.repeat) && ok;
   ok = prefs_.putBool("web_pin_enabled", config_.web_pin_enabled) && ok;
@@ -447,10 +451,13 @@ bool ConfigStore::setStoredVolume(float value) {
   if (value < 0.0f || value > 1.0f) {
     return false;
   }
-  config_.stored_volume = value;
+  const uint8_t percent =
+      static_cast<uint8_t>(value * 100.0f + 0.5f);
+  config_.stored_volume = percent;
   ++revision_;
   return ready_ && NvsGuard::allowWrite(log_, kNamespace, "stored_volume") &&
-         prefs_.putFloat("stored_volume", value);
+         prefs_.putFloat("stored_volume",
+                         static_cast<float>(percent) / 100.0f);
 }
 
 // update brightness without an nvs write during a ramp
@@ -816,7 +823,8 @@ void ConfigStore::logSummary() const {
             static_cast<unsigned>(config_.play_mode),
             static_cast<unsigned>(config_.led_brightness),
             static_cast<unsigned>(config_.led_count),
-            static_cast<double>(config_.stored_volume), config_.shuffle ? 1 : 0,
+            static_cast<double>(config_.storedVolumeLevel()),
+            config_.shuffle ? 1 : 0,
             static_cast<unsigned>(config_.repeat),
             config_.web_pin_enabled ? 1 : 0,
             static_cast<unsigned long>(boot_count_), defaults_written_ ? 1 : 0,

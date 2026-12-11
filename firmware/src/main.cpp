@@ -728,7 +728,7 @@ void handleVersion() {
            selections.user().c_str(), selections.device().c_str(),
            static_cast<unsigned>(cfg.play_mode),
            static_cast<unsigned>(cfg.led_brightness),
-           static_cast<double>(cfg.stored_volume), boolJson(cfg.shuffle),
+           static_cast<double>(cfg.storedVolumeLevel()), boolJson(cfg.shuffle),
            static_cast<unsigned>(cfg.repeat), boolJson(littlefs_mounted),
            static_cast<unsigned long>(littlefs_mounted ? LittleFS.totalBytes() : 0),
            static_cast<unsigned long>(littlefs_mounted ? LittleFS.usedBytes() : 0),
@@ -2706,7 +2706,7 @@ void appendSettingsFields(String& body) {
   body += ",\"led_progress_bar\":";
   body += boolJson(cfg.led_progress_bar);
   body += ",\"stored_volume\":";
-  body += String(cfg.stored_volume, 2);
+  body += String(cfg.storedVolumeLevel(), 2);
   body += ",\"shuffle\":";
   body += boolJson(cfg.shuffle);
   body += ",\"repeat\":";
@@ -3207,7 +3207,7 @@ void handleSettingsPut() {
   }
   if (values.has_stored_volume) {
     appendAppliedString(body, first, "stored_volume",
-                        String(config.config().stored_volume, 2));
+                        String(config.config().storedVolumeLevel(), 2));
   }
   if (values.has_shuffle) {
     appendAppliedBool(body, first, "shuffle", config.config().shuffle);
@@ -3470,7 +3470,7 @@ String buildConfigDocument() {
   out += ",\"led_progress_bar\":";
   out += boolJson(cfg.led_progress_bar);
   out += ",\"stored_volume\":";
-  out += String(cfg.stored_volume, 2);
+  out += String(cfg.storedVolumeLevel(), 2);
   out += ",\"shuffle\":";
   out += boolJson(cfg.shuffle);
   out += ",\"repeat\":";

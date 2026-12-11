@@ -44,7 +44,8 @@ class TestDeviceSourceProvider : public DeviceSourceProvider {
 
 // one user slot with spotify account and display label
 struct UserRecord {
-  char account[48] = "";
+  // 18 characters plus the terminator
+  char account[19] = "";
   char label[24] = "";
   bool used() const { return account[0] != '\0' || label[0] != '\0'; }
 };
@@ -54,7 +55,7 @@ struct DeviceRecord {
   // Spotify device names are short; 64 chars leaves ample room for matching
   char source[64] = "";
   char alias[24] = "";
-  uint32_t last_seen_day = 0;
+  uint16_t last_seen_day = 0;
   bool used() const { return source[0] != '\0'; }
   const char* displayName() const { return alias[0] != '\0' ? alias : source; }
 };
@@ -72,8 +73,8 @@ struct RegistryFieldResult {
 // owns the user and device slots, nvs storage and refresh policy
 class Registries {
  public:
-  static constexpr int kUserCount = 12;
-  static constexpr int kDeviceCount = 24;
+  static constexpr int kUserCount = 5;
+  static constexpr int kDeviceCount = 16;
   static constexpr uint32_t kRetentionDays = 14;
   static constexpr uint32_t kRefreshMs = 30000;
 

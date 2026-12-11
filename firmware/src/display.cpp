@@ -404,7 +404,7 @@ void DisplayService::captureInputs(uint32_t now) {
 
   const DeviceConfig cfg = config_->config();
   in.led_brightness = cfg.led_brightness;
-  in.stored_volume = cfg.stored_volume;
+  in.stored_volume = cfg.storedVolumeLevel();
   in.repeat = cfg.repeat;
 
   in.reader_revision = reader_->revision();
@@ -2581,9 +2581,9 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += ",\"ramp\":";
   out += volume_ramp_ ? "true" : "false";
   out += ",\"value\":";
-  out += String(config_->config().stored_volume, 3);
+  out += String(config_->config().storedVolumeLevel(), 3);
   {
-    float level = config_->config().stored_volume;
+    float level = config_->config().storedVolumeLevel();
     if (isnan(level)) level = 0.5f;
     if (level < 0.0f) level = 0.0f;
     if (level > 1.0f) level = 1.0f;

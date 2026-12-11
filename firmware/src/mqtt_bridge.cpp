@@ -958,7 +958,7 @@ String& MqttBridge::stateJson() {
   playback_->appendStatusJson(out);
 
   out += ",\"volume\":{\"stored\":";
-  out += String(cfg.stored_volume, 2);
+  out += String(cfg.storedVolumeLevel(), 2);
   out += "}";
 
   out += ",\"led\":";

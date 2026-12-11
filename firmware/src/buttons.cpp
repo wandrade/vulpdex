@@ -393,7 +393,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
     case ButtonId::Backward:
     case ButtonId::Forward:
       if (volume_ramp_active_) {
-        config_->setStoredVolume(config_->config().stored_volume);
+        config_->setStoredVolume(config_->config().storedVolumeLevel());
       }
       volume_ramp_active_ = false;
       display_->setVolumeRampActive(false);
@@ -675,7 +675,7 @@ void ButtonService::startVolumeRamp(int direction, uint32_t now) {
   display_->setVolumeRampActive(true);
   log_->debug("BTN", "volume ramp %s starts at %.2f (0.02 per 200 ms)",
              direction > 0 ? "up" : "down",
-             static_cast<double>(config_->config().stored_volume));
+             static_cast<double>(config_->config().storedVolumeLevel()));
 }
 
 // step volume while the ramp is active
@@ -691,7 +691,7 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   }
   if (!sink_->hasTarget()) {
     // persist the reached value and latch it for the next target
-    config_->setStoredVolume(config_->config().stored_volume);
+    config_->setStoredVolume(config_->config().storedVolumeLevel());
     sink_->volumeStep(0.0f);
     volume_ramp_active_ = false;
     display_->setVolumeRampActive(false);
@@ -712,7 +712,7 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   volume_ramp_steps_++;
   last_volume_step_ms_ = now;
 
-  float level = config_->config().stored_volume +
+  float level = config_->config().storedVolumeLevel() +
                 static_cast<float>(volume_ramp_direction_) * kVolumeStep;
   if (level < 0.0f) {
     level = 0.0f;
@@ -882,7 +882,7 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   body += ",\"led_brightness\":";
   body += static_cast<unsigned>(config_->config().led_brightness);
   body += ",\"stored_volume\":";
-  body += String(config_->config().stored_volume, 2);
+  body += String(config_->config().storedVolumeLevel(), 2);
   body += ",\"volume_ramp\":{\"active\":";
   body += (volume_ramp_active_ ? "true" : "false");
   body += ",\"direction\":";
