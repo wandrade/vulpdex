@@ -13,7 +13,10 @@ namespace {
 constexpr uint32_t kLowFreeBytes = 24576;
 constexpr uint32_t kLowLargestBytes = 16384;
 constexpr uint32_t kRecoverFreeBytes = 32768;
-constexpr uint32_t kRecoverLargestBytes = 24576;
+// the TLS arena leaves the largest block in the 16-22 KB band, so a 24 KB
+// recovery gate kept the log buffers released forever; 18 KB restores them
+// while staying above the 16 KB low floor
+constexpr uint32_t kRecoverLargestBytes = 18432;
 constexpr uint8_t kMaxEvictions = 4;
 
 LogService* g_log = nullptr;

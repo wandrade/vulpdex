@@ -37,16 +37,13 @@ void LogService::begin(unsigned long baud) {
   }
 }
 
-// one heap arena backs the live buffer, both caches and the rate history
+// one static arena backs the live buffer, both caches and the rate history
 bool LogService::ensureBuffers() {
   if (arena_ != nullptr) {
     return true;
   }
-  void* raw = malloc(kArenaBytes);
-  if (raw == nullptr) {
-    return false;
-  }
-  memset(raw, 0, kArenaBytes);
+  void* raw = arena_storage_;
+  memset(raw, 0, sizeof(arena_storage_));
   char* cursor = static_cast<char*>(raw);
   live_ = cursor;
   cursor += kLiveSize;
@@ -65,29 +62,17 @@ bool LogService::ensureBuffers() {
   return true;
 }
 
-// release log memory first under real heap pressure
+// the arena is static, so there is no heap to give back and no reason to
+// shrink the window: keep it full so a poller can capture every line
 void LogService::releaseMemory() {
   StateGuard guard(__FILE__, __LINE__);
-  if (arena_ == nullptr) {
-    return;
-  }
-  free(arena_);
-  arena_ = nullptr;
-  live_ = nullptr;
-  warn_cache_ = nullptr;
-  error_cache_ = nullptr;
-  rate_ = nullptr;
-  start_ = 0;
-  len_ = 0;
   limit_ = kLiveSize;
-  warn_count_ = warn_next_ = 0;
-  error_count_ = error_next_ = 0;
-  rate_next_ = 0;
 }
 
 void LogService::restoreMemory() {
   StateGuard guard(__FILE__, __LINE__);
   ensureBuffers();
+  limit_ = kLiveSize;
 }
 
 const char* LogService::levelName(LogLevel level) {
@@ -175,9 +160,13 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   char msg[160];
   vsnprintf(msg, sizeof(msg), fmt, ap);
 
-  // low-memory policy is silent; DEBUG/INFO are dropped at the source
+  // low-memory policy is silent; DEBUG/INFO are dropped at the source, except
+  // the API timing and per-task memory telemetry the user asked to keep all day
   const bool low_now = lowMemoryMode();
-  if (low_now && (level == LogLevel::Debug || level == LogLevel::Info)) {
+  const bool essential =
+      strcmp(tag, "API") == 0 || strcmp(tag, "TASK") == 0;
+  if (low_now && !essential &&
+      (level == LogLevel::Debug || level == LogLevel::Info)) {
     return;
   }
   // shrink the live window first under pressure; the 10+10 cache is untouched
@@ -206,8 +195,11 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
           strncmp(tag, entry.tag, sizeof(entry.tag)) == 0 &&
           strncmp(msg, entry.msg, sizeof(entry.msg)) == 0 &&
           now - entry.ms < kRateLimitMs) {
-        ++repeated_dropped_;
-        return;
+        // never suppress the API/TASK telemetry, even when values repeat
+        if (!essential) {
+          ++repeated_dropped_;
+          return;
+        }
       }
     }
     RateEntry& slot = rate_[rate_next_];

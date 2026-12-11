@@ -76,6 +76,13 @@ struct SpotifyResult {
   int retry_after = 0;
   // wall time spent in the worker for this operation
   uint32_t duration_ms = 0;
+  // timing breakdown: queue wait, HTTP exchange, and the moment the worker
+  // finished so the owner loop can measure how long the apply waited
+  uint32_t queue_ms = 0;
+  uint32_t http_ms = 0;
+  uint32_t ready_ms = 0;
+  // true when the request came from a state change rather than a timer
+  bool from_change = false;
   // generation of the authorize request this result belongs to
   uint32_t seq = 0;
   String error;
@@ -183,6 +190,8 @@ class SpotifyClient {
   bool startSetVolume(const String& device_id, int percent);
   bool startSetShuffle(const String& device_id, bool on);
   bool startSetRepeat(const String& device_id, const String& state);
+  // tag the next queued request as caused by a state change, not a timer
+  void setNextChange(bool change) { next_from_change_ = change; }
 
 
 
@@ -197,7 +206,7 @@ class SpotifyClient {
   // build json for the config and state endpoints  
   // login callback redirect
   static constexpr const char* kRedirectUri =
-      "https://wandrade.github.io/vulpdex/spotify-callback.html";
+      "https://wandrade.github.io/jukify/spotify-callback.html";
   bool beginAuthorization(const String& device_url, String& url, String& error);
   bool validateAuthorizationState(const String& state, String& device_url,
                                   String& error);
@@ -249,6 +258,8 @@ class SpotifyClient {
     int number = 0;
     bool flag = false;
     uint32_t seq = 0;
+    uint32_t queued_ms = 0;
+    bool from_change = false;
 
     // jobs are allocated with malloc plus placement construction; the
     // matching delete frees with free()
@@ -441,6 +452,9 @@ class SpotifyClient {
   volatile bool cancel_poll_ = false;
   volatile uint32_t last_op_ms_ = 0;
   volatile uint32_t polls_cancelled_ = 0;
+  // request timing: origin tag for the next job and the last HTTP exchange
+  bool next_from_change_ = false;
+  volatile uint32_t last_http_ms_ = 0;
   SpotifyResult result_;
   SpotifyResult auth_result_;
   Snapshot snapshot_;

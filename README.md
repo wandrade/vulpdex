@@ -1,8 +1,8 @@
-# Vulpdex
+# Jukify
 
-![Vulpdex](docs/vulpdex-logo.png)
+![Jukify](docs/jukify-logo.png)
 
-Vulpdex is a self-contained ESP32-C3 Spotify jukebox. An RFID cartridge sits on a
+Jukify is a self-contained ESP32-C3 Spotify jukebox. An RFID cartridge sits on a
 PN532 reader, the firmware maps it to a Spotify playlist or command, and playback
 runs on a Spotify Connect device. The box owns its web interface, display, LED
 strip, buttons and configuration. Home Assistant is optional through MQTT.

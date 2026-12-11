@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Vulpdex Spotify login</title>
+<title>Jukify Spotify login</title>
 <style>
 :root{color-scheme:light dark}
 body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;max-width:640px;margin:48px auto;padding:0 18px}
@@ -14,7 +14,7 @@ p{overflow-wrap:anywhere}
 </style>
 </head>
 <body>
-<h1>Vulpdex Spotify login</h1>
+<h1>Jukify Spotify login</h1>
 <p id="status">Finishing the Spotify login...</p>
 <p><a id="fallback" href="#" hidden>Continue to the device</a></p>
 <script>
@@ -44,12 +44,12 @@ p{overflow-wrap:anywhere}
 
   if (error) {
     fail(error === 'access_denied'
-      ? 'Spotify login was cancelled. You can close this page and try again from the Vulpdex Spotify tab.'
-      : 'Spotify login failed: ' + error + '. Return to Vulpdex and try again.');
+      ? 'Spotify login was cancelled. You can close this page and try again from the Jukify Spotify tab.'
+      : 'Spotify login failed: ' + error + '. Return to Jukify and try again.');
     return;
   }
   if (!code || !state) {
-    fail('This page is missing the Spotify authorization code or state. Start the login again from the Vulpdex Spotify tab.');
+    fail('This page is missing the Spotify authorization code or state. Start the login again from the Jukify Spotify tab.');
     return;
   }
 
@@ -57,7 +57,7 @@ p{overflow-wrap:anywhere}
   try {
     decoded = JSON.parse(base64UrlDecode(state));
   } catch (e) {
-    fail('The login state could not be read. Start the login again from the Vulpdex Spotify tab.');
+    fail('The login state could not be read. Start the login again from the Jukify Spotify tab.');
     return;
   }
   const device = decoded && typeof decoded.d === 'string' ? decoded.d : '';
@@ -68,7 +68,7 @@ p{overflow-wrap:anywhere}
     deviceUrl = null;
   }
   if (!deviceUrl || deviceUrl.protocol !== 'http:') {
-    fail('The login state does not contain a valid device address. Start the login again from the Vulpdex Spotify tab.');
+    fail('The login state does not contain a valid device address. Start the login again from the Jukify Spotify tab.');
     return;
   }
   const host = deviceUrl.hostname.toLowerCase();
@@ -81,7 +81,7 @@ p{overflow-wrap:anywhere}
     }
   }
   if (!privateHost) {
-    fail('The login state points to an address that is not a private LAN device. Vulpdex only redirects to 10.x, 172.16-31.x, 192.168.x or *.local addresses.');
+    fail('The login state points to an address that is not a private LAN device. Jukify only redirects to 10.x, 172.16-31.x, 192.168.x or *.local addresses.');
     return;
   }
 

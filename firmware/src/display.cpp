@@ -1592,7 +1592,7 @@ void DisplayService::renderSplash() {
   const uint8_t* url_font = textWidth(kFont10, url) > kWidth ? kFont8 : kFont10;
   textTopCenter(18, kFont10, host);
   textTopCenter(34, url_font, url);
-  textTopCenter(50, kFont8, String("v") + VULPDEX_VERSION);
+  textTopCenter(50, kFont8, String("v") + JUKIFY_VERSION);
 }
 
 // animated connection lost notice: spinner only, no logo or caption
@@ -2616,7 +2616,7 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += "\",\"ip\":\"";
   appendEscaped(out, network_->ip());
   out += "\",\"version\":\"";
-  appendEscaped(out, String("v") + VULPDEX_VERSION);
+  appendEscaped(out, String("v") + JUKIFY_VERSION);
   out += "\",\"line_ys\":[20,38,52]}";
   // link down screen
   out += ",\"link_down\":{\"active\":";

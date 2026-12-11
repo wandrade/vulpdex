@@ -11,7 +11,10 @@ namespace MemoryGuard {
 
 // a hard floor for optional work: below this, defer or drop allocations
 constexpr uint32_t kOptionalMinFree = 16384;
-constexpr uint32_t kOptionalMinLargest = 8192;
+// 8 KB rejected the small device-list parse while 28 KB of heap was free and
+// only the largest contiguous block was short; 6 KB still protects the big
+// allocations without blocking routine API parsing
+constexpr uint32_t kOptionalMinLargest = 6144;
 
 void begin(LogService& log);
 void loop();

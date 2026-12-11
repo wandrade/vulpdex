@@ -310,7 +310,7 @@ String MqttBridge::topicId() const {
 
 String MqttBridge::topic(const char* suffix) const {
   // build a full topic path
-  String out = "vulpdex/";
+  String out = "jukify/";
   out += topicId();
   out += '/';
   out += suffix;
@@ -927,7 +927,7 @@ String& MqttBridge::stateJson() {
   out += "{\"id\":\"";
   out += identity_->deviceName();
   out += "\",\"version\":\"";
-  out += VULPDEX_VERSION;
+  out += JUKIFY_VERSION;
   out += "\",\"uptime\":";
   out += static_cast<unsigned long>(millis() / 1000);
 
@@ -1325,13 +1325,13 @@ bool MqttBridge::publishDiscovery() {
   CrashBreadcrumb::Guard crumb("mqtt_discovery", "mqtt");
   bool ok = true;
   // describe the device for home assistant
-  const String node = String("vulpdex_") + identity_->suffixLower();
-  const String prefix = String("vulpdex/") + identity_->suffixLower() + "/";
+  const String node = String("jukify_") + identity_->suffixLower();
+  const String prefix = String("jukify/") + identity_->suffixLower() + "/";
   String device = "\"dev\":{\"ids\":[\"";
   device += node;
-  device += "\"],\"name\":\"Vulpdex ";
+  device += "\"],\"name\":\"Jukify ";
   device += identity_->suffixUpper();
-  device += "\",\"mf\":\"Vulpdex\",\"mdl\":\"ESP32-C3\"},\"avty_t\":\"";
+  device += "\",\"mf\":\"Jukify\",\"mdl\":\"ESP32-C3\"},\"avty_t\":\"";
   device += prefix;
   device += "availability\",\"pl_avail\":\"online\",\"pl_not_avail\":\"offline\"";
 
@@ -1403,7 +1403,7 @@ bool MqttBridge::publishDiscovery() {
 }
 
 void MqttBridge::clearDiscovery() {
-  const String node = String("vulpdex_") + identity_->suffixLower();
+  const String node = String("jukify_") + identity_->suffixLower();
   static const char* kPaths[] = {"button/x/play",   "button/x/pause",
                                  "button/x/next",   "button/x/previous",
                                  "number/x/volume", "sensor/x/tags",

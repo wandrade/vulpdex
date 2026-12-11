@@ -9,7 +9,8 @@
 #include "version.h"
 
 namespace {
-// nvs namespace names
+// nvs namespace names. The config namespace keeps its original internal name
+// so the rebrand does not orphan the stored settings on existing devices.
 constexpr const char* kNamespace = "vulpdex";
 
 
@@ -29,7 +30,7 @@ const char* const kPaletteKeys[LedConfig::kAnimationCount][2] = {
 
 // namespaces cleared by a factory reset
 const char* const kAllNamespaces[] = {
-    "vulpdex", "jukeslot", "net", "mqtt", "slots", "users",
+    "jukify", "jukeslot", "net", "mqtt", "slots", "users",
     "devices", "sel",      "counters", "spotify", "utok", "last"};
 constexpr size_t kAllNamespaceCount =
     sizeof(kAllNamespaces) / sizeof(kAllNamespaces[0]);
@@ -166,7 +167,7 @@ bool ConfigStore::begin() {
       NvsGuard::logWriteFailure(log_, kNamespace, "boot", sizeof(uint32_t),
                                 boot_written);
     }
-    prefs_.putString("version", VULPDEX_VERSION);
+    prefs_.putString("version", JUKIFY_VERSION);
   } else {
     log_.warn("NVS", "boot counter not persisted; continuing in RAM");
   }
@@ -260,7 +261,7 @@ bool ConfigStore::migrateLegacyNamespace() {
 
   log_.info("NVS",
             "one-time migration: copied %u keys from legacy 'jukeslot' to "
-            "'vulpdex'; legacy namespace left untouched",
+            "'jukify'; legacy namespace left untouched",
             copied);
   return true;
 }
@@ -669,7 +670,7 @@ bool ConfigStore::clearNetwork() {
     network_ = NetworkConfig();
     ++revision_;
   }
-  log_.info("NVS", "net namespace cleared, vulpdex settings untouched");
+  log_.info("NVS", "net namespace cleared, jukify settings untouched");
   return true;
 }
 

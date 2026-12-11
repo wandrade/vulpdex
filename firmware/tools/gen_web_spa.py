@@ -47,7 +47,7 @@ def generate():
     
     
     # inline the logo image
-    logo_path = os.path.join(project_dir, "src", "vulpdex-logo.png")
+    logo_path = os.path.join(project_dir, "src", "jukify-logo.png")
     with open(logo_path, "rb") as handle:
         logo_png = handle.read()
     logo_uri = ("data:image/png;base64," +
@@ -57,7 +57,7 @@ def generate():
     html = html.replace(b"@@LOGO@@", logo_uri.encode("ascii"))
 
     # inline the icon image
-    icon_path = os.path.join(project_dir, "src", "vulpdex-icon.png")
+    icon_path = os.path.join(project_dir, "src", "jukify-icon.png")
     with open(icon_path, "rb") as handle:
         icon_png = handle.read()
     icon_uri = ("data:image/png;base64," +

@@ -13,11 +13,11 @@ set -euo pipefail
 # resolve repo root, serial port and device host
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 PORT="${PIO_PORT:-/dev/ttyACM0}"
-HOST="${VULPDEX_OTA_HOST:-${JUKESLOT_OTA_HOST:-}}"
+HOST="${JUKIFY_OTA_HOST:-${JUKESLOT_OTA_HOST:-}}"
 
 # require the device address
 [[ -n "$HOST" ]] || {
-  printf 'ota.sh: set VULPDEX_OTA_HOST to the device IP\n' >&2
+  printf 'ota.sh: set JUKIFY_OTA_HOST to the device IP\n' >&2
   exit 1
 }
 
@@ -25,8 +25,8 @@ HOST="${VULPDEX_OTA_HOST:-${JUKESLOT_OTA_HOST:-}}"
 
 
 # start a serial keepalive so the device stays awake during ota
-KEEPALIVE_SECONDS="${VULPDEX_OTA_KEEPALIVE_SECONDS:-300}"
-KEEPALIVE="vulpdex-ota-keepalive-$$"
+KEEPALIVE_SECONDS="${JUKIFY_OTA_KEEPALIVE_SECONDS:-300}"
+KEEPALIVE="jukify-ota-keepalive-$$"
 # stop the keepalive container on exit
 cleanup() {
   podman rm -f "$KEEPALIVE" >/dev/null 2>&1 || true
@@ -54,7 +54,7 @@ sleep 12
 
 
 # build the ota firmware locally
-VULPDEX_OTA_HOST="$HOST" "$ROOT/firmware/tools/pio.sh" run -e ota
+JUKIFY_OTA_HOST="$HOST" "$ROOT/firmware/tools/pio.sh" run -e ota
 
 # read the ota password from secrets
 PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+/ {print $2; exit}' "$ROOT/firmware/secrets.h")"
@@ -67,6 +67,6 @@ PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+
 python3 "$ROOT/firmware/tools/espota_long.py" \
   -i "$HOST" \
   -p 3232 \
-  -P "${VULPDEX_OTA_HOST_PORT:-54322}" \
+  -P "${JUKIFY_OTA_HOST_PORT:-54322}" \
   -a "$PASSWORD" \
   -f "$ROOT/firmware/.pio/build/ota/firmware.bin" "$@"

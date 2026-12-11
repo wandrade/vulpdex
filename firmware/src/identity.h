@@ -27,7 +27,7 @@ class Identity {
   char mac_[18] = "00:00:00:00:00:00";
   char suffixUpper_[7] = "000000";
   char suffixLower_[7] = "000000";
-  char name_[24] = "vulpdex-000000";
-  char hostname_[24] = "vulpdex-000000";
-  char apSsid_[24] = "vulpdex-000000";
+  char name_[24] = "jukify-000000";
+  char hostname_[24] = "jukify-000000";
+  char apSsid_[24] = "jukify-000000";
 };

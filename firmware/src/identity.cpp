@@ -12,9 +12,9 @@ void Identity::begin(LogService& log) {
   snprintf(mac_, sizeof(mac_), "%02X:%02X:%02X:%02X:%02X:%02X",
            mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
 
-#ifdef VULPDEX_SUFFIX
+#ifdef JUKIFY_SUFFIX
   // use the build override when one is set
-  snprintf(suffixUpper_, sizeof(suffixUpper_), "%s", VULPDEX_SUFFIX);
+  snprintf(suffixUpper_, sizeof(suffixUpper_), "%s", JUKIFY_SUFFIX);
 #else
 
 
@@ -33,9 +33,9 @@ void Identity::begin(LogService& log) {
   }
 
   // derive the product, host and access point names
-  snprintf(name_, sizeof(name_), "vulpdex-%s", suffixLower_);
-  snprintf(hostname_, sizeof(hostname_), "vulpdex-%s", suffixLower_);
-  snprintf(apSsid_, sizeof(apSsid_), "vulpdex-%s", suffixLower_);
+  snprintf(name_, sizeof(name_), "jukify-%s", suffixLower_);
+  snprintf(hostname_, sizeof(hostname_), "jukify-%s", suffixLower_);
+  snprintf(apSsid_, sizeof(apSsid_), "jukify-%s", suffixLower_);
 
   // report the identity once at boot
   log.info("IDENT", "MAC %s suffix %s name %s", mac_, suffixUpper_, name_);

@@ -38,11 +38,11 @@ PODMAN_ENV=()
 SECRETS_FILE="${ROOT}/firmware/secrets.h"
 if [[ -f "$SECRETS_FILE" ]]; then
   OTA_PASSWORD="$(awk -F'"' '/^[[:space:]]*#define[[:space:]]+OTA_PASSWORD[[:space:]]+"/ {print $2; exit}' "$SECRETS_FILE")"
-  [[ -n "$OTA_PASSWORD" ]] && PODMAN_ENV+=(-e "VULPDEX_OTA_PASSWORD=${OTA_PASSWORD}")
+  [[ -n "$OTA_PASSWORD" ]] && PODMAN_ENV+=(-e "JUKIFY_OTA_PASSWORD=${OTA_PASSWORD}")
 fi
 # pass the resolved ota host
-OTA_HOST="${VULPDEX_OTA_HOST:-${JUKESLOT_OTA_HOST:-vulpdex-60.local}}"
-PODMAN_ENV+=(-e "VULPDEX_OTA_HOST=${OTA_HOST}")
+OTA_HOST="${JUKIFY_OTA_HOST:-${JUKESLOT_OTA_HOST:-jukify-60.local}}"
+PODMAN_ENV+=(-e "JUKIFY_OTA_HOST=${OTA_HOST}")
 
 # check that the serial port exists and is writable
 [[ -e "$PORT" ]] || { printf 'pio.sh: %s not found\n' "$PORT" >&2; exit 1; }

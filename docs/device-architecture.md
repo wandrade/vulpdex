@@ -1,6 +1,6 @@
 # Device architecture
 
-Vulpdex runs on an ESP32-C3 with 4 MB flash and a single core. The firmware is
+Jukify runs on an ESP32-C3 with 4 MB flash and a single core. The firmware is
 an Arduino-ESP32 2.x application built with PlatformIO. FreeRTOS supplies the
 task split, but the device has one core, so the split is about ownership and
 preemption rather than parallelism. Services communicate through shared state
@@ -111,7 +111,7 @@ All persistent data is stored in NVS. Each namespace has a single owner.
 
 | Namespace | Owner | Contents |
 |---|---|---|
-| `vulpdex` | `ConfigStore` | settings schema, play mode, brightness, LED count and palettes, volume, shuffle, repeat, PIN gate and PIN |
+| `jukify` | `ConfigStore` | settings schema, play mode, brightness, LED count and palettes, volume, shuffle, repeat, PIN gate and PIN |
 | `net` | `ConfigStore` | SSID, password, static addressing |
 | `mqtt` | `ConfigStore` | broker, port, credentials, client id, discovery |
 | `slots` | `SlotStore` | 32 cartridge records |
@@ -166,7 +166,7 @@ new table.
 **Counters.** Twelve named counters are incremented in RAM and flushed to NVS
 on a timer. The counter flush runs outside the state lock.
 
-**Configuration export.** `GET /api/config/export` builds a `vulpdex-config`
+**Configuration export.** `GET /api/config/export` builds a `jukify-config`
 JSON document containing settings, selections, slots, users and devices. The
 import endpoint validates the whole document before writing anything and
 returns per-field rejects for invalid rows.
@@ -181,7 +181,7 @@ application image and served gzip-compressed when the request accepts gzip.
 All API responses are JSON. Errors use `{"ok":false,"error":"..."}`. When the
 web PIN gate is enabled, every `/api` route except `/api/version`,
 `/api/pin/status`, `/api/pin/verify`, `/api/pin` and the provisioning routes
-requires `X-Vulpdex-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
+requires `X-Jukify-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
 `?pin=` query parameter are accepted. The gate is off by default.
 
 | Method and path | Request | Response |
@@ -218,7 +218,7 @@ requires `X-Vulpdex-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
 | `GET /api/spotify/callback` | `code`, `state` | redirect to the SPA |
 | `GET /api/log` | `?since=cursor` | cached or live lines and next cursor |
 | `POST /api/log/mask` | `{"mask":n}` | persisted mask |
-| `GET /api/config/export` | | `vulpdex-config` JSON attachment |
+| `GET /api/config/export` | | `jukify-config` JSON attachment |
 | `POST /api/config/import` | configuration document | applied and rejected entries |
 | `GET /api/pin/status` | | gate state |
 | `POST /api/pin/verify` | six-digit PIN | verified flag |
@@ -248,19 +248,19 @@ topic prefix from the device suffix.
 
 | Topic | Direction | Retained | Payload |
 |---|---|---|---|
-| `vulpdex/<suffix>/state` | publish | yes | identity, uptime, tags, selections, playback, volume, LED, settings |
-| `vulpdex/<suffix>/slots` | publish | yes | cartridge table |
-| `vulpdex/<suffix>/users` | publish | yes | user table |
-| `vulpdex/<suffix>/devices` | publish | yes | device table |
-| `vulpdex/<suffix>/availability` | publish | yes | `online` or `offline` |
-| `vulpdex/<suffix>/cmd/play` | subscribe | no | empty |
-| `vulpdex/<suffix>/cmd/pause` | subscribe | no | empty |
-| `vulpdex/<suffix>/cmd/next` | subscribe | no | empty |
-| `vulpdex/<suffix>/cmd/previous` | subscribe | no | empty |
-| `vulpdex/<suffix>/cmd/volume` | subscribe | no | `0` to `100` |
-| `vulpdex/<suffix>/cmd/user` | subscribe | no | slot number or name |
-| `vulpdex/<suffix>/cmd/device` | subscribe | no | slot number or name |
-| `vulpdex/<suffix>/cmd/slot` | subscribe | no | `{"slot":n,"field":"...","value":"..."}` |
+| `jukify/<suffix>/state` | publish | yes | identity, uptime, tags, selections, playback, volume, LED, settings |
+| `jukify/<suffix>/slots` | publish | yes | cartridge table |
+| `jukify/<suffix>/users` | publish | yes | user table |
+| `jukify/<suffix>/devices` | publish | yes | device table |
+| `jukify/<suffix>/availability` | publish | yes | `online` or `offline` |
+| `jukify/<suffix>/cmd/play` | subscribe | no | empty |
+| `jukify/<suffix>/cmd/pause` | subscribe | no | empty |
+| `jukify/<suffix>/cmd/next` | subscribe | no | empty |
+| `jukify/<suffix>/cmd/previous` | subscribe | no | empty |
+| `jukify/<suffix>/cmd/volume` | subscribe | no | `0` to `100` |
+| `jukify/<suffix>/cmd/user` | subscribe | no | slot number or name |
+| `jukify/<suffix>/cmd/device` | subscribe | no | slot number or name |
+| `jukify/<suffix>/cmd/slot` | subscribe | no | `{"slot":n,"field":"...","value":"..."}` |
 
 The last will publishes `offline` to `availability`. The bridge snapshots
 service revision counters and publishes only the topics that changed, with a
@@ -273,7 +273,7 @@ on. The bridge reuses one state payload buffer and skips large publishes while
 a Spotify request is in flight or while free/largest heap is below
 28,672/20,480 bytes. Deferred topics stay dirty and retry.
 
-Home Assistant discovery is optional and uses the node `vulpdex_<suffix>`. It
+Home Assistant discovery is optional and uses the node `jukify_<suffix>`. It
 creates Play, Pause, Next and Previous buttons, a volume number bound to
 `state.playback.stored_volume`, a tag-count sensor bound to `state.count` and a
 playing sensor bound to `state.playback.playing`. MQTT runs over plain TCP.
@@ -337,7 +337,7 @@ back to the selected device only when no player state exists. If neither is
 available, a command is refused with `device.unavailable`. The user's player is
 used only when no device is selected.
 
-Stored volume is Vulpdex's value while the user controls it. A player poll
+Stored volume is Jukify's value while the user controls it. A player poll
 stores the active device's reported volume, including zero, and a target change
 does so only while the target is the active player. User volume changes set the
 command device and persist the value. Tag start, play, resume and transfer do
@@ -389,7 +389,7 @@ Link down and provisioning are driven by the network service.
 
 The strip is a WS2812 chain in GRB order on GPIO21, driven through Adafruit
 NeoPixel on RMT. The pixel count is configurable from 1 to 64 and defaults to
-26. It is persisted in `vulpdex` and exposed as `led_count` in the settings
+26. It is persisted in `jukify` and exposed as `led_count` in the settings
 API. A count change is applied from the LED task under the state lock with
 `updateLength()` and `begin()`, without a reboot.
 

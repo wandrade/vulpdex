@@ -4,10 +4,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOST="${VULPDEX_HOST:-10.55.41.176}"
+HOST="${JUKIFY_HOST:-10.55.41.176}"
 CACHE="${HOME}/.platformio"
-IMAGE="${ROOT}/firmware/.pio/build/vulpdex/firmware.bin"
-TOOLS_IMAGE="${VULPDEX_TOOLS_IMAGE:-localhost/jukeslot-tools:latest}"
+IMAGE="${ROOT}/firmware/.pio/build/jukify/firmware.bin"
+TOOLS_IMAGE="${JUKIFY_TOOLS_IMAGE:-localhost/jukeslot-tools:latest}"
 
 echo "building"
 podman run --rm -i \

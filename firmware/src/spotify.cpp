@@ -1004,7 +1004,8 @@ void SpotifyClient::workerLoop() {
       drop_caches_requested_ = false;
       applyCachesDrop();
     }
-    // below the hard floor, drop both TLS sessions before allocating for a job
+    // drop both TLS sessions before a job under pressure: keeping them alive
+    // stalled the device after the first fetch, so the release stays
     if (MemoryGuard::low() || !MemoryGuard::hasHeadroom()) {
       releaseTransports("low memory before job");
       logHeapEvidence("job_low");
@@ -1012,7 +1013,12 @@ void SpotifyClient::workerLoop() {
     SpotifyResult result;
     result.op = job->op;
     result.seq = job->seq;
+    result.from_change = job->from_change;
     job_started_ms_ = millis();
+    // how long the request sat in the queue before the worker picked it up
+    result.queue_ms = job->queued_ms != 0 && job_started_ms_ >= job->queued_ms
+                          ? job_started_ms_ - job->queued_ms
+                          : 0;
     job_active_ = true;
     // drop a queued periodic poll when a user command is waiting
     const bool poll =
@@ -1033,6 +1039,7 @@ void SpotifyClient::workerLoop() {
     }
     job_active_ = false;
     job_started_ms_ = 0;
+    result.ready_ms = millis();
     last_op_ms_ = result.duration_ms;
     const uint32_t seq = job->seq;
     delete job;
@@ -1089,6 +1096,7 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
   last_retry_after_ = 0;
   unlockState();
   const uint32_t op_start_ms = millis();
+  last_http_ms_ = 0;
   switch (job.op) {
     case SpotifyOp::FetchDevices:
       result.ok = fetchDevices(result.devices, result.error);
@@ -1144,6 +1152,7 @@ void SpotifyClient::executeJob(const Job& job, SpotifyResult& result) {
   result.transport = last_transport_;
   result.attempted = last_attempted_;
   result.duration_ms = millis() - op_start_ms;
+  result.http_ms = last_http_ms_;
   // the last request in this job owns the status
   lockState();
   result.status = last_status_;
@@ -1162,6 +1171,16 @@ bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
   if (queue_ == nullptr || worker_ == nullptr) {
     return false;
   }
+  // consume the origin tag exactly once. Every command op is by definition a
+  // change; fetch polls are only a change when the caller says so.
+  const bool command =
+      op == SpotifyOp::Transfer || op == SpotifyOp::PlayContext ||
+      op == SpotifyOp::Resume || op == SpotifyOp::Pause ||
+      op == SpotifyOp::Next || op == SpotifyOp::Previous ||
+      op == SpotifyOp::Seek || op == SpotifyOp::SetVolume ||
+      op == SpotifyOp::SetShuffle || op == SpotifyOp::SetRepeat;
+  const bool from_change = next_from_change_ || command;
+  next_from_change_ = false;
   // claim the single request slot
   lockState();
   if (busy_) {
@@ -1187,6 +1206,8 @@ bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
   job->number = number;
   job->flag = flag;
   job->seq = seq;
+  job->queued_ms = millis();
+  job->from_change = from_change;
   // hand the job to the worker queue
   if (xQueueSend(queue_, &job, 0) != pdTRUE) {
     lockState();
@@ -2489,7 +2510,7 @@ SpotifyClient::Result SpotifyClient::doRequest(
       failure_error = "https begin failed";
       break;
     }
-    http.addHeader("User-Agent", "vulpdex/" VULPDEX_VERSION);
+    http.addHeader("User-Agent", "jukify/" JUKIFY_VERSION);
     if (bearer != nullptr && bearer[0] != '\0') {
       http.addHeader("Authorization", String("Bearer ") + bearer);
     } else if (basic != nullptr && basic[0] != '\0') {
@@ -2545,10 +2566,30 @@ SpotifyClient::Result SpotifyClient::doRequest(
       const int size = http.getSize();
       chunked = size < 0;
       if (size != 0) {
-        // defer a large response body unless there is a real contiguous block
-        if (!MemoryGuard::hasHeadroom()) {
+        // defer a large response body unless there is a real contiguous block.
+        // small bodies, especially the token response, only need a couple of
+        // kilobytes and must not be refused by the optional-work floor.
+        bool body_headroom = MemoryGuard::hasHeadroom();
+        if (!body_headroom) {
+          const bool small_known = size > 0 && size <= 2048;
+          const bool token_call = path.startsWith("/api/token");
+          if ((small_known || token_call) &&
+              ESP.getFreeHeap() >= 8192 && ESP.getMaxAllocHeap() >= 2048) {
+            body_headroom = true;
+          }
+        }
+        if (!body_headroom) {
           releaseMqttForHandshake(50);
-          if (!MemoryGuard::hasHeadroom()) {
+          body_headroom = MemoryGuard::hasHeadroom();
+          if (!body_headroom) {
+            const bool small_known = size > 0 && size <= 2048;
+            const bool token_call = path.startsWith("/api/token");
+            if ((small_known || token_call) &&
+                ESP.getFreeHeap() >= 8192 && ESP.getMaxAllocHeap() >= 2048) {
+              body_headroom = true;
+            }
+          }
+          if (!body_headroom) {
             http.end();
             client.stop();
             transport_fail = true;
@@ -2938,8 +2979,10 @@ SpotifyClient::Result SpotifyClient::request(const char* method,
   lockState();
   bearer = access_token_;
   unlockState();
+  uint32_t http_start_ms = millis();
   result = doRequest(kApiHost, api_client_, method, path, body, content_type,
                      bearer.c_str(), nullptr, true);
+  last_http_ms_ = millis() - http_start_ms;
 
   // refresh once and retry after a 401
   if (result.transport && result.status == 401) {
@@ -2948,8 +2991,10 @@ SpotifyClient::Result SpotifyClient::request(const char* method,
       lockState();
       bearer = access_token_;
       unlockState();
+      http_start_ms = millis();
       result = doRequest(kApiHost, api_client_, method, path, body,
                          content_type, bearer.c_str(), nullptr, false);
+      last_http_ms_ = millis() - http_start_ms;
     } else {
       result.error = token_error;
     }

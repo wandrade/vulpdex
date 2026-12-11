@@ -1,14 +1,14 @@
-# Vulpdex device firmware
+# Jukify device firmware
 
-Vulpdex is a self-contained ESP32-C3 Spotify jukebox. An RFID cartridge on a
+Jukify is a self-contained ESP32-C3 Spotify jukebox. An RFID cartridge on a
 PN532 reader maps to a Spotify playlist or command, and playback runs on a
 Spotify Connect device. The firmware owns configuration, the web interface,
 the cartridge and registry tables, Spotify authentication and playback
 decisions, the OLED, the LED strip and the five buttons. Home Assistant is
 optional over MQTT.
 
-The device identifies itself as `vulpdex-<suffix>`. The suffix is the last MAC
-byte in lower-case hex, or the value of the `VULPDEX_SUFFIX` build override.
+The device identifies itself as `jukify-<suffix>`. The suffix is the last MAC
+byte in lower-case hex, or the value of the `JUKIFY_SUFFIX` build override.
 The same name is used for mDNS, the setup AP SSID, the MQTT client id and the
 MQTT topic prefix. The full MAC address is unchanged.
 
@@ -49,7 +49,7 @@ Prerequisites:
   port.
 - Host and device on the same LAN for OTA and the web interface.
 
-Build the default `vulpdex` environment:
+Build the default `jukify` environment:
 
 ```sh
 firmware/tools/pio.sh run
@@ -100,7 +100,7 @@ esptool.py --chip esp32c3 --port /dev/ttyACM0 --baud 115200 --no-stub ...
 Build and upload over the air:
 
 ```sh
-VULPDEX_OTA_HOST=<device-ip> firmware/tools/ota.sh
+JUKIFY_OTA_HOST=<device-ip> firmware/tools/ota.sh
 ```
 
 The script starts a serial keepalive, builds the `ota` environment and uploads
@@ -109,7 +109,7 @@ with `tools/espota_long.py` to port 3232. The password is `OTA_PASSWORD` from
 wanted:
 
 ```sh
-VULPDEX_OTA_HOST=<device-ip> firmware/tools/pio.sh run -e ota -t upload
+JUKIFY_OTA_HOST=<device-ip> firmware/tools/pio.sh run -e ota -t upload
 ```
 
 Web OTA uses `POST /api/ota` with the raw `.bin` body. The device streams the
@@ -136,7 +136,7 @@ compiled `WIFI_SSID` and `WIFI_PASSWORD`. If the station stays down for 45 s,
 the setup AP opens.
 
 Open the interface at `http://<device-ip>/` or
-`http://vulpdex-<suffix>.local/`.
+`http://jukify-<suffix>.local/`.
 
 The top-level tabs are **Dashboard**, **Cartridges**, **Spotify**, **Devices**,
 **LED** and **Log**. The gear at the right opens **Settings**, which holds the
@@ -176,11 +176,11 @@ The SPA is served gzip-compressed when the client accepts gzip, with an exact
 
 ## Spotify setup
 
-Vulpdex uses Authorization Code with PKCE and a static bounce page. The
+Jukify uses Authorization Code with PKCE and a static bounce page. The
 registered redirect URI is:
 
 ```
-https://wandrade.github.io/vulpdex/spotify-callback.html
+https://wandrade.github.io/jukify/spotify-callback.html
 ```
 
 Set up steps:
@@ -188,7 +188,7 @@ Set up steps:
 1. Create a Spotify app in the developer dashboard and add that redirect URI.
 2. Add every Spotify account that will use the box under **Users Management**.
    A development app allows five authenticated users.
-3. On the Vulpdex **Spotify** tab, paste the Client ID and Client secret and
+3. On the Jukify **Spotify** tab, paste the Client ID and Client secret and
    press **Save credentials**.
 4. Press **Add User with Spotify** and approve the request in the browser. The
    account appears in the Users table with its own refresh token.
@@ -209,7 +209,7 @@ password or the new address. The setup AP closes only after a successful join.
 If stored credentials do not join within 30 s, the firmware falls back to the
 compiled credentials and retries the stored pair periodically.
 
-The setup AP SSID is `vulpdex-<suffix>` and its address is
+The setup AP SSID is `jukify-<suffix>` and its address is
 `http://192.168.4.1/`. The AP password is `AP_PASSWORD` from `secrets.h`. While
 the setup AP is open and the station is down, the page shows a provisioning-only
 view with the Wi-Fi card and nothing else.
@@ -328,7 +328,7 @@ including pixels above the configured count, before the first animation frame.
 MQTT is off by default. The **Settings -> MQTT** section sets the broker host,
 port, credentials, client id, enable flag and Home Assistant discovery.
 
-Topics use the prefix `vulpdex/<suffix>/`:
+Topics use the prefix `jukify/<suffix>/`:
 
 | Topic | Payload |
 |---|---|
@@ -347,14 +347,14 @@ the REST API. Tables larger than the 4,096-byte PubSubClient buffer are
 published as a manifest on the base topic plus numbered retained parts.
 
 Home Assistant discovery is published under `homeassistant/...` with the node
-`vulpdex_<suffix>`. It exposes Play, Pause, Next and Previous buttons, a volume
+`jukify_<suffix>`. It exposes Play, Pause, Next and Previous buttons, a volume
 number, a tag-count sensor and a playing sensor. MQTT runs over plain TCP.
 
 ## HTTP API
 
 All routes return JSON except `/`, `/index.html` and `/network`. Errors use
 `{"ok":false,"error":"..."}`. When the web PIN gate is enabled, `/api` routes
-require `X-Vulpdex-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
+require `X-Jukify-Pin: <six digits>`. The `X-Jukeslot-Pin` header and a
 `?pin=` query parameter are also accepted.
 
 | Method and path | Purpose |
@@ -407,7 +407,7 @@ Persistent data lives in NVS namespaces:
 
 | Namespace | Contents |
 |---|---|
-| `vulpdex` | settings schema, play mode, brightness, LED count and palettes, volume, shuffle, repeat, PIN gate and PIN |
+| `jukify` | settings schema, play mode, brightness, LED count and palettes, volume, shuffle, repeat, PIN gate and PIN |
 | `net` | SSID, password and static addressing |
 | `mqtt` | broker, credentials, client id and discovery flag |
 | `slots` | 32 cartridge records |

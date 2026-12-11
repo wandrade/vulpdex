@@ -18,13 +18,13 @@ enum class LogLevel : uint8_t {
 // simply never sees them.
 class LogService {
  public:
-  // recent lines kept for a polling client
-  static const size_t kLiveSize = 2048;
-  // the live buffer shrinks first under memory pressure
-  static const size_t kLiveLowSize = 768;
+  // recent lines kept for a polling client; the collector polls every 100 ms
+  static const size_t kLiveSize = 1024;
+  // the live buffer keeps its window: the arena is static
+  static const size_t kLiveLowSize = 1024;
   // the warn/error caches survive pressure and are never dropped
-  static const size_t kCacheCount = 10;
-  static const size_t kCacheLine = 192;
+  static const size_t kCacheCount = 4;
+  static const size_t kCacheLine = 96;
 
   void begin(unsigned long baud);
 
@@ -116,7 +116,7 @@ class LogService {
   mutable uint32_t low_largest_ = 0;
   // repeated-line suppression: a small history catches identical lines even
   // when other lines appear between them
-  static constexpr uint8_t kRateSlots = 8;
+  static constexpr uint8_t kRateSlots = 2;
   struct RateEntry {
     uint32_t ms = 0;
     uint8_t level = 0;
@@ -126,6 +126,9 @@ class LogService {
   static constexpr size_t kArenaBytes =
       kLiveSize + 2 * kCacheCount * sizeof(CachedLine) +
       kRateSlots * sizeof(RateEntry);
+  // the log must survive heap pressure: a static arena means lines keep
+  // flowing for the whole day instead of being freed and reallocated
+  alignas(8) uint8_t arena_storage_[kArenaBytes] = {};
   RateEntry* rate_ = nullptr;
   void* arena_ = nullptr;
   uint8_t rate_next_ = 0;

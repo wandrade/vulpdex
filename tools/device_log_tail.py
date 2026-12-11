@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Continuously capture the Vulpdex device log and periodic debug snapshots.
+"""Continuously capture the Jukify device log and periodic debug snapshots.
 
 The firmware keeps only a ~2 KB live log buffer (LogService::kLiveSize), so
 the tail loop polls /api/log as tightly as it can.  It also captures the full
@@ -16,7 +16,7 @@ The firmware's since=0 response contains only the 10+10 warning/error cache,
 not the live buffer, so the script primes with both since=1 (live window) and
 since=0 (caches) and merges them by sequence.
 
-When the web PIN is enabled the API requires X-Vulpdex-Pin on every request.
+When the web PIN is enabled the API requires X-Jukify-Pin on every request.
 Use --pin or --pin-file.
 
 Standard library only.  Works with Python 3.7+.
@@ -51,7 +51,7 @@ SNAPSHOT_TIMEOUT = 3.0             # per-endpoint budget so the tail stays fast
 DEFAULT_TIMEOUT = 5.0
 
 # GET endpoints gathered into each snapshot.  All require the web PIN when it
-# is enabled, so the same X-Vulpdex-Pin header is sent with every request.
+# is enabled, so the same X-Jukify-Pin header is sent with every request.
 SNAPSHOT_ENDPOINTS = (
     "/api/status",
     "/api/debug/playback",
@@ -231,7 +231,7 @@ class DeviceLogTailer:
         timeout = self.timeout if timeout is None else timeout
         headers = {"Accept": "application/json"}
         if self.pin:
-            headers["X-Vulpdex-Pin"] = self.pin
+            headers["X-Jukify-Pin"] = self.pin
         if body is not None:
             headers["Content-Type"] = "application/json"
             if isinstance(body, str):
@@ -723,7 +723,7 @@ def build_parser(script_dir: str) -> argparse.ArgumentParser:
     default_log = os.path.join(script_dir, DEFAULT_LOG_NAME)
     default_snapshots = os.path.join(script_dir, DEFAULT_SNAPSHOT_NAME)
     parser = argparse.ArgumentParser(
-        description=("Continuously capture the Vulpdex device log at debug "
+        description=("Continuously capture the Jukify device log at debug "
                      "level and periodic debug snapshots."),
         epilog=(
             "Output files (defaults, next to this script):\n"
@@ -732,7 +732,7 @@ def build_parser(script_dir: str) -> argparse.ArgumentParser:
             "\n"
             "Examples:\n"
             "  device_log_tail.py\n"
-            "  device_log_tail.py --host vulpdex.local --pin 1234\n"
+            "  device_log_tail.py --host jukify.local --pin 1234\n"
             "  device_log_tail.py --host 192.168.1.50:8080 "
             "--log-file /tmp/device.log\n"
             "\n"
@@ -750,7 +750,7 @@ def build_parser(script_dir: str) -> argparse.ArgumentParser:
         help=f"device HTTP port (default: {DEFAULT_PORT})")
     parser.add_argument(
         "--pin", default=None,
-        help="device web PIN (sent as X-Vulpdex-Pin)")
+        help="device web PIN (sent as X-Jukify-Pin)")
     parser.add_argument(
         "--pin-file", default=None, metavar="PATH",
         help="read the web PIN from the first non-empty line of PATH")

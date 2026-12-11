@@ -559,8 +559,8 @@ String suppliedPin() {
   String value;
   
   
-  if (server.hasHeader("X-Vulpdex-Pin")) {
-    value = server.header("X-Vulpdex-Pin");
+  if (server.hasHeader("X-Jukify-Pin")) {
+    value = server.header("X-Jukify-Pin");
   } else if (server.hasHeader("X-Jukeslot-Pin")) {
     value = server.header("X-Jukeslot-Pin");
   } else if (server.hasArg("pin")) {
@@ -710,7 +710,7 @@ void handleVersion() {
            "\"spotify_attempts\":%lu},"
            "\"ota_valid\":%s,\"ota_gate_since_ms\":%lu}",
            // firmware and network identity
-           VULPDEX_VERSION, identity.deviceName(),
+           JUKIFY_VERSION, identity.deviceName(),
            static_cast<unsigned long>(ESP.getSketchSize()),
            static_cast<unsigned long>(ESP.getFreeHeap()),
            static_cast<unsigned long>(millis() / 1000),
@@ -805,7 +805,7 @@ void handleStatus() {
   // the full status document
   if (ESP.getFreeHeap() < 12288 || ESP.getMaxAllocHeap() < 9216) {
     String tiny = "{\"version\":\"";
-    tiny += VULPDEX_VERSION;
+    tiny += JUKIFY_VERSION;
     tiny += "\",\"id\":\"\",\"uptime\":";
     tiny += static_cast<unsigned long>(millis() / 1000UL);
     tiny += ",\"boot_count\":";
@@ -827,7 +827,7 @@ void handleStatus() {
   body.reserve(fast ? 4300 : 8000);
   // identity and network block
   body += "{\"version\":\"";
-  body += VULPDEX_VERSION;
+  body += JUKIFY_VERSION;
   body += "\",\"id\":\"";
   body += identity.deviceName();
   body += "\",\"uptime\":";
@@ -1040,7 +1040,7 @@ void handleStatus() {
     }
   }
   // config summary
-  body += ",\"config\":{\"format\":\"vulpdex-config\",\"version\":1,"
+  body += ",\"config\":{\"format\":\"jukify-config\",\"version\":1,"
           "\"slots_configured\":";
   body += configured_slots;
   body += ",\"users\":";
@@ -3389,7 +3389,7 @@ String buildConfigDocument() {
   const DeviceConfig& cfg = config.config();
   String out;
   out.reserve(14000);
-  out += "{\"format\":\"vulpdex-config\",\"version\":1,\"captured_at\":\"";
+  out += "{\"format\":\"jukify-config\",\"version\":1,\"captured_at\":\"";
   appendIsoTime(out);
   out += "\",\"slots\":{";
   bool first = true;
@@ -3493,7 +3493,7 @@ void handleConfigExport() {
   }
   String body = buildConfigDocument();
   server.sendHeader("Content-Disposition",
-                    "attachment; filename=vulpdex-config.json");
+                    "attachment; filename=jukify-config.json");
   sendJson(200, body);
 }
 
@@ -3855,11 +3855,11 @@ void handleConfigImport() {
   
   
   if (format == nullptr || !format->isString() ||
-      (format->text != "vulpdex-config" &&
+      (format->text != "jukify-config" &&
        format->text != "jukeslot-config")) {
     addImportReject(rejects, "document", "-", "format",
                     format != nullptr && format->isString() ? format->text : "",
-                    "format must be vulpdex-config");
+                    "format must be jukify-config");
   }
   // only version 1 is supported
   const JsonValue* version = root->get("version");
@@ -5159,7 +5159,7 @@ const char kNetworkPage[] =
     // network page served before the spa loads
     "<!doctype html><html><head><meta charset=\"utf-8\">"
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
-    "<title>Vulpdex network</title><style>"
+    "<title>Jukify network</title><style>"
     ":root{color-scheme:light dark}"
     "body{font-family:system-ui,sans-serif;max-width:660px;margin:24px auto;"
     "padding:0 16px;line-height:1.4}"
@@ -5172,7 +5172,7 @@ const char kNetworkPage[] =
     "input[type=text],input[type=password]{padding:6px;font:inherit}"
     "button{padding:8px 12px;font:inherit;margin-top:12px;margin-right:8px}"
     "#msg{white-space:pre-wrap;background:#8881;padding:8px;min-height:1.4em}"
-    "</style></head><body><h1>Vulpdex network</h1>"
+    "</style></head><body><h1>Jukify network</h1>"
     "<div id=\"state\">loading...</div>"
     "<form id=\"f\">"
     "<label class=\"span2\">SSID<input id=\"ssid\" type=\"text\" maxlength=\"32\"></label>"
@@ -5246,7 +5246,7 @@ const char kNetworkPage[] =
     "let headers={};try{const s=await (await fetch('/api/pin/status',"
     "{cache:'no-store'})).json();if(s.web_pin_enabled){const pin=prompt("
     "'Enter the current six-digit web PIN to confirm the full factory reset:');"
-    "if(!pin)return;headers={'X-Vulpdex-Pin':pin};}}catch(e){}"
+    "if(!pin)return;headers={'X-Jukify-Pin':pin};}}catch(e){}"
     "try{const r=await fetch('/api/factory-reset',{method:'POST',headers});"
     "show(await r.json());}catch(e){$('msg').textContent="
     "'reset requested; the device is rebooting ('+e+')';}});"
@@ -5607,7 +5607,7 @@ void setup() {
     Log.error("NET", "cannot allocate scan completion semaphore");
   }
 
-  Log.info("BOOT", "Vulpdex firmware %s", VULPDEX_VERSION);
+  Log.info("BOOT", "Jukify firmware %s", JUKIFY_VERSION);
 
   // NVS diagnostics, persisted reset reason/crash window and heap floor
   NvsGuard::begin(Log);
@@ -5866,7 +5866,7 @@ void setup() {
   server.onNotFound(handleNotFound);
   
   // headers the pin gate and gzip need
-  const char* header_keys[] = {"X-Vulpdex-Pin", "X-Jukeslot-Pin",
+  const char* header_keys[] = {"X-Jukify-Pin", "X-Jukeslot-Pin",
                                "Content-Type", "Accept-Encoding"};
   server.collectHeaders(header_keys, 4);
   server.begin();
@@ -6008,6 +6008,42 @@ void loop() {
   
   // service the heap floor every second
   MemoryGuard::loop();
+
+  // log every task's stack high-water mark once a minute so the whole day is
+  // captured: used = stack size minus the lowest free stack ever seen
+  {
+    static uint32_t last_task_log_ms = 0;
+    const uint32_t task_now = millis();
+    if (last_task_log_ms == 0 ||
+        task_now - last_task_log_ms >= 60000UL) {
+      last_task_log_ms = task_now;
+      const unsigned main_size = CONFIG_ARDUINO_LOOP_STACK_SIZE;
+      const unsigned main_free = uxTaskGetStackHighWaterMark(nullptr);
+      const unsigned reader_free =
+          reader_task != nullptr ? uxTaskGetStackHighWaterMark(reader_task) : 0;
+      const unsigned web_free =
+          web_task != nullptr ? uxTaskGetStackHighWaterMark(web_task) : 0;
+      const unsigned led_free =
+          led_task != nullptr ? uxTaskGetStackHighWaterMark(led_task) : 0;
+      const unsigned spotify_free = spotify.workerStackFree();
+      Log.info("TASK",
+               "max used main=%lu/%lu reader=%lu/%lu web=%lu/%lu led=%lu/%lu "
+               "spotify=%lu/%lu heap=%lu/%lu",
+               static_cast<unsigned long>(main_size - main_free),
+               static_cast<unsigned long>(main_size),
+               static_cast<unsigned long>(kReaderTaskStack - reader_free),
+               static_cast<unsigned long>(kReaderTaskStack),
+               static_cast<unsigned long>(kWebTaskStack - web_free),
+               static_cast<unsigned long>(kWebTaskStack),
+               static_cast<unsigned long>(kLedTaskStack - led_free),
+               static_cast<unsigned long>(kLedTaskStack),
+               static_cast<unsigned long>(spotify.workerStackSize() -
+                                          spotify_free),
+               static_cast<unsigned long>(spotify.workerStackSize()),
+               static_cast<unsigned long>(ESP.getFreeHeap()),
+               static_cast<unsigned long>(ESP.getMaxAllocHeap()));
+    }
+  }
 
   // record the loop duration for the watchdog budget
   const uint32_t loop_elapsed = millis() - loop_started;
