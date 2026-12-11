@@ -1330,6 +1330,19 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
   last_result_error_ = result.error;
   last_result_ms_ = millis();
 
+  // temporary timing: queue wait, worker time and how long the apply waited
+  {
+    const uint32_t wait =
+        result.ready_ms != 0 ? millis() - result.ready_ms : 0;
+    const uint32_t total = result.queue_ms + result.duration_ms + wait;
+    log_->info("API", "%s q=%lu op=%lu wait=%lu total=%lu st=%d %s",
+               opName(result.op), static_cast<unsigned long>(result.queue_ms),
+               static_cast<unsigned long>(result.duration_ms),
+               static_cast<unsigned long>(wait),
+               static_cast<unsigned long>(total), result.status,
+               result.ok ? "ok" : "failed");
+  }
+
   if (!result.ok && result.transport && result.status == 429) {
     noteRateLimit(result.retry_after);
   }

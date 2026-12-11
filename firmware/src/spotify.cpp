@@ -997,6 +997,9 @@ void SpotifyClient::workerLoop() {
     result.op = job->op;
     result.seq = job->seq;
     job_started_ms_ = millis();
+    result.queue_ms = job->queued_ms != 0 && job_started_ms_ >= job->queued_ms
+                          ? job_started_ms_ - job->queued_ms
+                          : 0;
     job_active_ = true;
     // drop a queued periodic poll when a user command is waiting
     const bool poll =
@@ -1017,6 +1020,7 @@ void SpotifyClient::workerLoop() {
     }
     job_active_ = false;
     job_started_ms_ = 0;
+    result.ready_ms = millis();
     last_op_ms_ = result.duration_ms;
     const uint32_t seq = job->seq;
     delete job;
@@ -1167,6 +1171,7 @@ bool SpotifyClient::enqueue(SpotifyOp op, const String& a, const String& b,
   job->number = number;
   job->flag = flag;
   job->seq = seq;
+  job->queued_ms = millis();
   // hand the job to the worker queue
   if (xQueueSend(queue_, &job, 0) != pdTRUE) {
     lockState();

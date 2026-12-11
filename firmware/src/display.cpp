@@ -238,11 +238,12 @@ void DisplayService::loop() {
   }
   uint32_t rev_at_capture = 0;
   uint32_t publish_ms = 0;
+  bool requested = false;
   {
     // decide under the lock, but do not draw here
     StateGuard guard(__FILE__, __LINE__);
     updateSplashTrigger();
-    const bool requested =
+    requested =
         refresh_requested_.exchange(false, std::memory_order_relaxed);
     const bool periodic = (now - last_refresh_ms_) >= kRefreshMs;
     const bool changed = pollChanges(now);
@@ -277,6 +278,14 @@ void DisplayService::loop() {
   // flush the completed buffer outside the lock
   if (ready_) {
     g_display.sendBuffer();
+  }
+  // temporary timing: how long a requested change took to reach the panel
+  if (requested && refresh_request_ms_.load(std::memory_order_relaxed) != 0) {
+    const uint32_t frame_ms =
+        millis() - refresh_request_ms_.load(std::memory_order_relaxed);
+    refresh_request_ms_.store(0, std::memory_order_relaxed);
+    log_->info("DISP", "frame %lu ms",
+               static_cast<unsigned long>(frame_ms));
   }
   // record how long the tag change took to become visible
   if (rev_at_capture != measured_rev_) {

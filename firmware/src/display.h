@@ -61,7 +61,11 @@ class DisplayService {
   void loop();
 
   // ask the main-loop tick to render soon; safe from any task
-  void requestRefresh() { refresh_requested_.store(true, std::memory_order_relaxed); }
+  void requestRefresh() {
+    if (!refresh_requested_.exchange(true, std::memory_order_relaxed)) {
+      refresh_request_ms_.store(millis(), std::memory_order_relaxed);
+    }
+  }
 
   
   
@@ -378,6 +382,7 @@ class DisplayService {
   uint32_t ondemand_interval_ms_ = 0;
   // on-demand render state
   std::atomic<bool> refresh_requested_{false};
+  std::atomic<uint32_t> refresh_request_ms_{0};
   RenderInputs inputs_;
   MirrorFrame mirror_;
   uint32_t last_seen_reader_rev_ = 0;

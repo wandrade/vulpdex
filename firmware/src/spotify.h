@@ -76,6 +76,9 @@ struct SpotifyResult {
   int retry_after = 0;
   // wall time spent in the worker for this operation
   uint32_t duration_ms = 0;
+  // temporary timing: queue wait and the moment the worker finished
+  uint32_t queue_ms = 0;
+  uint32_t ready_ms = 0;
   // generation of the authorize request this result belongs to
   uint32_t seq = 0;
   String error;
@@ -249,6 +252,7 @@ class SpotifyClient {
     int number = 0;
     bool flag = false;
     uint32_t seq = 0;
+    uint32_t queued_ms = 0;
 
     // jobs are allocated with malloc plus placement construction; the
     // matching delete frees with free()

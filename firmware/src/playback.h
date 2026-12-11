@@ -35,9 +35,9 @@ class PlaybackController : public DeviceSourceProvider,
  public:
   // timing constants for polling and job waits
   static constexpr uint32_t kDeviceRefreshMs = 30000;
-  static constexpr uint32_t kPollPlayingMs = 5000;
-  static constexpr uint32_t kPollExternalMs = 5000;
-  static constexpr uint32_t kPollIdleMs = 30000;
+  static constexpr uint32_t kPollPlayingMs = 2000;
+  static constexpr uint32_t kPollExternalMs = 2000;
+  static constexpr uint32_t kPollIdleMs = 15000;
   static constexpr uint32_t kSourceWaitMs = 10000;
   static constexpr uint32_t kPlayingWaitMs = 30000;
   static constexpr uint32_t kRecordPlayingMs = 30000;
