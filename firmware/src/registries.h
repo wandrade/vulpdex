@@ -44,18 +44,17 @@ class TestDeviceSourceProvider : public DeviceSourceProvider {
 
 // one user slot with spotify account and display label
 struct UserRecord {
-  char account[65] = "";
-  char label[65] = "";
+  char account[48] = "";
+  char label[24] = "";
   bool used() const { return account[0] != '\0' || label[0] != '\0'; }
 };
 
 // one device slot with source, alias and last seen day
 struct DeviceRecord {
-  char source[129] = "";
-  
-  
-  char alias[129] = "";
-  uint32_t last_seen_day = 0;  
+  // Spotify device names are short; 64 chars leaves ample room for matching
+  char source[64] = "";
+  char alias[24] = "";
+  uint32_t last_seen_day = 0;
   bool used() const { return source[0] != '\0'; }
   const char* displayName() const { return alias[0] != '\0' ? alias : source; }
 };

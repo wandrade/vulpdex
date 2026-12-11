@@ -12,11 +12,16 @@ class NotificationService;
 
 
 
-// one cartridge slot as stored
+// one cartridge slot as stored in RAM. The NVS blob keeps its own layout, so
+// shrinking this does not require a migration.
 struct SlotRecord {
-  char rfid[65] = "";
-  char name[65] = "";
-  char playlist[256] = "";
+  // PN532 UIDs are 4, 7, 8 or at most 10 bytes. As colon-separated hex a
+  // 10-byte UID is 29 characters plus the terminator, so 32 covers every tag.
+  char rfid[32] = "";
+  // 24 bytes is enough for a cartridge display name
+  char name[24] = "";
+  // ordinary Spotify playlist URIs are 41-60 chars; 96 keeps the long form
+  char playlist[96] = "";
 };
 
 // outcome of one field write

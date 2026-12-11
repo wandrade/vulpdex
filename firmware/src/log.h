@@ -23,8 +23,8 @@ class LogService {
   // the live buffer keeps its window: the arena is static
   static const size_t kLiveLowSize = 1024;
   // the warn/error caches survive pressure and are never dropped
-  static const size_t kCacheCount = 4;
-  static const size_t kCacheLine = 96;
+  static const size_t kCacheCount = 2;
+  static const size_t kCacheLine = 64;
 
   void begin(unsigned long baud);
 

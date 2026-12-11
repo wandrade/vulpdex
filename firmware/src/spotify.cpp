@@ -29,7 +29,8 @@ const char kAccountsHost[] = "accounts.spotify.com";
 
 // measured worker high-water was ~5.5 KB before the recursive JSON parse;
 // 12 KB keeps a safe reserve for the deepest player documents
-constexpr uint32_t kWorkerStack = 16384;
+// estimated TLS worst case (12 KB) plus 3%
+constexpr uint32_t kWorkerStack = 12672;
 
 // detect a tls allocation failure so it can be reported clearly
 bool isAllocError(const String& error) {

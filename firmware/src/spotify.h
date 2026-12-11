@@ -134,7 +134,7 @@ class SpotifyClient {
   int lastStatus() const;
 
   uint32_t workerStackFree() const;
-  uint32_t workerStackSize() const { return 16384; }
+  uint32_t workerStackSize() const { return 12672; }
   // debug: whether a TLS session is currently held on the heap
   bool apiTlsConnected() { return api_client_.connected() != 0; }
   bool accountsTlsConnected() { return accounts_client_.connected() != 0; }

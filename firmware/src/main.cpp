@@ -54,7 +54,7 @@
 #endif
 
 #ifndef CONFIG_ARDUINO_LOOP_STACK_SIZE
-#define CONFIG_ARDUINO_LOOP_STACK_SIZE 12288
+#define CONFIG_ARDUINO_LOOP_STACK_SIZE 8192
 #endif
 
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
@@ -220,9 +220,10 @@ constexpr UBaseType_t kSpotifyTaskPriority = 1;
 // reader 6144 -> ~2.8 KB headroom; web 9216 -> ~2.9 KB; spotify 8192 -> ~2.6 KB;
 // led 4608 -> ~2.5 KB. These keep a real reserve instead of trimming to the
 // measured high-water.
-constexpr uint32_t kReaderTaskStack = 8192;
-constexpr uint32_t kWebTaskStack = 12288;
-constexpr uint32_t kLedTaskStack = 8192;
+// sized to the estimated worst case plus 3%: reader 4 KB, web 10 KB, LED 3 KB
+constexpr uint32_t kReaderTaskStack = 4224;
+constexpr uint32_t kWebTaskStack = 10560;
+constexpr uint32_t kLedTaskStack = 3168;
 
 // task handles and loop counters
 TaskHandle_t reader_task = nullptr;
@@ -6008,6 +6009,46 @@ void loop() {
   
   // service the heap floor every second
   MemoryGuard::loop();
+
+  // warn once per task when its stack high-water passes the worst-case budget
+  {
+    static uint32_t last_stack_check = 0;
+    static bool warned_reader = false, warned_web = false, warned_led = false,
+                warned_spotify = false, warned_main = false;
+    const uint32_t stack_now = millis();
+    if (stack_now - last_stack_check >= 1000UL) {
+      last_stack_check = stack_now;
+      struct Entry {
+        const char* name;
+        unsigned free_bytes;
+        unsigned size;
+        unsigned worst;
+        bool* warned;
+      };
+      Entry entries[] = {
+          {"reader", reader_task ? uxTaskGetStackHighWaterMark(reader_task) : 0,
+           kReaderTaskStack, 4096, &warned_reader},
+          {"web", web_task ? uxTaskGetStackHighWaterMark(web_task) : 0,
+           kWebTaskStack, 10240, &warned_web},
+          {"led", led_task ? uxTaskGetStackHighWaterMark(led_task) : 0,
+           kLedTaskStack, 3072, &warned_led},
+          {"spotify", spotify.workerStackFree(), spotify.workerStackSize(),
+           12288, &warned_spotify},
+          {"main", uxTaskGetStackHighWaterMark(nullptr),
+           CONFIG_ARDUINO_LOOP_STACK_SIZE, 6144, &warned_main},
+      };
+      for (Entry& entry : entries) {
+        const unsigned margin =
+            entry.size > entry.worst ? entry.size - entry.worst : 0;
+        if (!*entry.warned && entry.free_bytes < margin) {
+          *entry.warned = true;
+          Log.warn("STACK",
+                   "%s below worst case: free=%u worst=%u size=%u",
+                   entry.name, entry.free_bytes, entry.worst, entry.size);
+        }
+      }
+    }
+  }
 
   // record the loop duration for the watchdog budget
   const uint32_t loop_elapsed = millis() - loop_started;
