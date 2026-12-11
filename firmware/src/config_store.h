@@ -57,6 +57,8 @@ struct DeviceConfig {
   char device[3] = "";
   uint8_t play_mode = 0;
   uint8_t led_brightness = 20;
+  // idle fire brightness as a percentage of led_brightness
+  uint8_t led_idle_brightness = 12;
   // stored as whole percent: 1% steps are enough for the volume ramp
   uint8_t stored_volume = 50;
   float storedVolumeLevel() const {
@@ -95,6 +97,7 @@ class ConfigStore {
   bool setDevice(const char* value);
   bool setPlayMode(uint8_t value);
   bool setLedBrightness(uint8_t value);
+  bool setLedIdleBrightness(uint8_t value);
   bool setLedCount(uint8_t value);
   bool setLedProgressBar(bool value);
   bool setLedPalette(

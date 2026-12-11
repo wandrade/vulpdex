@@ -272,6 +272,8 @@ void ConfigStore::loadExisting() {
   copyString(config_.device, sizeof(config_.device), prefs_.getString("device", ""));
   config_.play_mode = prefs_.getUChar("play_mode", 0);
   config_.led_brightness = prefs_.getUChar("led_brightness", 20);
+  config_.led_idle_brightness =
+      prefs_.getUChar("led_idle_brightness", 12);
   {
     const float level = prefs_.getFloat("stored_volume", 0.5f);
     config_.stored_volume =
@@ -297,6 +299,9 @@ void ConfigStore::loadExisting() {
 
   if (config_.led_brightness > 100) {
     config_.led_brightness = 100;
+  }
+  if (config_.led_idle_brightness > 100) {
+    config_.led_idle_brightness = 100;
   }
   if (config_.led_count < LedConfig::kMinCount ||
       config_.led_count > LedConfig::kMaxCount) {
@@ -341,6 +346,8 @@ bool ConfigStore::writeDefaults() {
   ok = putOptionalString(prefs_, "device", config_.device) && ok;
   ok = prefs_.putUChar("play_mode", config_.play_mode) && ok;
   ok = prefs_.putUChar("led_brightness", config_.led_brightness) && ok;
+  ok = prefs_.putUChar("led_idle_brightness", config_.led_idle_brightness) &&
+       ok;
   ok = prefs_.putFloat("stored_volume", config_.storedVolumeLevel()) && ok;
   ok = prefs_.putBool("shuffle", config_.shuffle) && ok;
   ok = prefs_.putUChar("repeat", config_.repeat) && ok;
@@ -401,6 +408,18 @@ bool ConfigStore::setLedBrightness(uint8_t value) {
   ++revision_;
   return ready_ && NvsGuard::allowWrite(log_, kNamespace, "led_brightness") &&
          prefs_.putUChar("led_brightness", value);
+}
+
+bool ConfigStore::setLedIdleBrightness(uint8_t value) {
+  StateGuard guard(__FILE__, __LINE__);
+  if (value > 100) {
+    return false;
+  }
+  config_.led_idle_brightness = value;
+  ++revision_;
+  return ready_ &&
+         NvsGuard::allowWrite(log_, kNamespace, "led_idle_brightness") &&
+         prefs_.putUChar("led_idle_brightness", value);
 }
 
 bool ConfigStore::setLedCount(uint8_t value) {

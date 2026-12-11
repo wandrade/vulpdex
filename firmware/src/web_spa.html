@@ -337,6 +337,7 @@ a{color:var(--gold)}
 <div class="grid">
 <label>LEDs<input id="led-count" type="number" min="1" max="64" step="1"></label>
 <label>Brightness <span id="led-brightness-out" class="muted"></span><input id="led-brightness" type="range" min="0" max="100" step="1"></label>
+<label>Idle fire <span id="led-idle-out" class="muted"></span><input id="led-idle-brightness" type="range" min="0" max="100" step="1"></label>
 </div>
 <label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="led-progress-bar" type="checkbox"> Music progress bar</label>
 </div>
@@ -785,7 +786,7 @@ let settingsServer = {led: 20, mode: '0', volume: 0.5};
 // led tab state: one dirty flag per count, brightness and palette field
 const LED_ANIMS = ['idle', 'normal', 'random'];
 const LED_ANIM_LABELS = {idle: 'Idle', normal: 'Normal', random: 'Random'};
-let ledServer = {count: 26, brightness: 20, colors: {}};
+let ledServer = {count: 26, brightness: 20, idle: 100, colors: {}};
 let ledPreviewAnim = 'idle';
 for (const anim of LED_ANIMS) {
   for (const slot of ['a', 'b']) ledServer.colors[anim + '_' + slot] = '#000000';
@@ -1575,6 +1576,8 @@ function renderLedPreview() {
 function updateLedBrightnessLabel() {
   const out = $('led-brightness-out');
   if (out) out.textContent = $('led-brightness').value + '%';
+  const idle = $('led-idle-out');
+  if (idle) idle.textContent = $('led-idle-brightness').value + '%';
 }
 // apply led settings from a settings response to the controls
 function applyLedServerSettings(s) {
@@ -1585,6 +1588,10 @@ function applyLedServerSettings(s) {
   if (s.led_brightness != null) {
     $('led-brightness').value = s.led_brightness;
     ledServer.brightness = Number(s.led_brightness);
+  }
+  if (s.led_idle_brightness != null) {
+    $('led-idle-brightness').value = s.led_idle_brightness;
+    ledServer.idle = Number(s.led_idle_brightness);
   }
   if (s.led_progress_bar != null) {
     $('led-progress-bar').checked = !!s.led_progress_bar;
@@ -1636,8 +1643,10 @@ async function applyLedNow() {
   if (ledApplyInFlight) { ledApplyPending = true; return; }
   const count = Number($('led-count').value);
   const brightness = Number($('led-brightness').value);
+  const idleBrightness = Number($('led-idle-brightness').value);
   if (!Number.isInteger(count) || count < 1 || count > 64) return;
   if (!Number.isInteger(brightness) || brightness < 0 || brightness > 100) return;
+  if (!Number.isInteger(idleBrightness) || idleBrightness < 0 || idleBrightness > 100) return;
   const palette = {};
   for (const anim of LED_ANIMS) {
     for (const slot of ['a', 'b']) {
@@ -1646,11 +1655,12 @@ async function applyLedNow() {
   }
   ledApplyInFlight = true;
   try {
-    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_brightness: brightness, led_progress_bar: $('led-progress-bar').checked, led_palette: palette}})});
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {led_count: count, led_brightness: brightness, led_idle_brightness: idleBrightness, led_progress_bar: $('led-progress-bar').checked, led_palette: palette}})});
     const s = j.settings || {};
     // update the stored values only; never write back into controls mid-drag
     if (s.led_count != null) ledServer.count = Number(s.led_count);
     if (s.led_brightness != null) ledServer.brightness = Number(s.led_brightness);
+    if (s.led_idle_brightness != null) ledServer.idle = Number(s.led_idle_brightness);
     const p = s.led_palette || {};
     for (const anim of LED_ANIMS) {
       for (const slot of ['a', 'b']) {
@@ -2477,6 +2487,8 @@ $('led-count').addEventListener('input', () => { renderLedPreview(); queueLedApp
 $('led-count').addEventListener('change', () => queueLedApply(true));
 $('led-brightness').addEventListener('input', () => { updateLedBrightnessLabel(); queueLedApply(false); });
 $('led-brightness').addEventListener('change', () => queueLedApply(true));
+$('led-idle-brightness').addEventListener('input', () => { updateLedBrightnessLabel(); queueLedApply(false); });
+$('led-idle-brightness').addEventListener('change', () => queueLedApply(true));
 $('led-progress-bar').addEventListener('change', () => queueLedApply(true));
 for (const anim of LED_ANIMS) {
   for (const slot of ['a', 'b']) {

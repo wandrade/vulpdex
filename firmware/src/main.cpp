@@ -2701,6 +2701,8 @@ void appendSettingsFields(String& body) {
   body += static_cast<unsigned>(cfg.play_mode);
   body += ",\"led_brightness\":";
   body += static_cast<unsigned>(cfg.led_brightness);
+  body += ",\"led_idle_brightness\":";
+  body += static_cast<unsigned>(cfg.led_idle_brightness);
   body += ",\"led_count\":";
   body += static_cast<unsigned>(cfg.led_count);
   body += ",\"led_progress_bar\":";
@@ -2744,6 +2746,8 @@ struct SettingsValues {
   long play_mode = 0;
   bool has_led_brightness = false;
   long led_brightness = 0;
+  bool has_led_idle_brightness = false;
+  long led_idle_brightness = 0;
   bool has_led_count = false;
   long led_count = 0;
   bool has_led_progress_bar = false;
@@ -2916,6 +2920,18 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.led_brightness = value;
   }
 
+  const JsonValue* led_idle = node->get("led_idle_brightness");
+  if (led_idle != nullptr) {
+    long value = 0;
+    if (!parseJsonIntegerField(led_idle, 0, 100, value)) {
+      field = "led_idle_brightness";
+      reason = "must be an integer 0-100";
+      return false;
+    }
+    values.has_led_idle_brightness = true;
+    values.led_idle_brightness = value;
+  }
+
   const JsonValue* led_count = node->get("led_count");
   if (led_count != nullptr) {
     long value = 0;
@@ -3044,6 +3060,11 @@ bool applySettingsValues(const SettingsValues& values) {
   }
   if (values.has_led_brightness) {
     ok = config.setLedBrightness(static_cast<uint8_t>(values.led_brightness)) &&
+         ok;
+  }
+  if (values.has_led_idle_brightness) {
+    ok = config.setLedIdleBrightness(
+             static_cast<uint8_t>(values.led_idle_brightness)) &&
          ok;
   }
   if (values.has_led_count) {
@@ -3184,6 +3205,11 @@ void handleSettingsPut() {
   if (values.has_led_brightness) {
     appendAppliedNumber(body, first, "led_brightness",
                         static_cast<long>(config.config().led_brightness));
+  }
+  if (values.has_led_idle_brightness) {
+    appendAppliedNumber(
+        body, first, "led_idle_brightness",
+        static_cast<long>(config.config().led_idle_brightness));
   }
   if (values.has_led_count) {
     appendAppliedNumber(body, first, "led_count",

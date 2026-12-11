@@ -939,8 +939,13 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
     return;
   }
   const uint8_t animation = family - kFamilyIdle;
-  const float base = static_cast<float>(brightness) / 100.0f;
   const bool fire = family == kFamilyIdle;
+  // the idle fire has its own level, expressed as a percentage of the max
+  const float idle_scale =
+      fire ? static_cast<float>(config_->config().led_idle_brightness) / 100.0f
+           : 1.0f;
+  const float base =
+      static_cast<float>(brightness) / 100.0f * idle_scale;
   const bool progress_bar = config_->config().led_progress_bar;
 
   for (uint8_t i = 0; i < pixel_count_; ++i) {
