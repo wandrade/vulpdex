@@ -827,6 +827,9 @@ void SpotifyClient::begin(LogService& log) {
   // pin the spotify roots and set tls timeouts
   api_client_.setCACert(kSpotifyCaBundle);
   accounts_client_.setCACert(kSpotifyCaBundle);
+  // hold the API socket open between polls. The hourly token refresh still
+  // releases both sessions before the accounts handshake.
+  api_http_.setReuse(true);
   
   api_client_.setHandshakeTimeout(8);
   accounts_client_.setHandshakeTimeout(8);
@@ -981,34 +984,13 @@ void SpotifyClient::workerLoop() {
         drop_caches_requested_ = false;
         applyCachesDrop();
       }
-      // low heap: give the TLS buffers back immediately, not after the idle gap
-      if ((MemoryGuard::low() || !MemoryGuard::hasHeadroom()) &&
-          (api_client_.connected() || accounts_client_.connected())) {
-        releaseTransports("low memory idle");
-        logHeapEvidence("idle_low");
-      }
-      // no job for a while: release the api keep-alive so its TLS buffers
-      // return to the heap instead of holding the largest free block
-      if (api_client_.connected() && last_api_activity_ms_ != 0 &&
-          millis() - last_api_activity_ms_ >= kApiIdleCloseMs) {
-        api_http_.end();
-        api_client_.stop();
-        last_api_activity_ms_ = 0;
-        log_->debug("SPOT",
-                    "api keep-alive closed after idle; free=%lu largest=%lu",
-                    static_cast<unsigned long>(ESP.getFreeHeap()),
-                    static_cast<unsigned long>(ESP.getMaxAllocHeap()));
-      }
       continue;
     }
     if (drop_caches_requested_) {
       drop_caches_requested_ = false;
       applyCachesDrop();
     }
-    // drop both TLS sessions before a job under pressure: keeping them alive
-    // stalled the device after the first fetch, so the release stays
     if (MemoryGuard::low() || !MemoryGuard::hasHeadroom()) {
-      releaseTransports("low memory before job");
       logHeapEvidence("job_low");
     }
     SpotifyResult result;
@@ -1038,10 +1020,6 @@ void SpotifyClient::workerLoop() {
     last_op_ms_ = result.duration_ms;
     const uint32_t seq = job->seq;
     delete job;
-    // release both TLS sessions between operations when the heap is tight
-    if (MemoryGuard::low() || !MemoryGuard::hasHeadroom()) {
-      releaseTransports("low memory after job");
-    }
     // the result carries its own status; never overwrite it with a stale one
     publishSnapshot();
     // per-job outcome is debug; the playback layer reports real failures and
@@ -2763,6 +2741,7 @@ bool SpotifyClient::refreshToken(String& error) {
   if (MemoryGuard::low()) {
     MemoryGuard::notePollDeferred();
   }
+  // free the arena for the accounts handshake, then let the API reconnect
   releaseTransports("token refresh");
   Result result = doRequest(kAccountsHost, accounts_client_, "POST", "/api/token",
                             body, "application/x-www-form-urlencoded", nullptr,
@@ -3051,9 +3030,6 @@ bool SpotifyClient::fetchDevices(std::vector<SpotifyDeviceInfo>& out,
   CrashBreadcrumb::Guard guard("spot_parse_devices", "spotify");
   logHeapEvidence("devices_parse_begin");
   if (!MemoryGuard::hasHeadroom()) {
-    releaseTransports("devices parse low");
-  }
-  if (!MemoryGuard::hasHeadroom()) {
     error = "low memory: device parse deferred";
     return false;
   }
@@ -3174,9 +3150,6 @@ bool SpotifyClient::fetchPlaylistName(const String& context_uri, String& name,
   }
   CrashBreadcrumb::Guard guard("spot_parse_playlist", "spotify");
   logHeapEvidence("playlist_parse_begin");
-  if (!MemoryGuard::hasHeadroom()) {
-    releaseTransports("playlist parse low");
-  }
   if (!MemoryGuard::hasHeadroom()) {
     error = "low memory: playlist parse deferred";
     return false;

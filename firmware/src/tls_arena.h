@@ -13,7 +13,8 @@ namespace TlsArena {
 
 // 80 KB static reserve. Measured TLS peak is well below this; the arena holds
 // the in/out record buffers, handshake state and the parsed pinned roots.
-constexpr size_t kBytes = 52 * 1024;
+// both TLS contexts resident, an open API socket and handshake scratch
+constexpr size_t kBytes = 65 * 1024;
 
 // Initialise the arena and install it as the mbedTLS allocator. Call once,
 // early in setup, before any TLS client is used.
