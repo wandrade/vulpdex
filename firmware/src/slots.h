@@ -12,8 +12,9 @@ class NotificationService;
 
 
 
-// one cartridge slot as stored in RAM. The NVS blob keeps its own layout, so
-// shrinking this does not require a migration.
+// one cartridge slot as handed to callers. The record is no longer kept in
+// RAM for every slot: it is materialised from its nvs blob on demand. rfid
+// stays text at the http, log and export edges.
 struct SlotRecord {
   // PN532 UIDs are 4, 7, 8 or at most 10 bytes. As colon-separated hex a
   // 10-byte UID is 29 characters plus the terminator, so 32 covers every tag.
@@ -24,10 +25,37 @@ struct SlotRecord {
   char playlist[96] = "";
 };
 
+// binary uid lookup entry. Position in the table is the slot index.
+struct UidIndex {
+  // 0 = empty, 1..10 = valid bytes, 0xFF = non-empty text that is not hex
+  uint8_t len = 0;
+  uint8_t bytes[10] = {};
+};
+
+// legacy on-flash record (v1): text uid, oversized name/playlist. Kept only
+// so a device upgrading from the text format can be migrated in place.
+struct __attribute__((packed)) SlotBlobV1 {
+  uint32_t magic;
+  uint8_t version;  // 1
+  char rfid[65];
+  char name[65];
+  char playlist[256];
+};
+
+// current on-flash record (v2): binary uid, sizes matching SlotRecord
+struct __attribute__((packed)) SlotBlobV2 {
+  uint32_t magic;
+  uint8_t version;     // 2
+  uint8_t uid_len;     // 0 = empty, 1..10 = bytes, 0xFF = unparseable text
+  uint8_t uid[10];
+  char name[24];
+  char playlist[96];
+};
+
 // outcome of one field write
 struct SlotFieldResult {
-  int slot = 0;       
-  int field = 0;      
+  int slot = 0;
+  int field = 0;
   String value;
   String reason;
 };
@@ -48,8 +76,8 @@ class SlotStore {
   void begin(LogService& log, NotificationService& notifications);
   void loop();
 
-  
-  
+
+
   // read slots and search by rfid
   SlotRecord at(int index) const;
   int count() const { return kCount; }
@@ -62,8 +90,8 @@ class SlotStore {
   int usedRfidCount() const;
   bool bootWindow() const { return millis() < kBootWriteWindowMs; }
 
-  
-  
+
+
   // delayed re-pack control and status
   void noteTagRead();
   void scheduleRepack();
@@ -71,42 +99,42 @@ class SlotStore {
   bool repackPending() const { return repack_due_ != 0; }
   uint32_t repackCount() const { return repack_count_; }
   uint32_t lastRepackDelayMs() const { return last_repack_delay_ms_; }
-  
-  
+
+
   // change counter
   uint32_t revision() const { return revision_; }
-  
+
   // remaining hold and delay in milliseconds
   uint32_t tagReadHoldMs() const;
-  
+
   uint32_t repackDueMs() const;
 
-  
+
   // json export and bulk changes
   String tableJson() const;
   bool putSlots(const JsonValue* slotsObject, std::vector<SlotFieldResult>& applied,
                 std::vector<SlotFieldResult>& rejected, String& error);
   bool removeSlot(int slot, bool& ok, String& message);
   bool moveSlot(int from, int to, bool& ok, String& message);
-  
-  
-  
+
+
+
   bool replaceAll(const std::vector<SlotRecord>& records);
 
-  
-  
+
+
   // tag registration helpers
   bool addTagToFreeSlot(const String& uid, int& slot);
   bool readRfid(int slot, String& out) const;
 
-  
-  
-  
+
+
+
   // validation path used by tests
   bool simulateIncomingWrite(int slot, int field, const String& value,
                              String& reason);
-  
-  
+
+
   // bypass the guards for a raw write
   bool setRawField(int slot, int field, const String& value);
 
@@ -117,7 +145,7 @@ class SlotStore {
   // fault test: replace one blob with bytes that fail validation
   bool debugCorruptRecord(int index);
 
-  
+
   // playlist validation
   static bool normalizePlaylist(const String& input, String& canonical,
                                 String& reason);
@@ -133,30 +161,57 @@ class SlotStore {
 
   // internal record and nvs helpers
   void load();
-  bool persistSlot(int index);
+  // read a slot as a full record, from the two-record cache or its nvs blob
+  bool readRecord(int index, SlotRecord& out) const;
+  bool readSlotBlob(int index, SlotBlobV2& blob, UidIndex& uid) const;
+  bool readStagedBlob(int index, SlotBlobV2& blob, UidIndex& uid) const;
+  // write one record to its primary key (removes the key when it is empty)
+  bool persistPrimary(int index, const SlotRecord& record,
+                      const UidIndex* uid_fallback);
   bool persistField(int index, int field);
-  // journaled multi-slot write
+  bool persistSlot(int index);
+  // stage one record under its journal key, then commit a batch of them
+  bool stageRecord(int index, const SlotRecord& record,
+                   const UidIndex* uid_fallback);
+  // journaled multi-slot write: staged copies must already be in place
   bool persistRecords(const int* indices, int count);
+  bool applyBlobToPrimary(int index, const SlotBlobV2& blob,
+                          const UidIndex& uid, bool guarded);
   bool recoverJournal();
-  bool writePrimary(int index);
   void clearJournal();
-  void setField(int index, int field, const String& value);
+  void setField(SlotRecord& record, int field, const String& value) const;
   String fieldKey(int index, int field) const;
   void canonicaliseAll();
   void repairPending();
   void warnOnce(int index, int field, const char* what);
+  void warnUidParse(int index, const SlotRecord& record);
+
+  // uid index and cache bookkeeping
+  void setUidIndex(int index, const UidIndex& uid);
+  bool cacheLookup(int index, SlotRecord& out) const;
+  void cacheStore(int index, const SlotRecord& record) const;
+  void invalidateCache(int index) const;
 
   // services and runtime state
   LogService* log_ = nullptr;
   NotificationService* notifications_ = nullptr;
-  Preferences prefs_;
+  // Preferences reads are non-const, so const accessors need a mutable handle
+  mutable Preferences prefs_;
   bool nvs_open_ = false;
   bool ready_ = false;
   bool internal_ = false;
   bool packing_ = false;
+  // true when a legacy per-field record could not be rewritten as a blob
+  bool legacy_fallback_ = false;
 
-  // live slot table
-  SlotRecord slots_[kCount];
+  // per-slot binary uid lookup; position is the slot index, len 0 is empty
+  UidIndex uid_index_[kCount];
+  int used_rfid_count_ = 0;
+
+  // the last two cartridge records read by the tag reader, held as text
+  mutable SlotRecord cached_[2];
+  mutable int cached_slot_[2] = {-1, -1};
+  mutable uint8_t cached_next_ = 0;
 
   // re-pack and revision state
   uint32_t repack_due_ = 0;
