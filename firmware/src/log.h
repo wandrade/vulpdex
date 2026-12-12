@@ -4,7 +4,6 @@
 #include <Preferences.h>
 #include <stdarg.h>
 
-// log levels written to serial and the live buffer
 enum class LogLevel : uint8_t {
   Debug = 0,
   Info = 1,
@@ -12,17 +11,14 @@ enum class LogLevel : uint8_t {
   Error = 3,
 };
 
-// serial logger with two tiny retention caches (last 10 WARN and last 10
-// ERROR) plus a short live buffer for polling web clients. General INFO and
-// DEBUG lines are never cached on the device; a page that is not polling
-// simply never sees them.
+// logger with retention caches
 class LogService {
  public:
-  // recent lines kept for a polling client; the collector polls every 100 ms
+  // live buffer size
   static const size_t kLiveSize = 1024;
-  // the live buffer keeps its window: the arena is static
+  // low-memory live size
   static const size_t kLiveLowSize = 1024;
-  // the warn/error caches survive pressure and are never dropped
+  // retention cache size
   static const size_t kCacheCount = 2;
   static const size_t kCacheLine = 64;
 
@@ -37,31 +33,27 @@ class LogService {
   void warn(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
   void error(const char* tag, const char* fmt, ...) __attribute__((format(printf, 3, 4)));
 
-  // build the log json. since == 0 seeds the 10+10 cache and returns the
-  // current cursor; since > 0 returns live lines after that cursor.
+  // builds the log json
   String json(uint32_t since = 0) const;
 
-  // sequence helpers for the api
   uint32_t nextSeq() const { return nextSeq_; }
   uint32_t lastSeq() const { return nextSeq_ - 1; }
   size_t buffered() const { return len_; }
-  // total static bytes used by the live buffer and the two retention caches
+  // static arena size
   static constexpr size_t staticBytes() {
     return kLiveSize + 2 * kCacheCount * kCacheLine;
   }
 
-  // debug hook: force low-memory throttling without exhausting the heap
+  // forces low-memory mode
   void setLowMemoryOverride(bool on);
   bool lowMemoryMode() const;
 
-  // the live buffer and retention caches are heap-backed. Under real heap
-  // pressure they are the first thing released, and restored on recovery.
+  // memory status hooks
   void releaseMemory();
   void restoreMemory();
   bool buffersReady() const { return arena_ != nullptr; }
 
-  // stream selection: independent on/off bits per message type. Default is
-  // Error on, Warning/Info/Debug off.
+  // stream selection mask
   void setMask(uint8_t mask);
   uint8_t mask() const { return mask_; }
   static uint8_t typeBit(LogLevel level) {
@@ -75,25 +67,24 @@ class LogService {
     char text[kCacheLine] = {0};
   };
 
-  // append one formatted line (without its trailing newline) to the live
-  // buffer and, for WARN/ERROR, to the retention cache
+  // appends a formatted line
   void appendLive(const char* line, size_t len);
   static void appendCache(CachedLine* cache, uint8_t& count,
                           uint8_t& next, uint32_t seq, const char* line,
                           size_t len);
   static void appendJsonEscaped(String& out, const char* s, size_t len);
   static char levelChar(LogLevel level);
-  // one heap arena holds the live buffer, both caches and the rate history
+  // allocates the static arena
   bool ensureBuffers();
 
-  // live buffer (circular)
+  // live buffer
   char* live_ = nullptr;
   size_t start_ = 0;
   size_t len_ = 0;
-  // effective live window; shrinks to kLiveLowSize under pressure
+  // live window limit
   size_t limit_ = kLiveSize;
 
-  // retained warn/error lines (circular, oldest overwritten)
+  // warn and error caches
   CachedLine* warn_cache_ = nullptr;
   CachedLine* error_cache_ = nullptr;
   uint8_t warn_count_ = 0;
@@ -107,15 +98,13 @@ class LogService {
   bool prefs_ok_ = false;
   uint8_t mask_ = static_cast<uint8_t>(1U << static_cast<uint8_t>(LogLevel::Error));
 
-  // low-memory throttling state
   bool forced_low_ = false;
   mutable bool low_state_ = false;
   mutable bool low_sampled_ = false;
   mutable uint32_t low_sample_ms_ = 0;
   mutable uint32_t low_free_ = 0;
   mutable uint32_t low_largest_ = 0;
-  // repeated-line suppression: a small history catches identical lines even
-  // when other lines appear between them
+  // repeated-line history
   static constexpr uint8_t kRateSlots = 2;
   struct RateEntry {
     uint32_t ms = 0;
@@ -126,8 +115,7 @@ class LogService {
   static constexpr size_t kArenaBytes =
       kLiveSize + 2 * kCacheCount * sizeof(CachedLine) +
       kRateSlots * sizeof(RateEntry);
-  // the log must survive heap pressure: a static arena means lines keep
-  // flowing for the whole day instead of being freed and reallocated
+  // static arena storage
   alignas(8) uint8_t arena_storage_[kArenaBytes] = {};
   RateEntry* rate_ = nullptr;
   void* arena_ = nullptr;
@@ -135,5 +123,4 @@ class LogService {
   uint32_t repeated_dropped_ = 0;
 };
 
-// shared logger instance
 extern LogService Log;

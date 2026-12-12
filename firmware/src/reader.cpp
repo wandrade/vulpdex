@@ -10,13 +10,13 @@
 namespace {
 
 
-// spi wiring for the pn532
+// spi pin wiring
 constexpr uint8_t kPinSck = 6;
 constexpr uint8_t kPinMosi = 7;
 constexpr uint8_t kPinMiso = 20;
 constexpr uint8_t kPinCs = 10;
 
-// pn532 frame markers and direction bytes
+// pn532 frame constants
 constexpr uint8_t PN532_PREAMBLE = 0x00;
 constexpr uint8_t PN532_STARTCODE1 = 0x00;
 constexpr uint8_t PN532_STARTCODE2 = 0xFF;
@@ -24,13 +24,12 @@ constexpr uint8_t PN532_POSTAMBLE = 0x00;
 constexpr uint8_t PN532_HOST_TO_PN532 = 0xD4;
 constexpr uint8_t PN532_PN532_TO_HOST = 0xD5;
 
-// command and response codes
 constexpr uint8_t PN532_COMMAND_GET_FIRMWARE_VERSION = 0x02;
 constexpr uint8_t PN532_COMMAND_SAM_CONFIGURATION = 0x14;
 constexpr uint8_t PN532_COMMAND_IN_LIST_PASSIVE_TARGET = 0x4A;
 constexpr uint8_t PN532_RESPONSE_IN_LIST_PASSIVE_TARGET = 0x4B;
 
-// a tag must be absent this long before it drops
+// tag presence hold time
 constexpr uint32_t TAG_HOLD_MS = 1500;
 
 
@@ -38,23 +37,20 @@ constexpr uint32_t TAG_HOLD_MS = 1500;
 
 
 
-// poll timings and the target caps
 constexpr uint32_t RESPONSE_WAIT_MS = 600;
 constexpr uint32_t ACK_WAIT_MS = 10;
-// single-target polls are materially faster on this controller; a periodic
-// full scan keeps a second tag refreshed inside the 1500 ms hold
+// polling target constants
 constexpr uint8_t FAST_TARGETS = 1;
 constexpr uint8_t FULL_TARGETS = 2;
 constexpr uint8_t MAX_TARGETS = 2;
 constexpr uint32_t FULL_SCAN_MS = 800;
 
-// check for the fixed ack frame
 bool isAck(const uint8_t* buffer) {
   return buffer[0] == 0x00 && buffer[1] == 0x00 && buffer[2] == 0xFF &&
          buffer[3] == 0x00 && buffer[4] == 0xFF && buffer[5] == 0x00;
 }
 
-// render a uid as dash separated hex
+// formats a uid as hex
 void copyFrameUid(const uint8_t* uid, size_t length, String& out) {
   out = "";
   char byte[3];
@@ -69,24 +65,21 @@ void copyFrameUid(const uint8_t* uid, size_t length, String& out) {
 
 }  
 
-// bring up spi and initialize the reader
 void ReaderService::begin(SlotStore* slots) {
   slots_ = slots;
 
-  // start spi and hold chip select high
   SPI.begin(kPinSck, kPinMiso, kPinMosi, kPinCs);
   pinMode(kPinCs, OUTPUT);
   digitalWrite(kPinCs, HIGH);
 
   
   
-  // pulse chip select to wake the reader
+  // pulses chip select
   digitalWrite(kPinCs, LOW);
   delay(10);
   digitalWrite(kPinCs, HIGH);
   delay(100);
 
-  // initialize and schedule retry attempts
   initialized_ = initialize();
   init_attempts_ = 1;
   next_init_ms_ = millis() + 5000;
@@ -103,11 +96,9 @@ void ReaderService::begin(SlotStore* slots) {
   }
 }
 
-// probe the chip then configure the sam
 bool ReaderService::initialize() {
   ++init_attempts_;
   bool version_ok = false;
-  // retry the firmware probe a few times
   for (int attempt = 0; attempt < 3 && !version_ok; ++attempt) {
     version_ok = getFirmwareVersionBlocking();
     if (!version_ok) {
@@ -115,7 +106,7 @@ bool ReaderService::initialize() {
       delay(100);
     }
   }
-  // only configure sam once the probe works
+  // configures sam after probe
   bool sam_ok = false;
   if (version_ok) {
     for (int attempt = 0; attempt < 3 && !sam_ok; ++attempt) {
@@ -126,7 +117,6 @@ bool ReaderService::initialize() {
       }
     }
   }
-  // report the failed stage
   if (!version_ok) {
     log_.error("READER", "No response to GetFirmwareVersion");
     return false;
@@ -138,7 +128,6 @@ bool ReaderService::initialize() {
   return true;
 }
 
-// send a command frame over spi
 bool ReaderService::spiWrite(const uint8_t* data, size_t length) {
   SPI.beginTransaction(spi_settings_);
   digitalWrite(kPinCs, LOW);
@@ -152,7 +141,6 @@ bool ReaderService::spiWrite(const uint8_t* data, size_t length) {
   return true;
 }
 
-// read the reader status byte
 uint8_t ReaderService::spiStatus() {
   SPI.beginTransaction(spi_settings_);
   digitalWrite(kPinCs, LOW);
@@ -163,7 +151,6 @@ uint8_t ReaderService::spiStatus() {
   return status;
 }
 
-// read a response window from the reader
 bool ReaderService::readWindow(uint8_t* buffer, size_t length) {
   SPI.beginTransaction(spi_settings_);
   digitalWrite(kPinCs, LOW);
@@ -177,7 +164,6 @@ bool ReaderService::readWindow(uint8_t* buffer, size_t length) {
   return true;
 }
 
-// wait for the ready bit or a timeout
 bool ReaderService::waitReadyBlocking(uint32_t timeout_ms) {
   uint32_t start = millis();
   while (millis() - start < timeout_ms) {
@@ -190,7 +176,6 @@ bool ReaderService::waitReadyBlocking(uint32_t timeout_ms) {
   return false;
 }
 
-// read a valid ack with a few attempts
 bool ReaderService::readAckBlocking() {
   for (int attempt = 0; attempt < 3; ++attempt) {
     if (!waitReadyBlocking(ACK_WAIT_MS)) {
@@ -206,7 +191,6 @@ bool ReaderService::readAckBlocking() {
   return false;
 }
 
-// wait for and parse a command response
 bool ReaderService::readResponseBlocking(uint8_t expected_code, uint8_t* response,
                                          size_t capacity, size_t& response_len) {
   if (!waitReadyBlocking(RESPONSE_WAIT_MS)) {
@@ -218,17 +202,15 @@ bool ReaderService::readResponseBlocking(uint8_t expected_code, uint8_t* respons
                     response_len);
 }
 
-// send a command and wait for its response
 bool ReaderService::sendCommandBlocking(uint8_t command, const uint8_t* data,
                                         size_t data_len, uint8_t* response,
                                         size_t capacity, size_t& response_len) {
-  // reject oversized payloads
   if (data_len > 32) {
     return false;
   }
   uint8_t frame[64];
   const uint8_t len = static_cast<uint8_t>(2 + data_len);
-  // build the frame with a running checksum
+  // builds a command frame
   frame[0] = PN532_PREAMBLE;
   frame[1] = PN532_STARTCODE1;
   frame[2] = PN532_STARTCODE2;
@@ -245,14 +227,13 @@ bool ReaderService::sendCommandBlocking(uint8_t command, const uint8_t* data,
   frame[8 + data_len] = PN532_POSTAMBLE;
   const size_t frame_len = 9 + data_len;
 
-  // require an ack before reading the response
+  // waits for the ack
   spiWrite(frame, frame_len);
   if (!readAckBlocking()) {
     log_.warn("READER", "No ACK for command 0x%02X", command);
     spiRealign();
     return false;
   }
-  // parse the response that matches the command
   if (!readResponseBlocking(command + 1, response, capacity, response_len)) {
     log_.warn("READER", "Timeout waiting for a valid response to 0x%02X", command);
     spiRealign();
@@ -261,44 +242,39 @@ bool ReaderService::sendCommandBlocking(uint8_t command, const uint8_t* data,
   return true;
 }
 
-// find one valid frame in the window
 bool ReaderService::parseFrame(const uint8_t* buffer, size_t length,
                                uint8_t expected_code, uint8_t* response,
                                size_t capacity, size_t& response_len) {
-  // look for the preamble and start codes
   for (size_t i = 0; i + 6 <= length; ++i) {
     if (buffer[i] != PN532_PREAMBLE || buffer[i + 1] != PN532_STARTCODE1 ||
         buffer[i + 2] != PN532_STARTCODE2) {
       continue;
     }
-    // check the length checksum
+    // checks the length checksum
     const uint8_t len = buffer[i + 3];
     const uint8_t lcs = buffer[i + 4];
     if (static_cast<uint8_t>(len + lcs) != 0) {
       continue;
     }
-    // reject frames that run past the buffer
     if (i + 6 + len >= length) {
       return false;
     }
-    // skip frames not addressed to the host
     if (buffer[i + 5] != PN532_PN532_TO_HOST) {
       continue;
     }
-    // report pn532 error frames
+    // reports error frames
     if (buffer[i + 6] == 0x7F) {
       const uint8_t error_code = (len >= 3) ? buffer[i + 7] : 0;
       log_.warn("READER", "PN532 error frame: code=0x%02X", error_code);
       return false;
     }
-    // skip frames for another command
     if (buffer[i + 6] != expected_code) {
       continue;
     }
     if (len < 2) {
       return false;
     }
-    // verify the payload checksum
+    // verifies the payload checksum
     uint8_t sum = 0;
     for (size_t j = 0; j <= len; ++j) {
       sum += buffer[i + 5 + j];
@@ -309,7 +285,6 @@ bool ReaderService::parseFrame(const uint8_t* buffer, size_t length,
     if (buffer[i + 6 + len] != PN532_POSTAMBLE) {
       return false;
     }
-    // copy the payload out
     const size_t data_len = len - 2;
     if (data_len > capacity) {
       log_.warn("READER", "Response data %u exceeds buffer %u",
@@ -328,13 +303,12 @@ bool ReaderService::parseFrame(const uint8_t* buffer, size_t length,
 
 void ReaderService::spiRealign() {
   
-  // push dummy bytes to realign the bus
+  // realigns the spi bus
   const uint8_t dummy[2] = {0x00, 0x00};
   spiWrite(dummy, sizeof(dummy));
   delay(2);
 }
 
-// query and log the firmware version
 bool ReaderService::getFirmwareVersionBlocking() {
   uint8_t response[8];
   size_t response_len = 0;
@@ -354,7 +328,7 @@ bool ReaderService::getFirmwareVersionBlocking() {
   return true;
 }
 
-// configure the secure access module
+// configures the secure access module
 bool ReaderService::samConfigurationBlocking() {
   
   const uint8_t data[] = {0x01, 0x14, 0x00};
@@ -364,7 +338,7 @@ bool ReaderService::samConfigurationBlocking() {
                              response, sizeof(response), response_len);
 }
 
-// read the published tags under the state lock
+// reads the published tags
 String ReaderService::tag1() const {
   StateGuard guard(__FILE__, __LINE__);
   return published_tag1_;
@@ -385,7 +359,7 @@ String ReaderService::kind2() const {
   return published_kind2_;
 }
 
-// test hook: start or stop polling
+// enables polling
 void ReaderService::setEnabled(bool enabled) {
   StateGuard guard(__FILE__, __LINE__);
   if (enabled_ == enabled) {
@@ -403,7 +377,7 @@ void ReaderService::setEnabled(bool enabled) {
   }
 }
 
-// test hook: fake tag sightings for a while
+// injects test tags
 void ReaderService::inject(const String& tag1, const String& tag2,
                            uint32_t hold_ms) {
   StateGuard guard(__FILE__, __LINE__);
@@ -415,7 +389,6 @@ void ReaderService::inject(const String& tag1, const String& tag2,
             static_cast<unsigned long>(hold_ms == 0 ? 3000 : hold_ms));
 }
 
-// test hook: clear injected tags
 void ReaderService::clearInjected() {
   StateGuard guard(__FILE__, __LINE__);
   injected_tag1_ = "";
@@ -424,7 +397,6 @@ void ReaderService::clearInjected() {
   log_.warn("READER", "test hook injection cleared");
 }
 
-// true when a uid sits in a debounced slot
 bool ReaderService::isPresent(const String& uid) const {
   StateGuard guard(__FILE__, __LINE__);
   if (uid.length() == 0) {
@@ -433,7 +405,6 @@ bool ReaderService::isPresent(const String& uid) const {
   return debounced_[0] == uid || debounced_[1] == uid;
 }
 
-// clear observations and start a poll
 void ReaderService::startPoll() {
   observed_.clear();
   poll_start_ms_ = millis();
@@ -449,20 +420,18 @@ void ReaderService::startPoll() {
   beginCommand();
 }
 
-// pick a fast single-target poll or a periodic full scan
 uint8_t ReaderService::choosePollTargets() {
-  // a detection or a failed full scan asks for a full scan next
+  // requests a full scan
   if (full_scan_next_) {
     return FULL_TARGETS;
   }
-  // refresh a possible second tag inside the presence hold
+  // refreshes the second tag
   if (millis() - last_full_scan_ms_ >= FULL_SCAN_MS) {
     return FULL_TARGETS;
   }
   return FAST_TARGETS;
 }
 
-// build and send the in list passive target command
 void ReaderService::beginCommand() {
 
   const uint8_t data[] = {poll_targets_, 0x00};
@@ -493,7 +462,7 @@ void ReaderService::beginCommand() {
   next_status_ms_ = now;  
 }
 
-// retry once then count the poll as failed
+// retries a failed poll
 void ReaderService::failPoll() {
   if (!retried_) {
     retried_ = true;
@@ -505,7 +474,7 @@ void ReaderService::failPoll() {
   finishPoll(false);
 }
 
-// supervisor hook: set a flag the reader task consumes between polls
+// requests reader recovery
 void ReaderService::requestRecovery(const char* reason) {
   StateGuard guard(__FILE__, __LINE__);
   recovery_requested_ = true;
@@ -514,7 +483,7 @@ void ReaderService::requestRecovery(const char* reason) {
             reason != nullptr ? reason : "unspecified");
 }
 
-// fault test: stop starting polls for a bounded window
+// stalls polling for a test
 void ReaderService::debugStallPolls(uint32_t ms) {
   if (ms == 0) {
     ms = 10000;
@@ -527,7 +496,6 @@ void ReaderService::debugStallPolls(uint32_t ms) {
             static_cast<unsigned long>(ms));
 }
 
-// test hook: force the next polls to fail
 void ReaderService::forcePollFailures(uint32_t count) {
   StateGuard guard(__FILE__, __LINE__);
   forced_failures_ = count;
@@ -535,7 +503,6 @@ void ReaderService::forcePollFailures(uint32_t count) {
             static_cast<unsigned long>(count));
 }
 
-// record the poll result and publish state
 void ReaderService::finishPoll(bool ok) {
   poll_finished_ = true;
   ++polls_;
@@ -552,11 +519,10 @@ void ReaderService::finishPoll(bool ok) {
   poll_ms_ = static_cast<float>(millis() - poll_start_ms_);
   applyDebounce(ok ? observed_ : std::vector<String>{});
   publish();
-  // a full scan keeps a second tag refreshed; remember when it completed
+  // records the full scan time
   if (poll_targets_ == FULL_TARGETS) {
     last_full_scan_ms_ = millis();
-    // retry a failed scan promptly while a tag is held, but bounded so the
-    // fast single-target polls still run
+    // retries a held-tag scan
     if ((poll_timed_out_ || !ok) && published_count_ > 0 &&
         full_scan_retries_ < 2) {
       ++full_scan_retries_;
@@ -565,7 +531,7 @@ void ReaderService::finishPoll(bool ok) {
       full_scan_retries_ = 0;
     }
   }
-  // report newly seen tags, and look for a second tag on the next poll
+  // reports new tags and scans again
   const bool saw_new = !newly_seen_.empty();
   for (const String& uid : newly_seen_) {
     if (sighting_callback_ != nullptr) {
@@ -577,7 +543,6 @@ void ReaderService::finishPoll(bool ok) {
     full_scan_next_ = true;
     full_scan_retries_ = 0;
   }
-  // tell the slot store a tag was read
   if (published_count_ > 0) {
     slots_->noteTagRead();
   }
@@ -585,7 +550,6 @@ void ReaderService::finishPoll(bool ok) {
 
 
 
-  // recover the reader after repeated failures
   if (!ok && enabled_ && initialized_ &&
       consecutive_failures_ >= kStallRecoveryThreshold) {
     recoverReader();
@@ -597,25 +561,21 @@ void ReaderService::finishPoll(bool ok) {
   
   
   
-  // schedule the next poll
   next_poll_ms_ = millis() + (ok ? 0 : 10);
   state_ = State::Idle;
 }
 
-// re-run the wake and sam sequence
 void ReaderService::recoverReader() {
   log_.warn("READER",
             "%lu consecutive poll failures; re-running PN532 wake/SAM sequence",
             static_cast<unsigned long>(consecutive_failures_));
   
   
-  // wake the reader then initialize again
   digitalWrite(kPinCs, LOW);
   delay(10);
   digitalWrite(kPinCs, HIGH);
   delay(50);
 
-  // apply the result and schedule the next try
   const bool ok = initialize();
   ++recoveries_;
   consecutive_failures_ = 0;
@@ -634,23 +594,22 @@ void ReaderService::recoverReader() {
   }
 }
 
-// non blocking reader task
+// reader task loop
 void ReaderService::loop() {
-  // a supervisor request runs between polls, on the task that owns SPI
+  // handles a recovery request
   if (recovery_requested_) {
     recovery_requested_ = false;
     state_ = State::Idle;
     recoverReader();
     return;
   }
-  // fault test: hold the poll state machine without advancing polls
+  // holds the poll state machine
   if (debug_stall_until_ != 0 &&
       static_cast<int32_t>(millis() - debug_stall_until_) < 0) {
     return;
   }
   debug_stall_until_ = 0;
 
-  // retry init on a timer until the reader answers
   if (!initialized_) {
     if (static_cast<int32_t>(millis() - next_init_ms_) >= 0) {
       initialized_ = initialize();
@@ -660,13 +619,11 @@ void ReaderService::loop() {
                   static_cast<unsigned long>(init_attempts_));
       }
     }
-    // with no reader, age out tags and publish
     applyDebounce(std::vector<String>{});
     publish();
     return;
   }
 
-  // disabled: age out tags and stop polling
   if (!enabled_) {
     state_ = State::Idle;
 
@@ -686,11 +643,9 @@ void ReaderService::loop() {
     return;
   }
 
-  // run the poll state machine
   uint32_t now = millis();
   switch (state_) {
     case State::Idle:
-      // start a poll when it is due
       if (static_cast<int32_t>(now - next_poll_ms_) >= 0) {
         if (forced_failures_ > 0) {
           --forced_failures_;
@@ -704,13 +659,11 @@ void ReaderService::loop() {
       }
       break;
 
-    // wait for the reader to acknowledge
     case State::WaitAck:
       if (static_cast<int32_t>(now - next_status_ms_) < 0) {
         break;
       }
       next_status_ms_ = now + 5;
-      // read and validate the ack
       if ((spiStatus() & 0x01) != 0) {
         uint8_t ack[6] = {0};
         readWindow(ack, sizeof(ack));
@@ -725,7 +678,6 @@ void ReaderService::loop() {
           retry_at_ms_ = now;
           break;
         }
-        // give up after a few ack attempts
         ++ack_attempt_;
         if (ack_attempt_ >= 3) {
           ++ack_failures_;
@@ -746,13 +698,11 @@ void ReaderService::loop() {
       }
       break;
 
-    // wait for the target list response
     case State::WaitResponse:
       if (static_cast<int32_t>(now - next_status_ms_) < 0) {
         break;
       }
       next_status_ms_ = now + 5;
-      // read and parse the response window
       if ((spiStatus() & 0x01) != 0) {
         uint8_t buffer[64] = {0};
         readWindow(buffer, sizeof(buffer));
@@ -773,7 +723,7 @@ void ReaderService::loop() {
         observed_.clear();
         finishPoll(parseTargets(response, response_len));
       } else if (static_cast<int32_t>(now - state_deadline_ms_) >= 0) {
-        // a timeout still counts as an empty poll
+        // counts a timeout as empty
         ++response_timeouts_;
 
 
@@ -785,7 +735,6 @@ void ReaderService::loop() {
       }
       break;
 
-    // resend the command after a short wait
     case State::RetryWait:
       if (static_cast<int32_t>(now - retry_at_ms_) >= 0) {
         beginCommand();
@@ -794,16 +743,14 @@ void ReaderService::loop() {
   }
 }
 
-// walk each target and collect uids
 bool ReaderService::parseTargets(const uint8_t* response, size_t response_len) {
   if (response_len < 1) {
     return false;
   }
-  // read the target count
   const uint8_t targets = response[0];
   size_t pos = 1;
   for (uint8_t i = 0; i < targets && i < MAX_TARGETS; ++i) {
-    // skip the target header fields
+    // skips target header fields
     if (pos + 5 > response_len) {
       log_.warn("READER", "Truncated target block at offset %u",
                 static_cast<unsigned>(pos));
@@ -812,7 +759,7 @@ bool ReaderService::parseTargets(const uint8_t* response, size_t response_len) {
     pos += 1;  
     pos += 2;  
     pos += 1;  
-    // accept only standard uid lengths
+    // checks the uid length
     const uint8_t uid_len = response[pos++];
     if (uid_len != 4 && uid_len != 7 && uid_len != 10) {
       log_.warn("READER", "Unsupported NFCID length %u", uid_len);
@@ -831,14 +778,12 @@ bool ReaderService::parseTargets(const uint8_t* response, size_t response_len) {
   return true;
 }
 
-// fold observed tags into the debounced slots
 void ReaderService::applyDebounce(const std::vector<String>& input) {
   StateGuard guard(__FILE__, __LINE__);
   newly_seen_.clear();
   std::vector<String> tags = input;
   uint32_t now = millis();
   
-  // inject test tags while the hook is active
   if (now < injected_until_) {
     if (injected_tag1_.length() > 0) {
       bool present = false;
@@ -866,7 +811,6 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
     }
   }
 
-  // refresh tags still seen this poll
   bool seen[2] = {false, false};
 
   for (const String& tag : tags) {
@@ -879,7 +823,6 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
     }
   }
 
-  // place new tags into free or expired slots
   for (const String& tag : tags) {
     bool already_held = false;
     for (int i = 0; i < 2; ++i) {
@@ -917,7 +860,6 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
     newly_seen_.push_back(tag);
   }
 
-  // drop tags unseen for the hold time
   for (int i = 0; i < 2; ++i) {
     if (present_[i] && !seen[i] && now - last_seen_ms_[i] >= TAG_HOLD_MS) {
       debounced_[i] = "";
@@ -928,7 +870,7 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
 
   
   
-  // keep slot zero filled when possible
+  // fills slot zero first
   if (debounced_[0].length() == 0 && debounced_[1].length() > 0) {
     debounced_[0] = debounced_[1];
     last_seen_ms_[0] = last_seen_ms_[1];
@@ -939,18 +881,15 @@ void ReaderService::applyDebounce(const std::vector<String>& input) {
   }
 }
 
-// classify a tag by its slot playlist
 String ReaderService::kindOf(const String& uid) const {
   if (uid.length() == 0) {
     return "none";
   }
-  // tags outside a slot are other
   int index = -1;
   if (!slots_->findByUid(uid, index)) {
     return "other";
   }
   String playlist = slots_->at(index).playlist;
-  // classify by playlist prefix
   if (playlist.startsWith("user:")) {
     return "user";
   }
@@ -960,7 +899,7 @@ String ReaderService::kindOf(const String& uid) const {
   if (playlist.startsWith("spotify:")) {
     return "media";
   }
-  // bare media types also count as media
+  // treats bare media as media
   int colon = playlist.indexOf(':');
   if (colon >= 0 && static_cast<size_t>(colon + 1) < playlist.length()) {
     String type = playlist.substring(0, colon);
@@ -972,7 +911,7 @@ String ReaderService::kindOf(const String& uid) const {
   return "other";
 }
 
-// publish debounced tags in a stable order
+// publishes tags in order
 void ReaderService::publish() {
   StateGuard guard(__FILE__, __LINE__);
   String tag1 = debounced_[0];
@@ -980,7 +919,7 @@ void ReaderService::publish() {
   String kind1 = kindOf(tag1);
   String kind2 = kindOf(tag2);
 
-  // media outranks other, commands rank last
+  // ranks tag kinds
   auto rank = [](const String& kind) {
     if (kind == "media") return 2;
     if (kind == "other") return 1;
@@ -988,7 +927,7 @@ void ReaderService::publish() {
     return -1;
   };
 
-  // swap so the stronger tag leads
+  // puts the stronger tag first
   const bool swap =
       tag2.length() > 0 && (tag1.length() == 0 || rank(kind2) > rank(kind1));
   const String old_tag1 = published_tag1_;
@@ -1002,7 +941,6 @@ void ReaderService::publish() {
   published_kind2_ = swap ? kind1 : kind2;
   const int count = (tag1.length() == 0 ? 0 : 1) + (tag2.length() == 0 ? 0 : 1);
   published_count_ = count;
-  // bump the revision on any visible change
   if (published_tag1_ != old_tag1 || published_tag2_ != old_tag2 ||
       published_kind1_ != old_kind1 || published_kind2_ != old_kind2 ||
       published_count_ != old_count) {
@@ -1010,7 +948,6 @@ void ReaderService::publish() {
     last_change_ms_ = millis();
   }
 
-  // log when the tag count changes
   if (count != last_count_) {
     log_.info("READER", "Tag count %d -> %d (tag1=%s/%s tag2=%s/%s poll=%.1fms)",
               last_count_, count,

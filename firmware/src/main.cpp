@@ -58,21 +58,13 @@
 #endif
 
 #ifdef CONFIG_APP_ROLLBACK_ENABLE
-// Arduino's initArduino() marks a pending-verify image valid immediately
-// unless this weak hook says otherwise. We verify Wi-Fi, NTP, the reader and
-// the web first, so the bootloader can roll back an image that never becomes
-// healthy.
+// defers image verification
 extern "C" bool verifyRollbackLater() { return true; }
 #endif
 
 namespace {
 
-// Bounded-send web server.
-//
-// The stock WebServer ignores short writes, so a slow client can block the
-// web task for up to ten seconds and a truncated body is silently accepted.
-// This subclass checks every write, aborts the real member socket on a short
-// write or deadline, and exposes the live client for the idle reaper.
+// web server with bounded sends
 class HardenedWebServer : public WebServer {
  public:
   explicit HardenedWebServer(uint16_t port = 80) : WebServer(port) {}
@@ -89,7 +81,7 @@ class HardenedWebServer : public WebServer {
   bool clientAborted() const { return aborted_; }
 
   void handleClient() override {
-    // a fresh connection starts with the abort flag cleared
+    // resets the abort flag
     if (_currentStatus == HC_NONE) {
       aborted_ = false;
     }
@@ -125,7 +117,7 @@ class HardenedWebServer : public WebServer {
  private:
   static constexpr uint32_t kWriteDeadlineMs = 2000;
 
-  // write with a hard per-call deadline instead of the driver's 10 s retry
+  // writes with a deadline
   size_t writeBounded(const char* data, size_t length) {
     const int fd = _currentClient.fd();
     if (fd < 0 || !_currentClient.connected()) {
@@ -173,7 +165,6 @@ class HardenedWebServer : public WebServer {
   bool aborted_ = false;
 };
 
-// shared service instances
 Identity identity;
 ConfigStore config(Log);
 NetworkService network(Log, identity, config);
@@ -194,7 +185,7 @@ LedService led;
 ButtonService buttons;
 MqttBridge mqtt;
 
-// hand the MQTT publish buffer back while a Spotify TLS handshake is tight
+// releases mqtt memory
 bool mqttMemoryReleaseThunk(uint32_t wait_ms, void* ctx) {
   return static_cast<MqttBridge*>(ctx)->releaseForMemory(wait_ms);
 }
@@ -207,43 +198,29 @@ bool mqttMemoryReleaseThunk(uint32_t wait_ms, void* ctx) {
 
 
 
-// task priorities and stack sizes
 constexpr UBaseType_t kReaderTaskPriority = 3;
 constexpr UBaseType_t kWebTaskPriority = 2;
 constexpr UBaseType_t kMainTaskPriority = 2;
 constexpr UBaseType_t kLedTaskPriority = 1;
 
 constexpr UBaseType_t kSpotifyTaskPriority = 1;
-// stack sizing rule: measured worst-case high-water plus at least
-// max(2 KB, 25 percent of that high-water). Measured use:
-// reader ~3.3 KB, web ~6.3 KB, spotify ~5.5 KB, led ~2.1 KB.
-// reader 6144 -> ~2.8 KB headroom; web 9216 -> ~2.9 KB; spotify 8192 -> ~2.6 KB;
-// led 4608 -> ~2.5 KB. These keep a real reserve instead of trimming to the
-// measured high-water.
-// sized to the estimated worst case plus 3%: reader 4 KB, web 10 KB, LED 3 KB
+// task stack sizes
 constexpr uint32_t kReaderTaskStack = 4224;
 constexpr uint32_t kWebTaskStack = 10560;
 constexpr uint32_t kLedTaskStack = 3168;
 
-// task handles and loop counters
 TaskHandle_t reader_task = nullptr;
 TaskHandle_t web_task = nullptr;
 TaskHandle_t led_task = nullptr;
 volatile uint32_t reader_task_loops = 0;
 volatile uint32_t web_task_loops = 0;
 
-// measured loop and poll bounds. The watchdog timeout is set from the
-// observed worst case, not from a guess. These are updated in place and
-// exposed on /api/version so the final constants stay justifiable.
+// measured loop bounds
 volatile uint32_t reader_loop_max_ms = 0;
 uint32_t main_loop_last_ms = 0;
 uint32_t main_loop_max_ms = 0;
 
-// Watchdog budget from the on-device measurement: the worst main-loop
-// iteration was 8.59 s (blocking WiFi scan), the worst reader iteration was
-// 93 ms. 20 s leaves 2.3x headroom over the measured worst case while still
-// catching a genuine stall promptly. The panic handler prints the offending
-// task and backtrace before the reset.
+// watchdog budget
 constexpr uint32_t kTaskWatchdogSeconds = 20;
 
 void httpWatchdog();
@@ -252,16 +229,13 @@ void maybeMarkImageValid();
 void memoryEvictionThunk();
 
 void readerTaskThunk(void*) {
-  // subscribe the reader task to the ESP task watchdog and reset it every
-  // iteration; a real poll transaction is bounded by the 600 ms window
+  // subscribes to the watchdog
   esp_task_wdt_add(nullptr);
   uint32_t last_tag_ms = 0;
   for (;;) {
     const uint32_t loop_started = millis();
-    // poll the reader
     reader.loop();
-    // drive the tag timers on a free-running cadence, independent of the
-    // SPI transaction so the documented settles actually hold
+    // runs the tag timers
     const uint32_t now = millis();
     if (static_cast<int32_t>(now - last_tag_ms) >= 10) {
       last_tag_ms = now;
@@ -272,7 +246,6 @@ void readerTaskThunk(void*) {
     if (elapsed > reader_loop_max_ms) {
       reader_loop_max_ms = elapsed;
     }
-    // step aside so other tasks get time
     ++reader_task_loops;
     esp_task_wdt_reset();
     vTaskDelay(1);
@@ -281,21 +254,17 @@ void readerTaskThunk(void*) {
 
 void webTaskThunk(void*) {
   for (;;) {
-    // never let an HTTP handler allocate while the heap is critical; requests
-    // wait in lwIP and either time out or are served once memory recovers
+    // waits for enough heap
     if (ESP.getFreeHeap() >= 6144 && ESP.getMaxAllocHeap() >= 4096) {
-      // serve http requests and police idle clients
       server.handleClient();
     }
     httpWatchdog();
     ++web_task_loops;
-    // yield to the rest of the system
     vTaskDelay(2);
   }
 }
 
 void ledTaskThunk(void*) {
-  // drive the led on a fixed tick
   TickType_t last = xTaskGetTickCount();
   for (;;) {
     led.loop();
@@ -303,7 +272,6 @@ void ledTaskThunk(void*) {
   }
 }
 
-// startup and restart coordination
 bool services_started = false;
 
 volatile bool restart_pending = false;
@@ -311,7 +279,6 @@ volatile uint32_t restart_at_ms = 0;
 
 
 
-// firmware upload state and counters
 enum class OtaState : uint8_t { Idle, Active, Done, Failed, Denied };
 OtaState ota_state = OtaState::Idle;
 String ota_error;
@@ -320,12 +287,11 @@ size_t ota_total = 0;
 size_t ota_written = 0;
 bool ota_multipart = false;
 
-// pending network changes
 volatile bool net_apply_pending = false;
 volatile bool net_reset_pending = false;
 volatile uint32_t net_action_at_ms = 0;
 
-// radio operations are serialized onto the main loop, never the web task
+// pending radio operations
 volatile bool portal_open_pending = false;
 volatile bool portal_close_pending = false;
 volatile bool net_scan_pending = false;
@@ -335,7 +301,6 @@ String net_scan_error;
 String net_scan_json;
 
 
-// pending link drop and filesystem state
 volatile bool link_action_pending = false;
 volatile bool link_action_down = false;
 volatile uint32_t link_action_at_ms = 0;
@@ -347,26 +312,23 @@ volatile bool littlefs_mounted = false;
 
 
 
-// http idle-client watchdog settings
 constexpr uint32_t kHttpIdleClientMs = 4000;
 bool http_client_tracked = false;
 uint32_t http_client_last_data_ms = 0;
 uint32_t http_idle_kills = 0;
-// successful JSON responses prove the web task is serving, not just looping
+// successful response count
 volatile uint32_t http_requests_ok = 0;
-// supervisor recovery attempts (reported by /api/status)
+// supervisor attempts
 uint32_t supervisor_reader_attempts = 0;
 uint32_t supervisor_spotify_attempts = 0;
 bool ota_valid_marked = false;
 uint32_t ota_health_since_ms = 0;
-// fault test: block the main loop until this uptime without a WDT reset
+// main loop stall test
 volatile uint32_t debug_main_stall_until_ms = 0;
 
-// boot button and factory reset constants
-constexpr uint8_t kRandomPin = 3;             
+constexpr uint8_t kRandomPin = 3;
 constexpr uint32_t kFactoryResetHoldMs = 10000;  
 
-// json helpers and a callback thunk
 const char* boolJson(bool value) { return value ? "true" : "false"; }
 
 void tagSightedThunk(const String& uid, void* context) {
@@ -419,7 +381,6 @@ bool validIpString(const String& text) {
   return text.length() > 0 && addr.fromString(text.c_str());
 }
 
-// pull a named string out of a json body
 bool jsonBool(const JsonValue* value, bool fallback) {
   if (value == nullptr || value->type != JsonValue::kBool) {
     return fallback;
@@ -489,7 +450,6 @@ bool jsonExtractString(const String& doc, const char* key, String& out,
   return false;
 }
 
-// pull a named boolean out of a json body
 bool jsonExtractBool(const String& doc, const char* key, bool& out, bool& found) {
   found = false;
   String needle = "\"";
@@ -528,9 +488,7 @@ void sendJson(int code, const String& body) {
   }
 }
 
-// send a caller-owned buffer without first copying it into a heap String.
-// Used by the frequently polled version endpoint to avoid a transient
-// allocation on every dashboard tick.
+// sends a caller buffer
 void sendJsonBuffer(int code, const char* body, size_t length) {
   server.setContentLength(length);
   server.send(code, "application/json", "");
@@ -584,12 +542,10 @@ bool requirePin(bool allow_default = false) {
   
   
   
-  // skip the gate when the web pin is off
   if (!config.webPinEnabled()) {
     return true;
   }
   const String supplied = suppliedPin();
-  // reject missing or wrong pins
   if (supplied.length() == 0) {
     sendPinError(401, "PIN required");
     return false;
@@ -598,7 +554,7 @@ bool requirePin(bool allow_default = false) {
     sendPinError(401, "wrong PIN");
     return false;
   }
-  // force a pin change before anything else
+  // enforces a pin change
   if (!allow_default && config.pinIsDefault()) {
     sendJson(403,
              "{\"ok\":false,\"error\":\"PIN change required\","
@@ -609,7 +565,6 @@ bool requirePin(bool allow_default = false) {
 }
 
 String networkStateJson() {
-  // build the network status block
   String body;
   body.reserve(320);
   body += "\"connected\":";
@@ -620,7 +575,6 @@ String networkStateJson() {
   body += network.ip();
   body += "\",\"rssi\":";
   body += network.rssi();
-  // portal and provisioning state
   body += ",\"portal_open\":";
   body += boolJson(network.portalOpen());
   body += ",\"provisioning\":";
@@ -629,7 +583,6 @@ String networkStateJson() {
   body += boolJson(!network.connected() && network.ssid()[0] != '\0');
   body += ",\"station_status\":";
   body += network.stationStatus();
-  // access point and identity details
   body += ",\"ap_ssid\":\"";
   body += jsonEscape(network.apSsid().c_str());
   body += "\",\"hostname\":\"";
@@ -646,7 +599,6 @@ String networkStateJson() {
   body += network.wifiMode();
   body += ",\"credential_source\":\"";
   body += network.credentialSource();
-  // clock and uptime
   body += "\",\"ntp_synced\":";
   body += boolJson(network.timeSynced());
   body += ",\"time\":";
@@ -657,13 +609,11 @@ String networkStateJson() {
 }
 
 void handleVersion() {
-  // collect config and ota partition info
   const DeviceConfig& cfg = config.config();
   const esp_partition_t* running = esp_ota_get_running_partition();
   const esp_partition_t* next = esp_ota_get_next_update_partition(nullptr);
   const char* running_label = running ? running->label : "none";
   const char* next_label = next ? next->label : "none";
-  // build the version and health document
   char body[3328];
   snprintf(body, sizeof(body),
            "{\"version\":\"%s\",\"id\":\"%s\",\"app_size\":%lu,"
@@ -710,7 +660,7 @@ void handleVersion() {
            "\"supervisor\":{\"reader_attempts\":%lu,"
            "\"spotify_attempts\":%lu},"
            "\"ota_valid\":%s,\"ota_gate_since_ms\":%lu}",
-           // firmware and network identity
+           // identity args
            JUKIFY_VERSION, identity.deviceName(),
            static_cast<unsigned long>(ESP.getSketchSize()),
            static_cast<unsigned long>(ESP.getFreeHeap()),
@@ -732,7 +682,7 @@ void handleVersion() {
            static_cast<unsigned>(cfg.repeat), boolJson(littlefs_mounted),
            static_cast<unsigned long>(littlefs_mounted ? LittleFS.totalBytes() : 0),
            static_cast<unsigned long>(littlefs_mounted ? LittleFS.usedBytes() : 0),
-           // reader health counters
+           // reader health args
            static_cast<unsigned long>(reader.polls()),
            static_cast<unsigned long>(reader.failures()),
            static_cast<unsigned long>(reader.recoveries()),
@@ -745,7 +695,7 @@ void handleVersion() {
            boolJson(playback.playing()), reader.count(),
            boolJson(config.mqtt().enabled),
            static_cast<unsigned long>(http_idle_kills),
-           // task priorities and stack headroom
+           // task priority args
            static_cast<unsigned>(kReaderTaskPriority),
            static_cast<unsigned>(kWebTaskPriority),
            static_cast<unsigned>(kMainTaskPriority),
@@ -768,7 +718,7 @@ void handleVersion() {
            static_cast<unsigned long>(spotify.workerStackSize()),
            static_cast<unsigned long>(reader_task_loops),
            static_cast<unsigned long>(web_task_loops),
-           // lock contention stats
+           // lock stats
            static_cast<unsigned long>(stateLockWaitMaxUs()),
            static_cast<unsigned long>(stateLockHoldMaxUs()),
            static_cast<unsigned long>(stateLockContentionCount()),
@@ -802,8 +752,7 @@ void handleStatus() {
   }
   CrashBreadcrumb::Guard status_crumb("web_status", "web");
 
-  // under critical heap pressure answer with a tiny body instead of building
-  // the full status document
+  // returns a tiny status
   if (ESP.getFreeHeap() < 12288 || ESP.getMaxAllocHeap() < 9216) {
     String tiny = "{\"version\":\"";
     tiny += JUKIFY_VERSION;
@@ -820,13 +769,10 @@ void handleStatus() {
     return;
   }
 
-  // fast mode trims the payload for dashboards. Reserve the measured body
-  // sizes (about 3.9 KB fast, 7.5 KB full) so the String does not grow through
-  // several heap moves while the device is under pressure.
+  // reserves the body size
   const bool fast = server.hasArg("fast");
   String body;
   body.reserve(fast ? 4300 : 8000);
-  // identity and network block
   body += "{\"version\":\"";
   body += JUKIFY_VERSION;
   body += "\",\"id\":\"";
@@ -837,7 +783,6 @@ void handleStatus() {
   body += networkStateJson();
   body += "}";
 
-  // boot health, heap floor and supervisor counters
   body += ",\"safe_mode\":";
   body += boolJson(BootGuard::safeMode());
   body += ",\"boot\":{\"reset_reason\":";
@@ -905,7 +850,6 @@ void handleStatus() {
   body += static_cast<unsigned long>(supervisor_spotify_attempts);
   body += "}";
 
-  // reader state
   body += ",\"reader\":{\"enabled\":";
   body += boolJson(reader.enabled());
   body += ",\"initialized\":";
@@ -918,7 +862,6 @@ void handleStatus() {
   body += static_cast<unsigned long>(reader.initAttempts());
   body += "}";
 
-  // current tag details
   body += ",\"tag1\":\"";
   body += jsonEscape(reader.tag1().c_str());
   body += "\",\"tag2\":\"";
@@ -934,14 +877,12 @@ void handleStatus() {
   body += ",\"poll_ms\":";
   body += poll;
 
-  // selections
   body += ",\"selections\":{\"user\":\"";
   body += jsonEscape(selections.user().c_str());
   body += "\",\"device\":\"";
   body += jsonEscape(selections.device().c_str());
   body += "\"}";
 
-  // slot usage
   body += ",\"slots\":{\"count\":";
   body += SlotStore::kCount;
   body += ",\"with_rfid\":";
@@ -956,7 +897,7 @@ void handleStatus() {
   body += slots.bootWindow() ? static_cast<unsigned long>(5000 - millis()) : 0UL;
   body += "}";
 
-  // fast responses stop after the live state
+  // trims the fast payload
   if (fast) {
     body += ",\"tag_handler\":";
     body += tag_handler.statusJson();
@@ -971,14 +912,12 @@ void handleStatus() {
     return;
   }
 
-  // registry summaries
   body += ",\"registries\":{\"users\":";
   body += registries.usersSummaryJson();
   body += ",\"devices\":";
   body += registries.devicesSummaryJson();
   body += "}";
 
-  // onboarding state
   body += ",\"onboarding\":{\"credentials_configured\":";
   body += boolJson(spotify.appCredentialsSet());
   body += ",\"users_count\":";
@@ -989,7 +928,6 @@ void handleStatus() {
   body += boolJson(network.provisioning());
   body += "}";
 
-  // tag rejection stats
   body += ",\"reject\":{\"tag\":\"";
   body += jsonEscape(tag_service.rejectTag().c_str());
   body += "\",\"until_ms\":";
@@ -1002,11 +940,10 @@ void handleStatus() {
   body += static_cast<unsigned long>(tag_service.verifiesFailed());
   body += "}";
 
-  // tag handler state
   body += ",\"tag_handler\":";
   body += tag_handler.statusJson();
 
-  // notifications: no stored ring since the notification UI was removed
+  // adds the notification count
   body += ",\"notifications\":{\"count\":";
   body += static_cast<unsigned long>(notifications.count());
   body += ",\"catalogue\":";
@@ -1014,16 +951,13 @@ void handleStatus() {
   body += "}";
 
   body += ',';
-  // settings fields
   appendSettingsFields(body);
 
-  // spotify and playback
   body += ",\"spotify\":";
   body += spotify.stateJson();
   body += ",\"playback\":";
   body += playback.statusJson();
 
-  // buttons, led and mqtt
   body += ",\"buttons\":";
   body += buttons.statusJson();
 
@@ -1033,14 +967,12 @@ void handleStatus() {
   body += ",\"mqtt\":";
   body += mqtt.statusJson();
 
-  // count configured slots
   int configured_slots = 0;
   for (int i = 0; i < SlotStore::kCount; ++i) {
     if (!slots.slotEmpty(i)) {
       ++configured_slots;
     }
   }
-  // config summary
   body += ",\"config\":{\"format\":\"jukify-config\",\"version\":1,"
           "\"slots_configured\":";
   body += configured_slots;
@@ -1054,7 +986,6 @@ void handleStatus() {
   body += boolJson(config.webPinEnabled());
   body += "}";
 
-  // counters
   body += ",\"counters\":";
   body += Counters.json();
   body += "}";
@@ -1063,7 +994,6 @@ void handleStatus() {
 
 void handleNetworkGet() {
   const NetworkConfig nc = config.network();
-  // stored config plus live state
   String body;
   body.reserve(640);
   body += "{\"network\":{\"ssid\":\"";
@@ -1091,14 +1021,13 @@ void handleNetworkPut() {
     sendError(400, "JSON body required");
     return;
   }
-  // read the body and start from stored config
+  // reads the stored config
   const String body = server.arg("plain");
   NetworkConfig nc = config.network();
 
   String value;
   bool found = false;
 
-  // ssid must be present and sane
   if (jsonExtractString(body, "ssid", value, found) && found) {
     value.trim();
     if (value.length() == 0) {
@@ -1116,7 +1045,7 @@ void handleNetworkPut() {
   }
 
   
-  // a blank password keeps the stored one
+  // keeps a blank password
   if (jsonExtractString(body, "password", value, found) && found &&
       value.length() > 0) {
     if (value.length() > 63) {
@@ -1128,7 +1057,6 @@ void handleNetworkPut() {
 
   bool flag = false;
   bool flag_found = false;
-  // static addressing flag
   if (jsonExtractBool(body, "static", flag, flag_found) && flag_found) {
     nc.static_ip = flag;
   }
@@ -1145,7 +1073,6 @@ void handleNetworkPut() {
       {"dns", nc.dns1, sizeof(nc.dns1)},
   };
 
-  // copy address fields with validation
   for (const FieldSpec& field : fields) {
     if (!jsonExtractString(body, field.key, value, found) || !found) {
       continue;
@@ -1165,7 +1092,6 @@ void handleNetworkPut() {
   }
 
   
-  // static mode needs a full address set
   if (nc.static_ip) {
     if (nc.ip[0] == '\0' || nc.mask[0] == '\0' || nc.gw[0] == '\0') {
       sendError(400, "static addressing requires ip, mask and gw");
@@ -1182,7 +1108,7 @@ void handleNetworkPut() {
     return;
   }
   
-  // keep dns2 in step with dns1
+  // mirrors dns1
   snprintf(nc.dns2, sizeof(nc.dns2), "%s", nc.dns1);
 
   if (!config.saveNetwork(nc)) {
@@ -1217,7 +1143,7 @@ void handleNetworkPut() {
 }
 
 void handleNetworkPortalClose() {
-  // schedule the radio change for the main loop
+  // schedules the radio change
   portal_close_pending = true;
   portal_open_pending = false;
   const uint32_t started = millis();
@@ -1231,7 +1157,7 @@ void handleNetworkPortalClose() {
 }
 
 void handleNetworkPortal() {
-  // schedule the radio change for the main loop
+  // schedules the radio change
   portal_open_pending = true;
   portal_close_pending = false;
   const uint32_t started = millis();
@@ -1252,8 +1178,7 @@ void handleNetworkPortal() {
 }
 
 void handleNetworkFactoryReset() {
-  
-  // clear only the network namespace
+
   bool ok = config.clearNetwork();
   if (!ok) {
     sendError(500, "failed to clear the net namespace");
@@ -1276,7 +1201,6 @@ void handleFactoryReset() {
   if (!requirePin()) {
     return;
   }
-  // erase everything and reboot
   bool ok = config.factoryResetAll();
   if (!ok) {
     sendError(500, "factory reset completed with errors; see the log");
@@ -1296,7 +1220,6 @@ void handleFactoryReset() {
 
 String mqttConfigJson() {
   const MqttConfig cfg = config.mqtt();
-  // build the mqtt config block
   String body;
   body.reserve(360);
   body += "{\"enabled\":";
@@ -1344,7 +1267,7 @@ void handleMqttPut() {
     sendError(400, error.c_str());
     return;
   }
-  // accept the mqtt object or a flat body
+  // accepts a nested or flat body
   const JsonValue* node = doc.root()->get("mqtt");
   if (node != nullptr && !node->isObject()) {
     sendError(400, "mqtt must be an object");
@@ -1352,11 +1275,9 @@ void handleMqttPut() {
   }
   const JsonValue* body_node = node != nullptr ? node : doc.root();
 
-  // apply each field that is present
   MqttConfig cfg = config.mqtt();
   const JsonValue* value = nullptr;
 
-  // toggle flags
   value = body_node->get("enabled");
   if (value != nullptr) {
     if (value->type != JsonValue::kBool) {
@@ -1375,7 +1296,6 @@ void handleMqttPut() {
     cfg.discovery = value->boolean;
   }
 
-  // connection details
   value = body_node->get("host");
   if (value != nullptr) {
     if (!value->isString()) {
@@ -1418,7 +1338,7 @@ void handleMqttPut() {
     snprintf(cfg.user, sizeof(cfg.user), "%s", value->text.c_str());
   }
 
-  // a blank password keeps the stored one
+  // keeps a blank password
   value = body_node->get("password");
   if (value != nullptr) {
     if (!value->isString()) {
@@ -1449,7 +1369,6 @@ void handleMqttPut() {
              value->text.c_str());
   }
 
-  // enabled mqtt needs a host
   if (cfg.enabled && cfg.host[0] == '\0') {
     sendError(400, "host is required when MQTT is enabled");
     return;
@@ -1490,7 +1409,6 @@ void handleDebugNetworkLink() {
     link_action_down = true;
     link_hold_ms = static_cast<uint32_t>(hold);
     link_action_at_ms = millis() + 300;
-  // restore the link
   } else if (action == "restore" || action == "up") {
     link_action_pending = true;
     link_action_down = false;
@@ -1513,7 +1431,7 @@ void handleLog() {
   if (!requirePin()) {
     return;
   }
-  // never build the log body under critical heap pressure
+  // returns a tiny log
   if (ESP.getFreeHeap() < 8192 || ESP.getMaxAllocHeap() < 4096) {
     String body = "{\"lines\":[],\"next\":";
     body += static_cast<unsigned long>(Log.nextSeq());
@@ -1529,7 +1447,7 @@ void handleLog() {
   server.send(200, "application/json", Log.json(since));
 }
 
-// debug: honest split between RAM and flash consumers
+// reports memory use
 void handleDebugMemoryGet() {
   if (!requirePin()) {
     return;
@@ -1653,7 +1571,6 @@ void handleDebugMemoryGet() {
   sendJson(200, body);
 }
 
-// set the persisted per-type log stream mask
 void handleLogMask() {
   if (!requirePin()) {
     return;
@@ -1696,8 +1613,7 @@ void handleLogMask() {
   sendJson(200, body);
 }
 
-// deterministic low-memory log policy test: enable the throttle, emit lines
-// that must be suppressed or rate limited, and disable it again
+// runs the log pressure test
 void handleDebugLogPressure() {
   if (!requirePin()) {
     return;
@@ -1709,7 +1625,7 @@ void handleDebugLogPressure() {
     return;
   }
   const bool enabled = jsonBool(doc.root()->get("enabled"), true);
-  // diagnostic line generator for the cache and suppression checks
+  // emits diagnostic lines
   const String emit_level = jsonString(doc.root()->get("level"), "");
   const String emit_text =
       jsonString(doc.root()->get("text"), emit_level);
@@ -1737,8 +1653,7 @@ void handleDebugLogPressure() {
   }
   Log.setLowMemoryOverride(enabled);
   if (enabled) {
-    // the transition WARN is emitted, then DEBUG/INFO are suppressed and the
-    // repeated WARN/ERROR are limited to the first line in the window
+    // emits test lines
     Log.warn("MEMTEST", "low-memory log policy test: warn line");
     Log.debug("MEMTEST", "low-memory log policy test: debug line (suppressed)");
     Log.info("MEMTEST", "low-memory log policy test: info line (suppressed)");
@@ -1832,8 +1747,7 @@ void handleNvsTorn() {
   } else if (store == "devices") {
     ok = registries.debugInjectTornJournal(false, complete);
   } else if (store == "all") {
-    // write all three journals, then reset before the service loops can
-    // recover them in place, so the boot path is what recovers them
+    // writes all three journals
     ok = slots.debugInjectTornJournal(complete);
     ok = registries.debugInjectTornJournal(true, complete) && ok;
     ok = registries.debugInjectTornJournal(false, complete) && ok;
@@ -1852,7 +1766,7 @@ void handleNvsTorn() {
   body += '}';
   sendJson(ok ? 200 : 500, body);
   if (reboot) {
-    // give the response a moment, then reset before the main loop runs
+    // restarts after responding
     delay(50);
     ESP.restart();
   }
@@ -1975,7 +1889,7 @@ void handleDebugSafeMode() {
   }
 }
 
-// deliberately block the main loop without resetting the task watchdog
+// stalls the main loop
 void handleDebugWdtStall() {
   if (!requirePin()) {
     return;
@@ -1995,8 +1909,7 @@ void handleDebugWdtStall() {
   }
   Log.error("WDT", "fault test: blocking main loop for %ld ms without reset",
             ms);
-  // the handler runs on the web task; schedule the stall on the main loop,
-  // which is the task subscribed to the task watchdog
+  // schedules the stall
   debug_main_stall_until_ms = millis() + static_cast<uint32_t>(ms);
   String body = "{\"ok\":true,\"main_stall_ms\":";
   body += ms;
@@ -2008,7 +1921,7 @@ void handleRestart() {
   if (!requirePin()) {
     return;
   }
-  // acknowledge then reboot shortly
+  // responds then restarts
   sendJson(200, "{\"ok\":true,\"message\":\"restarting\"}");
   restart_pending = true;
   
@@ -2041,7 +1954,6 @@ bool readJsonObject(JsonDoc& doc, String& error) {
 }
 
 void appendSlotApplied(String& out, const std::vector<SlotFieldResult>& results) {
-  // render accepted slot fields
   out += "\"applied\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const SlotFieldResult& result = results[i];
@@ -2066,7 +1978,6 @@ void appendSlotApplied(String& out, const std::vector<SlotFieldResult>& results)
 
 void appendSlotRejected(String& out,
                         const std::vector<SlotFieldResult>& results) {
-  // render rejected slot fields and reasons
   out += "\"rejected\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const SlotFieldResult& result = results[i];
@@ -2093,7 +2004,6 @@ void appendSlotRejected(String& out,
 
 void appendRegistryApplied(String& out,
                            const std::vector<RegistryFieldResult>& results) {
-  // render accepted registry fields
   out += "\"applied\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const RegistryFieldResult& result = results[i];
@@ -2116,7 +2026,6 @@ void appendRegistryApplied(String& out,
 
 void appendRegistryRejected(String& out,
                             const std::vector<RegistryFieldResult>& results) {
-  // render rejected registry fields and reasons
   out += "\"rejected\":[";
   for (size_t i = 0; i < results.size(); ++i) {
     const RegistryFieldResult& result = results[i];
@@ -2150,21 +2059,18 @@ void handleSlotsPut() {
   if (!requirePin()) {
     return;
   }
-  // apply a batch of slot fields
   JsonDoc doc;
   String error;
   if (!readJsonObject(doc, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // collect accepted and rejected fields
   std::vector<SlotFieldResult> applied;
   std::vector<SlotFieldResult> rejected;
   if (!slots.putSlots(doc.root()->get("slots"), applied, rejected, error)) {
     sendError(400, error.c_str());
     return;
   }
-  // report each field
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
   body += "{\"ok\":";
@@ -2209,7 +2115,6 @@ void handleSlotMove() {
     sendError(400, error.c_str());
     return;
   }
-  // move and report
   int from = static_cast<int>(jsonLong(doc.root()->get("from"), 0));
   int to = static_cast<int>(jsonLong(doc.root()->get("to"), 0));
   bool ok = false;
@@ -2246,7 +2151,7 @@ void handleUsersPut() {
     sendError(400, error.c_str());
     return;
   }
-  // account labels and tokens may have changed; re-read the selected token
+  // rereads the user token
   playback.pokeUserToken();
   String body;
   body.reserve(512 + (applied.size() + rejected.size()) * 160);
@@ -2277,7 +2182,7 @@ void handleUserRemove() {
   String message;
   registries.removeUser(user, ok, message);
   if (ok) {
-    // the removed user's token must not stay active
+    // rereads the user token
     playback.pokeUserToken();
   }
   String body = "{\"ok\":";
@@ -2379,7 +2284,7 @@ void handleDevicesRefresh() {
   if (!requirePin()) {
     return;
   }
-  // request a real Spotify device fetch; the cached provider list is stale
+  // refreshes spotify devices
   String message;
   bool ok = playback.refreshDevicesNow(message);
   int added = 0;
@@ -2411,7 +2316,6 @@ void handleDevicesRefresh() {
 
 
 String spotifyDeviceBase() {
-  // build the device url for spotify callbacks
   String host = server.hostHeader();
   if (host.length() == 0) {
     host = network.ip();
@@ -2423,7 +2327,6 @@ String spotifyDeviceBase() {
 }
 
 void sendSpotifyRedirect(const String& base, const String& query) {
-  // send the browser back to the spa
   String target = base;
   while (target.endsWith("/")) {
     target.remove(target.length() - 1);
@@ -2454,7 +2357,7 @@ void handleSpotifyLogin() {
   sendJson(200, body);
 }
 
-// apply a finished spotify authorization on the owner loop
+// applies the spotify login
 volatile bool spotify_login_pending = false;
 uint32_t spotify_login_started_ms = 0;
 String spotify_login_result;
@@ -2479,7 +2382,7 @@ void processSpotifyAuthorization() {
   spotify_login_started_ms = 0;
   display.setCommandStatus("");
   if (!result.ok) {
-    // keep the specific authorize error visible in the login result
+    // stores the login error
     setSpotifyLoginResult(String("error:") +
                           (result.error.length() > 0 ? result.error
                                                      : String("exchange_failed")));
@@ -2487,7 +2390,7 @@ void processSpotifyAuthorization() {
              result.error.c_str());
     return;
   }
-  // match the account to a user slot; never take over by display name
+  // matches the user slot
   int slot = registries.userIndexForSpotifyAccount(result.account);
   String user_error;
   if (slot > 0) {
@@ -2506,7 +2409,6 @@ void processSpotifyAuthorization() {
       return;
     }
   }
-  // store the refresh token and select the user
   if (!registries.setUserRefreshToken(slot, result.refresh_token)) {
     setSpotifyLoginResult("error:token_store");
     return;
@@ -2516,12 +2418,11 @@ void processSpotifyAuthorization() {
   snprintf(stored, sizeof(stored), "ok:%02d", slot);
   setSpotifyLoginResult(stored);
   Log.info("SPOT", "authorization stored for user slot %02d", slot);
-  // force the controller to adopt the new token immediately
+  // adopts the new token
   playback.pokeUserToken();
 }
 
 void handleSpotifyCallback() {
-  // validate the callback and queue the exchange
   const String base = spotifyDeviceBase();
   const String code = server.arg("code");
   const String state = server.arg("state");
@@ -2541,7 +2442,7 @@ void handleSpotifyCallback() {
     sendSpotifyRedirect(base, "login=error&code=verifier_missing");
     return;
   }
-  // queue the exchange on the worker and return to the spa at once
+  // queues the token exchange
   if (!spotify.startAuthorize(code, verifier, SpotifyClient::kRedirectUri)) {
     spotify.clearAuthorization();
     sendSpotifyRedirect(base, "login=error&code=busy");
@@ -2560,7 +2461,7 @@ void handleSpotifyGet() {
   }
   
   
-  // merge live state into the config block
+  // merges live config state
   String body = spotify.configJson();
   if (body.endsWith("}")) {
     body.remove(body.length() - 1);
@@ -2595,7 +2496,7 @@ void handleSpotifyPut() {
   String client_id = jsonString(root->get("client_id"), "");
   String client_secret = jsonString(root->get("client_secret"), "");
   String refresh_token = jsonString(root->get("refresh_token"), "");
-  // save and queue a connection test; the worker reports the outcome
+  // saves and queues a test
   if (!spotify.saveCredentials(client_id, client_secret, refresh_token, error)) {
     sendError(400, error.c_str());
     return;
@@ -2617,7 +2518,7 @@ void handleSpotifyTest() {
   if (!requirePin()) {
     return;
   }
-  // queue the account check on the worker and return at once
+  // queues the account check
   const bool queued = spotify.startTest();
   String body = "{\"ok\":";
   body += boolJson(queued);
@@ -2662,7 +2563,7 @@ void handleDebugPlaybackPost() {
   sendJson(200, body);
 }
 
-// append the eight palette mains as a flat json object
+// appends the palette json
 void appendLedPaletteObject(
     String& body, const uint32_t palette[LedConfig::kAnimationCount][2]) {
   static const char* const kAnimationKeys[LedConfig::kAnimationCount] = {
@@ -2692,7 +2593,6 @@ void appendLedPaletteObject(
 
 void appendSettingsFields(String& body) {
   const DeviceConfig& cfg = config.config();
-  // render the settings and selection fields
   body += "\"settings\":{\"user\":\"";
   body += jsonEscape(selections.user().c_str());
   body += "\",\"device\":\"";
@@ -2737,7 +2637,7 @@ void appendSettingsBody(String& body) {
 }
 
 struct SettingsValues {
-  // parsed settings with presence flags
+  // parsed settings
   bool has_user = false;
   String user;
   bool user_repaired = false;
@@ -2769,7 +2669,6 @@ struct SettingsValues {
 };
 
 bool parseJsonIntegerField(const JsonValue* node, long min_value, long max_value,
-                           // accept only whole numbers in range
                            long& out) {
   if (node == nullptr || !node->isNumber()) {
     return false;
@@ -2789,7 +2688,6 @@ bool parseJsonIntegerField(const JsonValue* node, long min_value, long max_value
 
 
 
-// parse one hex digit or return -1
 int hexDigitValue(char c) {
   if (c >= '0' && c <= '9') {
     return c - '0';
@@ -2803,7 +2701,7 @@ int hexDigitValue(char c) {
   return -1;
 }
 
-// parse "#RRGGBB" or a 0..0xFFFFFF integer into a packed colour
+// parses a colour value
 bool parseColorValue(const JsonValue* node, uint32_t& out) {
   if (node == nullptr) {
     return false;
@@ -2841,7 +2739,6 @@ bool parseColorValue(const JsonValue* node, uint32_t& out) {
 }
 
 bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
-                         // validate each settings field
                          String& field, String& reason) {
   field = "";
   reason = "";
@@ -2850,7 +2747,6 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     return false;
   }
 
-  // selection slots
   const JsonValue* user = node->get("user");
   if (user != nullptr) {
     if (!user->isString()) {
@@ -2899,7 +2795,6 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.device = value;
   }
 
-  // playback and led settings
   const JsonValue* play_mode = node->get("play_mode");
   if (play_mode != nullptr) {
     long value = 0;
@@ -2978,7 +2873,7 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
       reason = "must be an object";
       return false;
     }
-    // start from the current palette so a partial object keeps other colours
+    // starts from the current palette
     const DeviceConfig current = config.config();
     memcpy(values.led_palette, current.led_palette,
            sizeof(values.led_palette));
@@ -3004,7 +2899,6 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     }
   }
 
-  // volume, shuffle and repeat
   const JsonValue* volume = node->get("stored_volume");
   if (volume != nullptr) {
     if (!volume->isNumber() || volume->number < 0.0 ||
@@ -3040,7 +2934,6 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.repeat = value;
   }
 
-  // web pin toggle
   const JsonValue* web_pin = node->get("web_pin_enabled");
   if (web_pin != nullptr) {
     if (web_pin->type != JsonValue::kBool) {
@@ -3056,7 +2949,6 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
 }
 
 bool applySettingsValues(const SettingsValues& values) {
-  // apply only the supplied fields
   bool ok = true;
   const String before_user = selections.user();
   const String before_device = selections.device();
@@ -3067,7 +2959,7 @@ bool applySettingsValues(const SettingsValues& values) {
     ok = selections.setDevice(values.device, nullptr, "settings") && ok;
   }
   if (values.has_play_mode) {
-    // go through the shared optimistic play-mode path, not a dead config store
+    // uses the optimistic path
     String mode_message;
     ok = playback.setPlayModeNow(static_cast<uint8_t>(values.play_mode),
                                  mode_message) &&
@@ -3095,14 +2987,14 @@ bool applySettingsValues(const SettingsValues& values) {
     ok = config.setLedPalette(values.led_palette) && ok;
   }
   if (values.has_stored_volume) {
-    // a web volume change is a user change: store it and push it now
+    // applies the new volume
     String volume_message;
     playback.setVolumeAbsolute(static_cast<float>(values.stored_volume),
                                volume_message);
     (void)volume_message;
   }
   if (values.has_shuffle) {
-    // the boolean was a dead store: drive the same optimistic shuffle path
+    // applies the shuffle change
     String shuffle_message;
     playback.setShuffleNow(values.shuffle, shuffle_message);
   }
@@ -3112,10 +3004,10 @@ bool applySettingsValues(const SettingsValues& values) {
   if (values.has_web_pin_enabled) {
     ok = config.setWebPinEnabled(values.web_pin_enabled) && ok;
   }
-  // a settings write may point at a slot that no longer exists
+  // heals missing selections
   registries.healUserSelection("settings");
   registries.healDeviceSelection("settings");
-  // a changed selection takes the same optimistic route as a menu commit
+  // applies selection changes
   const bool user_changed = values.has_user && selections.user() != before_user;
   const bool device_changed =
       values.has_device && selections.device() != before_device;
@@ -3125,7 +3017,6 @@ bool applySettingsValues(const SettingsValues& values) {
   return ok;
 }
 
-// helpers for the applied-field list
 void appendAppliedString(String& body, bool& first, const char* key,
                          const String& value) {
   if (!first) {
@@ -3188,7 +3079,7 @@ void handleSettingsPut() {
 
   
   
-  // accept an optional settings wrapper
+  // accepts an optional wrapper
   const JsonValue* settings_node = doc.root()->get("settings");
   if (settings_node != nullptr && !settings_node->isObject()) {
     sendError(400, "settings must be an object");
@@ -3272,7 +3163,6 @@ void handleSettingsPut() {
     appendAppliedBool(body, first, "web_pin_enabled",
                       config.webPinEnabled());
   }
-  // include repaired selections and current settings
   body += "},\"repaired\":{\"user\":";
   body += boolJson(values.user_repaired);
   body += ",\"device\":";
@@ -3288,7 +3178,7 @@ void handleSettingsPut() {
 
 
 void handlePinStatus() {
-  // report pin state without revealing it
+  // reports pin state
   String body = "{\"ok\":true,\"pin_set\":true,\"is_default\":";
   body += boolJson(config.pinIsDefault());
   body += ",\"web_pin_enabled\":";
@@ -3303,7 +3193,6 @@ void handlePinVerify() {
   
   
   if (!config.webPinEnabled()) {
-    // no gate when the pin is disabled
     sendJson(200, "{\"ok\":true,\"must_change\":false}");
     return;
   }
@@ -3313,7 +3202,6 @@ void handlePinVerify() {
     sendError(400, error.c_str());
     return;
   }
-  // check the supplied pin
   const JsonValue* node = doc.root()->get("pin");
   if (node == nullptr || !node->isString()) {
     sendError(400, "pin must be a string");
@@ -3323,7 +3211,7 @@ void handlePinVerify() {
   candidate.trim();
   if (!config.verifyPin(candidate)) {
     
-    // answer wrong pins with the pin flag
+    // returns the pin flag
     sendPinError(401, "wrong PIN");
     return;
   }
@@ -3335,7 +3223,7 @@ void handlePinVerify() {
 
 void handlePinPut() {
   
-  // requires the current pin even if default
+  // checks the current pin
   if (!requirePin(true)) {
     return;
   }
@@ -3345,7 +3233,6 @@ void handlePinPut() {
     sendError(400, error.c_str());
     return;
   }
-  // accept new or pin
   const JsonValue* node = doc.root()->get("new");
   if (node == nullptr) {
     node = doc.root()->get("pin");
@@ -3356,7 +3243,6 @@ void handlePinPut() {
   }
   String value = node->text;
   value.trim();
-  // must be exactly six digits
   if (value.length() != 6) {
     sendError(400, "new must be exactly six digits");
     return;
@@ -3367,12 +3253,10 @@ void handlePinPut() {
       return;
     }
   }
-  // reject reusing the current pin
   if (config.verifyPin(value)) {
     sendError(400, "new PIN must differ from the current PIN");
     return;
   }
-  // save the new pin
   if (!config.setPin(value)) {
     sendError(500, "failed to save the PIN");
     return;
@@ -3424,7 +3308,7 @@ String twoDigitKey(int number);
 
 void appendIsoTime(String& out) {
   time_t now = time(nullptr);
-  // skip timestamps before the clock is set
+  // checks the clock
   if (now < static_cast<time_t>(1600000000)) {
     return;
   }
@@ -3446,7 +3330,6 @@ String buildConfigDocument() {
   appendIsoTime(out);
   out += "\",\"slots\":{";
   bool first = true;
-  // collect slots with data
   for (int i = 0; i < SlotStore::kCount; ++i) {
     if (slots.slotEmpty(i)) {
       continue;
@@ -3539,7 +3422,7 @@ void handleConfigExport() {
   if (!requirePin()) {
     return;
   }
-  // do not build the multi-kilobyte export String under memory pressure
+  // checks for low memory
   if (MemoryGuard::low()) {
     sendError(503, "low memory; retry");
     return;
@@ -3551,7 +3434,6 @@ void handleConfigExport() {
 }
 
 struct ImportReject {
-  // one rejected import field
   String table;
   String entry;
   String field;
@@ -3578,7 +3460,6 @@ String twoDigitKey(int number) {
 }
 
 bool parseImportKey(const String& key, int max, int& out) {
-  // accept numeric keys in range
   String trimmed = key;
   trimmed.trim();
   if (trimmed.length() == 0 || trimmed.length() > 2) {
@@ -3599,14 +3480,12 @@ bool parseImportKey(const String& key, int max, int& out) {
 
 void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
                  std::vector<ImportReject>& rejects) {
-  // start from an empty slot table
   out.assign(SlotStore::kCount, SlotRecord());
   if (node == nullptr || !node->isObject()) {
     addImportReject(rejects, "slots", "-", "-", "",
                     "slots must be an object");
     return;
   }
-  // read each slot key
   for (const auto& member : node->members) {
     int slot = 0;
     if (!parseImportKey(member.first, SlotStore::kCount, slot)) {
@@ -3623,7 +3502,6 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
     SlotRecord record;
     bool ok = true;
 
-    // copy the rfid
     const JsonValue* rfid = fields->get("rfid");
     if (rfid != nullptr) {
       if (!rfid->isString()) {
@@ -3694,7 +3572,7 @@ void importSlots(const JsonValue* node, std::vector<SlotRecord>& out,
     }
   }
 
-  // reject duplicate rfids
+  // rejects duplicate rfids
   for (int i = 0; i < SlotStore::kCount; ++i) {
     if (out[i].rfid[0] == '\0') {
       continue;
@@ -3737,7 +3615,6 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
     UserRecord record;
     bool ok = true;
 
-    // account field
     const JsonValue* account = entry->get("account");
     if (account != nullptr) {
       if (!account->isString()) {
@@ -3757,7 +3634,6 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
       }
     }
 
-    // label field
     const JsonValue* label = entry->get("label");
     if (label != nullptr) {
       if (!label->isString()) {
@@ -3777,7 +3653,7 @@ void importUsers(const JsonValue* node, std::vector<UserRecord>& out,
       }
     }
 
-    // accounts are required for labels
+    // checks for an account
     if (ok && record.account[0] == '\0' && record.label[0] != '\0') {
       addImportReject(rejects, "users", member.first, "account", "",
                       "account required when a label is set");
@@ -3826,7 +3702,6 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
     DeviceRecord record;
     copyField(record.source, sizeof(record.source), value);
 
-    // optional alias
     const JsonValue* alias = entry->get("alias");
     if (alias != nullptr) {
       if (!alias->isString()) {
@@ -3844,7 +3719,6 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
       copyField(record.alias, sizeof(record.alias), alias_value);
     }
 
-    // last seen day
     const JsonValue* day = entry->get("last_seen_day");
     if (day != nullptr) {
       long parsed = 0;
@@ -3864,7 +3738,6 @@ void importDevices(const JsonValue* node, std::vector<DeviceRecord>& out,
 
 void appendImportRejected(String& out,
                           const std::vector<ImportReject>& rejects) {
-  // render rejected import fields
   out += "\"rejected\":[";
   for (size_t i = 0; i < rejects.size(); ++i) {
     if (i != 0) {
@@ -3903,7 +3776,6 @@ void handleConfigImport() {
   const JsonValue* root = doc.root();
   std::vector<ImportReject> rejects;
 
-  // accept known formats
   const JsonValue* format = root->get("format");
   
   
@@ -3914,7 +3786,7 @@ void handleConfigImport() {
                     format != nullptr && format->isString() ? format->text : "",
                     "format must be jukify-config");
   }
-  // only version 1 is supported
+  // checks the version
   const JsonValue* version = root->get("version");
   long version_value = 0;
   if (!parseJsonIntegerField(version, 1, 1, version_value)) {
@@ -3922,7 +3794,7 @@ void handleConfigImport() {
                     "version must be 1");
   }
 
-  // stage each table from the document
+  // stages each table
   std::vector<SlotRecord> next_slots;
   std::vector<UserRecord> next_users;
   std::vector<DeviceRecord> next_devices;
@@ -3930,7 +3802,6 @@ void handleConfigImport() {
   importUsers(root->get("users"), next_users, rejects);
   importDevices(root->get("devices"), next_devices, rejects);
 
-  // optional settings
   SettingsValues settings;
   const JsonValue* settings_node = root->get("settings");
   bool has_settings = settings_node != nullptr;
@@ -3943,7 +3814,7 @@ void handleConfigImport() {
     }
   }
 
-  // reject the whole document on any error
+  // rejects the document
   if (!rejects.empty()) {
     String body = "{\"ok\":false,\"applied\":{},";
     appendImportRejected(body, rejects);
@@ -3960,8 +3831,7 @@ void handleConfigImport() {
     sendError(500, "failed to apply the configuration");
     return;
   }
-  // imported users start with no per-slot spotify tokens; force a re-read
-  // before the selection-change path resolves the new target's token
+  // rereads the user token
   playback.pokeUserToken();
   if (has_settings && !applySettingsValues(settings)) {
     sendError(500, "failed to apply imported settings");
@@ -4032,7 +3902,6 @@ bool otaAuthorized(String& message, int& code, bool& must_change) {
 }
 
 void resetOtaState() {
-  // clear upload bookkeeping
   ota_state = OtaState::Idle;
   ota_error = "";
   ota_http_code = 0;
@@ -4049,7 +3918,7 @@ String updateErrorMessage() {
 
 
 void handleOtaRaw() {
-  // firmware arrives as a raw body
+  // reads the raw upload
   const String content_type = server.header("Content-Type");
   if (content_type.startsWith("multipart/")) {
     ota_multipart = true;
@@ -4084,7 +3953,6 @@ void handleOtaRaw() {
                  static_cast<unsigned long>(total));
         return;
       }
-      // prepare the update
       if (!Update.begin(total, U_FLASH)) {
         ota_state = OtaState::Denied;
         ota_error = updateErrorMessage();
@@ -4100,12 +3968,10 @@ void handleOtaRaw() {
       break;
     }
     case RAW_WRITE: {
-      // stream each chunk to flash
       if (ota_state != OtaState::Active) {
         return;
       }
       size_t written = Update.write(raw.buf, raw.currentSize);
-      // abort on a short write
       if (written != raw.currentSize) {
         ota_error = updateErrorMessage();
         Update.abort();
@@ -4119,7 +3985,6 @@ void handleOtaRaw() {
       break;
     }
     case RAW_END: {
-      // verify the received total
       if (ota_state != OtaState::Active) {
         return;
       }
@@ -4146,7 +4011,7 @@ void handleOtaRaw() {
       break;
     }
     case RAW_ABORTED: {
-      // client went away mid-upload
+      // handles an aborted upload
       if (ota_state == OtaState::Active) {
         Update.abort();
         ota_state = OtaState::Failed;
@@ -4168,7 +4033,7 @@ void handleOta() {
     return;
   }
   if (ota_state == OtaState::Done) {
-    // success triggers a reboot
+    // schedules a reboot
     String body = "{\"ok\":true,\"size\":";
     body += static_cast<unsigned long>(ota_written);
     body += ",\"reboot\":true}";
@@ -4179,7 +4044,6 @@ void handleOta() {
     return;
   }
   if (ota_state == OtaState::Denied || ota_state == OtaState::Failed) {
-    // report stored failures
     const int code = ota_http_code != 0 ? ota_http_code : 400;
     String body = "{\"ok\":false,\"error\":\"";
     body += jsonEscape(ota_error.c_str());
@@ -4196,7 +4060,7 @@ void handleOta() {
   
   
   resetOtaState();
-  // no body: fall back to the pin gate
+  // checks the pin gate
   if (!requirePin()) {
     return;
   }
@@ -4207,7 +4071,6 @@ void handleOta() {
 
 
 bool clientAcceptsGzip() {
-  // honor gzip unless the client refuses it
   if (!server.hasHeader("Accept-Encoding")) {
     return false;
   }
@@ -4238,12 +4101,10 @@ void handleSpa() {
   
   
   
-  // prefer the gzip build when allowed
   const bool gzip = clientAcceptsGzip() && kSpaPageGzLen > 0;
   const char* body = gzip ? reinterpret_cast<const char*>(kSpaPageGz)
                           : kSpaPage;
   const size_t total = gzip ? kSpaPageGzLen : kSpaPageLen;
-  // cache headers and encoding
   server.sendHeader("Cache-Control", "no-store");
   server.sendHeader("X-Content-Type-Options", "nosniff");
   server.sendHeader("Vary", "Accept-Encoding");
@@ -4252,12 +4113,12 @@ void handleSpa() {
   }
   server.setContentLength(total);
   server.send(200, "text/html", "");
-  // a short write on the header means the connection is already gone
+  // checks the header write
   if (server.clientAborted()) {
     Log.warn("HTTP", "SPA aborted while sending headers");
     return;
   }
-  // stream in chunks to bound memory and check every write
+  // streams the page in chunks
   constexpr size_t kChunk = 2048;
   constexpr uint32_t kSpaDeadlineMs = 30000;
   const uint32_t started = millis();
@@ -4287,7 +4148,6 @@ void handleSpa() {
 }
 
 void handleDebugReader() {
-  // reader health snapshot
   if (!requirePin()) {
     return;
   }
@@ -4344,7 +4204,6 @@ void handleDebugReaderFail() {
   if (!requirePin()) {
     return;
   }
-  // force a bounded number of poll failures
   long count = 5;
   if (server.hasArg("count")) {
     count = server.arg("count").toInt();
@@ -4411,14 +4270,13 @@ void handleDebugReaderInject() {
     return;
   }
   String tag2;
-  // optional second tag and hold time
   const JsonValue* second = doc.root()->get("tag2");
   if (second != nullptr && second->isString()) {
     tag2 = second->text;
   }
   int hold = static_cast<int>(jsonLong(doc.root()->get("hold_ms"), 3000));
   reader.inject(tag->text, tag2, hold > 0 ? static_cast<uint32_t>(hold) : 3000);
-  // an injected tag is a state change: confirm it out of cycle
+  // requests a poll
   playback.requestPollNow();
   String body = "{\"ok\":true,\"tag\":\"";
   body += jsonEscape(tag->text.c_str());
@@ -4514,7 +4372,6 @@ void handleDebugProvider() {
       sources.push_back(item->text);
     }
   }
-  // install the fake provider
   test_provider.set(available, sources);
   registries.setProvider(&test_provider);
   String body = "{\"ok\":true,\"available\":";
@@ -4548,7 +4405,6 @@ void handleDebugAgeDevice() {
     days = 0;
   }
   String message;
-  // age the device and report
   bool ok = registries.ageDevice(device, static_cast<uint32_t>(days), message);
   String body = "{\"ok\":";
   body += boolJson(ok);
@@ -4564,7 +4420,7 @@ void handleDebugPrune() {
   if (!requirePin()) {
     return;
   }
-  // force a prune outside the daily schedule
+  // forces a prune
   int pruned = 0;
   String status;
   bool ran = registries.pruneDevices(true, pruned, status);
@@ -4588,7 +4444,6 @@ void handleDebugRefresh() {
   if (!requirePin()) {
     return;
   }
-  // refresh the device registry from the provider
   int added = 0;
   std::vector<String> unmapped;
   String status;
@@ -4618,7 +4473,6 @@ void handleDebugHeal() {
   if (!requirePin()) {
     return;
   }
-  // repair the stored selections
   registries.healUserSelection("debug");
   registries.healDeviceSelection("debug");
   String body = "{\"ok\":true,\"selection\":{\"user\":\"";
@@ -4649,7 +4503,6 @@ void handleDebugAppendUser() {
   if (label != nullptr && label->isString()) {
     label_value = label->text;
   }
-  // append and report the slot
   int slot = 0;
   String message;
   bool ok = registries.appendUser(account->text, label_value, slot, message);
@@ -4669,7 +4522,6 @@ void handleDebugRepack() {
   if (!requirePin()) {
     return;
   }
-  // compact slot storage now
   slots.runRepack();
   String body = "{\"ok\":true,\"repacks\":";
   body += static_cast<unsigned long>(slots.repackCount());
@@ -4697,7 +4549,6 @@ void handleDebugSlotWrite() {
     sendError(400, "slot, field and value are required");
     return;
   }
-  // map the field name
   int field = -1;
   if (field_node->text == "rfid") {
     field = SlotStore::kRfid;
@@ -4709,7 +4560,6 @@ void handleDebugSlotWrite() {
     sendError(400, "field must be rfid, name or playlist");
     return;
   }
-  // simulate the incoming write
   String reason;
   bool ok = slots.simulateIncomingWrite(slot, field, value_node->text, reason);
   String body = "{\"ok\":";
@@ -4735,7 +4585,6 @@ void handleDebugSlots() {
   if (!requirePin()) {
     return;
   }
-  // slot state and counters
   String body = "{\"repacks\":";
   body += static_cast<unsigned long>(slots.repackCount());
   body += ",\"pending_repack\":";
@@ -4776,7 +4625,6 @@ void handleDebugRawSlot() {
     sendError(400, "slot, field and value are required");
     return;
   }
-  // map the field name
   int field = -1;
   if (field_node->text == "rfid") {
     field = SlotStore::kRfid;
@@ -4828,7 +4676,6 @@ void handleDebugDisplayPost() {
     ms = 4000;
   }
 
-  // activate one or more display states
   int activated = 0;
   const JsonValue* activate = root->get("activate");
   if (activate != nullptr) {
@@ -4860,13 +4707,11 @@ void handleDebugDisplayPost() {
     }
   }
 
-  // clear transient states
   bool flag = false;
   if (jsonBoolMember(root, "clear_states", flag) && flag) {
     display.debugClearStates();
   }
 
-  // show a warning banner
   const JsonValue* warning = root->get("warning");
   if (warning != nullptr && warning->isNumber()) {
     bool force = false;
@@ -4877,7 +4722,6 @@ void handleDebugDisplayPost() {
     display.dismissWarning();
   }
 
-  // show a rejection notice
   const JsonValue* reject = root->get("reject");
   if (reject != nullptr && reject->isString()) {
     long reject_ms = jsonLong(root->get("reject_ms"), 3000);
@@ -4889,7 +4733,6 @@ void handleDebugDisplayPost() {
     display.debugClearRejection();
   }
 
-  // menu controls
   const JsonValue* menu = root->get("menu");
   bool menu_opened = false;
   if (menu != nullptr && menu->isString()) {
@@ -4902,7 +4745,6 @@ void handleDebugDisplayPost() {
       return;
     }
   }
-  // scroll and commit
   long scroll = jsonLong(root->get("scroll"), 0);
   if (scroll != 0) {
     display.scrollMenu(scroll > 0 ? 1 : -1);
@@ -4914,7 +4756,7 @@ void handleDebugDisplayPost() {
     }
     const bool device_menu = display.menuIsDevice();
     if (display.commitMenu()) {
-      // a debug commit must follow the same selection route as the buttons
+      // follows the selection route
       if (device_menu) {
         playback.ensureSelectedDevicePlaying();
       } else {
@@ -4931,14 +4773,12 @@ void handleDebugDisplayPost() {
   if (jsonBoolMember(root, "volume_ramp", flag)) {
     display.setVolumeRampActive(flag);
   }
-  // show the splash
   const JsonValue* splash = root->get("splash_ms");
   if (splash != nullptr && splash->isNumber()) {
     display.showSplash(
         static_cast<uint32_t>(splash->number > 0 ? splash->number : 0));
   }
 
-  // connection and spotify state
   if (jsonBoolMember(root, "link_down", flag)) {
     display.setDebugLinkDown(flag);
   }
@@ -4952,7 +4792,6 @@ void handleDebugDisplayPost() {
     jsonBoolMember(root, "spotify_token", token_present);
     display.setSpotifyUnreachable(unreachable, token_present);
   }
-  // backdate a spotify failure
   long backdate = jsonLong(root->get("backdate_s"), -1);
   if (backdate > 0) {
     display.backdateSpotifyUnreachable(static_cast<uint32_t>(backdate));
@@ -4966,7 +4805,6 @@ void handleDebugDisplayPost() {
   if (random_pick != nullptr && random_pick->isString()) {
     display.setRandomPick(random_pick->text);
   }
-  // resume and playback context
   const JsonValue* resume = root->get("resume_context");
   if (resume != nullptr && resume->isString()) {
     display.setResumeContext(resume->text);
@@ -4976,7 +4814,6 @@ void handleDebugDisplayPost() {
     display.setPlaybackState(playback->text);
   }
 
-  // tag mode and overrides
   const JsonValue* tag_mode = root->get("tag_mode");
   const JsonValue* tag = root->get("tag");
   if (tag_mode != nullptr && tag_mode->isString()) {
@@ -4990,7 +4827,6 @@ void handleDebugDisplayPost() {
   if (playlist_override != nullptr && playlist_override->isString()) {
     display.debugSetPlaylistOverride(playlist_override->text);
   }
-  // set cartridge presence and state
   const JsonValue* cart_presence = root->get("cart_presence");
   if (cart_presence != nullptr && cart_presence->isString()) {
     display.debugSetCartridgePresence(cart_presence->text);
@@ -5047,14 +4883,12 @@ void handleDebugButtonsPost() {
     sendError(400, "button and event are required");
     return;
   }
-  // timing options
   const JsonValue* press_node = root->get("press_ms");
   const bool has_press = press_node != nullptr && press_node->isNumber();
   const long press_ms = jsonLong(press_node, 0);
   const int repeat = static_cast<int>(jsonLong(root->get("repeat"), 1));
   const long gap_ms = jsonLong(root->get("gap_ms"), 0);
   String message;
-  // inject and report
   if (!buttons.inject(name, event, press_ms, has_press, repeat, gap_ms,
                       message)) {
     sendError(400, message.c_str());
@@ -5103,7 +4937,6 @@ void handleDebugLedPost() {
   const JsonValue* root = doc.root();
   bool acted = false;
 
-  // fire one-shot feedback
   bool flag = false;
   if (jsonBoolMember(root, "ack", flag) && flag) {
     led.acknowledge();
@@ -5122,7 +4955,6 @@ void handleDebugLedPost() {
     acted = true;
   }
 
-  // optimistic playback feedback
   const JsonValue* optimistic = root->get("optimistic");
   if (optimistic != nullptr) {
     if (optimistic->type == JsonValue::kBool) {
@@ -5149,7 +4981,6 @@ void handleDebugLedPost() {
     }
   }
 
-  // set the playback state
   const JsonValue* playing_node = root->get("playing");
   if (playing_node != nullptr) {
     if (playing_node->type != JsonValue::kBool) {
@@ -5185,7 +5016,7 @@ void handleDebugLedPost() {
       sendError(423, "locked: resolve the tag conflict");
       return;
     }
-    // share the optimistic play-mode path used by the Random button and web
+    // uses the optimistic path
     String mode_message;
     playback.setPlayModeNow(static_cast<uint8_t>(mode), mode_message);
     acted = true;
@@ -5209,7 +5040,7 @@ void handleNotFound() {
 }
 
 const char kNetworkPage[] =
-    // network page served before the spa loads
+    // network fallback page
     "<!doctype html><html><head><meta charset=\"utf-8\">"
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     "<title>Jukify network</title><style>"
@@ -5331,8 +5162,7 @@ String networksJson(const std::vector<NetworkService::ScanEntry>& entries) {
 }
 
 void handleNetworkScan() {
-  // the web task must not drive the radio directly. Hand the scan to the main
-  // loop and wait for its bounded result.
+  // queues the wifi scan
   if (net_scan_done == nullptr) {
     sendError(503, "wifi scan unavailable");
     return;
@@ -5357,12 +5187,10 @@ void handleNetworkPage() {
 
 void checkFactoryResetHold() {
   pinMode(kRandomPin, INPUT_PULLUP);
-  // sample the boot button
   delay(20);
   int level = digitalRead(kRandomPin);
   Log.info("BTN", "Random GPIO3 level at boot %d (idle high; nothing holding it)",
            level);
-  // nothing is holding the button
   if (level != LOW) {
     return;
   }
@@ -5383,7 +5211,6 @@ void checkFactoryResetHold() {
   Log.warn("BTN",
            "Random held 10 s during boot: FULL factory reset, clearing every "
            "namespace");
-  // clear everything and reboot
   bool ok = config.factoryResetAll();
   if (!ok) {
     Log.error("BTN", "factory reset reported errors; rebooting anyway");
@@ -5398,8 +5225,7 @@ void checkFactoryResetHold() {
 
 
 void httpWatchdog() {
-  // close the real member socket, not a by-value copy: WiFiClient copies share
-  // the handle, so stopping a copy leaves the connection open
+  // closes the active socket
   const uint32_t now = millis();
   if (!server.activeClientConnected()) {
     http_client_tracked = false;
@@ -5409,17 +5235,17 @@ void httpWatchdog() {
     http_client_tracked = true;
     http_client_last_data_ms = now;
   }
-  // traffic resets the idle timer
+  // resets the idle timer
   if (server.activeClientAvailable() > 0) {
     http_client_last_data_ms = now;
     return;
   }
-  // never cut off an active upload
+  // keeps uploads alive
   if (ota_state == OtaState::Active) {
     http_client_last_data_ms = now;
     return;
   }
-  // a write already hit its deadline, make sure the socket is gone
+  // closes aborted clients
   if (server.clientAborted()) {
     Log.warn("HTTP", "closing aborted client");
     server.closeActiveClient();
@@ -5427,7 +5253,6 @@ void httpWatchdog() {
     http_client_tracked = false;
     return;
   }
-  // drop the client after the idle window
   if (now - http_client_last_data_ms >= kHttpIdleClientMs) {
     Log.warn("HTTP", "closing idle/half-open client after %lu ms",
              static_cast<unsigned long>(now - http_client_last_data_ms));
@@ -5437,7 +5262,7 @@ void httpWatchdog() {
   }
 }
 
-// supervisor state: service liveness and the rate limit on recovery
+// supervisor state
 constexpr uint32_t kReaderPublishStallMs = 10000;
 constexpr uint32_t kReaderTaskStallMs = 10000;
 constexpr uint32_t kSupervisorCooldownMs = 60000;
@@ -5472,7 +5297,7 @@ void supervisorLoop() {
   }
   const uint32_t now = millis();
 
-  // the reader task must advance its loop counter
+  // checks the reader loop
   if (reader_task != nullptr) {
     const uint32_t loops = reader_task_loops;
     if (loops != supervisor_reader_loops) {
@@ -5495,7 +5320,7 @@ void supervisorLoop() {
     }
   }
 
-  // the reader task must keep publishing polls while the reader is initialized
+  // checks reader polls
   if (reader.initialized() && reader.enabled() && reader_task != nullptr) {
     const uint32_t polls = reader.polls();
     if (polls != supervisor_reader_polls) {
@@ -5526,7 +5351,7 @@ void supervisorLoop() {
     supervisor_reader_attempts = 0;
   }
 
-  // the Spotify worker must not sit inside one job past its bound
+  // checks the spotify worker
   if (spotify.workerStalled(now)) {
     if (supervisor_last_action_ms != 0 &&
         now - supervisor_last_action_ms < kSupervisorCooldownMs) {
@@ -5550,7 +5375,7 @@ void supervisorLoop() {
   }
 }
 
-// cancel the bootloader rollback only after every service has proved healthy
+// validates the image
 void maybeMarkImageValid() {
   if (ota_valid_marked || BootGuard::safeMode()) {
     return;
@@ -5574,8 +5399,7 @@ void maybeMarkImageValid() {
   if (now - ota_health_since_ms < kOtaHealthStableMs) {
     return;
   }
-  // one line per validation outcome: the stable-health gate itself is already
-  // logged when it opens, and the result line below carries the duration
+  // marks the image valid
   const esp_err_t rollback = esp_ota_mark_app_valid_cancel_rollback();
   if (rollback == ESP_OK) {
     Log.info("OTA",
@@ -5595,7 +5419,6 @@ void maybeMarkImageValid() {
 void memoryEvictionThunk() { spotify.requestDropCaches(); }
 
 void startNetworkServicesOnce() {
-  // announce the device over mdns
   if (MDNS.begin(identity.hostname())) {
     MDNS.addService("http", "tcp", 80);
     Log.info("MDNS", "http://%s.local/", identity.hostname());
@@ -5603,13 +5426,11 @@ void startNetworkServicesOnce() {
     Log.warn("MDNS", "mDNS start failed for %s.local", identity.hostname());
   }
 
-  // start the arduino ota listener
   ArduinoOTA.setHostname(identity.hostname());
   ArduinoOTA.setPassword(OTA_PASSWORD);
   ArduinoOTA.setPort(3232);
   
   ArduinoOTA.setTimeout(10000);
-  // log ota progress and errors
   ArduinoOTA.onStart([]() { Log.warn("OTA", "update started"); });
   ArduinoOTA.onEnd([]() { Log.warn("OTA", "update finished, rebooting"); });
   ArduinoOTA.onProgress([](unsigned int progress, unsigned int total) {
@@ -5636,7 +5457,6 @@ void startNetworkServicesOnce() {
 }  
 
 void setup() {
-  // raise the main task priority and bring up logging
   stateLockBegin();
   
   
@@ -5644,17 +5464,14 @@ void setup() {
   Log.begin(115200);
   delay(10);
 
-  // bind the static TLS arena before any TLS client can be used. Every
-  // mbedTLS allocation now comes from this fixed block, so a fragmented heap
-  // cannot block a Spotify handshake.
+  // binds the tls arena
   TlsArena::begin(Log);
 
-  // the state lock guards cross-task access
   if (!stateLockReady()) {
     Log.error("SYS", "shared-state mutex unavailable; cross-task state is unsafe");
   }
 
-  // the web task waits on this while the main loop performs a wifi scan
+  // creates the scan semaphore
   net_scan_done = xSemaphoreCreateBinary();
   if (net_scan_done == nullptr) {
     Log.error("NET", "cannot allocate scan completion semaphore");
@@ -5662,7 +5479,7 @@ void setup() {
 
   Log.info("BOOT", "Jukify firmware %s", JUKIFY_VERSION);
 
-  // NVS diagnostics, persisted reset reason/crash window and heap floor
+  // starts the guards
   NvsGuard::begin(Log);
   BootGuard::begin(Log);
   MemoryGuard::begin(Log);
@@ -5682,9 +5499,7 @@ void setup() {
     }
   }
 
-  // subscribe the main loop task to the ESP task watchdog. The timeout is
-  // measured from the worst observed loop duration. The panic handler prints
-  // the offending task and backtrace before the reset.
+  // starts the task watchdog
   const esp_err_t wdt_init = esp_task_wdt_init(kTaskWatchdogSeconds, true);
   const esp_err_t wdt_add = esp_task_wdt_add(nullptr);
   Log.info("WDT", "task watchdog %lu s init=%s main=%s",
@@ -5710,7 +5525,6 @@ void setup() {
 
   
   
-  // mount the filesystem, formatting once if needed
   littlefs_mounted = LittleFS.begin(false, "/littlefs", 10, "littlefs");
   if (!littlefs_mounted) {
     Log.warn("FS", "LittleFS mount failed, formatting partition 'littlefs'");
@@ -5728,7 +5542,6 @@ void setup() {
 
   
   
-  // bring up the stores and the reader
   slots.begin(Log, notifications);
   selections.begin(Log);
   registries.begin(Log, notifications, selections);
@@ -5752,7 +5565,6 @@ void setup() {
   
   
   
-  // start spotify and playback
   spotify.begin(Log);
   MemoryGuard::registerEviction(memoryEvictionThunk, nullptr);
   playback.begin(Log, notifications, config, registries, selections, slots,
@@ -5775,7 +5587,6 @@ void setup() {
 
   
   
-  // start the reader and led tasks; safe mode runs none of them
   if (!safe_mode) {
     if (xTaskCreate(readerTaskThunk, "reader", kReaderTaskStack, nullptr,
                     kReaderTaskPriority, &reader_task) != pdPASS) {
@@ -5793,25 +5604,21 @@ void setup() {
 
   
   
-  // start mqtt and wifi
   mqtt.begin(Log, config, network, identity, notifications, reader, slots,
              registries, selections, playback, tag_handler, led, spotify);
   spotify.setMemoryReleaseHook(mqttMemoryReleaseThunk, &mqtt);
 
   network.begin(WIFI_SSID, WIFI_PASSWORD, AP_PASSWORD);
 
-  // page and version routes
   server.on("/", HTTP_GET, handleSpa);
   server.on("/index.html", HTTP_GET, handleSpa);
   server.on("/network", HTTP_GET, handleNetworkPage);
   server.on("/api/version", HTTP_GET, handleVersion);
   
   
-  // pin gate routes
   server.on("/api/pin/status", HTTP_GET, handlePinStatus);
   server.on("/api/pin/verify", HTTP_POST, handlePinVerify);
   server.on("/api/pin", HTTP_PUT, handlePinPut);
-  // status, data and config routes
   server.on("/api/status", HTTP_GET, handleStatus);
   server.on("/api/notifications", HTTP_GET, handleNotifications);
   server.on("/api/notifications/catalogue", HTTP_GET,
@@ -5820,9 +5627,7 @@ void setup() {
   server.on("/api/config/import", HTTP_POST, handleConfigImport);
   
   
-  // firmware upload route
   server.on("/api/ota", HTTP_POST, handleOta, handleOtaRaw);
-  // network settings routes
   server.on("/api/network", HTTP_GET, handleNetworkGet);
   server.on("/api/network", HTTP_PUT, handleNetworkPut);
   server.on("/api/network/scan", HTTP_GET, handleNetworkScan);
@@ -5831,51 +5636,42 @@ void setup() {
   server.on("/api/network/factory-reset", HTTP_POST,
             handleNetworkFactoryReset);
   
-  // reset, mqtt and log routes
   server.on("/api/factory-reset", HTTP_POST, handleFactoryReset);
   server.on("/api/mqtt", HTTP_GET, handleMqttGet);
   server.on("/api/mqtt", HTTP_PUT, handleMqttPut);
   server.on("/api/log", HTTP_GET, handleLog);
-  // slot routes
   server.on("/api/slots", HTTP_GET, handleSlotsGet);
   server.on("/api/slots", HTTP_PUT, handleSlotsPut);
   server.on("/api/slots/remove", HTTP_POST, handleSlotRemove);
   server.on("/api/slots/move", HTTP_POST, handleSlotMove);
-  // user routes
   server.on("/api/users", HTTP_GET, handleUsersGet);
   server.on("/api/users", HTTP_PUT, handleUsersPut);
   server.on("/api/users/remove", HTTP_POST, handleUserRemove);
-  // device routes
   server.on("/api/devices", HTTP_GET, handleDevicesGet);
   server.on("/api/devices", HTTP_PUT, handleDevicesPut);
   server.on("/api/devices/remove", HTTP_POST, handleDeviceRemove);
   server.on("/api/devices/refresh", HTTP_POST, handleDevicesRefresh);
-  // spotify routes
   server.on("/api/spotify", HTTP_GET, handleSpotifyGet);
   server.on("/api/spotify", HTTP_PUT, handleSpotifyPut);
   server.on("/api/spotify/test", HTTP_POST, handleSpotifyTest);
   server.on("/api/spotify/login", HTTP_GET, handleSpotifyLogin);
   server.on("/api/spotify/callback", HTTP_GET, handleSpotifyCallback);
-  // playback and settings routes
   server.on("/api/debug/playback", HTTP_GET, handleDebugPlaybackGet);
   server.on("/api/debug/playback", HTTP_POST, handleDebugPlaybackPost);
   server.on("/api/settings", HTTP_GET, handleSettingsGet);
   server.on("/api/settings", HTTP_PUT, handleSettingsPut);
   
   
-  // reader debug routes
   server.on("/api/debug/reader", HTTP_GET, handleDebugReader);
   server.on("/api/debug/reader/stop", HTTP_POST, handleDebugReaderStop);
   server.on("/api/debug/reader/start", HTTP_POST, handleDebugReaderStart);
   server.on("/api/debug/reader/inject", HTTP_POST, handleDebugReaderInject);
   server.on("/api/debug/reader/fail", HTTP_POST, handleDebugReaderFail);
   server.on("/api/debug/reader/stall", HTTP_POST, handleDebugReaderStall);
-  // notification and tag debug routes
   server.on("/api/debug/notifications", HTTP_GET, handleDebugNotifications);
   server.on("/api/debug/notification", HTTP_POST, handleDebugNotification);
   server.on("/api/debug/tags", HTTP_GET, handleDebugTagsGet);
   server.on("/api/debug/tags", HTTP_POST, handleDebugTagsPost);
-  // device registry debug routes
   server.on("/api/debug/devices/provider", HTTP_POST, handleDebugProvider);
   server.on("/api/debug/devices/age", HTTP_POST, handleDebugAgeDevice);
   server.on("/api/debug/registry/prune", HTTP_POST, handleDebugPrune);
@@ -5883,12 +5679,10 @@ void setup() {
   server.on("/api/debug/registry/refresh", HTTP_POST, handleDebugRefresh);
   server.on("/api/debug/registry/heal", HTTP_POST, handleDebugHeal);
   server.on("/api/debug/users/append", HTTP_POST, handleDebugAppendUser);
-  // slot debug routes
   server.on("/api/debug/slots", HTTP_GET, handleDebugSlots);
   server.on("/api/debug/slots/repack", HTTP_POST, handleDebugRepack);
   server.on("/api/debug/slots/write", HTTP_POST, handleDebugSlotWrite);
   server.on("/api/debug/slots/raw", HTTP_POST, handleDebugRawSlot);
-  // nvs probe routes
   server.on("/api/debug/nvs", HTTP_GET, handleNvsGet);  server.on("/api/debug/nvs", HTTP_POST, handleNvsPost);
   server.on("/api/debug/nvs/fail", HTTP_POST, handleNvsFail);
   server.on("/api/debug/nvs/torn", HTTP_POST, handleNvsTorn);
@@ -5926,7 +5720,6 @@ void setup() {
 
   
   
-  // start the web task
   if (xTaskCreate(webTaskThunk, "web", kWebTaskStack, nullptr, kWebTaskPriority,
                   &web_task) != pdPASS) {
     web_task = nullptr;
@@ -5964,7 +5757,6 @@ void loop() {
     }
   }
 
-  // run the network state machine
   network.loop();
 
   // a web request is waiting for this scan to finish
@@ -5987,10 +5779,8 @@ void loop() {
     spotify.setTimeSynced(network.timeSynced());
     processSpotifyAuthorization();
 
-    // slot maintenance
     slots.loop();
 
-    // playback, registries and input
     playback.loop();
     registries.loop();
     buttons.loop();
@@ -6002,7 +5792,6 @@ void loop() {
     }
     display.loop();
 
-    // run the mqtt bridge
     mqtt.loop();
 
     // service liveness recovery and the OTA rollback gate
@@ -6014,7 +5803,6 @@ void loop() {
     startNetworkServicesOnce();
   }
 
-  // service arduino ota
   ArduinoOTA.handle();
 
   if (link_action_pending &&
@@ -6050,7 +5838,6 @@ void loop() {
     restart_at_ms = millis() + 1500;
   }
 
-  // reboot when requested
   if (restart_pending && static_cast<int32_t>(millis() - restart_at_ms) >= 0) {
     Log.warn("SYS", "restart requested, rebooting");
     delay(10);
@@ -6110,6 +5897,5 @@ void loop() {
   }
   esp_task_wdt_reset();
 
-  // keep the main loop responsive
   delay(2);
 }

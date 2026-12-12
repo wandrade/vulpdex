@@ -9,10 +9,7 @@
 
 #include "log.h"
 
-// A tiny first-fit allocator over one static block. mbedTLS is the only
-// consumer: replacing its calloc/free keeps every TLS record buffer and
-// handshake allocation out of the general heap, so heap fragmentation can
-// never block a Spotify handshake.
+// first-fit tls allocator
 namespace {
 
 constexpr size_t kAlign = 8;
@@ -20,11 +17,10 @@ constexpr size_t kHeaderBytes = 8;
 constexpr uint32_t kFreeFlag = 1u;
 constexpr size_t kMinPayload = kAlign;
 
-// 8-byte header keeps every payload 8-byte aligned because the arena base and
-// the header are both 8-byte aligned.
+// keeps payloads aligned
 struct Block {
-  uint32_t size;   // total block bytes, header included
-  uint32_t flags;  // bit 0: free
+  uint32_t size;   // total block bytes
+  uint32_t flags;  // free flag
 };
 static_assert(sizeof(Block) == kHeaderBytes, "TLS arena header must be 8 B");
 
@@ -69,8 +65,7 @@ void initLocked() {
   g_used = 0;
 }
 
-// mbedTLS calloc replacement. Returns zeroed memory from the arena or null.
-// Never falls back to the heap.
+// allocates from the arena
 void* arenaCalloc(size_t count, size_t size) {
   if (count != 0 && size > SIZE_MAX / count) {
     portENTER_CRITICAL(&g_lock);
@@ -97,7 +92,7 @@ void* arenaCalloc(size_t count, size_t size) {
       break;
     }
     if ((block->flags & kFreeFlag) != 0 && block->size >= need) {
-      // split when the tail can hold a header and one aligned payload
+      // splits a free block
       if (block->size - need >= kHeaderBytes + kMinPayload) {
         Block* rest = reinterpret_cast<Block*>(
             reinterpret_cast<uint8_t*>(block) + need);
@@ -123,15 +118,13 @@ void* arenaCalloc(size_t count, size_t size) {
   portEXIT_CRITICAL(&g_lock);
 
   if (result != nullptr) {
-    // zero outside the lock; the block is already owned by this caller
+    // zeros the payload
     memset(result, 0, payload);
   }
   return result;
 }
 
-// mbedTLS free replacement. Pointers from before registration belong to the
-// general heap and are forwarded unchanged. Freeing the same block twice is
-// ignored instead of corrupting the arena.
+// frees an arena block
 void arenaFree(void* ptr) {
   if (ptr == nullptr) {
     return;
@@ -147,7 +140,6 @@ void arenaFree(void* ptr) {
   const uintptr_t end = arenaEnd();
   if (!blockInBounds(block) || !validBlockSize(block, end) ||
       ((block->flags & kFreeFlag) == 0 && block->size < kHeaderBytes)) {
-    // an interior or corrupt pointer cannot be forwarded to the heap
     portEXIT_CRITICAL(&g_lock);
     return;
   }
@@ -156,7 +148,7 @@ void arenaFree(void* ptr) {
     g_used -= block->size;
     ++g_frees;
   }
-  // coalesce every adjacent free pair in one pass
+  // coalesces free blocks
   Block* cursor = firstBlock();
   while (reinterpret_cast<uintptr_t>(cursor) < end) {
     if (!validBlockSize(cursor, end)) {
@@ -173,7 +165,7 @@ void arenaFree(void* ptr) {
     if ((cursor->flags & kFreeFlag) != 0 &&
         (next->flags & kFreeFlag) != 0) {
       cursor->size += next->size;
-      continue;  // stay on cursor and try to absorb another free neighbour
+      continue;  // absorbs another free block
     }
     cursor = next;
   }

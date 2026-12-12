@@ -4,10 +4,7 @@
 
 class LogService;
 
-// Last risky-operation marker for the panic path. Every mark updates a small
-// RTC-retained record (survives panic and watchdog resets) and copies the same
-// record to NVS at a bounded rate so a power loss cannot erase the evidence.
-// The next boot reports the marker and clears it.
+// panic markers across resets
 namespace CrashBreadcrumb {
 
 struct Marker {
@@ -21,21 +18,18 @@ struct Marker {
 
 void begin(LogService& log);
 
-// record that an operation is about to run; returns the sequence number used
-// by clear() so concurrent callers cannot clear each other's marker
+// marks a running operation
 uint32_t mark(const char* operation, const char* task);
 
-// record that the marked operation finished cleanly
 void clear(uint32_t seq);
 
-// copy the current marker for diagnostics
 bool last(Marker& out);
 
 uint32_t writes();
 uint32_t skipped();
 uint32_t writeFailures();
 
-// scope helper: marks on construction, clears on normal destruction
+// scope marker
 class Guard {
  public:
   Guard(const char* operation, const char* task);

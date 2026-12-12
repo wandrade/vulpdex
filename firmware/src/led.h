@@ -7,11 +7,8 @@
 class ConfigStore;
 class LogService;
 
-// led animation service with a configurable pixel count and per-animation
-// palettes
 class LedService {
  public:
-  // strip limits and timing defaults
   static constexpr uint8_t kMinPixelCount = 1;
   static constexpr uint8_t kMaxPixelCount = 64;
   static constexpr uint8_t kDefaultPixelCount = 26;
@@ -21,12 +18,11 @@ class LedService {
   static constexpr uint32_t kOptimisticMs = 5000;
   static constexpr uint32_t kPulseHalfMs = 250;
   static constexpr uint8_t kPulseCount = 3;
-  // green config-tag acknowledgement: two short blinks
-  static constexpr uint32_t kAckOnMs = 100;
-  static constexpr uint32_t kAckOffMs = 35;
-  static constexpr uint8_t kAckBlinks = 2;
+  // ack animation timing
+  static constexpr uint32_t kAckGrowMs = 800;
+  static constexpr uint32_t kAckHoldMs = 400;
+  static constexpr uint32_t kAckTotalMs = kAckGrowMs + kAckHoldMs;
 
-  // animations shown on the strip
   enum Family : uint8_t {
     kFamilyOff = 0,
     kFamilyIdle = 1,
@@ -34,26 +30,24 @@ class LedService {
     kFamilyRandom = 3,
   };
 
-  // number of palette animations, in family order Idle..Random
+  // animation families
   static constexpr uint8_t kAnimationCount = 3;
-  // six derived tones per animation: A, A light, B light, B, B dark, A dark
+  // palette tones per animation
   static constexpr uint8_t kPaletteSize = 6;
 
   void begin(LogService& log, ConfigStore& config);
   void loop();
 
-  // follow real playback state
   void setPlaybackPlaying(bool playing);
-  // 0 = off, 1 = shuffle
+  // sets shuffle mode
   void setShuffleState(uint8_t state);
-  // song progress for the playback progress filter
   void setPlaybackProgress(long progress_ms, long duration_ms, bool playing);
-  // drop the local progress clock while a skip waits for the immediate poll
+  // invalidates progress clock
   void invalidateProgress();
-  // true once when the song is about to end, so playback can poll early
+  // takes end-poll request
   bool takeEndPollRequest();
 
-  // show an expected family before playback confirms
+  // starts optimistic feedback
   void onOptimisticPlay(bool playing, uint8_t play_mode);
   void setOptimisticFamily(uint8_t family);
   void clearOptimistic();
@@ -62,15 +56,15 @@ class LedService {
   void reject();
   void clearTagFeedback();
 
-  // red/blue police alarm shown while the reader is locked out
+  // sets the lockout alarm
   void setLockoutAlarm(bool on);
   bool lockoutAlarm() const { return lockout_alarm_; }
 
-  // hidden seasonal pattern driven by the active cartridge name
+  // sets the active cartridge
   void setActiveCartridge(const String& name);
   void clearActiveCartridge();
 
-  // runtime strip enable, independent of the stored brightness
+  // enables the strip
   void setEnabled(bool enabled);
   void toggleEnabled();
   bool isEnabled() const;
@@ -79,22 +73,18 @@ class LedService {
   bool rejectActive() const { return reject_active_; }
   uint8_t effectiveFamily() const;
 
-  // diagnostic responses
   String debugJson() const;
   String statusJson() const;
 
  private:
-  // transition log size
   static constexpr uint8_t kMaxTransitions = 16;
 
-  // one recorded pulse edge
   struct Transition {
     uint32_t elapsed_ms = 0;
     uint8_t kind = 0;
     bool on = false;
   };
 
-  // animation internals
   void tick(uint32_t now);
   void updateDerived();
   uint8_t familyFor(bool playing, uint8_t play_mode) const;
@@ -103,6 +93,7 @@ class LedService {
   void writeChristmas(uint32_t now, uint8_t brightness);
   void writeNewYear(uint32_t now, uint8_t brightness);
   void writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b);
+  void writeAckGrow(uint32_t now, uint32_t step);
   void paintBlack(uint32_t now);
   void resetTransitions();
   void recordTransition(uint8_t kind, bool on, uint32_t elapsed);
@@ -113,38 +104,33 @@ class LedService {
   static const char* animationName(uint8_t animation);
   static float randomUnit();
 
-  // strip sizing and palette rebuild
   void applyPixelCount(uint8_t count);
   void seedPixels(uint8_t from, uint8_t to);
   void rebuildPalette();
   void fireColor(uint8_t animation, float hue, float out[3]) const;
 
-  // service dependencies
   LogService* log_ = nullptr;
   ConfigStore* config_ = nullptr;
-  // strip backing the animation; the buffer is resized to the live count
+  // led strip driver
   Ws2812Strip strip_{kMaxPixelCount, kDataPin};
 
-  // task timing and tick state
   bool begun_ = false;
   uint32_t last_tick_ms_ = 0;
   uint32_t last_derive_ms_ = 0;
   uint32_t ticks_ = 0;
 
-  // live pixel count and the mains the palette was built from
   uint8_t pixel_count_ = kDefaultPixelCount;
   uint32_t palette_mains_[kAnimationCount][2] = {
       {0xFF2A00u, 0xFFB000u},
       {0x00FFFFu, 0x00BEFFu},
       {0xFF00AEu, 0x00FF04u},
   };
-  // derived six-colour palette per animation, normalised 0..1
+  // derived palettes
   float palette_[kAnimationCount][kPaletteSize][3] = {};
 
-  // playback state and derived family
   bool playing_ = false;
   uint8_t shuffle_state_ = 0;
-  // local clock for the song progress bar; rebased on every player poll
+  // progress clock state
   bool progress_valid_ = false;
   bool progress_playing_ = false;
   uint32_t progress_base_ms_ = 0;
@@ -155,31 +141,28 @@ class LedService {
   uint8_t play_mode_cache_ = 0;
   uint8_t derived_family_ = kFamilyIdle;
 
-  // runtime strip enable; never persisted
+  // strip enabled flag
   bool enabled_ = true;
 
-  // temporary family shown before playback confirms
   bool optimistic_active_ = false;
   bool optimistic_playing_ = false;
   uint8_t optimistic_family_ = kFamilyIdle;
   uint32_t optimistic_until_ms_ = 0;
 
-  // tag feedback pulse state
   bool ack_active_ = false;
   uint32_t ack_start_ms_ = 0;
   bool ack_last_on_ = false;
+  uint8_t ack_start_rgb_[kMaxPixelCount][3] = {{0}};
   bool reject_active_ = false;
   uint32_t reject_start_ms_ = 0;
   bool reject_last_on_ = false;
 
-  // reader lockout police alarm override
   bool lockout_alarm_ = false;
 
-  // critical-heap guard evidence
   uint32_t critical_heap_skips_ = 0;
   uint32_t last_guard_log_ms_ = 0;
 
-  // hidden seasonal pattern driven by the active cartridge name
+  // seasonal pattern state
   enum class Seasonal : uint8_t {
     None = 0,
     Christmas,
@@ -193,16 +176,13 @@ class LedService {
   String newyear_variant_;
   Seasonal last_seasonal_ = Seasonal::None;
 
-  // black frame already painted
   bool off_painted_ = false;
 
-  // per-pixel animation parameters
   float rate_[kMaxPixelCount] = {0};
   float phase_[kMaxPixelCount] = {0};
   float drift_[kMaxPixelCount] = {0};
   float heat_[kMaxPixelCount] = {0};
 
-  // last painted frame for diagnostics
   uint8_t last_rgb_[kMaxPixelCount][3] = {{0}};
   uint32_t last_write_ms_ = 0;
   bool last_on_ = false;
@@ -213,7 +193,6 @@ class LedService {
   float last_drift0_ = 0.0f;
   float last_heat0_ = 0.0f;
 
-  // recent pulse edges for diagnostics
   Transition transitions_[kMaxTransitions];
   uint8_t transition_count_ = 0;
   uint8_t transition_next_ = 0;

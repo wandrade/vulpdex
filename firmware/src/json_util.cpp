@@ -5,7 +5,6 @@
 #include <string.h>
 
 JsonValue::~JsonValue() {
-  // free every child and member
   for (JsonValue* child : items) {
     delete child;
   }
@@ -15,7 +14,6 @@ JsonValue::~JsonValue() {
 }
 
 const JsonValue* JsonValue::get(const char* key) const {
-  // only objects have named members
   if (type != kObject || key == nullptr) {
     return nullptr;
   }
@@ -28,7 +26,6 @@ const JsonValue* JsonValue::get(const char* key) const {
 }
 
 const JsonValue* JsonValue::at(size_t index) const {
-  // only arrays have indexed items
   if (type != kArray || index >= items.size()) {
     return nullptr;
   }
@@ -39,15 +36,13 @@ String JsonValue::asString(const String& fallback) const {
   return type == kString ? text : fallback;
 }
 
-// free the parsed root
 JsonDoc::~JsonDoc() { delete root_; }
 
 namespace {
 
-// every node allocation is allowed to fail without aborting
+// allocates a json node
 JsonValue* allocValue() { return jsonNewValue(); }
 
-// recursive descent json parser
 class Parser {
  public:
   explicit Parser(const String& input) : s_(input) {}
@@ -68,10 +63,9 @@ class Parser {
   }
 
  private:
-  // guard against deeply nested input
+  // maximum nesting depth
   static constexpr int kMaxDepth = 16;
 
-  // skip spaces, tabs and newlines
   void skipWhitespace() {
     while (pos_ < s_.length()) {
       char c = s_[pos_];
@@ -83,7 +77,6 @@ class Parser {
     }
   }
 
-  // consume one expected character
   bool consume(char expected) {
     skipWhitespace();
     if (pos_ < s_.length() && s_[pos_] == expected) {
@@ -98,7 +91,7 @@ class Parser {
       error = "JSON nesting too deep";
       return nullptr;
     }
-    // hand the CPU over regularly so a long parse cannot starve other tasks
+    // yields during long parses
     if ((++yield_ops_ & 0xFFU) == 0U) {
       taskYIELD();
     }
@@ -107,7 +100,6 @@ class Parser {
       error = "unexpected end of JSON";
       return nullptr;
     }
-    // dispatch on the first character
     char c = s_[pos_];
     if (c == '{') {
       return parseObject(depth, error);
@@ -137,7 +129,6 @@ class Parser {
     value->type = JsonValue::kObject;
     ++pos_;  
     skipWhitespace();
-    // empty object
     if (pos_ < s_.length() && s_[pos_] == '}') {
       ++pos_;
       return value;
@@ -167,7 +158,6 @@ class Parser {
         delete value;
         return nullptr;
       }
-      // store the member and continue after a comma
       if (!value->members.emplace_back(key, child)) {
         error = "out of memory";
         delete child;
@@ -198,12 +188,10 @@ class Parser {
     value->type = JsonValue::kArray;
     ++pos_;  
     skipWhitespace();
-    // empty array
     if (pos_ < s_.length() && s_[pos_] == ']') {
       ++pos_;
       return value;
     }
-    // parse the next item
     while (true) {
       JsonValue* child = parseValue(depth + 1, error);
       if (child == nullptr) {
@@ -334,7 +322,7 @@ class Parser {
             return false;
           }
           
-          // combine a surrogate pair
+          // combines a surrogate pair
           if (cp >= 0xD800 && cp <= 0xDBFF && pos_ + 6 <= s_.length() &&
               s_[pos_] == '\\' && s_[pos_ + 1] == 'u') {
             size_t save = pos_;
@@ -386,7 +374,6 @@ class Parser {
     return nullptr;
   }
 
-  // scan a numeric token
   JsonValue* parseNumber(String& error) {
     size_t start = pos_;
     if (pos_ < s_.length() && s_[pos_] == '-') {
@@ -422,7 +409,7 @@ class Parser {
 
 }  
 
-// parse a document and replace any previous root
+// parses the document
 bool JsonDoc::parse(const String& input, String& error) {
   delete root_;
   root_ = nullptr;
@@ -438,7 +425,7 @@ String jsonString(const JsonValue* node, const String& fallback) {
   return node->text;
 }
 
-// accept numbers and numeric strings
+// reads a json number
 long jsonLong(const JsonValue* node, long fallback, bool* ok) {
   if (ok != nullptr) {
     *ok = false;

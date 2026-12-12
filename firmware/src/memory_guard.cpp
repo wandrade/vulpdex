@@ -7,15 +7,11 @@
 
 namespace {
 
-// floor chosen from measured TLS work: below this free/largest pair the next
-// TLS, wifi or web allocation is at risk. Recovery needs headroom above the
-// floor to avoid flapping.
+// low heap thresholds
 constexpr uint32_t kLowFreeBytes = 24576;
 constexpr uint32_t kLowLargestBytes = 16384;
 constexpr uint32_t kRecoverFreeBytes = 32768;
-// the TLS arena leaves the largest block in the 16-22 KB band, so a 24 KB
-// recovery gate kept the log buffers released forever; 18 KB restores them
-// while staying above the 16 KB low floor
+// recovery thresholds
 constexpr uint32_t kRecoverLargestBytes = 18432;
 constexpr uint8_t kMaxEvictions = 4;
 
@@ -87,11 +83,11 @@ void loop() {
   if (!g_low && (g_free < kLowFreeBytes || g_largest < kLowLargestBytes)) {
     g_low = true;
     ++g_low_entries;
-    // take memory from the log subsystem first, before any other cache
+    // releases log memory
     if (g_log != nullptr) {
       g_log->releaseMemory();
     }
-    // one terse pressure line per episode, never more than once a minute
+    // rate-limits the warning
     const uint32_t now_ms = millis();
     if (g_log != nullptr &&
         (g_last_low_log_ms == 0 || now_ms - g_last_low_log_ms >= 60000UL)) {
@@ -107,7 +103,7 @@ void loop() {
   if (g_low && g_free >= kRecoverFreeBytes &&
       g_largest >= kRecoverLargestBytes) {
     g_low = false;
-    // restore the normal log buffers once there is headroom again
+    // restores log memory
     if (g_log != nullptr) {
       g_log->restoreMemory();
     }
@@ -119,7 +115,7 @@ void loop() {
 
 bool low() { return g_low; }
 
-// live query, never the once-per-second cached sample
+// checks live headroom
 bool hasHeadroom(uint32_t min_free, uint32_t min_largest) {
   return currentFreeHeap() >= min_free &&
          currentLargestBlock() >= min_largest;

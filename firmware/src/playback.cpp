@@ -21,7 +21,6 @@
 
 namespace {
 
-// escape a string for json output
 void appendEscaped(String& out, const String& value) {
   for (size_t i = 0; i < value.length(); ++i) {
     unsigned char c = static_cast<unsigned char>(value[i]);
@@ -60,7 +59,6 @@ String twoDigit(int number) {
   return String(value);
 }
 
-// job step names for the status json
 const char* jobStepName(int step) {
   switch (step) {
     case 1:
@@ -94,7 +92,6 @@ const char* jobStepName(int step) {
   }
 }
 
-// map a stored repeat value to spotify text
 const char* repeatStateName(uint8_t value) {
   if (value == 1) {
     return "context";
@@ -105,7 +102,6 @@ const char* repeatStateName(uint8_t value) {
   return "off";
 }
 
-// map a spotify repeat_state string back to the stored value
 uint8_t repeatValueFromState(const String& state) {
   if (state == "context") {
     return 1;
@@ -116,7 +112,6 @@ uint8_t repeatValueFromState(const String& state) {
   return 0;
 }
 
-// spotify operation names for status and logs
 const char* opName(SpotifyOp op) {
   switch (op) {
     case SpotifyOp::FetchDevices:
@@ -175,7 +170,6 @@ void PlaybackController::begin(LogService& log, NotificationService& notificatio
              last_player_.length() > 0 ? last_player_.c_str() : "none");
 }
 
-// open storage for the last played player
 void PlaybackController::loadLastPlayed() {
   last_nvs_ = last_prefs_.begin("last", false);
   if (!last_nvs_) {
@@ -186,7 +180,6 @@ void PlaybackController::loadLastPlayed() {
   last_playlist_ = last_prefs_.getString("playlist", "");
 }
 
-// write the last played player back to storage
 void PlaybackController::saveLastPlayed() {
   if (!last_nvs_) {
     return;
@@ -207,7 +200,6 @@ void PlaybackController::saveLastPlayed() {
   }
 }
 
-// update and store the last played player
 void PlaybackController::setLastPlayed(const String& player,
                                        const String& playlist) {
   {
@@ -215,13 +207,13 @@ void PlaybackController::setLastPlayed(const String& player,
     last_player_ = player;
     last_playlist_ = playlist;
   }
-  // nvs writes stay outside the shared state lock
+  // saves last played outside the lock
   saveLastPlayed();
   log_->info("PLAY", "last played set to player='%s' playlist='%s'",
              last_player_.c_str(), last_playlist_.c_str());
 }
 
-// force the selected user token to be re-read after a login
+// resets the cached user token
 void PlaybackController::pokeUserToken() {
   StateGuard guard(__FILE__, __LINE__);
   last_user_slot_ = -1;
@@ -231,8 +223,7 @@ void PlaybackController::pokeUserToken() {
   requestImmediatePoll();
 }
 
-// a worker recreation drops the in-flight request; clear its bookkeeping so
-// the next poll or user intent can proceed
+// clears the dropped request
 void PlaybackController::workerRecovered() {
   StateGuard guard(__FILE__, __LINE__);
   if (request_pending_) {
@@ -242,20 +233,18 @@ void PlaybackController::workerRecovered() {
     request_pending_ = false;
     request_op_ = SpotifyOp::None;
   }
-  // let the next poll run as soon as possible
   last_poll_ms_ = 0;
   if (log_ != nullptr) {
     log_->warn("PLAY", "Spotify worker recreated; pending request cleared");
   }
 }
 
-// true while the reader lockout freezes every playback action
 bool PlaybackController::locked() const {
   StateGuard guard(__FILE__, __LINE__);
   return lockout_kind_ != 0;
 }
 
-// enter the lockout: freeze latched intents, commands and screen overlays
+// enters the reader lockout
 void PlaybackController::setLockout(uint8_t kind, const String& line1,
                                     const String& line2) {
   StateGuard guard(__FILE__, __LINE__);
@@ -272,7 +261,7 @@ void PlaybackController::setLockout(uint8_t kind, const String& line1,
   if (same) {
     return;
   }
-  // drop every latched intent so none fires when the lock clears
+  // drops latched intents
   pending_pause_ = false;
   pending_resume_ = false;
   pending_next_ = false;
@@ -291,7 +280,6 @@ void PlaybackController::setLockout(uint8_t kind, const String& line1,
     cancelJob("reader lockout");
   }
   clearTransientStatus(0);
-  // the lockout screen outranks and replaces any open overlay
   display_->closeMenu();
   display_->setLockout(kind, lockout_line1_, lockout_line2_);
   led_->setLockoutAlarm(true);
@@ -313,18 +301,17 @@ void PlaybackController::clearLockout() {
   lockout_message_ = "";
   display_->clearLockout();
   led_->setLockoutAlarm(false);
-  // resync the frozen screen from the next poll, not an old snapshot
+  // refreshes from the next poll
   requestImmediatePoll();
   log_->info("PLAY", "reader lockout cleared");
 }
 
-// locked playback state getters
 bool PlaybackController::playing() const {
   StateGuard guard(__FILE__, __LINE__);
   return last_real_playing_;
 }
 
-// label the real player state so optimistic windows can restore it
+// returns the player state label
 String PlaybackController::playbackStateLabel() const {
   StateGuard guard(__FILE__, __LINE__);
   if (!current_.valid) {
@@ -333,7 +320,6 @@ String PlaybackController::playbackStateLabel() const {
   return current_.playing ? "playing" : "paused";
 }
 
-// devices are usable after a successful refresh
 bool PlaybackController::available() const {
   StateGuard guard(__FILE__, __LINE__);
   return devices_valid_ && !devices_.empty();
@@ -347,20 +333,17 @@ void PlaybackController::sources(std::vector<String>& out) const {
   }
 }
 
-// true when a usable target exists
 bool PlaybackController::hasTarget() const {
   StateGuard guard(__FILE__, __LINE__);
   return targetOnline();
 }
 
-// a target is usable only when online and not restricted
 bool PlaybackController::targetOnline() const {
   return target_.found && target_.online && !target_.restricted &&
          target_.id.length() > 0;
 }
 
-// transport and setting commands can follow an external active device even
-// when the selected target is offline
+// checks for a command device
 bool PlaybackController::commandDeviceAvailable() const {
   if (current_.valid && current_.device_id.length() > 0) {
     return true;
@@ -373,12 +356,11 @@ String PlaybackController::targetName() const {
   return target_.found ? target_.name : String("none");
 }
 
-// true while a rate limit backoff is active
 bool PlaybackController::rateLimited(uint32_t now) const {
   return static_cast<int32_t>(next_allowed_ms_ - now) > 0;
 }
 
-// hold a pending push while no target exists; log once per episode
+// backs off without a target
 bool PlaybackController::deferPushWithoutTarget(const char* label,
                                                 uint8_t& stage,
                                                 uint32_t& retry_ms,
@@ -388,13 +370,11 @@ bool PlaybackController::deferPushWithoutTarget(const char* label,
   if (static_cast<int32_t>(retry_ms - now) > 0) {
     return true;
   }
-  // escalate the retry delay up to the last step
   if (stage < 4) {
     ++stage;
   }
   const uint8_t index = stage > 0 ? stage - 1 : 0;
   retry_ms = now + kBackoffMs[index];
-  // one line per episode, not one per loop pass
   if (!logged) {
     logged = true;
     log_->info("PLAY", "%s push pending; no target player", label);
@@ -419,7 +399,6 @@ void PlaybackController::noteRateLimit(int retry_after) {
   }
 }
 
-// cache a device id under its normalized name
 void PlaybackController::rememberDevice(const SpotifyDeviceInfo& device) {
   String norm = Registries::normalizeDeviceName(device.name);
   for (CachedId& cached : id_cache_) {
@@ -455,7 +434,6 @@ bool PlaybackController::deviceByName(const String& name, SpotifyDeviceInfo& out
   return false;
 }
 
-// resolve a device id from the live list or the cache
 bool PlaybackController::deviceIdByName(const String& name, String& id) const {
   String norm = Registries::normalizeDeviceName(name);
   for (const SpotifyDeviceInfo& device : devices_) {
@@ -474,7 +452,6 @@ bool PlaybackController::deviceIdByName(const String& name, String& id) const {
   return false;
 }
 
-// prefer the player that is already active when it matches the target
 String PlaybackController::transportDeviceId() const {
   if (target_.id.length() > 0) {
     if (current_.valid && current_.device_id == target_.id) {
@@ -489,9 +466,7 @@ String PlaybackController::transportDeviceId() const {
 }
 
 String PlaybackController::commandDeviceId() const {
-  // transport and setting commands follow the active playback device, whether
-  // it is playing or paused. Only when no player state is known do they fall
-  // back to the selected target.
+  // resolves the command device
   if (current_.valid && current_.device_id.length() > 0) {
     return current_.device_id;
   }
@@ -516,7 +491,7 @@ void PlaybackController::logCommandRoute(const char* op, const String& id) const
               name.length() > 0 ? name.c_str() : "unknown", id.c_str());
 }
 
-// remember when a tag intent reached the HTTP stage
+// records the tag command time
 void PlaybackController::noteTagCommand(uint32_t tag_ms) {
   if (tag_ms == 0) {
     return;
@@ -525,12 +500,10 @@ void PlaybackController::noteTagCommand(uint32_t tag_ms) {
   ++latency_samples_;
 }
 
-// remember how long the worker took for the command
 void PlaybackController::noteCommandResult(uint32_t result_ms) {
   last_command_to_result_ms_ = result_ms;
 }
 
-// remember how long the tag took to reach confirmed playback
 void PlaybackController::noteTagPlaying(uint32_t tag_ms) {
   if (tag_ms == 0) {
     return;
@@ -540,7 +513,6 @@ void PlaybackController::noteTagPlaying(uint32_t tag_ms) {
 
 bool PlaybackController::userDevice(const String& account, const String& label,
                                     SpotifyDeviceInfo& out) const {
-  // prefer a device whose name matches the label
   String label_norm = Registries::normalizeDeviceName(label);
   if (label_norm.length() > 0) {
     for (const SpotifyDeviceInfo& device : devices_) {
@@ -559,7 +531,7 @@ bool PlaybackController::userDevice(const String& account, const String& label,
     }
   }
 
-  // reduce the home assistant account to a searchable tail
+  // extracts the account tail
   String account_text = account;
   account_text.trim();
   if (account_text.startsWith("media_player.")) {
@@ -574,7 +546,7 @@ bool PlaybackController::userDevice(const String& account, const String& label,
   if (dot >= 0) {
     tail = tail.substring(dot + 1);
   }
-  // fall back to the account tail, then the full account
+  // matches by account tail
   String tail_norm = Registries::normalizeDeviceName(tail);
   if (tail_norm.length() >= 3) {
     for (const SpotifyDeviceInfo& device : devices_) {
@@ -604,9 +576,7 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     return target;
   }
 
-  // when the owner has selected a device, that device is the only possible
-  // target. An offline or missing device is reported as found-but-offline so
-  // commands refuse with device.unavailable instead of falling back.
+  // resolves a selected device
   int device = 0;
   bool repaired = false;
   if (SelectionStore::parseNumber(selections_->device(),
@@ -639,7 +609,7 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     return target;
   }
 
-  // no device is selected: the selected user's player, then the last player
+  // resolves the selected user
   int user = 0;
   bool repaired_user = false;
   if (SelectionStore::parseNumber(selections_->user(),
@@ -659,7 +629,7 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
     }
   }
 
-  // finally the player from the last session
+  // falls back to the last player
   if (last_player_.length() > 0) {
     SpotifyDeviceInfo device;
     bool online = false;
@@ -685,7 +655,6 @@ PlaybackController::Target PlaybackController::resolveTarget() const {
   return target;
 }
 
-// true when the owner has selected a device slot, even if it is offline
 bool PlaybackController::deviceSelected() const {
   StateGuard guard(__FILE__, __LINE__);
   int device = 0;
@@ -695,7 +664,6 @@ bool PlaybackController::deviceSelected() const {
                                      repaired);
 }
 
-// the selected source name, or a slot label when the slot is empty
 String PlaybackController::selectedDeviceUnavailable() const {
   StateGuard guard(__FILE__, __LINE__);
   int device = 0;
@@ -716,7 +684,7 @@ String PlaybackController::selectedDeviceUnavailable() const {
   return String("device.unavailable: ") + name;
 }
 
-// when a device is selected, refuse any command aimed at another player
+// checks the selected device
 bool PlaybackController::selectionAllowsPlayer(const String& name,
                                                String& message) const {
   StateGuard guard(__FILE__, __LINE__);
@@ -725,7 +693,6 @@ bool PlaybackController::selectionAllowsPlayer(const String& name,
   if (!SelectionStore::parseNumber(selections_->device(),
                                    Registries::kDeviceCount, device,
                                    repaired)) {
-    // no device selected: the user's player is the allowed target
     return true;
   }
   String source;
@@ -757,7 +724,6 @@ bool PlaybackController::selectionAllowsPlayer(const String& name,
 void PlaybackController::detectTargetChange() {
   StateGuard guard(__FILE__, __LINE__);
   Target next = resolveTarget();
-  // build a key that captures the target identity
   String key;
   if (next.found) {
     key = next.source + "|" + next.name + "|" + next.id + "|" +
@@ -765,7 +731,6 @@ void PlaybackController::detectTargetChange() {
   } else {
     key = "none";
   }
-  // update the target and announce a real change
   bool changed = key != target_key_;
   target_ = next;
   target_key_ = key;
@@ -773,7 +738,6 @@ void PlaybackController::detectTargetChange() {
     return;
   }
   ++state_revision_;
-  // a target change ends any no-target episode so it can log again later
   repeat_push_no_target_stage_ = 0;
   repeat_push_no_target_retry_ms_ = 0;
   repeat_push_no_target_logged_ = false;
@@ -790,8 +754,7 @@ void PlaybackController::detectTargetChange() {
       current_.valid && current_.playing && current_.device_id.length() > 0 &&
       current_.device_id != target_.id;
   if (targetOnline()) {
-    // adopt the selected device's reported volume only when it is the active
-    // player; the external active device owns the stored volume otherwise
+    // adopts the target volume
     if (!external_active) {
       for (const SpotifyDeviceInfo& device : devices_) {
         if (device.id == target_.id) {
@@ -804,8 +767,7 @@ void PlaybackController::detectTargetChange() {
     repeat_push_retry_ms_ = 0;
     repeat_push_attempts_ = 0;
   }
-  // changing the selected device takes the current session with it. A
-  // selection-change refresh suppresses this once and issues its own command.
+  // moves the session to the target
   if (suppress_target_transfer_once_) {
     suppress_target_transfer_once_ = false;
     log_->debug("PLAY", "target refresh: automatic transfer suppressed");
@@ -813,19 +775,19 @@ void PlaybackController::detectTargetChange() {
              current_.device_id.length() > 0 && current_.device_id != target_.id &&
              (current_.playing || current_.track_name.length() > 0)) {
     if (requestTransfer(target_.id, true)) {
-      // trust the transfer: show the selected device as the one now playing
+      // shows the target as playing
       display_->setPlaybackState("playing");
       display_->setActivePlaybackDevice(String(), false);
       log_->info("PLAY", "moving the session to the new target '%s'",
                  target_.name.c_str());
     } else {
-      // the worker slot is busy: keep the intent and retry instead of losing it
+      // latches the transfer for retry
       latchPendingTransfer(target_.id, target_.name);
       log_->warn("PLAY", "session transfer to '%s' latched while busy",
                  target_.name.c_str());
     }
   }
-  // the split line must follow the selection immediately, not the next poll
+  // updates the display split
   updateActiveDisplayDevice();
 }
 
@@ -834,13 +796,11 @@ void PlaybackController::maybeSendVolumeStep() {
   if (locked()) {
     return;
   }
-  // wait until the worker is free
   if (!volume_step_pending_ || request_pending_ || spotify_->busy()) {
     return;
   }
   if (!commandDeviceAvailable()) {
-    // no usable device: release the in-flight latch but keep the latest level
-    // so it flushes as soon as a target returns
+    // releases the in-flight volume step
     volume_inflight_step_ = false;
     return;
   }
@@ -851,7 +811,7 @@ void PlaybackController::maybeSendVolumeStep() {
   if (static_cast<int32_t>(volume_step_retry_ms_ - now) > 0) {
     return;
   }
-  // send the queued step; the pending flag clears only on success
+  // sends the queued volume step
   const int percent = volume_step_percent_;
   const String device = commandDeviceId();
   if (requestVolume(device, percent)) {
@@ -865,13 +825,11 @@ void PlaybackController::maybeSendVolumeStep() {
   }
 }
 
-// store the volume Spotify reports for the engaged device. No threshold, no
-// zero exclusion: a negative value means the device did not report one.
+// stores the reported volume
 void PlaybackController::adoptVolume(int percent) {
   if (percent < 0) {
     return;
   }
-  // do not let a poll race our own queued command or an active ramp
   if (volume_step_pending_ || volume_inflight_step_) {
     return;
   }
@@ -885,7 +843,7 @@ void PlaybackController::adoptVolume(int percent) {
   if (level == config_->config().storedVolumeLevel()) {
     return;
   }
-  // update RAM under the lock; the NVS write runs in flushDeferredWrites
+  // updates the live volume
   config_->setStoredVolumeLive(level);
   volume_save_pending_ = true;
   const String source = current_.valid && current_.device_name.length() > 0
@@ -901,7 +859,6 @@ void PlaybackController::maybePushRepeat() {
   if (locked()) {
     return;
   }
-  // notice a repeat change from config
   uint8_t repeat = config_->config().repeat;
   if (repeat != last_repeat_) {
     last_repeat_ = repeat;
@@ -916,7 +873,7 @@ void PlaybackController::maybePushRepeat() {
     return;
   }
   const uint32_t now = millis();
-  // keep the value latched while there is no target; back off and log once
+  // defers without a target
   if (!commandDeviceAvailable()) {
     deferPushWithoutTarget("repeat", repeat_push_no_target_stage_,
                            repeat_push_no_target_retry_ms_,
@@ -929,7 +886,7 @@ void PlaybackController::maybePushRepeat() {
   if (static_cast<int32_t>(repeat_push_retry_ms_ - now) > 0) {
     return;
   }
-  // queue the repeat state; the pending flag clears only on success
+  // queues the repeat state
   const char* state = repeatStateName(repeat);
   const String device = commandDeviceId();
   if (requestRepeat(device, state)) {
@@ -947,7 +904,6 @@ void PlaybackController::maybePushShuffle() {
   if (locked()) {
     return;
   }
-  // react to a play mode change by latching the desired value
   uint8_t mode = config_->config().play_mode;
   if (mode != last_mode_ && !shuffle_push_pending_) {
     shuffle_push_pending_ = true;
@@ -964,7 +920,7 @@ void PlaybackController::maybePushShuffle() {
     return;
   }
   const uint32_t now = millis();
-  // keep the mode latched while there is no target; back off and log once
+  // defers without a target
   if (!commandDeviceAvailable()) {
     deferPushWithoutTarget("shuffle", shuffle_no_target_stage_,
                            shuffle_no_target_retry_ms_,
@@ -974,7 +930,7 @@ void PlaybackController::maybePushShuffle() {
   if (rateLimited(now) || request_pending_ || spotify_->busy()) {
     return;
   }
-  // queue the shuffle state; the pending flag clears only on success
+  // queues the shuffle state
   if (static_cast<int32_t>(shuffle_retry_ms_ - now) > 0) {
     return;
   }
@@ -995,11 +951,10 @@ void PlaybackController::maybePushShuffle() {
 
 void PlaybackController::maybeHealth() {
   StateGuard guard(__FILE__, __LINE__);
-  // health follows the transport result, not the last HTTP status code
+  // applies transport health
   const bool token = spotify_->hasToken();
   const bool reachable = spotify_->transportHealthy();
   const bool unreachable = !reachable;
-  // only touch the display when the health picture changes
   if (health_applied_ && unreachable == health_unreachable_ &&
       token == health_token_) {
     transport_ok_ = reachable;
@@ -1024,7 +979,7 @@ void PlaybackController::maybeHealth() {
 
 void PlaybackController::maybeAuthNotice() {
   StateGuard guard(__FILE__, __LINE__);
-  // notify once when spotify rejects the token
+  // notifies on auth rejection
   if (spotify_->authRejected()) {
     if (!auth_notified_) {
       auth_notified_ = true;
@@ -1056,7 +1011,6 @@ void PlaybackController::updateActiveDisplayDevice() {
   if (active_differs) {
     active_name = current_.device_name.length() > 0 ? current_.device_name
                                                     : current_.device_id;
-    // prefer the device alias so the screen matches the Devices tab
     if (registries_ != nullptr) {
       for (int i = 0; i < Registries::kDeviceCount; ++i) {
         const DeviceRecord record = registries_->deviceAt(i);
@@ -1074,10 +1028,9 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   ++state_revision_;
   current_ = state;
   bool playing = state.valid && state.playing;
-  // clear the transient command status once the player confirms the outcome
+  // clears confirmed status
   if (state.valid) {
     if (status_kind_ == 1 && playing) {
-      // confirm on the intended device, not an older player still reporting
       String expected = job_.kind == JobKind::Play ? job_.target_id : target_.id;
       if (expected.length() == 0 || state.device_id.length() == 0 ||
           state.device_id == expected) {
@@ -1101,7 +1054,6 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   
   
   
-  // tell the buttons service about real playback changes
   if (state.valid) {
     if (!real_state_seen_ || playing != last_real_playing_) {
       real_state_seen_ = true;
@@ -1111,7 +1063,6 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
       }
     }
   }
-  // push the new state to the display and led
   display_->setPlaybackState(!state.valid ? "stopped"
                                           : (playing ? "playing" : "paused"));
   if (state.valid) {
@@ -1124,20 +1075,18 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
         shuffle_state_ = shuffle_toggle_state_;
         shuffle_toggle_pending_ = false;
       } else if (static_cast<int32_t>(shuffle_now - shuffle_toggle_until_) >= 0) {
-        // the command did not take: revert to the derived state
+        // reverts to the player state
         shuffle_toggle_pending_ = false;
         shuffle_state_ = state.shuffle ? 1 : 0;
       } else {
         shuffle_state_ = shuffle_toggle_state_;
       }
     } else {
-      // shuffle is a plain on/off state
       shuffle_state_ = state.shuffle ? 1 : 0;
     }
     display_->setShuffleState(shuffle_state_);
     led_->setShuffleState(shuffle_state_);
-    // follow the player's repeat state when no local push is pending and no
-    // local change is waiting to be latched
+    // adopts the player repeat state
     if (!repeat_push_pending_ &&
         config_->config().repeat == last_repeat_ &&
         state.repeat.length() > 0) {
@@ -1158,8 +1107,7 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
       text += state.artist_name;
     }
   }
-  // keep the last known song on screen when a poll reports nothing; the next
-  // poll with a track replaces it
+  // updates the now playing text
   if (text.length() > 0) {
     display_->setNowPlaying(text);
   }
@@ -1167,13 +1115,11 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
   led_->setPlaybackProgress(state.progress_ms, state.duration_ms, playing);
   led_->setPlaybackPlaying(playing);
 
-  // the status screen shows the selected target and the actual playing device
-  // when an external session is active on a different device
+  // updates the display split
   updateActiveDisplayDevice();
-  // external playback can arm the seasonal pattern just like a cartridge
+  // syncs the external cartridge
   syncExternalCartridge(state);
 
-  // track the last played player after a job starts
   if (record_pending_) {
     uint32_t now = millis();
     if (!state.valid || !state.playing ||
@@ -1196,7 +1142,7 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
         last_player_ = record_device_name_;
         last_playlist_ = record_playlist_;
         last_recorded_ms_ = now;
-        // the nvs write runs after the state lock is released
+        // defers the nvs write
         save_record_pending_ = true;
         log_->info("PLAY", "last played recorded: '%s' / '%s'",
                    last_player_.c_str(), last_playlist_.c_str());
@@ -1204,14 +1150,13 @@ void PlaybackController::applyPlayerState(const SpotifyPlayerState& state) {
     }
   }
 
-  // adopt the active device's reported volume on the normal poll, whether it
-  // is the selected target or an external player
+  // adopts the reported volume
   if (state.valid && state.volume_percent >= 0) {
     adoptVolume(state.volume_percent);
   }
 }
 
-// run deferred nvs writes outside the shared lock
+// flushes deferred nvs writes
 void PlaybackController::flushDeferredWrites() {
   bool save = false;
   bool save_volume = false;
@@ -1233,7 +1178,7 @@ void PlaybackController::flushDeferredWrites() {
 }
 
 void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) {
-  // a superseded command must not keep retrying or apply its result
+
   if (job_.kind != JobKind::None && job_.gen != command_gen_) {
     finishJob();
     return;
@@ -1252,7 +1197,7 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
       job_.step = JobStep::StartTransfer;
       return;
     }
-    // wait for the source to take the session
+    // waits for the source
     if (job_.step == JobStep::WaitSourceResult) {
       if (static_cast<int32_t>(millis() - job_.deadline) >= 0) {
         failSource();
@@ -1288,8 +1233,7 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
         return;
       }
       if (static_cast<int32_t>(millis() - job_.command_ms) >= 1000) {
-        // the command was sent but the player is not playing; resend to the
-        // same target and keep the job alive
+        // resends the play command
         log_->warn("PLAY",
                    "play not confirmed on '%s'; retrying (%u/%u)",
                    job_.target_name.c_str(),
@@ -1305,7 +1249,6 @@ void PlaybackController::advanceJobAfterPlayer(const SpotifyPlayerState& state) 
     }
   } else if (job_.kind == JobKind::Transfer &&
              job_.step == JobStep::WaitSourceResult) {
-    // finish the transfer once the source takes over
     if (static_cast<int32_t>(millis() - job_.deadline) >= 0) {
       failSource();
       return;
@@ -1330,7 +1273,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
   last_result_error_ = result.error;
   last_result_ms_ = millis();
 
-  // temporary timing: queue wait, worker time and how long the apply waited
+  // logs request timing
   {
     const uint32_t wait =
         result.ready_ms != 0 ? millis() - result.ready_ms : 0;
@@ -1346,7 +1289,6 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
   if (!result.ok && result.transport && result.status == 429) {
     noteRateLimit(result.retry_after);
   }
-  // command timing for the latency counters
   if (result.op == SpotifyOp::Resume && pending_resume_tag_ms_ != 0) {
     noteTagCommand(pending_resume_tag_ms_);
     noteCommandResult(result.duration_ms);
@@ -1359,7 +1301,6 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
     noteCommandResult(result.duration_ms);
   }
 
-  // route the result to the matching handler
   switch (result.op) {
     case SpotifyOp::FetchDevices:
       onDevices(result);
@@ -1384,8 +1325,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         ++volume_step_attempts_;
         notifications_->emit("play.refused", target_.name.c_str());
         if (volume_step_attempts_ >= kVolumeMaxAttempts) {
-          // stop retrying so the pending level cannot block forever; the next
-          // poll reverts the stored level to what the player reports
+          // cancels volume retries
           volume_step_pending_ = false;
           volume_step_retry_ms_ = 0;
           volume_step_attempts_ = 0;
@@ -1413,8 +1353,7 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
         repeat_push_no_target_logged_ = false;
         log_->info("PLAY", "repeat command ok");
       } else if (++repeat_push_attempts_ >= kRepeatMaxAttempts) {
-        // stop a transport-stuck repeat from monopolizing the worker and
-        // blocking the periodic poll; put the icon back on the real state
+        // cancels repeat retries
         repeat_push_pending_ = false;
         repeat_push_retry_ms_ = 0;
         repeat_push_no_target_stage_ = 0;
@@ -1441,7 +1380,6 @@ void PlaybackController::handleSpotifyResult(const SpotifyResult& result) {
       if (job_.kind == JobKind::Play && job_.step == JobStep::ShuffleResult) {
         onJobCommand(result);
       } else if (result.ok) {
-        // only a confirmed queue changes the mode the controller remembers
         if (shuffle_push_from_config_) {
           last_mode_ = shuffle_pending_mode_;
         }
@@ -1479,7 +1417,7 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
   CrashBreadcrumb::Guard crumb("play_devices", "main");
   ++state_revision_;
   devices_last_ms_ = millis();
-  // keep the last known devices on error
+  // keeps the last devices on error
   if (!result.ok) {
     if (result.attempted) {
       onTransportResult(result.transport);
@@ -1487,7 +1425,7 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
     devices_error_ = result.error;
     last_error_ = String("device refresh: ") + result.error;
     if (result.error.indexOf("superseded") >= 0) {
-      // a user command overtook the periodic poll: expected, no line
+      // handles a superseded poll
       log_->debug("PLAY", "device refresh failed: %s", result.error.c_str());
     } else {
       log_->warn("PLAY", "device refresh failed: %s", result.error.c_str());
@@ -1495,7 +1433,6 @@ void PlaybackController::onDevices(const SpotifyResult& result) {
     return;
   }
   onTransportResult(true);
-  // replace the device list and cache the ids
   devices_ = result.devices;
   devices_valid_ = true;
   devices_error_.clear();
@@ -1522,7 +1459,7 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
     startup_login_status_ = false;
     display_->setCommandStatus("");
   }
-  // keep the last player state on error
+  // keeps the last player state
   if (!result.ok) {
     if (result.attempted) {
       onTransportResult(result.transport);
@@ -1537,7 +1474,6 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
     return;
   }
   onTransportResult(true);
-  // apply the new player state and advance the job
   ++polls_;
   poll_error_.clear();
   applyPlayerState(result.player);
@@ -1548,7 +1484,7 @@ void PlaybackController::onPlayer(const SpotifyResult& result) {
 
 void PlaybackController::onPlaylistName(const SpotifyResult& result) {
   CrashBreadcrumb::Guard crumb("playlist_result", "main");
-  // a result for an older context must not overwrite the current name
+  // ignores stale context results
   if (result.context_uri.length() == 0 ||
       result.context_uri != external_context_uri_) {
     log_->debug("PLAY", "stale context name result ignored");
@@ -1574,11 +1510,10 @@ void PlaybackController::onPlaylistName(const SpotifyResult& result) {
 
 void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) {
   CrashBreadcrumb::Guard crumb("cartridge_sync", "main");
-  // only the playlist/context name can arm a seasonal egg; the track and
-  // artist names are deliberately ignored
+  // syncs the seasonal cartridge
   const bool playing = state.valid && state.playing;
   if (!playing) {
-    // stop: clear once on the falling edge, even if the tag path set the name
+    // clears on playback stop
     if (external_context_playing_ || external_context_pending_ ||
         external_cartridge_name_.length() > 0) {
       external_context_playing_ = false;
@@ -1610,7 +1545,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
   }
 
   if (uri != external_context_uri_) {
-    // a new context resets the one cached name
+    // resets for a new context
     const bool had_previous = external_context_uri_.length() > 0;
     external_context_uri_ = uri;
     external_context_name_ = "";
@@ -1618,7 +1553,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
     external_context_failed_ = false;
     external_context_retry_ms_ = 0;
 
-    // every cartridge the device already knows resolves without a request
+    // resolves a known cartridge
     bool matched = false;
     if (slots_ != nullptr) {
       for (int i = 0; i < slots_->count(); ++i) {
@@ -1637,7 +1572,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
     }
 
     if (uri.startsWith("spotify:playlist:")) {
-      // do not leave the previous seasonal pattern on an unresolved context
+      // clears the previous cartridge
       if (had_previous) {
         external_cartridge_name_ = "";
         led_->clearActiveCartridge();
@@ -1645,7 +1580,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
       external_context_pending_ = true;
       maybeFetchContextName();
     } else {
-      // album, artist, show or a non-matching context: no seasonal name
+      // ignores unsupported contexts
       external_context_failed_ = true;
       external_cartridge_name_ = "";
       led_->clearActiveCartridge();
@@ -1653,7 +1588,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
     return;
   }
 
-  // a seasonal name deferred for memory is retried on the next poll
+  // retries a deferred cartridge
   if (external_cartridge_name_.length() == 0 && !external_context_pending_ &&
       !external_context_failed_ && slots_ != nullptr) {
     for (int i = 0; i < slots_->count(); ++i) {
@@ -1667,8 +1602,7 @@ void PlaybackController::syncExternalCartridge(const SpotifyPlayerState& state) 
     }
   }
 
-  // the same context can retry a fetch that the heap floor or a busy worker
-  // postponed; a failed fetch is not retried for this context
+  // retries a deferred context fetch
   if (external_context_pending_ && !external_context_failed_) {
     maybeFetchContextName();
   }
@@ -1683,9 +1617,9 @@ void PlaybackController::maybeFetchContextName() {
   if (static_cast<int32_t>(now - external_context_retry_ms_) < 0) {
     return;
   }
-  // retry later rather than adding a request under the heap floor
+  // defers under low heap
   if (!MemoryGuard::hasHeadroom()) {
-    // ask the worker to give the TLS buffers back, then retry the context
+    // requests a cache drop
     spotify_->requestDropCaches();
     external_context_retry_ms_ = now + 5000;
     return;
@@ -1704,7 +1638,6 @@ void PlaybackController::maybeFetchContextName() {
     external_context_retry_ms_ = now + 2000;
     return;
   }
-  // one in-flight fetch per context; results carry the uri back
   external_context_retry_ms_ = now + 2000;
 }
 
@@ -1712,7 +1645,7 @@ void PlaybackController::applyExternalCartridge(const String& name) {
   if (name == external_cartridge_name_) {
     return;
   }
-  // seasonal name detection allocates several Strings; defer below the floor
+  // defers low-heap cartridge work
   if (!MemoryGuard::hasHeadroom()) {
     log_->debug("PLAY", "seasonal cartridge deferred: low heap");
     return;
@@ -1725,7 +1658,6 @@ void PlaybackController::applyExternalCartridge(const String& name) {
   }
 }
 
-// track the transport failure streak and arm the next poll
 void PlaybackController::onTransportResult(bool ok) {
   if (ok) {
     transport_fail_streak_ = 0;
@@ -1748,11 +1680,10 @@ void PlaybackController::onTransportResult(bool ok) {
 }
 
 void PlaybackController::onCommand(const SpotifyResult& result) {
-  // every action pulls fresh state out of cycle, whether it succeeded or not
+  // requests an immediate poll
   requestImmediatePoll();
   if (result.ok) {
-    // the pause request itself confirms the stop; don't wait for the next
-    // player poll before clearing the status text
+    // clears the stop status
     if (result.op == SpotifyOp::Pause && status_kind_ == 2) {
       clearTransientStatus(2);
     }
@@ -1763,7 +1694,7 @@ void PlaybackController::onCommand(const SpotifyResult& result) {
     clearTransientStatus(2);
   } else if (result.op == SpotifyOp::Resume ||
              result.op == SpotifyOp::PlayContext) {
-    // a failed plain resume or play clears "Starting..." and reverts the screen
+    // clears the start status
     clearTransientStatus(1);
     display_->setPlaybackState(playbackStateLabel());
   } else if (result.op == SpotifyOp::Transfer) {
@@ -1780,14 +1711,14 @@ void PlaybackController::onCommand(const SpotifyResult& result) {
 }
 
 void PlaybackController::onJobCommand(const SpotifyResult& result) {
-  // job steps also pull state out of cycle after each command
+  // requests an immediate poll
   requestImmediatePoll();
-  // a superseded command must not keep retrying or apply its result
+
   if (job_.kind != JobKind::None && job_.gen != command_gen_) {
     finishJob();
     return;
   }
-  // fall back for results without a job
+  // handles results without a job
   if (job_.kind == JobKind::None) {
     onCommand(result);
     return;
@@ -1797,7 +1728,6 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
       job_.step = JobStep::StartTransfer;
       return;
     case JobStep::TransferResult:
-      // wait for the source after a transfer
       if (result.ok) {
         job_.step = JobStep::WaitSource;
         job_.deadline = millis() + kSourceWaitMs;
@@ -1835,8 +1765,7 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
       return;
     case JobStep::PlayResult:
       if (!result.ok) {
-        // a one-call play can fail when the device is asleep; retry once
-        // through the original transfer path before reporting a refusal
+        // retries through the transfer path
         if (job_.fast && !job_.fast_fallback) {
           job_.fast = false;
           job_.fast_fallback = true;
@@ -1866,7 +1795,7 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
         record_playlist_ = job_.playlist;
         record_started_ms_ = millis();
         record_confirmed_ms_ = 0;
-        // apply shuffle after the play call so it never delays the start
+        // sends shuffle after play
         if (job_.fast && job_.mode == 1 && !job_.shuffle_sent) {
           job_.step = JobStep::StartShuffle;
           return;
@@ -1886,7 +1815,6 @@ void PlaybackController::onJobCommand(const SpotifyResult& result) {
   }
 }
 
-// request helpers refuse while the worker is busy
 bool PlaybackController::requestDevices() {
   if (request_pending_ || spotify_->busy()) {
     return false;
@@ -1953,7 +1881,6 @@ bool PlaybackController::requestPlayContextAt(const String& device_id,
   return true;
 }
 
-// transport requests for the target player
 bool PlaybackController::requestResume(const String& device_id) {
   if (request_pending_ || spotify_->busy()) {
     return false;
@@ -1980,7 +1907,6 @@ bool PlaybackController::requestPause(const String& device_id) {
   return true;
 }
 
-// skip requests for the target player
 bool PlaybackController::requestNext(const String& device_id) {
   if (request_pending_ || spotify_->busy()) {
     return false;
@@ -2021,7 +1947,6 @@ bool PlaybackController::requestSeek(const String& device_id,
   return true;
 }
 
-// setting requests for the target player
 bool PlaybackController::requestVolume(const String& device_id, int percent) {
   if (request_pending_ || spotify_->busy()) {
     return false;
@@ -2048,7 +1973,6 @@ bool PlaybackController::requestShuffle(const String& device_id, bool on) {
   return true;
 }
 
-// repeat requests for the target player
 bool PlaybackController::requestRepeat(const String& device_id,
                                        const String& state) {
   if (request_pending_ || spotify_->busy()) {
@@ -2068,7 +1992,6 @@ void PlaybackController::tickJobs() {
   if (locked()) {
     return;
   }
-  // wait until the worker is free and the backoff has passed
   if (job_.kind == JobKind::None || request_pending_ || spotify_->busy()) {
     return;
   }
@@ -2077,13 +2000,13 @@ void PlaybackController::tickJobs() {
     return;
   }
   switch (job_.step) {
-    // ask for player state before touching other players
+    // requests player state
     case JobStep::PauseOthers:
       if (requestPlayer()) {
         job_.step = JobStep::PauseOthersResult;
       }
       return;
-    // transfer the session, or warn for a ghost without an id
+    // starts the transfer
     case JobStep::StartTransfer:
       if (job_.ghost && job_.target_id.length() == 0) {
         log_->warn("PLAY",
@@ -2104,7 +2027,7 @@ void PlaybackController::tickJobs() {
         job_.step = JobStep::TransferResult;
       }
       return;
-    // poll until the source takes the session or time runs out
+    // waits for the source
     case JobStep::WaitSource:
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
         failSource();
@@ -2119,7 +2042,7 @@ void PlaybackController::tickJobs() {
         }
       }
       return;
-    // the poll that was meant to advance the job never arrived
+    // handles the missing poll
     case JobStep::WaitSourceResult:
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
         failSource();
@@ -2131,7 +2054,7 @@ void PlaybackController::tickJobs() {
         }
       }
       return;
-    // the poll that was meant to confirm playback never arrived
+    // handles the missing poll
     case JobStep::WaitPlayingResult:
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
         notifications_->emit("play.start_failed", job_.target_name.c_str());
@@ -2156,7 +2079,7 @@ void PlaybackController::tickJobs() {
         job_.step = job_.play_sent ? JobStep::WaitPlaying : JobStep::StartPlay;
       }
       return;
-    // start the playlist, resuming at a stored position
+    // starts the playlist
     case JobStep::StartPlay: {
       if (job_.deadline == 0) {
         job_.deadline = now + kPlayingWaitMs;
@@ -2189,13 +2112,12 @@ void PlaybackController::tickJobs() {
         noteTagCommand(job_.tag_ms);
         job_.step = JobStep::PlayResult;
       } else {
-        // the slot is busy with a poll or another request; wait, never start
-        // a different device or fail the tag immediately
+        // waits for a free slot
         job_.next_ms = millis() + 500;
       }
       return;
     }
-    // poll until playback starts or the wait expires
+    // waits for playback
     case JobStep::WaitPlaying:
       if (static_cast<int32_t>(now - job_.deadline) >= 0) {
         notifications_->emit("play.start_failed", job_.target_name.c_str());
@@ -2217,7 +2139,6 @@ void PlaybackController::tickJobs() {
   }
 }
 
-// report that the source never took the session
 void PlaybackController::failSource() {
   ++state_revision_;
   ++source_failures_;
@@ -2258,14 +2179,12 @@ void PlaybackController::cancelJob(const char* reason) {
   job_ = Job();
 }
 
-// true when a user command is waiting for a free request slot
 bool PlaybackController::userIntentPending() const {
-  // a pending volume or setting push must never block periodic polling
   return pending_pause_ || pending_resume_ || pending_next_ ||
          pending_previous_ || pending_restart_;
 }
 
-// send latched user commands before periodic polls
+// sends latched user commands
 void PlaybackController::maybeSendUserCommands() {
   StateGuard guard(__FILE__, __LINE__);
   if (locked()) {
@@ -2275,7 +2194,7 @@ void PlaybackController::maybeSendUserCommands() {
     poll_cancel_logged_ = false;
     return;
   }
-  // a queued periodic poll must not hold the intent back
+  // cancels a queued periodic poll
   if (request_pending_ && job_.kind == JobKind::None &&
       (request_op_ == SpotifyOp::FetchPlayer ||
        request_op_ == SpotifyOp::FetchDevices)) {
@@ -2294,7 +2213,7 @@ void PlaybackController::maybeSendUserCommands() {
     return;
   }
   if (!commandDeviceAvailable()) {
-    // no command device remains; drop the intent rather than retry forever
+    // drops the latched intent
     if (pending_pause_ || pending_resume_ || pending_next_ ||
         pending_previous_ || pending_restart_) {
       notifications_->emit("play.no_target", "command");
@@ -2309,7 +2228,6 @@ void PlaybackController::maybeSendUserCommands() {
     pending_pause_id_ = "";
     return;
   }
-  // play or pause first, then skips
   if (pending_pause_) {
     const String id = pending_pause_id_.length() > 0 ? pending_pause_id_
                                                       : commandDeviceId();
@@ -2362,22 +2280,20 @@ void PlaybackController::maybeSendUserCommands() {
 
 void PlaybackController::maybeRefreshDevices() {
   StateGuard guard(__FILE__, __LINE__);
-  // forget devices when spotify is not configured
   if (!spotify_->configured()) {
     devices_valid_ = false;
     devices_.clear();
     devices_due_ = true;
     return;
   }
-  // app credentials alone cannot start a session; wait for a user token
+  // waits for a session token
   if (!spotify_->hasSessionToken()) {
     return;
   }
-  // user commands get the next free slot; defer the periodic refresh
+  // defers for user commands
   if (userIntentPending()) {
     return;
   }
-  // refresh on schedule or when asked
   uint32_t now = millis();
   if (rateLimited(now)) {
     return;
@@ -2388,10 +2304,9 @@ void PlaybackController::maybeRefreshDevices() {
   if (!devices_due_ && (now - devices_last_ms_) < kDeviceRefreshMs) {
     return;
   }
-  // under the heap floor, non-essential Spotify traffic waits, but never
-  // longer than two minutes so a persistent floor cannot starve state
+  // defers under low heap
   if (!MemoryGuard::hasHeadroom() && now - devices_last_ms_ < 120000) {
-    // give the worker a chance to release TLS buffers, then retry later
+    // requests a cache drop
     spotify_->requestDropCaches();
     next_poll_ms_ = now + 15000;
     MemoryGuard::notePollDeferred();
@@ -2404,13 +2319,12 @@ void PlaybackController::maybeRefreshDevices() {
   devices_last_ms_ = now;
 }
 
-// poll interval grows with consecutive transport failures
 uint32_t PlaybackController::pollIntervalMs() const {
   if (transport_fail_streak_ == 0) {
     if (!(current_.valid && current_.playing)) {
       return kPollIdleMs;
     }
-    // our own target stays responsive; an external player is throttled
+    // returns the poll interval
     if (target_.id.length() > 0 && current_.device_id == target_.id) {
       return kPollPlayingMs;
     }
@@ -2436,22 +2350,21 @@ void PlaybackController::maybePoll() {
   if (!spotify_->configured()) {
     return;
   }
-  // app credentials alone cannot start a session; wait for a user token
+  // waits for a session token
   if (!spotify_->hasSessionToken()) {
     return;
   }
-  // a user command wins over the periodic poll
+  // defers for user commands
   if (userIntentPending()) {
     return;
   }
   uint32_t now = millis();
-  // the LED progress bar asks for a prompt poll as the song reaches its end
+  // checks for an end poll
   const bool end_of_song = led_->takeEndPollRequest();
   if (!end_of_song && next_poll_ms_ != 0 &&
       static_cast<int32_t>(now - next_poll_ms_) < 0) {
     return;
   }
-  // poll faster while something is playing, slower after transport failures
   uint32_t interval = pollIntervalMs();
   if (!end_of_song && have_polled_ && (now - last_poll_ms_) < interval) {
     return;
@@ -2459,7 +2372,7 @@ void PlaybackController::maybePoll() {
   if (rateLimited(now)) {
     return;
   }
-  // hard floor: defer the poll and ask the worker to release TLS buffers
+  // defers under low heap
   if (!MemoryGuard::hasHeadroom()) {
     spotify_->requestDropCaches();
     next_poll_ms_ = now + 5000;
@@ -2474,7 +2387,6 @@ void PlaybackController::maybePoll() {
 }
 
 void PlaybackController::syncActiveUserToken() {
-  // pick the refresh token for the selected user
   int user = 0;
   bool repaired = false;
   const bool valid =
@@ -2482,7 +2394,6 @@ void PlaybackController::syncActiveUserToken() {
                                   Registries::kUserCount, user, repaired) &&
       registries_->userUsed(user);
   const int slot = valid ? user : 0;
-  // the token only changes with the slot or after a login; avoid NVS every loop
   if (slot == last_user_slot_) {
     return;
   }
@@ -2497,21 +2408,19 @@ void PlaybackController::syncActiveUserToken() {
   last_user_slot_ = slot;
   last_user_token_ = token;
   spotify_->setActiveRefreshToken(token, label);
-  // force a fresh device and player view
   StateGuard guard(__FILE__, __LINE__);
   devices_due_ = true;
   have_polled_ = false;
 }
 
 void PlaybackController::loop() {
-  // do nothing until setup is done and wifi is up
   if (!begun_) {
     return;
   }
   if (WiFi.status() != WL_CONNECTED) {
     return;
   }
-  // retry immediately once NTP finally gives us a wall clock
+  // retries after time sync
   const bool time_synced = spotify_->timeSynced();
   if (time_synced && !time_synced_seen_) {
     time_synced_seen_ = true;
@@ -2524,12 +2433,10 @@ void PlaybackController::loop() {
   } else if (!time_synced) {
     time_synced_seen_ = false;
   }
-  // refresh the token, target and worker results
   syncActiveUserToken();
   {
     StateGuard guard(__FILE__, __LINE__);
-    // one-shot startup sync: force a device refresh and an immediate player
-    // poll as soon as Spotify has a session token
+    // runs the startup sync
     if (startup_sync_pending_ && spotify_->configured() &&
         spotify_->hasSessionToken()) {
       startup_sync_pending_ = false;
@@ -2551,10 +2458,9 @@ void PlaybackController::loop() {
   while (spotify_->takeResult(result)) {
     handleSpotifyResult(result);
   }
-  // deferred work that must not run under the shared state lock
+  // flushes deferred writes
   flushDeferredWrites();
 
-  // user commands first, then jobs, then periodic polls
   maybeSendUserCommands();
   maybeSendPendingTransfer();
   tickJobs();
@@ -2574,7 +2480,7 @@ bool PlaybackController::playContext(const String& playlist_uri,
                                      String& message, long position_ms) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
-  // consume the tag origin once so a failed attempt cannot leak it later
+  // consumes the tag origin
   const uint32_t tag_origin = tag_origin_ms_;
   tag_origin_ms_ = 0;
   message = "";
@@ -2597,16 +2503,15 @@ bool PlaybackController::playContext(const String& playlist_uri,
   if (job_.kind != JobKind::None) {
     cancelJob("superseded by a new play");
   }
-  // a periodic poll must not delay the play command
+  // cancels a queued poll
   if (request_pending_ &&
       (request_op_ == SpotifyOp::FetchPlayer ||
        request_op_ == SpotifyOp::FetchDevices)) {
     spotify_->cancelPendingPoll();
   }
-  // use the named source or fall back to the current target
   Target chosen;
   if (source_name.length() > 0) {
-    // a selected device is the only legal target for a named play
+    // resolves the named source
     if (!selectionAllowsPlayer(source_name, message)) {
       return false;
     }
@@ -2621,8 +2526,7 @@ bool PlaybackController::playContext(const String& playlist_uri,
       chosen.id = device.id;
       chosen.source = "named";
     } else {
-      // no live entry: use the cached id, then the active player, and only
-      // leave the device refresh to the background loop
+      // falls back to cached ids
       String cached_id;
       if (deviceIdByName(source_name, cached_id)) {
         chosen.found = true;
@@ -2653,7 +2557,6 @@ bool PlaybackController::playContext(const String& playlist_uri,
       return false;
     }
   }
-  // queue a one-call play job for the chosen device
   job_ = Job();
   job_.kind = JobKind::Play;
   job_.step = JobStep::StartPlay;
@@ -2687,7 +2590,6 @@ bool PlaybackController::resumeSession(String& message) {
     message = "locked: resolve the tag conflict";
     return false;
   }
-  // refuse when no command device is available or rate limited
   if (!commandDeviceAvailable()) {
     tag_origin_ms_ = 0;
     message = deviceSelected() ? selectedDeviceUnavailable()
@@ -2709,18 +2611,17 @@ bool PlaybackController::resumeSession(String& message) {
   
   
   
-  // resume the current context at its position
   if (current_.valid && current_.context_uri.length() > 0) {
     return playContext(current_.context_uri, target_.name,
                        config_->config().play_mode, message,
                        current_.progress_ms);
   }
-  // fall back to the last playlist, then a plain resume
+  // falls back to the last playlist
   if (last_playlist_.length() > 0) {
     return playContext(last_playlist_, target_.name, config_->config().play_mode,
                        message);
   }
-  // a periodic poll must not delay the resume command
+  // cancels a queued poll
   if (request_pending_ &&
       (request_op_ == SpotifyOp::FetchPlayer ||
        request_op_ == SpotifyOp::FetchDevices)) {
@@ -2730,7 +2631,7 @@ bool PlaybackController::resumeSession(String& message) {
       tag_origin_ms_ != 0
           ? tag_origin_ms_
           : (pending_resume_tag_ms_ != 0 ? pending_resume_tag_ms_ : millis());
-  // a plain resume has no job; show and clear its status from the command
+  // shows the start status
   showTransientStatus(1, "Starting...", 30000);
   if (requestResume(commandDeviceId())) {
     tag_origin_ms_ = 0;
@@ -2738,7 +2639,7 @@ bool PlaybackController::resumeSession(String& message) {
     message = "resume queued";
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // latches the intent
   pending_resume_ = true;
   pending_resume_tag_ms_ = origin;
   tag_origin_ms_ = 0;
@@ -2746,7 +2647,6 @@ bool PlaybackController::resumeSession(String& message) {
   return true;
 }
 
-// queue a pause for the target
 bool PlaybackController::pausePlayback(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
@@ -2764,7 +2664,7 @@ bool PlaybackController::pausePlayback(String& message) {
     message = "rate limited";
     return false;
   }
-  // a periodic poll must not delay the pause
+  // cancels a queued poll
   if (request_pending_ &&
       (request_op_ == SpotifyOp::FetchPlayer ||
        request_op_ == SpotifyOp::FetchDevices)) {
@@ -2778,8 +2678,7 @@ bool PlaybackController::pausePlayback(String& message) {
     showTransientStatus(2, "Stopping...", 30000);
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot and
-  // re-resolve the active device when the latch fires
+  // latches the pause
   pending_pause_ = true;
   pending_pause_id_ = "";
   message = "pause queued";
@@ -2789,7 +2688,6 @@ bool PlaybackController::pausePlayback(String& message) {
   return true;
 }
 
-// look up a user device and whether it can play
 bool PlaybackController::userPlayer(const String& account, const String& label,
                                     String& name, bool& online) const {
   StateGuard guard(__FILE__, __LINE__);
@@ -2804,7 +2702,6 @@ bool PlaybackController::userPlayer(const String& account, const String& label,
   return true;
 }
 
-// look up the device for the selected user
 bool PlaybackController::selectedUserPlayer(String& name, bool& online) const {
   StateGuard guard(__FILE__, __LINE__);
   name = "";
@@ -2820,7 +2717,6 @@ bool PlaybackController::selectedUserPlayer(String& name, bool& online) const {
   return userPlayer(record.account, record.label, name, online);
 }
 
-// report the source name of the selected device
 bool PlaybackController::selectedDeviceSource(String& source) const {
   StateGuard guard(__FILE__, __LINE__);
   source = "";
@@ -2837,7 +2733,6 @@ bool PlaybackController::selectedDeviceSource(String& source) const {
   return source.length() > 0;
 }
 
-// report the device that spotify says is playing
 bool PlaybackController::realPlaying(String& player) const {
   StateGuard guard(__FILE__, __LINE__);
   player = "";
@@ -2848,7 +2743,6 @@ bool PlaybackController::realPlaying(String& player) const {
   return player.length() > 0;
 }
 
-// true when playback runs on the selected device
 bool PlaybackController::playingToSelectedDevice(String& player) const {
   StateGuard guard(__FILE__, __LINE__);
   player = "";
@@ -2868,7 +2762,6 @@ bool PlaybackController::playingToSelectedDevice(String& player) const {
   return true;
 }
 
-// true when playback runs on the selected user player
 bool PlaybackController::userPlayerPlaying() const {
   StateGuard guard(__FILE__, __LINE__);
   String player;
@@ -2884,7 +2777,6 @@ bool PlaybackController::userPlayerPlaying() const {
          Registries::normalizeDeviceName(player);
 }
 
-// true when a device is online and usable
 bool PlaybackController::deviceAvailable(const String& name) const {
   StateGuard guard(__FILE__, __LINE__);
   SpotifyDeviceInfo device;
@@ -2908,7 +2800,7 @@ bool PlaybackController::pauseDeviceByName(const String& name,
     message = "device name is empty";
     return false;
   }
-  // when a device is selected, pause only that device; never another player
+  // checks the selected device
   if (!selectionAllowsPlayer(trimmed, message)) {
     return false;
   }
@@ -2916,7 +2808,6 @@ bool PlaybackController::pauseDeviceByName(const String& name,
     message = "rate limited";
     return false;
   }
-  // find the device id from the live list or cache
   String id;
   SpotifyDeviceInfo device;
   bool online = false;
@@ -2930,12 +2821,10 @@ bool PlaybackController::pauseDeviceByName(const String& name,
       id = target_.id;
     }
   }
-  // refuse when no id can be found
   if (id.length() == 0) {
     message = String("device unavailable: ") + trimmed;
     return false;
   }
-  // queue the pause
   if (requestPause(id)) {
     message = String("pause queued for ") + trimmed;
     ++command_gen_;
@@ -2943,7 +2832,7 @@ bool PlaybackController::pauseDeviceByName(const String& name,
     showTransientStatus(2, "Stopping...", 30000);
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // latches the intent
   pending_pause_ = true;
   pending_pause_id_ = id;
   message = String("pause queued for ") + trimmed;
@@ -2954,7 +2843,6 @@ bool PlaybackController::pauseDeviceByName(const String& name,
 }
 
 
-// route a play or pause request
 bool PlaybackController::playPause(bool playing) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
@@ -2962,7 +2850,7 @@ bool PlaybackController::playPause(bool playing) {
     log_->warn("PLAY", "play/pause refused: reader lockout");
     return false;
   }
-  // allow optimistic play when no command device is known
+  // allows optimistic play
   if (!commandDeviceAvailable()) {
     if (deviceSelected()) {
       log_->warn("PLAY", "play/pause refused: %s",
@@ -2973,7 +2861,6 @@ bool PlaybackController::playPause(bool playing) {
                playing ? "play" : "pause");
     return true;
   }
-  // route to pause or resume
   String message;
   if (!playing) {
     return pausePlayback(message);
@@ -2988,7 +2875,6 @@ bool PlaybackController::next() {
     log_->warn("PLAY", "next refused: reader lockout");
     return false;
   }
-  // refuse without a command device or during backoff
   if (!commandDeviceAvailable()) {
     notifications_->emit("play.no_target", "next track");
     return false;
@@ -2997,14 +2883,13 @@ bool PlaybackController::next() {
     log_->info("PLAY", "next skipped: rate-limit backoff");
     return false;
   }
-  // queue the skip when the worker is free
   if (requestNext(commandDeviceId())) {
-    // drop the local progress clock until the immediate poll rebases it
+    // invalidates the progress clock
     led_->invalidateProgress();
     requestImmediatePoll();
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // latches the intent
   pending_next_ = true;
   led_->invalidateProgress();
   requestImmediatePoll();
@@ -3019,7 +2904,6 @@ bool PlaybackController::previous() {
     log_->warn("PLAY", "previous refused: reader lockout");
     return false;
   }
-  // refuse without a command device or during backoff
   if (!commandDeviceAvailable()) {
     notifications_->emit("play.no_target", "previous track");
     return false;
@@ -3028,13 +2912,12 @@ bool PlaybackController::previous() {
     log_->info("PLAY", "previous skipped: rate-limit backoff");
     return false;
   }
-  // queue the skip when the worker is free
   if (requestPrevious(commandDeviceId())) {
     led_->invalidateProgress();
     requestImmediatePoll();
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // latches the intent
   pending_previous_ = true;
   led_->invalidateProgress();
   requestImmediatePoll();
@@ -3057,7 +2940,6 @@ bool PlaybackController::restartTrack() {
     log_->info("PLAY", "restart skipped: rate-limit backoff");
     return false;
   }
-  // seek to the start of the current track
   if (requestSeek(commandDeviceId(), 0)) {
     led_->invalidateProgress();
     requestImmediatePoll();
@@ -3077,7 +2959,7 @@ bool PlaybackController::volumeStep(float delta) {
   if (locked()) {
     return false;
   }
-  // latch the stored level; it is sent as soon as a target is available
+  // latches the stored level
   float level = config_->config().storedVolumeLevel();
   if (level < 0.0f) {
     level = 0.0f;
@@ -3092,7 +2974,7 @@ bool PlaybackController::volumeStep(float delta) {
   return true;
 }
 
-// transient line-two command text; the status renderer fits or marquees it
+// shows transient status
 void PlaybackController::showTransientStatus(uint8_t kind, const String& text,
                                              uint32_t timeout_ms) {
   status_kind_ = kind;
@@ -3122,7 +3004,7 @@ void PlaybackController::expireTransientStatus(uint32_t now) {
   clearTransientStatus(status_kind_);
 }
 
-// the selected user's label for the "Playing as" line
+// returns the user label
 String PlaybackController::selectedUserDisplayLabel() const {
   int user = 0;
   bool repaired = false;
@@ -3136,7 +3018,7 @@ String PlaybackController::selectedUserDisplayLabel() const {
                                  : String(record.account);
 }
 
-// the selected device's display alias for the "Playing on" line
+// returns the device label
 String PlaybackController::selectedDeviceDisplayLabel() const {
   int device = 0;
   bool repaired = false;
@@ -3152,7 +3034,7 @@ String PlaybackController::selectedDeviceDisplayLabel() const {
   return target_.found ? target_.name : String("device");
 }
 
-// keep a transfer that could not be queued yet; retry until sent or reselected
+// latches the pending transfer
 void PlaybackController::latchPendingTransfer(const String& id,
                                               const String& name) {
   pending_transfer_ = id.length() > 0;
@@ -3166,7 +3048,7 @@ void PlaybackController::maybeSendPendingTransfer() {
   if (!pending_transfer_ || locked()) {
     return;
   }
-  // a new online target means the selection moved somewhere else
+  // drops a stale transfer
   if (target_.id.length() > 0 && target_.id != pending_transfer_id_) {
     pending_transfer_ = false;
     log_->info("PLAY", "pending transfer to '%s' dropped: selection changed",
@@ -3196,8 +3078,7 @@ void PlaybackController::maybeSendPendingTransfer() {
   }
 }
 
-// move the active session to the selected device, latching while the worker is
-// busy. Returns true when the move was queued or latched.
+// moves the session to the target
 bool PlaybackController::moveSessionToSelectedDevice() {
   if (!targetOnline() || target_.id.length() == 0) {
     log_->debug("PLAY", "device follow skipped: target unavailable");
@@ -3223,9 +3104,9 @@ bool PlaybackController::moveSessionToSelectedDevice() {
   return true;
 }
 
-// move playback to the selected user's player using the current context
+// follows the selected user
 bool PlaybackController::followSelectedUser(String& message) {
-  // a selected device is the only target; never move playback to a user player
+  // checks for a selected device
   if (deviceSelected()) {
     log_->debug("PLAY", "user follow skipped: a device is selected");
     return false;
@@ -3267,7 +3148,7 @@ bool PlaybackController::followSelectedUser(String& message) {
   return true;
 }
 
-// put the repeat icon back on the player's real state after a failed push
+// reverts the repeat state
 void PlaybackController::revertRepeatFromPlayer() {
   if (!current_.valid || current_.repeat.length() == 0) {
     return;
@@ -3277,7 +3158,7 @@ void PlaybackController::revertRepeatFromPlayer() {
   last_repeat_ = actual;
 }
 
-// shared selection-change path for menu commits, tags, cartridges and web
+// applies a selection change
 bool PlaybackController::selectionChanged(bool user_changed,
                                           bool device_changed,
                                           bool start_playback) {
@@ -3290,8 +3171,7 @@ bool PlaybackController::selectionChanged(bool user_changed,
   if (!user_changed && !device_changed) {
     return false;
   }
-  // re-resolve the target immediately and suppress the automatic transfer so
-  // this path owns the play/transfer command
+  // resolves the new target
   suppress_target_transfer_once_ = true;
   detectTargetChange();
   suppress_target_transfer_once_ = false;
@@ -3300,7 +3180,7 @@ bool PlaybackController::selectionChanged(bool user_changed,
     pending_transfer_ = false;
     log_->info("PLAY", "pending transfer dropped: selection changed");
   }
-  // optimistic line two: the selected device wins when both changed
+  // shows the selection status
   if (device_changed) {
     showTransientStatus(3, String("Playing on ") + selectedDeviceDisplayLabel(),
                         10000);
@@ -3315,11 +3195,11 @@ bool PlaybackController::selectionChanged(bool user_changed,
                             : followSelectedUser(message);
   }
   if (queued) {
-    // assume success on screen until the immediate poll confirms or reverts
+    // shows optimistic playback
     display_->setPlaybackState("playing");
     display_->setActivePlaybackDevice(String(), false);
   }
-  // the follow command may have set "Starting..."; keep the selection message
+  // restores the selection status
   if (device_changed) {
     showTransientStatus(3, String("Playing on ") + selectedDeviceDisplayLabel(),
                         10000);
@@ -3341,7 +3221,7 @@ void PlaybackController::ensureSelectedUserPlaying() {
   selectionChanged(true, false, true);
 }
 
-// show the selected device on line two after a boot auto-start
+// shows the selected device
 void PlaybackController::showPlayingOnSelectedDevice() {
   StateGuard guard(__FILE__, __LINE__);
   if (locked()) {
@@ -3360,11 +3240,10 @@ bool PlaybackController::toggleShuffle() {
     log_->warn("PLAY", "shuffle toggle refused: reader lockout");
     return false;
   }
-  // cycle: shuffle on -> off -> shuffle on ...
   const uint8_t current = shuffle_state_;
   const uint8_t next = current == 1 ? 0 : 1;
   const bool command_on = next != 0;
-  // set what we want locally and show it before the command is confirmed
+  // applies the optimistic state
   shuffle_state_ = next;
   shuffle_toggle_pending_ = true;
   shuffle_toggle_state_ = next;
@@ -3415,7 +3294,7 @@ bool PlaybackController::setVolumeAbsolute(float level, String& message) {
   if (level > 1.0f) {
     level = 1.0f;
   }
-  // a user change always stores; it is sent now or when a target appears
+  // stores and queues the volume
   config_->setStoredVolume(level);
   volume_step_percent_ = static_cast<int>(lround(level * 100.0f));
   volume_step_pending_ = true;
@@ -3438,7 +3317,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
     message = "locked: resolve the tag conflict";
     return false;
   }
-  // optimistic state exactly like the Random button
+  // applies the optimistic state
   const uint8_t next = on ? 1 : 0;
   shuffle_state_ = next;
   config_->setShuffle(on);
@@ -3462,7 +3341,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
     requestImmediatePoll();
     return false;
   }
-  // queue the shuffle state; remember the target mode until it confirms
+  // queues the shuffle state
   shuffle_pending_mode_ = next;
   shuffle_retry_ms_ = millis() + 5000;
   shuffle_no_target_stage_ = 0;
@@ -3474,7 +3353,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
     requestImmediatePoll();
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // latches the intent
   shuffle_push_pending_ = true;
   shuffle_push_from_config_ = false;
   message = "shuffle queued";
@@ -3482,7 +3361,7 @@ bool PlaybackController::setShuffleNow(bool on, String& message) {
   return true;
 }
 
-// apply a web/debug play-mode change through the Random button state machine
+// applies a play-mode change
 bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
@@ -3496,7 +3375,7 @@ bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
     return false;
   }
   const uint8_t next = mode;
-  // optimistic display first: icon and LED family before the command
+  // applies the optimistic state
   shuffle_state_ = next;
   config_->setPlayMode(mode);
   config_->setShuffle(mode != 0);
@@ -3529,7 +3408,7 @@ bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
     requestImmediatePoll();
     return true;
   }
-  // the request slot is busy; latch the intent for the next free slot
+  // latches the intent
   shuffle_push_pending_ = true;
   shuffle_push_from_config_ = false;
   message = "play mode queued";
@@ -3537,7 +3416,6 @@ bool PlaybackController::setPlayModeNow(uint8_t mode, String& message) {
   return true;
 }
 
-// store the repeat value and queue a push
 bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
@@ -3550,7 +3428,7 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
     value = 2;
   }
   if (!commandDeviceAvailable() && deviceSelected()) {
-    // refuse a repeat push to a selected-but-offline device
+    // checks the selected device
     message = selectedDeviceUnavailable();
     return false;
   }
@@ -3565,7 +3443,6 @@ bool PlaybackController::setRepeatNow(uint8_t value, String& message) {
   return true;
 }
 
-// force a device refresh
 bool PlaybackController::refreshDevicesNow(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
@@ -3578,7 +3455,7 @@ bool PlaybackController::refreshDevicesNow(String& message) {
   if (requestDevices()) {
     devices_due_ = false;
     devices_last_ms_ = millis();
-    // a real Spotify device fetch, then confirm player state out of cycle
+    // requests an immediate poll
     requestImmediatePoll();
     message = "device refresh queued";
     return true;
@@ -3587,7 +3464,6 @@ bool PlaybackController::refreshDevicesNow(String& message) {
   return false;
 }
 
-// force a player poll
 bool PlaybackController::pollNow(String& message) {
   StateGuard guard(__FILE__, __LINE__);
   syncActiveUserToken();
@@ -3610,7 +3486,6 @@ bool PlaybackController::transferTo(const String& source_name,
     message = "locked: resolve the tag conflict";
     return false;
   }
-  // reject bad names and supersede the current job
   if (!spotify_->configured()) {
     message = "spotify is not configured";
     return false;
@@ -3619,7 +3494,7 @@ bool PlaybackController::transferTo(const String& source_name,
     message = "source name is empty";
     return false;
   }
-  // a selected device is the only legal transfer target
+  // checks the selected device
   if (!selectionAllowsPlayer(source_name, message)) {
     return false;
   }
@@ -3630,7 +3505,6 @@ bool PlaybackController::transferTo(const String& source_name,
   if (job_.kind != JobKind::None) {
     cancelJob("superseded by a new transfer");
   }
-  // transfer immediately when the device is online
   SpotifyDeviceInfo device;
   bool online = false;
   if (deviceByName(source_name, device, &online) && online &&
@@ -3653,7 +3527,7 @@ bool PlaybackController::transferTo(const String& source_name,
     message = String("source unavailable: ") + source_name;
     return false;
   }
-  // otherwise queue a ghost transfer for the cached id
+  // queues a ghost transfer
   String cached;
   bool has_cached = deviceIdByName(source_name, cached);
   job_ = Job();
@@ -3670,7 +3544,6 @@ bool PlaybackController::transferTo(const String& source_name,
 }
 
 String PlaybackController::statusJson() {
-  // build the json response
   String out;
   out.reserve(1600);
   appendStatusJson(out);
@@ -3701,12 +3574,10 @@ void PlaybackController::appendStatusJson(String& out) {
     out += device.volume_percent;
     out += '}';
   }
-  // device count and error
   out += "],\"device_count\":";
   out += static_cast<unsigned>(devices_.size());
   out += ",\"device_error\":\"";
   appendEscaped(out, devices_error_);
-  // target player
   out += "\",\"target\":{\"found\":";
   out += target_.found ? "true" : "false";
   out += ",\"online\":";
@@ -3719,7 +3590,7 @@ void PlaybackController::appendStatusJson(String& out) {
   out += target_.id.length() > 0 ? "true" : "false";
   out += ",\"id\":\"";
   appendEscaped(out, target_.id);
-  // resolved command route: active playback device, else the target
+  // resolves the command route
   const String command_id = commandDeviceId();
   const String command_name = commandDeviceName(command_id);
   const bool command_active =
@@ -3736,7 +3607,6 @@ void PlaybackController::appendStatusJson(String& out) {
   out += command_active ? "true" : "false";
   out += ",\"differs\":";
   out += command_differs ? "true" : "false";
-  // current player state
   out += "},\"playing\":";
   out += (current_.valid && current_.playing) ? "true" : "false";
   out += ",\"player\":{\"valid\":";
@@ -3761,14 +3631,12 @@ void PlaybackController::appendStatusJson(String& out) {
   out += current_.shuffle ? "true" : "false";
   out += ",\"repeat\":\"";
   appendEscaped(out, current_.repeat);
-  // stored volume and poll timing
   out += "\"},\"stored_volume\":";
   out += String(config_->config().storedVolumeLevel(), 2);
   out += ",\"poll_ms\":";
   out += static_cast<unsigned long>(pollIntervalMs());
   out += ",\"last_poll_ms\":";
   out += static_cast<unsigned long>(last_poll_ms_);
-  // request and last result
   out += ",\"request\":{\"pending\":";
   out += request_pending_ ? "true" : "false";
   out += ",\"op\":\"";
@@ -3781,7 +3649,6 @@ void PlaybackController::appendStatusJson(String& out) {
   appendEscaped(out, last_result_error_);
   out += "\",\"ms\":";
   out += static_cast<unsigned long>(last_result_ms_);
-  // job and last played
   out += "},\"job\":\"";
   out += job_.kind == JobKind::None
              ? "none"
@@ -3794,7 +3661,6 @@ void PlaybackController::appendStatusJson(String& out) {
   appendEscaped(out, last_playlist_);
   out += "\",\"last_recorded_ms\":";
   out += static_cast<unsigned long>(last_recorded_ms_);
-  // rate limit and counters
   out += ",\"rate_limit_ms\":";
   out += static_cast<unsigned long>(
       rateLimited(millis()) ? next_allowed_ms_ - millis() : 0);
@@ -3812,7 +3678,7 @@ void PlaybackController::appendStatusJson(String& out) {
   out += static_cast<unsigned long>(volume_pushes_);
   out += ",\"rate_limits\":";
   out += static_cast<unsigned long>(rate_limit_events_);
-  // latency counters raised by the tag path
+  // adds latency counters
   out += "},\"latency\":{\"tag_to_command_ms\":";
   out += static_cast<unsigned long>(last_tag_to_command_ms_);
   out += ",\"command_to_result_ms\":";
@@ -3823,10 +3689,9 @@ void PlaybackController::appendStatusJson(String& out) {
   out += static_cast<unsigned long>(latency_samples_);
   out += ",\"cancelled_polls\":";
   out += static_cast<unsigned long>(poll_cancels_);
-  // last error
   out += "},\"last_error\":\"";
   appendEscaped(out, last_error_);
-  // reader lockout state and the explicit two-part text
+  // adds lockout state
   out += "\",\"lockout\":{\"kind\":";
   out += static_cast<unsigned>(lockout_kind_);
   out += ",\"line1\":\"";
@@ -3842,7 +3707,6 @@ void PlaybackController::appendStatusJson(String& out) {
 bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
   StateGuard guard(__FILE__, __LINE__);
   message = "";
-  // require an operation object and a known op
   if (root == nullptr || !root->isObject()) {
     message = "body must be an object";
     return false;
@@ -3852,7 +3716,7 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     message = "op is required";
     return false;
   }
-  // a reader lockout refuses every playback command but keeps diagnostics
+  // blocks playback during lockout
   if (locked() &&
       (op == "play_context" || op == "resume" || op == "play" ||
        op == "pause" || op == "next" || op == "previous" ||
@@ -3862,7 +3726,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     return false;
   }
 
-  // playback operations
   if (op == "play_context") {
     String playlist = jsonString(root->get("playlist"), "");
     String source = jsonString(root->get("source"), "");
@@ -3872,7 +3735,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
   if (op == "resume") {
     return resumeSession(message);
   }
-  // transport operations
   if (op == "play" || op == "pause") {
     bool playing = op == "play";
     bool ok = playPause(playing);
@@ -3889,7 +3751,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     message = ok ? "previous queued" : "previous refused";
     return ok;
   }
-  // device and volume operations
   if (op == "transfer" || op == "ghost") {
     String source = jsonString(root->get("source"), "");
     bool ghost = op == "ghost";
@@ -3908,7 +3769,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     }
     return setVolumeAbsolute(static_cast<float>(value->number), message);
   }
-  // shuffle and repeat operations
   if (op == "shuffle") {
     const JsonValue* on = root->get("on");
     if (on == nullptr || on->type != JsonValue::kBool) {
@@ -3925,7 +3785,7 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     }
     return setRepeatNow(static_cast<uint8_t>(value), message);
   }
-  // debug-only state injection for the two-device display and routing checks
+  // injects test player state
   if (op == "inject_player") {
     auto boolMember = [&](const char* key, bool fallback) {
       const JsonValue* value = root->get(key);
@@ -3954,7 +3814,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
               (name.length() > 0 ? name : String("unknown")) + " (" + id + ")";
     return true;
   }
-  // status and refresh operations
   if (op == "poll") {
     return pollNow(message);
   }
@@ -3997,7 +3856,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
                  : String("invalid host or ip, or worker busy");
     return ok;
   }
-  // dns diagnostics
   if (op == "dns") {
     IPAddress accounts;
     IPAddress api;
@@ -4005,7 +3863,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     bool accounts_ok = false;
     bool api_ok = false;
     {
-      // the lwIP resolver is shared and not reentrant
       DnsGuard guard;
       accounts_ok = WiFi.hostByName("accounts.spotify.com", accounts);
     }
@@ -4024,7 +3881,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
               " ms)";
     return accounts_ok && api_ok;
   }
-  // bookkeeping operations
   if (op == "set_last") {
     String player = jsonString(root->get("player"), "");
     String playlist = jsonString(root->get("playlist"), "");
@@ -4046,7 +3902,6 @@ bool PlaybackController::debugCommand(const JsonValue* root, String& message) {
     message = "ok";
     return true;
   }
-  // fall through for unknown operations
   message = String("unknown op '") + op + "'";
   return false;
 }

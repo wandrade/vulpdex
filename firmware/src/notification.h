@@ -3,7 +3,6 @@
 #include <Arduino.h>
 #include <stdarg.h>
 
-// severity of a notification
 enum class NotifyLevel : uint8_t { Info = 0, Warn = 1, Error = 2 };
 
 
@@ -16,11 +15,10 @@ enum class NotifyLevel : uint8_t { Info = 0, Warn = 1, Error = 2 };
 
 
 
-// catalogue-backed notification dispatcher. The removed notification UI
-// needs no stored ring; only a count is kept for the status API.
+// notification dispatcher
 class NotificationService {
  public:
-  // one catalogue entry (flash-resident)
+  // catalogue entry
   struct Definition {
     const char* code;
     const char* title;
@@ -34,12 +32,11 @@ class NotificationService {
 
   void emit(const char* code, ...) __attribute__((format(printf, 2, 3)));
   bool emitDemo(const char* code);
-  // catalogue lookup and export
   static const Definition* find(const char* code);
   static size_t catalogueCount();
   static String catalogueJson();
 
-  // total events emitted; no entries are retained in RAM
+  // emitted event count
   uint32_t count() const { return total_; }
   String json() const;
   String lastJson() const;

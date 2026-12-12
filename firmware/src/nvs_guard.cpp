@@ -16,9 +16,9 @@ uint32_t g_used_entries = 0;
 uint32_t g_total_entries = 0;
 uint32_t g_namespace_count = 0;
 
-// the default NVS partition is labelled "nvs" in partitions.csv
+// nvs partition label
 constexpr const char* kPartition = "nvs";
-// below this many free entries the partition is treated as nearly full
+// low free entry threshold
 constexpr uint32_t kLowFreeEntries = 8;
 constexpr size_t kBackupBytes = 32;
 

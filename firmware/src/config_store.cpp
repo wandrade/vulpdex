@@ -9,8 +9,7 @@
 #include "version.h"
 
 namespace {
-// nvs namespace names. The config namespace keeps its original internal name
-// so the rebrand does not orphan the stored settings on existing devices.
+// nvs namespace names
 constexpr const char* kNamespace = "vulpdex";
 
 
@@ -18,7 +17,7 @@ constexpr const char* kLegacyNamespace = "jukeslot";
 constexpr const char* kNetworkNamespace = "net";
 constexpr const char* kMqttNamespace = "mqtt";
 
-// nvs keys for the eight palette mains, animation order
+// palette keys
 const char* const kPaletteKeys[LedConfig::kAnimationCount][2] = {
     {"lp_idle_a", "lp_idle_b"},
     {"lp_norm_a", "lp_norm_b"},
@@ -28,14 +27,12 @@ const char* const kPaletteKeys[LedConfig::kAnimationCount][2] = {
 
 
 
-// namespaces cleared by a factory reset
 const char* const kAllNamespaces[] = {
     "jukify", "jukeslot", "net", "mqtt", "slots", "users",
     "devices", "sel",      "counters", "spotify", "utok", "last"};
 constexpr size_t kAllNamespaceCount =
     sizeof(kAllNamespaces) / sizeof(kAllNamespaces[0]);
 
-// bounded copy into a char buffer
 void copyString(char* dst, size_t cap, const String& src) {
   if (cap == 0) {
     return;
@@ -46,7 +43,7 @@ void copyString(char* dst, size_t cap, const String& src) {
 
 
 
-// write a string or remove the key when empty
+// writes an optional string
 bool putOptionalString(Preferences& prefs, const char* key, const char* value) {
   if (value != nullptr && value[0] != '\0') {
     return prefs.putString(key, value) > 0;
@@ -55,7 +52,7 @@ bool putOptionalString(Preferences& prefs, const char* key, const char* value) {
   return true;
 }
 
-// a pin must be six digits
+// validates a pin
 bool validPinString(const char* value) {
   if (value == nullptr) {
     return false;
@@ -73,19 +70,19 @@ bool validPinString(const char* value) {
 }
 }  
 
-// locked settings snapshots
+// locked config snapshot
 DeviceConfig ConfigStore::config() const {
   StateGuard guard(__FILE__, __LINE__);
   return config_;
 }
 
-// return network settings as a snapshot, not a live reference
+// network settings snapshot
 NetworkConfig ConfigStore::network() const {
   StateGuard guard(__FILE__, __LINE__);
   return network_;
 }
 
-// return mqtt settings as a snapshot, not a live reference
+// mqtt settings snapshot
 MqttConfig ConfigStore::mqtt() const {
   StateGuard guard(__FILE__, __LINE__);
   return mqtt_;
@@ -96,7 +93,6 @@ bool ConfigStore::webPinEnabled() const {
   return config_.web_pin_enabled;
 }
 
-// open nvs, create defaults and count the boot
 bool ConfigStore::begin() {
   defaults_written_ = false;
   ready_ = false;
@@ -104,7 +100,7 @@ bool ConfigStore::begin() {
   bool exists = false;
   uint32_t raw_boot = 0;
   {
-    // probe for an existing schema before opening
+    // probes for a schema
     Preferences probe;
     bool opened = probe.begin(kNamespace, true);
     if (!opened) {
@@ -126,14 +122,13 @@ bool ConfigStore::begin() {
   }
 
   if (!exists) {
-    
-    
+
+
     if (migrateLegacyNamespace()) {
       exists = true;
     }
   }
 
-  // write defaults when nothing exists
   if (!exists) {
     log_.info("NVS", "no schema found, writing defaults");
     if (!writeDefaults()) {
@@ -144,13 +139,11 @@ bool ConfigStore::begin() {
     loadExisting();
   }
 
-  // rewrite defaults when the schema changed
   if (config_.schema != kSchemaVersion) {
     log_.warn("NVS", "schema %u differs from %u, rewriting defaults",
               static_cast<unsigned>(config_.schema),
               static_cast<unsigned>(kSchemaVersion));
-    // keep a compact backup of the rejected namespace in the log before the
-    // defaults overwrite it
+    // backs up the rejected namespace
     NvsGuard::logNamespaceBackup(log_, kNamespace);
     if (!writeDefaults()) {
       return false;
@@ -158,7 +151,6 @@ bool ConfigStore::begin() {
     defaults_written_ = true;
   }
 
-  // count this boot and store the version
   boot_count_ = prefs_.getULong("boot", 0) + 1;
   size_t boot_written = 0;
   if (NvsGuard::allowWrite(log_, kNamespace, "boot")) {
@@ -176,7 +168,6 @@ bool ConfigStore::begin() {
             static_cast<unsigned long>(raw_boot),
             static_cast<unsigned>(boot_written));
 
-  // load the network and mqtt settings
   loadNetwork();
   loadMqtt();
 
@@ -314,7 +305,7 @@ void ConfigStore::loadExisting() {
   if (config_.repeat > 2) {
     config_.repeat = 0;
   }
-  // the old smart mode is gone; keep the random shuffle setting
+  // maps legacy smart mode
   if (config_.play_mode > 2) {
     config_.play_mode = 0;
   } else if (config_.play_mode == 2) {
@@ -322,10 +313,9 @@ void ConfigStore::loadExisting() {
   }
 }
 
-// write fresh defaults but keep a custom pin
+// writes fresh defaults
 bool ConfigStore::writeDefaults() {
-  
-  // reset settings but keep a custom pin
+
   char kept_pin[sizeof(pin_)] = "000000";
   String stored_pin = prefs_.getString("pin", "000000");
   copyString(kept_pin, sizeof(kept_pin), stored_pin);
@@ -489,7 +479,7 @@ bool ConfigStore::setStoredVolume(float value) {
                          static_cast<float>(percent) / 100.0f);
 }
 
-// update brightness without an nvs write during a ramp
+// updates live brightness
 void ConfigStore::setLedBrightnessLive(uint8_t value) {
   StateGuard guard(__FILE__, __LINE__);
   if (value > 100) {
@@ -499,13 +489,14 @@ void ConfigStore::setLedBrightnessLive(uint8_t value) {
   ++revision_;
 }
 
-// update volume without an nvs write during a ramp
+// updates live volume
 void ConfigStore::setStoredVolumeLive(float value) {
   StateGuard guard(__FILE__, __LINE__);
   if (value < 0.0f || value > 1.0f) {
     return;
   }
-  config_.stored_volume = value;
+  config_.stored_volume =
+      static_cast<uint8_t>(value * 100.0f + 0.5f);
   ++revision_;
 }
 
@@ -528,7 +519,7 @@ bool ConfigStore::setRepeat(uint8_t value) {
          prefs_.putUChar("repeat", value);
 }
 
-// adopt a player-reported repeat without an nvs write on every poll
+// adopts live repeat
 void ConfigStore::setRepeatLive(uint8_t value) {
   StateGuard guard(__FILE__, __LINE__);
   if (value > 2) {
@@ -546,7 +537,6 @@ bool ConfigStore::setWebPinEnabled(bool value) {
          prefs_.putBool("web_pin_enabled", value);
 }
 
-// web pin handling
 bool ConfigStore::pinIsDefault() const {
   StateGuard guard(__FILE__, __LINE__);
   return strcmp(pin_, "000000") == 0;
@@ -558,7 +548,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
     return false;
   }
   
-  // compare without an early exit
+  // compares in constant time
   unsigned char diff = 0;
   for (size_t i = 0; i < 6; ++i) {
     diff |= static_cast<unsigned char>(candidate[i]) ^
@@ -567,7 +557,7 @@ bool ConfigStore::verifyPin(const String& candidate) const {
   return diff == 0;
 }
 
-// store the pin, or remove it when it is the default
+// stores the pin
 bool ConfigStore::setPin(const String& value) {
   StateGuard guard(__FILE__, __LINE__);
   if (!validPinString(value.c_str())) {
@@ -581,10 +571,9 @@ bool ConfigStore::setPin(const String& value) {
       return false;
     }
     if (value == "000000") {
-      
-      
-      
-      // remove the key when the pin is the default
+
+
+
       ok = prefs_.remove("pin");
     } else {
       ok = prefs_.putString("pin", pin_) > 0;
@@ -596,7 +585,6 @@ bool ConfigStore::setPin(const String& value) {
   return ok;
 }
 
-// free form probe value
 bool ConfigStore::setProbe(const char* value) {
   return ready_ && NvsGuard::allowWrite(log_, kNamespace, "probe") &&
          putOptionalString(prefs_, "probe", value ? value : "");
@@ -671,7 +659,7 @@ bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
   }
 
   {
-    // publish the new settings atomically to every reader
+    // publishes new settings
     StateGuard guard(__FILE__, __LINE__);
     network_ = cfg;
     ++revision_;
@@ -682,7 +670,7 @@ bool ConfigStore::saveNetwork(const NetworkConfig& cfg) {
   return true;
 }
 
-// clear only the network namespace
+// clears the network namespace
 bool ConfigStore::clearNetwork() {
   Preferences net;
   if (!net.begin(kNetworkNamespace, false)) {
@@ -710,20 +698,18 @@ bool ConfigStore::clearNetwork() {
   return true;
 }
 
-// namespaces cleared by a factory reset
 const char* const* ConfigStore::factoryResetNamespaces(size_t& count) {
   count = kAllNamespaceCount;
   return kAllNamespaces;
 }
 
-// clear every namespace and reset in-memory settings
 bool ConfigStore::factoryResetAll() {
   bool ok = true;
   for (size_t i = 0; i < kAllNamespaceCount; ++i) {
     Preferences prefs;
     
     
-    // open each namespace writable so it can be cleared
+    // opens each namespace
     if (!prefs.begin(kAllNamespaces[i], false)) {
       log_.error("NVS", "factory reset: cannot open namespace %s",
                  kAllNamespaces[i]);
@@ -740,7 +726,7 @@ bool ConfigStore::factoryResetAll() {
 
   
   
-  // reset in-memory settings after clearing
+  // resets in-memory settings
   {
     StateGuard guard(__FILE__, __LINE__);
     config_ = DeviceConfig();
@@ -761,7 +747,6 @@ bool ConfigStore::factoryResetAll() {
   return ok;
 }
 
-// read mqtt settings
 bool ConfigStore::loadMqtt() {
   mqtt_ = MqttConfig();
 
@@ -797,7 +782,6 @@ bool ConfigStore::loadMqtt() {
   return true;
 }
 
-// write mqtt settings
 bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
   Preferences prefs;
   if (!prefs.begin(kMqttNamespace, false)) {
@@ -825,7 +809,7 @@ bool ConfigStore::saveMqtt(const MqttConfig& cfg) {
   }
 
   {
-    // publish the new settings atomically to every reader
+    // publishes new settings
     StateGuard guard(__FILE__, __LINE__);
     mqtt_ = cfg;
     if (mqtt_.port == 0) {

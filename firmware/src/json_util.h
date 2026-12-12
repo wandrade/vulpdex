@@ -6,10 +6,7 @@
 #include <new>
 #include <utility>
 
-// Allocation-safe singly linked list. std::vector aborts on allocation
-// failure with -fno-exceptions, which turns a low-heap JSON parse into a
-// panic. Nodes use malloc plus placement construction so a failed allocation
-// returns false instead of reaching the aborting global operator new.
+// allocation-safe json list
 template <typename T>
 class JsonList {
  public:
@@ -134,7 +131,7 @@ class JsonList {
   Node* tail_ = nullptr;
 };
 
-// minimal json value tree
+// json value tree
 class JsonValue {
  public:
   enum Type : uint8_t { kNull, kBool, kNumber, kString, kArray, kObject };
@@ -144,8 +141,7 @@ class JsonValue {
   JsonValue(const JsonValue&) = delete;
   JsonValue& operator=(const JsonValue&) = delete;
 
-  // nodes are allocated with malloc plus placement construction; the matching
-  // delete frees with free()
+  // frees json nodes
   static void operator delete(void* ptr) noexcept { free(ptr); }
 
   Type type = kNull;
@@ -161,18 +157,14 @@ class JsonValue {
   bool isNumber() const { return type == kNumber; }
 
   
-  // object member lookup
   const JsonValue* get(const char* key) const;
 
-  // array element lookup
   const JsonValue* at(size_t index) const;
 
-  // string value with a fallback
   String asString(const String& fallback = String()) const;
 };
 
-// allocate a json node without the global new-expression path; the matching
-// delete uses JsonValue::operator delete, which frees with free()
+// allocates a json node
 inline JsonValue* jsonNewValue() {
   void* raw = malloc(sizeof(JsonValue));
   if (raw == nullptr) {
@@ -181,7 +173,6 @@ inline JsonValue* jsonNewValue() {
   return new (raw) JsonValue();
 }
 
-// parsed json document
 class JsonDoc {
  public:
   JsonDoc() = default;
@@ -197,6 +188,5 @@ class JsonDoc {
 };
 
 
-// typed accessors with fallbacks
 String jsonString(const JsonValue* node, const String& fallback = String());
 long jsonLong(const JsonValue* node, long fallback = 0, bool* ok = nullptr);

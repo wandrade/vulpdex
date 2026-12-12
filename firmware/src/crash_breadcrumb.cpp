@@ -14,14 +14,11 @@
 
 namespace {
 
-constexpr uint32_t kMagic = 0x56425042UL;  // "VBPB"
+constexpr uint32_t kMagic = 0x56425042UL;  // marker magic
 constexpr const char* kNamespace = "crumb";
 constexpr const char* kKey = "marker";
 
-// copy the record to NVS once per interval, or more often while the heap is
-// below the danger line. The RTC copy is updated on every mark, so the NVS
-// cadence only controls power-loss coverage. Keeping it coarse avoids
-// unnecessary flash wear on a device that marks every publish and request.
+// nvs persist interval
 constexpr uint32_t kPersistIntervalMs = 30000;
 constexpr uint32_t kPressurePersistMs = 10000;
 constexpr uint32_t kPressureFreeBytes = 32768;
@@ -41,7 +38,7 @@ struct Stored {
 
 static_assert(sizeof(Stored) == 64, "breadcrumb record should stay tiny");
 
-// retained through panic and watchdog resets; zeroed by a power-on reset
+// rtc-retained marker
 RTC_NOINIT_ATTR Stored g_rtc;
 
 LogService* g_log = nullptr;
@@ -139,7 +136,7 @@ void begin(LogService& log) {
   Stored nvs;
   const bool nvs_valid = readNvs(nvs);
 
-  // report the freshest of the two copies
+  // picks the freshest marker
   const Stored* latest = nullptr;
   if (rtc_valid && (!nvs_valid || rtc.seq >= nvs.seq)) {
     latest = &rtc;
@@ -181,7 +178,7 @@ void begin(LogService& log) {
     }
   }
 
-  // the next sequence continues above anything already stored
+  // advances the sequence
   g_seq = 1;
   if (rtc_valid && rtc.seq >= g_seq) {
     g_seq = rtc.seq + 1;
@@ -190,7 +187,7 @@ void begin(LogService& log) {
     g_seq = nvs.seq + 1;
   }
 
-  // start this boot with a clean RTC record
+  // resets the rtc marker
   fill(g_rtc, false, g_seq, "boot", "main", ESP.getFreeHeap(),
        ESP.getMaxAllocHeap());
   g_last.seq = g_rtc.seq;
@@ -200,7 +197,7 @@ void begin(LogService& log) {
   g_last.free_heap = g_rtc.free_heap;
   g_last.largest = g_rtc.largest;
 
-  // clear a stale persistent copy so the next boot does not report it again
+  // clears the nvs copy
   if (rtc_valid || nvs_valid) {
     Stored clean = g_rtc;
     if (writeNvs(clean)) {
@@ -241,8 +238,7 @@ uint32_t mark(const char* operation, const char* task) {
       now - g_last_persist_ms >= kPressurePersistMs) {
     persist = true;
   }
-  // only the network tasks back the marker up to NVS; main/web/led marks are
-  // RTC-only so a state-lock holder never waits on a flash write
+  // checks persistable tasks
   const bool persistable =
       task != nullptr &&
       (strcmp(task, "mqtt") == 0 || strcmp(task, "spotify") == 0);
@@ -251,8 +247,7 @@ uint32_t mark(const char* operation, const char* task) {
     return seq;
   }
   if (persist) {
-    // copy before releasing: the value is small and the mutex keeps g_rtc
-    // stable while NVS is written
+    // writes the nvs copy
     if (writeNvs(g_rtc)) {
       g_have_persist = true;
       g_last_persist_ms = now;
@@ -286,11 +281,9 @@ void clear(uint32_t seq) {
     }
   }
 
-  // Only touch the persistent copy when this operation owns it. If another
-  // task has persisted a newer marker, leave that marker running.
+  // clears the owned marker
   if (g_nvs_running && g_nvs_seq == seq) {
-    // g_rtc may already hold a newer operation from the other task; copying it
-    // keeps the persistent record aligned with the freshest RTC marker.
+    // writes the freshest marker
     if (writeNvs(g_rtc)) {
       g_nvs_running = g_rtc.running != 0;
       g_nvs_seq = g_rtc.seq;

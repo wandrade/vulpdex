@@ -15,7 +15,6 @@ namespace {
 
 constexpr float kPi = 3.14159265f;
 
-// clamp a level into a pixel byte
 uint8_t toByte(float value) {
   if (value <= 0.0f) {
     return 0;
@@ -26,7 +25,6 @@ uint8_t toByte(float value) {
   return static_cast<uint8_t>(value + 0.5f);
 }
 
-// format a float with fixed decimals into a string
 void appendFixed(String& out, float value, uint8_t decimals) {
   char buffer[20];
   snprintf(buffer, sizeof(buffer), "%.*f", static_cast<int>(decimals),
@@ -34,7 +32,6 @@ void appendFixed(String& out, float value, uint8_t decimals) {
   out += buffer;
 }
 
-// escape a string for json output
 void appendEscaped(String& out, const String& value) {
   for (size_t i = 0; i < value.length(); ++i) {
     const unsigned char c = static_cast<unsigned char>(value[i]);
@@ -67,8 +64,7 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
-// map common UTF-8 accented Latin letters to their ASCII base so Portuguese
-// and Spanish names survive normalization
+// folds accented letters
 char foldAccent(unsigned char lead, unsigned char trail) {
   if (lead != 0xC3) {
     return '\0';
@@ -102,8 +98,7 @@ char foldAccent(unsigned char lead, unsigned char trail) {
   }
 }
 
-// lowercase, drop punctuation and collapse repeated letters so spacing,
-// hyphens and a doubled x or s still match the known spellings
+// normalizes a seasonal name
 String normalizeSeasonalName(const String& input) {
   String out;
   out.reserve(input.length());
@@ -133,14 +128,13 @@ String normalizeSeasonalName(const String& input) {
   return out;
 }
 
-// return the matched variant, or an empty string
 String christmasVariantFor(const String& normalized) {
   static const char* const kVariants[] = {
       "feliznatal", "navidad", "navideno", "navidena", "papanoel",
       "xmas",       "christmas", "xristmas", "xhirstmas", "xhristmas",
       "natal"};
   for (const char* variant : kVariants) {
-    // keep "natal" from matching names such as Natalie
+    // excludes longer natal names
     if (strcmp(variant, "natal") == 0) {
       int pos = normalized.indexOf(variant);
       while (pos >= 0) {
@@ -159,7 +153,6 @@ String christmasVariantFor(const String& normalized) {
   return String();
 }
 
-// return the matched new-year variant, or an empty string
 String newYearVariantFor(const String& normalized) {
   static const char* const kVariants[] = {"newyear", "anonovo", "reveillon",
                                           "reveilon", "anonuevo",
@@ -172,7 +165,6 @@ String newYearVariantFor(const String& normalized) {
   return String();
 }
 
-// append a 24-bit colour as a json hex string
 void appendColorHex(String& out, uint32_t rgb) {
   char buffer[10];
   snprintf(buffer, sizeof(buffer), "\"#%06lX\"",
@@ -180,7 +172,6 @@ void appendColorHex(String& out, uint32_t rgb) {
   out += buffer;
 }
 
-// append a normalised colour as a json hex string
 void appendColorHex(String& out, const float rgb[3]) {
   const uint8_t r = toByte(rgb[0] * 255.0f);
   const uint8_t g = toByte(rgb[1] * 255.0f);
@@ -189,23 +180,19 @@ void appendColorHex(String& out, const float rgb[3]) {
                           (static_cast<uint32_t>(g) << 8) | b);
 }
 
-// turn a packed colour into normalised channels
 void unpackColor(uint32_t rgb, float out[3]) {
   out[0] = static_cast<float>((rgb >> 16) & 0xFFu) / 255.0f;
   out[1] = static_cast<float>((rgb >> 8) & 0xFFu) / 255.0f;
   out[2] = static_cast<float>(rgb & 0xFFu) / 255.0f;
 }
 
-// linear blend between two colours
 void mixColor(const float from[3], const float to[3], float t, float out[3]) {
   out[0] = from[0] + (to[0] - from[0]) * t;
   out[1] = from[1] + (to[1] - from[1]) * t;
   out[2] = from[2] + (to[2] - from[2]) * t;
 }
 
-// brighten a colour without adding white: scale all channels up so the
-// strongest one approaches full value. A saturated colour already has a full
-// channel and is left unchanged, which keeps every light tone on its hue.
+// lightens without whitening
 void lightenColor(const float in[3], float amount, float out[3]) {
   float max_channel = in[0];
   if (in[1] > max_channel) {
@@ -229,16 +216,14 @@ void lightenColor(const float in[3], float amount, float out[3]) {
   }
 }
 
-// scale a colour toward black
 void darkenColor(const float in[3], float amount, float out[3]) {
   out[0] = in[0] * amount;
   out[1] = in[1] * amount;
   out[2] = in[2] * amount;
 }
 
-}  // namespace
+}
 
-// map a family id to a readable name
 const char* LedService::familyName(uint8_t family) {
   switch (family) {
     case kFamilyIdle:
@@ -253,7 +238,6 @@ const char* LedService::familyName(uint8_t family) {
   }
 }
 
-// map a palette animation index to its api name
 const char* LedService::animationName(uint8_t animation) {
   switch (animation) {
     case 0:
@@ -268,7 +252,6 @@ const char* LedService::animationName(uint8_t animation) {
 }
 
 float LedService::randomUnit() {
-  // random value from zero to one
   return static_cast<float>(esp_random() & 0x00FFFFFFu) / 16777215.0f;
 }
 
@@ -288,45 +271,35 @@ void LedService::begin(LogService& log, ConfigStore& config) {
   log_ = &log;
   config_ = &config;
 
-  // read the stored brightness before the first show so the strip can never
-  // start brighter than the configured level
+  // reads stored brightness
   const DeviceConfig cfg = config_->config();
   const uint8_t brightness = cfg.led_brightness;
 
-  // push black to the full supported strip once at the stored brightness so
-  // pixels above the configured count cannot latch an old colour and the
-  // first visible frame is black
+  // clears the full strip
   strip_.updateLength(kMaxPixelCount);
   strip_.begin();
   strip_.setBrightness(toByte(static_cast<float>(brightness) * 2.55f));
   strip_.clear();
   strip_.show();
 
-  // size the strip to the persisted count before the first frame
   pixel_count_ = cfg.led_count;
   if (pixel_count_ < kMinPixelCount || pixel_count_ > kMaxPixelCount) {
     pixel_count_ = kDefaultPixelCount;
   }
   strip_.updateLength(pixel_count_);
   strip_.begin();
-  // animations scale each pixel by the stored brightness themselves, so the
-  // library brightness stays neutral and acknowledgement/rejection can still
-  // paint at full level
+  // keeps library brightness neutral
   strip_.setBrightness(255);
   strip_.clear();
 
-  // seed each pixel with its own animation variation
   seedPixels(0, pixel_count_);
 
-  // build the six-tone palettes from the persisted mains
   memcpy(palette_mains_, cfg.led_palette, sizeof(palette_mains_));
   rebuildPalette();
 
-  // restore saved playback mode
   play_mode_cache_ = cfg.play_mode;
   derived_family_ = familyFor(playing_, play_mode_cache_);
 
-  // start the task clock and paint the first frame
   const uint32_t now = millis();
   last_tick_ms_ = now;
   last_derive_ms_ = now;
@@ -348,16 +321,33 @@ void LedService::begin(LogService& log, ConfigStore& config) {
 }
 
 void LedService::loop() {
-  StateGuard guard(__FILE__, __LINE__);
   if (!begun_) {
     return;
   }
-  // run a tick only when the interval is due
   const uint32_t now = millis();
   if (now - last_tick_ms_ < kTickMs) {
     return;
   }
   last_tick_ms_ = now;
+
+  // advances ack without the lock
+  if (ack_active_ && enabled_ && !lockout_alarm_) {
+    const uint32_t elapsed = now - ack_start_ms_;
+    if (elapsed < kAckTotalMs) {
+      if (elapsed < kAckGrowMs) {
+        writeAckGrow(now, elapsed * 255UL / kAckGrowMs);
+      } else {
+        writeUniform(now, 0, 255, 0);
+      }
+      return;
+    }
+    ack_active_ = false;
+    ack_last_on_ = false;
+    log_->debug("LED", "acknowledgement finished after %lu ms",
+                static_cast<unsigned long>(elapsed));
+  }
+
+  StateGuard guard(__FILE__, __LINE__);
   tick(now);
 }
 
@@ -373,10 +363,7 @@ void LedService::applyPixelCount(uint8_t count) {
     return;
   }
 
-  // called from tick under the state lock and inside the LED task, so no
-  // other writer can touch the strip or the animation buffers
-  // push black to the full supported strip before resizing so pixels above
-  // the new count cannot keep an old colour latched
+  // applies the new pixel count
   const uint8_t brightness = config_->config().led_brightness;
   strip_.updateLength(kMaxPixelCount);
   strip_.begin();
@@ -387,12 +374,10 @@ void LedService::applyPixelCount(uint8_t count) {
   pixel_count_ = count;
   strip_.updateLength(count);
   strip_.begin();
-  // animations apply the stored brightness per pixel
   strip_.setBrightness(255);
   strip_.clear();
   strip_.show();
 
-  // give any newly added pixels their own variation
   if (count > previous) {
     seedPixels(previous, count);
   }
@@ -410,12 +395,9 @@ void LedService::rebuildPalette() {
     unpackColor(palette_mains_[anim][0], a);
     unpackColor(palette_mains_[anim][1], b);
 
-    // ring order: A, A light, B light, B, B dark, A dark. The light tones
-    // scale the colour up in value instead of mixing toward white, so the
-    // chosen hue survives at every ring stop.
+    // builds the palette ring
     memcpy(palette_[anim][0], a, sizeof(a));
-    // light tones lift the value and pull toward the other main, so the ring
-    // spans a wider hue range instead of fading toward white
+    // widens the light tones
     float la[3];
     float lb[3];
     lightenColor(a, 0.35f, la);
@@ -429,14 +411,12 @@ void LedService::rebuildPalette() {
 }
 
 void LedService::fireColor(uint8_t animation, float hue, float out[3]) const {
-  // the fire colour only travels between the two main hues; heat controls
-  // brightness, never a mix toward white
+  // mixes the fire hues
   mixColor(palette_[animation][0], palette_[animation][3], hue, out);
 }
 
 void LedService::tick(uint32_t now) {
-  // last-resort guard: never allocate or format text from the LED tick when
-  // the heap is exhausted. Paint black and leave immediately.
+  // guards against low heap
   const uint32_t free_now = static_cast<uint32_t>(ESP.getFreeHeap());
   const uint32_t largest_now =
       static_cast<uint32_t>(heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
@@ -460,13 +440,12 @@ void LedService::tick(uint32_t now) {
   CrashBreadcrumb::Guard crumb("led_tick", "led");
   ++ticks_;
 
-  // a runtime disable paints black before any feedback or animation
+  // paints black when disabled
   if (!enabled_) {
     paintBlack(now);
     return;
   }
 
-  // apply a live count or palette change before painting this frame
   const DeviceConfig cfg = config_->config();
   if (cfg.led_count != pixel_count_) {
     applyPixelCount(cfg.led_count);
@@ -484,7 +463,6 @@ void LedService::tick(uint32_t now) {
                static_cast<unsigned long>(palette_mains_[2][1]));
   }
 
-  // refresh the derived family on its slower timer
   if (now - last_derive_ms_ >= kDeriveMs) {
     last_derive_ms_ = now;
     updateDerived();
@@ -497,30 +475,30 @@ void LedService::tick(uint32_t now) {
                 static_cast<unsigned long>(kOptimisticMs));
   }
 
-  // the reader lockout alarm overrides every family and the brightness level
+  // draws the lockout alarm
   if (lockout_alarm_) {
     writeLockoutAlarm(now);
     return;
   }
 
-  // a green config-tag ack is exactly two short blinks, then it clears
-  if (ack_active_ &&
-      now - ack_start_ms_ >=
-          kAckOnMs * kAckBlinks + kAckOffMs * (kAckBlinks - 1)) {
+  if (ack_active_ && now - ack_start_ms_ >= kAckTotalMs) {
     ack_active_ = false;
     ack_last_on_ = false;
     log_->debug("LED", "acknowledgement finished after %lu ms",
                 static_cast<unsigned long>(now - ack_start_ms_));
   }
 
-  // blink the active acknowledgement or rejection pattern first
   if (reject_active_ || ack_active_) {
     const uint8_t kind = reject_active_ ? 2 : 1;
     const uint32_t start = reject_active_ ? reject_start_ms_ : ack_start_ms_;
     const uint32_t elapsed = now - start;
-    const bool on = reject_active_
-                        ? pulseOn(elapsed)
-                        : (elapsed % (kAckOnMs + kAckOffMs)) < kAckOnMs;
+    bool on;
+    if (reject_active_) {
+      on = pulseOn(elapsed);
+    } else {
+      // counts the ack as on
+      on = elapsed < kAckTotalMs;
+    }
     bool& last_on = reject_active_ ? reject_last_on_ : ack_last_on_;
     if (on != last_on) {
       last_on = on;
@@ -531,6 +509,8 @@ void LedService::tick(uint32_t now) {
     if (on) {
       if (reject_active_) {
         writeUniform(now, 255, 0, 0);
+      } else if (elapsed < kAckGrowMs) {
+        writeAckGrow(now, elapsed * 255UL / kAckGrowMs);
       } else {
         writeUniform(now, 0, 255, 0);
       }
@@ -539,8 +519,6 @@ void LedService::tick(uint32_t now) {
     }
     return;
   }
-
-  // hold the strip black when brightness is zero
   const uint8_t brightness = cfg.led_brightness;
   if (brightness == 0) {
     if (!off_painted_) {
@@ -552,8 +530,7 @@ void LedService::tick(uint32_t now) {
   }
   off_painted_ = false;
 
-  // the hidden seasonal patterns override the family and optimistic colour but
-  // sit below acknowledgement/rejection and the brightness setting
+  // draws seasonal patterns
   if (seasonal_ == Seasonal::Christmas) {
     writeChristmas(now, brightness);
     return;
@@ -563,7 +540,6 @@ void LedService::tick(uint32_t now) {
     return;
   }
 
-  // animate the family that should currently show
   const uint8_t family =
       optimistic_active_ ? optimistic_family_ : derived_family_;
   if (family == kFamilyOff) {
@@ -574,20 +550,18 @@ void LedService::tick(uint32_t now) {
 }
 
 void LedService::updateDerived() {
-  // follow the latest play mode
   const uint8_t mode = config_->config().play_mode;
   const bool mode_changed = mode != play_mode_cache_;
   play_mode_cache_ = mode;
   derived_family_ = familyFor(playing_, mode);
 
-  // keep an optimistic family aligned with the mode change
   if (mode_changed && optimistic_active_ && optimistic_playing_) {
     optimistic_family_ = familyFor(true, mode);
   }
 }
 
 uint8_t LedService::familyFor(bool playing, uint8_t play_mode) const {
-  // the LED family follows the local shuffle state only
+  // picks the family from shuffle
   (void)play_mode;
   if (!playing) {
     return kFamilyIdle;
@@ -625,8 +599,7 @@ void LedService::setPlaybackProgress(long progress_ms, long duration_ms,
     const uint32_t extrapolated =
         progress_base_ms_ +
         (progress_playing_ ? static_cast<uint32_t>(elapsed) : 0U);
-    // forward movement or a real backward seek rebases; a small backward value
-    // is poll latency and must not make the progress bar jump back
+    // rebases the progress clock
     if (reported > extrapolated ||
         static_cast<int32_t>(extrapolated - reported) > 3000) {
       rebase = true;
@@ -639,13 +612,13 @@ void LedService::setPlaybackProgress(long progress_ms, long duration_ms,
   progress_duration_ms_ = static_cast<uint32_t>(duration_ms);
   progress_playing_ = playing;
   progress_valid_ = true;
-  // a new or restarted track re-arms the end-of-song poll
+  // re-arms the end poll
   if (progress_base_ms_ + 2000U < progress_duration_ms_) {
     end_poll_fired_ = false;
   }
 }
 
-// mark the track as refreshing until the next player poll rebases it
+// invalidates progress
 void LedService::invalidateProgress() {
   StateGuard guard(__FILE__, __LINE__);
   progress_valid_ = false;
@@ -664,13 +637,12 @@ bool LedService::takeEndPollRequest() {
 
 void LedService::setPlaybackPlaying(bool playing) {
   StateGuard guard(__FILE__, __LINE__);
-  // ignore calls that match the current state
   if (playing == playing_) {
     return;
   }
   playing_ = playing;
   updateDerived();
-  // real playback state wins over optimistic feedback
+  // clears optimistic feedback
   if (optimistic_active_) {
     optimistic_active_ = false;
     log_->debug("LED", "real playback state changed, optimistic family cleared");
@@ -679,7 +651,6 @@ void LedService::setPlaybackPlaying(bool playing) {
 
 void LedService::onOptimisticPlay(bool playing, uint8_t play_mode) {
   StateGuard guard(__FILE__, __LINE__);
-  // show the expected family until playback confirms
   optimistic_active_ = true;
   optimistic_playing_ = playing;
   optimistic_family_ = playing ? familyFor(true, play_mode) : kFamilyIdle;
@@ -691,11 +662,9 @@ void LedService::onOptimisticPlay(bool playing, uint8_t play_mode) {
 
 void LedService::setOptimisticFamily(uint8_t family) {
   StateGuard guard(__FILE__, __LINE__);
-  // accept only known families
   if (family < kFamilyIdle || family > kFamilyRandom) {
     return;
   }
-  // hold the family for the optimistic window
   optimistic_active_ = true;
   optimistic_playing_ = family != kFamilyIdle;
   optimistic_family_ = family;
@@ -716,12 +685,16 @@ void LedService::acknowledge() {
   reject_active_ = false;
   reject_last_on_ = false;
   off_painted_ = false;
+  for (uint8_t i = 0; i < pixel_count_; ++i) {
+    ack_start_rgb_[i][0] = last_rgb_[i][0];
+    ack_start_rgb_[i][1] = last_rgb_[i][1];
+    ack_start_rgb_[i][2] = last_rgb_[i][2];
+  }
   resetTransitions();
   log_->info("LED",
-             "acknowledgement: green %u x %lu ms on/off then solid "
-             "(full level)",
-             static_cast<unsigned>(kPulseCount),
-             static_cast<unsigned long>(kPulseHalfMs));
+             "acknowledgement: grow %lu ms to full green, hold %lu ms",
+             static_cast<unsigned long>(kAckGrowMs),
+             static_cast<unsigned long>(kAckHoldMs));
 }
 
 void LedService::reject() {
@@ -752,7 +725,7 @@ void LedService::clearTagFeedback() {
   }
 }
 
-// red/blue police alarm for the reader lockout; full output, above all families
+// draws the lockout alarm
 void LedService::setLockoutAlarm(bool on) {
   StateGuard guard(__FILE__, __LINE__);
   if (lockout_alarm_ == on) {
@@ -821,7 +794,7 @@ void LedService::setEnabled(bool enabled) {
   }
   enabled_ = enabled;
   if (!enabled_) {
-    // paint black immediately; the stored brightness and palette are untouched
+    // paints black
     paintBlack(millis());
     log_->info("LED",
                "strip disabled at runtime; brightness %u and palette kept",
@@ -844,7 +817,6 @@ bool LedService::isEnabled() const {
 
 uint8_t LedService::effectiveFamily() const {
   StateGuard guard(__FILE__, __LINE__);
-  // prefer the optimistic family while it is valid
   if (optimisticValid()) {
     return optimistic_family_;
   }
@@ -857,7 +829,7 @@ bool LedService::optimisticValid() const {
 }
 
 bool LedService::pulseOn(uint32_t elapsed) const {
-  // stay solid after the pulse sequence ends
+  // stays solid after the pulses
   const uint32_t solid_at =
       kPulseHalfMs * 2U * static_cast<uint32_t>(kPulseCount);
   if (elapsed >= solid_at) {
@@ -867,8 +839,7 @@ bool LedService::pulseOn(uint32_t elapsed) const {
 }
 
 void LedService::writeChristmas(uint32_t now, uint8_t brightness) {
-  // two second cycle: even pixels red and odd pixels green for one second,
-  // then the whole strip flips. No randomness and no per-pixel variation.
+  // draws alternating red and green
   const uint8_t level =
       toByte(static_cast<float>(brightness) / 100.0f * 255.0f);
   const bool red_half = ((now / 1000U) % 2U) == 0U;
@@ -893,9 +864,7 @@ void LedService::writeChristmas(uint32_t now, uint8_t brightness) {
 }
 
 void LedService::writeNewYear(uint32_t now, uint8_t brightness) {
-  // soft white base with sparse warm-gold twinkles. The white stays around a
-  // quarter of the configured level; each pixel blinks on its own period so
-  // the pattern is irregular and never synchronized.
+  // draws twinkling new year lights
   const float base = static_cast<float>(brightness) / 100.0f;
   const uint8_t white = toByte(base * 0.25f * 255.0f);
   for (uint8_t i = 0; i < pixel_count_; ++i) {
@@ -914,7 +883,7 @@ void LedService::writeNewYear(uint32_t now, uint8_t brightness) {
     if (twinkle > 0.0f) {
       const float level = base * twinkle;
       r = toByte(level * 255.0f);
-      g = toByte(level * 196.0f);  // warm gold
+      g = toByte(level * 196.0f);  // warm gold tone
       b = 0;
     }
     last_rgb_[i][0] = r;
@@ -940,7 +909,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
   }
   const uint8_t animation = family - kFamilyIdle;
   const bool fire = family == kFamilyIdle;
-  // the idle fire has its own level, expressed as a percentage of the max
+  // scales idle fire
   const float idle_scale =
       fire ? static_cast<float>(config_->config().led_idle_brightness) / 100.0f
            : 1.0f;
@@ -951,7 +920,6 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
   for (uint8_t i = 0; i < pixel_count_; ++i) {
     const float period_mult = rate_[i];
 
-    // per-pixel breathing or ember phase.
     const float slow_period = (fire ? 1400.0f : 4000.0f) * period_mult;
     float breath =
         static_cast<float>(now % static_cast<uint32_t>(slow_period)) /
@@ -968,8 +936,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
     float drift_value = 0.0f;
 
     if (fire) {
-      // per-pixel heat: a random target approached at a per-pixel rate, over
-      // a slow ember wave so the strip flickers like a fire
+      // flickers like a fire
       const float target = randomUnit();
       heat_[i] += (target - heat_[i]) * (0.28f + 0.10f * period_mult);
       const float ember = 0.5f + 0.5f * sinf(2.0f * kPi * breath);
@@ -980,7 +947,6 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
         heat = 1.0f;
       }
 
-      // each pixel wanders between the two main hues
       const float drift_period = 5200.0f * period_mult;
       float drift_phase =
           static_cast<float>(now % static_cast<uint32_t>(drift_period)) /
@@ -1004,10 +970,8 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
         last_heat0_ = heat;
       }
     } else {
-      // breathe with a per-pixel rate and phase
       const float wave = 0.85f + 0.15f * sinf(2.0f * kPi * breath);
 
-      // drift smoothly around the six-tone palette ring
       const float drift_period = 12000.0f * period_mult;
       float drift_phase =
           static_cast<float>(now % static_cast<uint32_t>(drift_period)) /
@@ -1029,8 +993,7 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
       r = from[0] + (to[0] - from[0]) * t;
       g = from[1] + (to[1] - from[1]) * t;
       b = from[2] + (to[2] - from[2]) * t;
-      // the progress bar must be steady; the per-pixel breathing made the
-      // lit edge flicker while the bar advanced
+      // keeps the bar steady
       const bool steady_bar =
           progress_bar && progress_valid_ && progress_duration_ms_ > 0;
       level = base * (steady_bar ? 1.0f : wave);
@@ -1043,7 +1006,6 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
       }
     }
 
-    // scale the colour and write the pixel
     float mask = 1.0f;
     if (!fire && progress_bar && progress_valid_ &&
         progress_duration_ms_ > 0) {
@@ -1060,14 +1022,13 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
       if (progress > 1.0f) {
         progress = 1.0f;
       }
-      // ask playback for a prompt poll as the song reaches its end
+      // requests an end poll
       if (progress_playing_ && !end_poll_fired_ &&
           position + 1000U >= progress_duration_ms_) {
         end_poll_fired_ = true;
         end_poll_requested_ = true;
       }
-      // the first LED is always on; the rest fill in by whole buckets and the
-      // bucket in progress brightens as it fills
+      // fills the progress buckets
       if (i > 0) {
         const float bucket = 1.0f / static_cast<float>(pixel_count_);
         const float start = static_cast<float>(i) * bucket;
@@ -1090,7 +1051,6 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
     strip_.setPixelColor(i, r8, g8, b8);
   }
 
-  // push the frame and cache what was painted
   strip_.show();
   last_write_ms_ = now;
   last_on_ = true;
@@ -1100,7 +1060,6 @@ void LedService::writeAnimation(uint32_t now, uint8_t family,
 }
 
 void LedService::writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b) {
-  // paint every pixel the same colour
   for (uint8_t i = 0; i < pixel_count_; ++i) {
     last_rgb_[i][0] = r;
     last_rgb_[i][1] = g;
@@ -1113,8 +1072,28 @@ void LedService::writeUniform(uint32_t now, uint8_t r, uint8_t g, uint8_t b) {
   last_seasonal_ = Seasonal::None;
 }
 
+void LedService::writeAckGrow(uint32_t now, uint32_t step) {
+  const uint32_t inv = 255UL - step;
+  for (uint8_t i = 0; i < pixel_count_; ++i) {
+    const uint8_t sr = ack_start_rgb_[i][0];
+    const uint8_t sg = ack_start_rgb_[i][1];
+    const uint8_t sb = ack_start_rgb_[i][2];
+    const uint8_t r = static_cast<uint8_t>(sr * inv / 255UL);
+    const uint8_t g = static_cast<uint8_t>(sg + (255U - sg) * step / 255UL);
+    const uint8_t b = static_cast<uint8_t>(sb * inv / 255UL);
+    last_rgb_[i][0] = r;
+    last_rgb_[i][1] = g;
+    last_rgb_[i][2] = b;
+    strip_.setPixelColor(i, r, g, b);
+  }
+  strip_.show();
+  last_write_ms_ = now;
+  last_on_ = true;
+  last_seasonal_ = Seasonal::None;
+}
+
 void LedService::writeLockoutAlarm(uint32_t now) {
-  // one-pixel strips alternate red and blue on the same 1 s cycle
+  // alternates red and blue
   if (pixel_count_ <= 1) {
     const bool red = (now % 1000UL) < 500UL;
     const uint8_t r = red ? 255 : 0;
@@ -1131,8 +1110,7 @@ void LedService::writeLockoutAlarm(uint32_t now) {
     return;
   }
 
-  // triangle wave: edge to edge and back in 1000 ms. Blue mirrors red so the
-  // dots cross in the middle.
+  // computes the alarm wave
   const float span = static_cast<float>(pixel_count_ - 1);
   const float phase = static_cast<float>(now % 1000UL) / 1000.0f;
   const float p =
@@ -1142,7 +1120,7 @@ void LedService::writeLockoutAlarm(uint32_t now) {
   const float red_dir = phase < 0.5f ? 1.0f : -1.0f;
   const float blue_dir = -red_dir;
 
-  // trail and core scale with the configured strip so 5 and 64 px both read
+  // scales the alarm trail
   float trail = span * 0.22f;
   if (trail < 1.5f) {
     trail = 1.5f;
@@ -1179,7 +1157,7 @@ void LedService::writeLockoutAlarm(uint32_t now) {
     }
     const uint8_t r = static_cast<uint8_t>(ri >= 1.0f ? 255 : ri * 255.0f);
     const uint8_t b = static_cast<uint8_t>(bi >= 1.0f ? 255 : bi * 255.0f);
-    // equal overlap adds green, so the crossing reads magenta into white
+    // mixes the crossing colours
     const uint8_t g = r < b ? r : b;
     last_rgb_[i][0] = r;
     last_rgb_[i][1] = g;
@@ -1194,7 +1172,6 @@ void LedService::writeLockoutAlarm(uint32_t now) {
 }
 
 void LedService::paintBlack(uint32_t now) {
-  // clear every pixel and the cached frame
   for (uint8_t i = 0; i < pixel_count_; ++i) {
     last_rgb_[i][0] = 0;
     last_rgb_[i][1] = 0;
@@ -1214,7 +1191,6 @@ void LedService::paintBlack(uint32_t now) {
 }
 
 void LedService::resetTransitions() {
-  // empty the transition log
   transition_count_ = 0;
   transition_next_ = 0;
 }
@@ -1228,7 +1204,6 @@ void LedService::recordTransition(uint8_t kind, bool on, uint32_t elapsed) {
     transitions_[transition_count_] = entry;
     ++transition_count_;
   } else {
-    // overwrite the oldest entry when full
     transitions_[transition_next_] = entry;
     transition_next_ = (transition_next_ + 1) % kMaxTransitions;
   }
@@ -1236,7 +1211,6 @@ void LedService::recordTransition(uint8_t kind, bool on, uint32_t elapsed) {
 
 void LedService::logTransition(uint8_t kind, bool on,
                                uint32_t elapsed) const {
-  // log each pulse edge with its elapsed time
   const char* name = kind == 2 ? "reject" : "ack";
   const uint32_t solid_at =
       kPulseHalfMs * 2U * static_cast<uint32_t>(kPulseCount);
@@ -1298,7 +1272,6 @@ String LedService::debugJson() const {
   const uint32_t reject_elapsed =
       reject_active_ ? now - reject_start_ms_ : 0;
 
-  // start with strip and timing details
   String out;
   out.reserve(6144);
   out += "{\"pixels\":";
@@ -1323,7 +1296,6 @@ String LedService::debugJson() const {
   out += ",\"critical_heap_skips\":";
   out += static_cast<unsigned long>(critical_heap_skips_);
 
-  // report the per-animation palettes: two mains and six derived tones
   out += ",\"palette\":{";
   for (uint8_t anim = 0; anim < kAnimationCount; ++anim) {
     if (anim != 0) {
@@ -1346,7 +1318,6 @@ String LedService::debugJson() const {
   }
   out += '}';
 
-  // report the hidden seasonal triggers, if any
   out += ",\"christmas\":{\"active\":";
   out += seasonal_ == Seasonal::Christmas ? "true" : "false";
   out += ",\"name\":\"";
@@ -1365,7 +1336,6 @@ String LedService::debugJson() const {
   appendEscaped(out, newyear_variant_);
   out += "\"}";
 
-  // report brightness and playback state
   out += ",\"brightness\":";
   out += static_cast<unsigned>(brightness);
   out += ",\"level\":";
@@ -1402,21 +1372,16 @@ String LedService::debugJson() const {
       optimisticValid() ? optimistic_until_ms_ - now : 0UL);
   out += '}';
 
-  // report acknowledgement pulse state
   out += ",\"ack\":{\"active\":";
   out += ack_active_ ? "true" : "false";
   out += ",\"elapsed_ms\":";
   out += static_cast<unsigned long>(ack_elapsed);
   out += ",\"on\":";
-  out += ack_active_ && (ack_elapsed % (kAckOnMs + kAckOffMs)) < kAckOnMs
-             ? "true"
-             : "false";
+  out += ack_active_ && ack_elapsed < kAckTotalMs ? "true" : "false";
   out += ",\"end_at_ms\":";
-  out += static_cast<unsigned long>(
-      kAckOnMs * kAckBlinks + kAckOffMs * (kAckBlinks - 1));
+  out += static_cast<unsigned long>(kAckTotalMs);
   out += '}';
 
-  // report rejection pulse state
   out += ",\"reject\":{\"active\":";
   out += reject_active_ ? "true" : "false";
   out += ",\"elapsed_ms\":";
@@ -1427,7 +1392,6 @@ String LedService::debugJson() const {
   out += static_cast<unsigned long>(kPulseHalfMs * 2U * kPulseCount);
   out += '}';
 
-  // report the last painted animation values
   out += ",\"animation\":{\"family\":";
   out += static_cast<unsigned>(last_family_);
   out += ",\"family_name\":\"";
@@ -1474,7 +1438,6 @@ String LedService::debugJson() const {
   out += ",\"last_on\":";
   out += last_on_ ? "true" : "false";
 
-  // list recent pulse edges
   out += ",\"transitions\":[";
   const uint8_t count = transition_count_;
   const uint8_t start =
@@ -1494,7 +1457,6 @@ String LedService::debugJson() const {
   }
   out += ']';
 
-  // list the last pixel buffer
   out += ",\"buffer\":[";
   for (uint8_t i = 0; i < pixel_count_; ++i) {
     if (i != 0) {

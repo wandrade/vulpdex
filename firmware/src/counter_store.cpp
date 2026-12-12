@@ -6,13 +6,11 @@
 #include "nvs_guard.h"
 #include "state_lock.h"
 
-// global counters shared by all services
 CounterStore Counters;
 
 void CounterStore::begin(LogService& log) {
   log_ = &log;
   count_ = 0;
-  // open the counters namespace
   nvs_open_ = prefs_.begin("counters", false);
   if (!nvs_open_) {
     NvsGuard::logOpenFailure(*log_, "counters", false);
@@ -20,7 +18,6 @@ void CounterStore::begin(LogService& log) {
     return;
   }
 
-  // load every known counter
   static const char* const keys[] = {"polls",  "tagreads", "adds",
                                      "rejects", "repacks", "removes",
                                      "moves",  "refreshes", "prunes"};
@@ -37,7 +34,6 @@ void CounterStore::begin(LogService& log) {
              static_cast<unsigned long>(get("repacks")));
 }
 
-// reuse an existing entry or create it
 CounterStore::Entry* CounterStore::find(const char* key) {
   for (int i = 0; i < count_; ++i) {
     if (strcmp(entries_[i].key, key) == 0) {
@@ -53,7 +49,6 @@ CounterStore::Entry* CounterStore::find(const char* key) {
   return &entry;
 }
 
-// look up an entry without creating it
 const CounterStore::Entry* CounterStore::find(const char* key) const {
   for (int i = 0; i < count_; ++i) {
     if (strcmp(entries_[i].key, key) == 0) {
@@ -63,7 +58,6 @@ const CounterStore::Entry* CounterStore::find(const char* key) const {
   return nullptr;
 }
 
-// increment a counter and mark it dirty
 void CounterStore::inc(const char* key) {
   StateGuard guard(__FILE__, __LINE__);
   Entry* entry = find(key);
@@ -73,19 +67,18 @@ void CounterStore::inc(const char* key) {
   }
 }
 
-// read a counter value
 uint32_t CounterStore::get(const char* key) const {
   StateGuard guard(__FILE__, __LINE__);
   const Entry* entry = find(key);
   return entry != nullptr ? entry->value : 0;
 }
 
-// flush dirty counters every five seconds
+// flushes dirty counters
 void CounterStore::loop() {
 
 
 
-  // snapshot outside the lock so nvs writes do not hold it
+  // snapshots dirty counters
   struct Pending {
     char key[12];
     uint32_t value;
@@ -97,7 +90,7 @@ void CounterStore::loop() {
     if (!dirty_ || !nvs_open_) {
       return;
     }
-    // rate limit the flush
+    // limits the flush rate
     uint32_t now = millis();
     if (last_flush_ms_ != 0 && now - last_flush_ms_ < 5000) {
       return;
@@ -116,7 +109,7 @@ void CounterStore::loop() {
     }
   }
 
-  // write the snapshot outside the lock and remember which writes landed
+  // writes the snapshot
   bool written[kMax];
   for (int i = 0; i < pending_count; ++i) {
     written[i] = NvsGuard::allowWrite(*log_, "counters", pending[i].key) &&
@@ -129,7 +122,7 @@ void CounterStore::loop() {
 
   if (pending_count > 0) {
     StateGuard guard(__FILE__, __LINE__);
-    // only a successful write may mark a value as persisted
+    // updates persisted values
     for (int i = 0; i < pending_count; ++i) {
       if (!written[i]) {
         dirty_ = true;
@@ -150,7 +143,6 @@ void CounterStore::loop() {
   }
 }
 
-// build the counters json object
 String CounterStore::json() const {
   StateGuard guard(__FILE__, __LINE__);
   String out;

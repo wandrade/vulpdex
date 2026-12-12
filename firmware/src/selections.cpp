@@ -20,7 +20,7 @@ bool SelectionStore::parseNumber(const String& input, int max, int& out,
                                  bool& needs_canonical) {
   needs_canonical = false;
   String value = trimCopy(input);
-  // empty means no selection
+  // rejects an empty value
   if (value.length() == 0) {
     out = 0;
     return false;
@@ -54,13 +54,11 @@ String SelectionStore::canonical(int number) {
   return String(value);
 }
 
-// snapshot the selected user
 String SelectionStore::user() const {
   StateGuard guard(__FILE__, __LINE__);
   return user_;
 }
 
-// snapshot the selected device
 String SelectionStore::device() const {
   StateGuard guard(__FILE__, __LINE__);
   return device_;
@@ -79,7 +77,7 @@ void SelectionStore::begin(LogService& log) {
   String device = prefs_.getString("device", "");
   int number = 0;
   bool repaired = false;
-  // repair stored values on boot
+  // repairs stored values
   if (user.length() > 0 && parseNumber(user, 12, number, repaired)) {
     user_ = canonical(number);
     if (user_ != user) {
@@ -110,7 +108,6 @@ bool SelectionStore::save(const char* key, const String& value) {
   if (!nvs_open_) {
     return false;
   }
-  // remove the key when the value is empty
   if (value.length() == 0) {
     prefs_.remove(key);
     return true;
@@ -134,7 +131,6 @@ bool SelectionStore::setUser(const String& value, bool* repaired,
     *repaired = false;
   }
   String trimmed = trimCopy(value);
-  // an empty value clears the selection
   if (trimmed.length() == 0) {
     clearUser(writer);
     return true;
@@ -151,7 +147,7 @@ bool SelectionStore::setUser(const String& value, bool* repaired,
   if (repaired != nullptr) {
     *repaired = needs;
   }
-  // record every writer so a changed selection is never silent
+  // logs the writer
   log_->info("SEL", "%s: user='%s' (input '%s'%s)", writer, user_.c_str(),
              trimmed.c_str(), needs ? ", canonicalised" : "");
   return true;
@@ -165,7 +161,6 @@ bool SelectionStore::setDevice(const String& value, bool* repaired,
     *repaired = false;
   }
   String trimmed = trimCopy(value);
-  // an empty value clears the selection
   if (trimmed.length() == 0) {
     clearDevice(writer);
     return true;
@@ -182,7 +177,7 @@ bool SelectionStore::setDevice(const String& value, bool* repaired,
   if (repaired != nullptr) {
     *repaired = needs;
   }
-  // record every writer so a changed selection is never silent
+  // logs the writer
   log_->info("SEL", "%s: device='%s' (input '%s'%s)", writer, device_.c_str(),
              trimmed.c_str(), needs ? ", canonicalised" : "");
   return true;

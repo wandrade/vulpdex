@@ -9,7 +9,7 @@ class LogService;
 
 
 
-// station and static addressing settings
+// network addressing settings
 struct NetworkConfig {
   char ssid[33] = "";
   char password[64] = "";
@@ -23,7 +23,6 @@ struct NetworkConfig {
 
 
 
-// mqtt bridge settings
 struct MqttConfig {
   bool enabled = false;
   char host[64] = "";
@@ -36,30 +35,30 @@ struct MqttConfig {
 
 
 
-// led strip limits and palette defaults
+// led strip limits
 namespace LedConfig {
 constexpr uint8_t kMinCount = 1;
 constexpr uint8_t kMaxCount = 64;
 constexpr uint8_t kDefaultCount = 26;
 constexpr uint8_t kAnimationCount = 3;
-// two main colours per animation, in animation order
+// colours per animation
 constexpr uint32_t kDefaultPalette[kAnimationCount][2] = {
-    {0xFF0000u, 0xE16D0Eu},  // idle: red and ember orange
-    {0x8000FFu, 0x2C14E1u},  // normal: violet and deep blue
-    {0xFF00AEu, 0x00FF04u},  // random: magenta and green
+    {0xFF0000u, 0xE16D0Eu},  // idle
+    {0x8000FFu, 0x2C14E1u},  // normal
+    {0xFF00AEu, 0x00FF04u},  // random
 };
 }  // namespace LedConfig
 
-// persisted device settings
+// persisted settings
 struct DeviceConfig {
   uint16_t schema = 1;
   char user[3] = "";
   char device[3] = "";
   uint8_t play_mode = 0;
   uint8_t led_brightness = 20;
-  // idle fire brightness as a percentage of led_brightness
+  // idle brightness percent
   uint8_t led_idle_brightness = 12;
-  // stored as whole percent: 1% steps are enough for the volume ramp
+  // volume percent
   uint8_t stored_volume = 50;
   float storedVolumeLevel() const {
     return static_cast<float>(stored_volume) / 100.0f;
@@ -69,7 +68,7 @@ struct DeviceConfig {
   bool web_pin_enabled = false;
   uint8_t led_count = LedConfig::kDefaultCount;
   bool led_progress_bar = true;
-  // draw the cartridge line on the status screen
+  // draws the cartridge line
   bool show_cartridge_line = true;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {
       {0xFF0000u, 0xE16D0Eu},
@@ -78,23 +77,22 @@ struct DeviceConfig {
   };
 };
 
-// nvs backed settings store
+// nvs settings store
 class ConfigStore {
  public:
   static const uint16_t kSchemaVersion = 1;
 
   explicit ConfigStore(LogService& log) : log_(log) {}
 
-  // open nvs, create defaults and count the boot
+  // opens nvs and counts the boot
   bool begin();
   
   
-  // current values and load status
   DeviceConfig config() const;
   uint32_t bootCount() const { return boot_count_; }
   bool defaultsWritten() const { return defaults_written_; }
 
-  // setters that persist and bump the revision
+  // setters that persist
   bool setUser(const char* value);
   bool setDevice(const char* value);
   bool setPlayMode(uint8_t value);
@@ -111,31 +109,29 @@ class ConfigStore {
   bool setWebPinEnabled(bool value);
   bool webPinEnabled() const;
 
-  // ram-only updates for ramps; persist the final value on release
+  // live ramp updates
   void setLedBrightnessLive(uint8_t value);
   void setStoredVolumeLive(float value);
-  // ram-only repeat adoption from the player state (no nvs write)
+  // adopts repeat from player
   void setRepeatLive(uint8_t value);
 
   
   
   
   
-  // web pin handling
   bool pinIsDefault() const;
   bool verifyPin(const String& candidate) const;
   bool setPin(const String& value);
 
   
-  // free form probe value
+  // probe value
   bool setProbe(const char* value);
-  // fault test: write an unsupported schema so the next boot exercises the
-  // defaults+backup path
+  // writes a test schema
   bool debugSetSchema(uint16_t schema);
   String probe();
 
   
-  // network settings (copies so the web task never aliases a live buffer)
+  // network settings copy
   NetworkConfig network() const;
   bool saveNetwork(const NetworkConfig& cfg);
   
@@ -145,18 +141,18 @@ class ConfigStore {
   
   
   
-  // clear every namespace and reset in-memory settings
+  // clears all namespaces
   bool factoryResetAll();
   static const char* const* factoryResetNamespaces(size_t& count);
 
   
-  // mqtt settings (copies so the web task never aliases a live buffer)
+  // mqtt settings copy
   MqttConfig mqtt() const;
   bool saveMqtt(const MqttConfig& cfg);
 
   
   
-  // bumped on every successful change
+  // config revision
   uint32_t revision() const { return revision_; }
 
   void logSummary() const;
@@ -168,11 +164,9 @@ class ConfigStore {
   
   
   bool migrateLegacyNamespace();
-  // load the network and mqtt settings
   bool loadNetwork();
   bool loadMqtt();
 
-  // stored settings and nvs handle
   LogService& log_;
   Preferences prefs_;
   DeviceConfig config_;

@@ -9,7 +9,7 @@ class LogService;
 
 
 
-// small persistent counter table
+// persistent counter table
 class CounterStore {
  public:
   static constexpr int kMax = 12;
@@ -21,7 +21,7 @@ class CounterStore {
   String json() const;
 
  private:
-  // one named counter with its last persisted value
+  // a named counter
   struct Entry {
     char key[12] = "";
     uint32_t value = 0;
@@ -29,11 +29,9 @@ class CounterStore {
     bool used = false;
   };
 
-  // lookup helpers
   Entry* find(const char* key);
   const Entry* find(const char* key) const;
 
-  // storage and flush state
   LogService* log_ = nullptr;
   Preferences prefs_;
   bool nvs_open_ = false;
@@ -43,5 +41,4 @@ class CounterStore {
   int count_ = 0;
 };
 
-// shared counter instance
 extern CounterStore Counters;

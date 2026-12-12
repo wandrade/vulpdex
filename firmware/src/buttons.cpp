@@ -14,23 +14,22 @@
 namespace {
 
 
-// pins in button id order and their names
+// button pins and names
 const uint8_t kPins[] = {0, 1, 2, 3, 8};
 const char* const kNames[] = {"play", "backward", "forward", "random",
                               "repeat"};
 
 
 
-// how long the combo splash stays up while both buttons are held
+// splash hold time
 constexpr uint32_t kSplashHoldMs = 3600000UL;
 
-// window that turns a second Back click into a previous-track command
+// double-tap window
 constexpr uint32_t kDoubleTapMs = 350UL;
 
-// safety release for injected holds without a release
+// injection safety timeout
 constexpr uint32_t kInjectSafetyMs = 30000UL;
 
-// readable name for a play mode
 const char* playModeName(uint8_t mode) {
   switch (mode) {
     case 1:
@@ -41,7 +40,6 @@ const char* playModeName(uint8_t mode) {
   }
 }
 
-// readable name for a repeat mode
 const char* repeatName(uint8_t repeat) {
   switch (repeat) {
     case 1:
@@ -56,7 +54,6 @@ const char* repeatName(uint8_t repeat) {
 
 }
 
-// name for a button id
 const char* buttonName(ButtonId button) {
   const int index = static_cast<int>(button);
   if (index < 0 || index >= static_cast<int>(ButtonId::Count)) {
@@ -102,7 +99,6 @@ bool buttonFromName(const String& name, ButtonId& out) {
 
 
 
-// store the services and initialise the pins
 void ButtonService::begin(LogService& log, ConfigStore& config,
                           DisplayService& display, Registries& registries,
                           NotificationService& notifications,
@@ -115,7 +111,7 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
   sink_ = &sink;
 
   const uint32_t now = millis();
-  // seed each input from the current pin level
+  // seeds inputs from pins
   for (int i = 0; i < kButtonCount; ++i) {
     Input& in = inputs_[i];
     in = Input();
@@ -142,23 +138,19 @@ void ButtonService::begin(LogService& log, ConfigStore& config,
            static_cast<unsigned long>(kHoldMs));
 }
 
-// read the raw pin level
 uint32_t ButtonService::pinLevel(ButtonId button) const {
   return static_cast<uint32_t>(digitalRead(kPins[static_cast<int>(button)]));
 }
 
-// true while a menu is showing
 bool ButtonService::menuOpen() const {
   return display_->menuOpen();
 }
 
-// remember the last event for the debug json
 void ButtonService::recordEvent(Input& in, const char* event, uint32_t now) {
   in.last_event = event;
   in.last_event_ms = now;
 }
 
-// debounce inputs, fire edges and tick the ramps
 void ButtonService::loop() {
   if (!begun_) {
     return;
@@ -166,7 +158,7 @@ void ButtonService::loop() {
   const uint32_t now = millis();
   const bool locked = sink_ != nullptr && sink_->locked();
   if (locked && volume_ramp_active_) {
-    // freeze the ramp without persisting a new level
+    // stops the volume ramp
     volume_ramp_active_ = false;
     volume_ramp_direction_ = 0;
     display_->setVolumeRampActive(false);
@@ -175,7 +167,6 @@ void ButtonService::loop() {
 
   processEdges(now);
 
-  // sample raw levels and debounce changes
   for (int i = 0; i < kButtonCount; ++i) {
     const ButtonId id = static_cast<ButtonId>(i);
     Input& in = inputs_[i];
@@ -200,7 +191,6 @@ void ButtonService::loop() {
   }
 
   
-  // fire a hold once the press is long enough
   for (int i = 0; i < kButtonCount; ++i) {
     Input& in = inputs_[i];
     if (in.stable_pressed && !in.hold_fired &&
@@ -211,7 +201,7 @@ void ButtonService::loop() {
 
   tickVolumeRamp(now);
 
-  // a single Back click restarts the track once the double-tap window ends
+  // finishes the back restart
   if (back_restart_pending_ && now - back_restart_ms_ >= kDoubleTapMs) {
     back_restart_pending_ = false;
     Input& in = inputs_[static_cast<int>(ButtonId::Backward)];
@@ -228,21 +218,19 @@ void ButtonService::loop() {
     }
   }
 
-  // drop the optimistic display when its window ends
   if (optimistic_valid_until_ != 0 &&
       static_cast<int32_t>(now - optimistic_valid_until_) >= 0) {
     optimistic_valid_until_ = 0;
     optimistic_playing_ = false;
 
 
-    // restore the real state instead of assuming playback stopped
+    // restores the real state
     display_->setPlaybackState(sink_->playbackStateLabel());
     led_->clearOptimistic();
     log_->debug("BTN", "optimistic playback display expired after 5 s");
   }
 }
 
-// start a press, count it and handle menu scroll
 void ButtonService::onPress(ButtonId button, uint32_t now) {
   const int index = static_cast<int>(button);
   Input& in = inputs_[index];
@@ -251,7 +239,7 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
   in.hold_fired = false;
   recordEvent(in, "press", now);
 
-  // the reader lockout freezes every input, including menus and scroll
+  // freezes input during lockout
   if (sink_ != nullptr && sink_->locked()) {
     in.hold_fired = true;
     in.suppressed++;
@@ -261,7 +249,6 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
 
   display_->dismissWarning();
 
-  // forward and back scroll an open menu
   if ((button == ButtonId::Forward || button == ButtonId::Backward) &&
       menuOpen()) {
     const int direction = button == ButtonId::Forward ? 1 : -1;
@@ -270,8 +257,7 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
                display_->menuIsDevice() ? "device" : "user");
   }
 
-  // a second Back press inside the window converts the pending restart into
-  // a previous-track click on release
+  // converts a second back tap
   if (button == ButtonId::Backward && !menuOpen() && back_restart_pending_ &&
       now - back_restart_ms_ <= kDoubleTapMs) {
     back_restart_pending_ = false;
@@ -284,7 +270,6 @@ void ButtonService::onPress(ButtonId button, uint32_t now) {
               menuOpen() ? "open" : "closed");
 }
 
-// act on a long press for each button
 void ButtonService::onHold(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   in.hold_fired = true;
@@ -300,7 +285,7 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play hold toggles the strip at runtime
+    // toggles the strip
     case ButtonId::Play:
       if (led_ != nullptr) {
         led_->toggleEnabled();
@@ -312,26 +297,25 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
       }
       break;
 
-    // holds ramp volume only
+    // ramps the volume
     case ButtonId::Backward:
     case ButtonId::Forward:
       startVolumeRamp(button == ButtonId::Forward ? 1 : -1, now);
       break;
 
-    // random/repeat hold alone opens its menu; both held shows the splash
+    // opens the combo menu or splash
     case ButtonId::Random:
     case ButtonId::Repeat: {
       const ButtonId other = button == ButtonId::Random ? ButtonId::Repeat
                                                        : ButtonId::Random;
       const Input& other_in = inputs_[static_cast<int>(other)];
       if (other_in.stable_pressed && other_in.hold_fired) {
-        // the second hold of the combo: close a menu the first hold opened,
-        // then show the splash once for this combo
+        // closes the menu and splashes
         const bool device_menu = display_->menuIsDevice();
         display_->closeMenu();
         combo_hold_active_ = true;
         if (device_menu) {
-          // closing the device menu commits playback to the selected device
+          // commits the selected device
           sink_->ensureSelectedDevicePlaying();
         }
         if (!combo_splash_active_) {
@@ -358,7 +342,6 @@ void ButtonService::onHold(ButtonId button, uint32_t now) {
   }
 }
 
-// finish a press and fire the tap or commit
 void ButtonService::onRelease(ButtonId button, uint32_t now) {
   Input& in = inputs_[static_cast<int>(button)];
   recordEvent(in, "release", now);
@@ -375,7 +358,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
               static_cast<unsigned long>(now - in.press_start_ms));
 
   switch (button) {
-    // play hold toggles the LEDs; a tap is suppressed while a menu is open
+    // handles the play release
     case ButtonId::Play:
       if (in.hold_fired) {
         return;
@@ -389,7 +372,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       tapPlay(now);
       return;
 
-    // stop the volume ramp and fire a track tap when no menu is open
     case ButtonId::Backward:
     case ButtonId::Forward:
       if (volume_ramp_active_) {
@@ -398,7 +380,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       volume_ramp_active_ = false;
       display_->setVolumeRampActive(false);
       if (in.hold_fired) {
-        // a hold is a volume ramp, not the second click of a double tap
+        // ends the volume ramp
         if (button == ButtonId::Backward) {
           back_second_tap_ = false;
         }
@@ -407,7 +389,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       fireTap(button, now);
       return;
 
-    // random release commits its user menu, otherwise toggles the play mode
     case ButtonId::Random:
       if (combo_splash_active_) {
         display_->showSplash(0);
@@ -420,14 +401,13 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         return;
       }
       if (combo_hold_active_) {
-        // second release of the combo: never fire a tap
         combo_hold_active_ = false;
         recordEvent(in, "combo_release_suppressed", now);
         log_->debug("BTN", "Random combo release suppressed");
         return;
       }
       if (menuOpen() && display_->menuIsDevice()) {
-        // a Random tap must not cycle shuffle behind an open device menu
+        // ignores shuffle behind menu
         in.suppressed++;
         recordEvent(in, "tap_suppressed_device_menu", now);
         log_->debug("BTN", "Random tap suppressed: device menu open");
@@ -439,7 +419,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         log_->debug("BTN", "Random release commits user menu: %s",
                    committed ? "selection changed" : "no change");
         if (committed) {
-          // the same selection-change path as a user command tag
+          // resumes the selected user
           sink_->ensureSelectedUserPlaying();
         }
         return;
@@ -450,7 +430,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
       fireTap(ButtonId::Random, now);
       return;
 
-    // repeat release commits its device menu, otherwise cycles repeat
     case ButtonId::Repeat:
       if (combo_splash_active_) {
         display_->showSplash(0);
@@ -463,7 +442,6 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         return;
       }
       if (combo_hold_active_) {
-        // second release of the combo: never fire a tap
         combo_hold_active_ = false;
         recordEvent(in, "combo_release_suppressed", now);
         log_->debug("BTN", "Repeat combo release suppressed");
@@ -474,7 +452,7 @@ void ButtonService::onRelease(ButtonId button, uint32_t now) {
         recordEvent(in, committed ? "menu_commit" : "menu_close_no_commit", now);
         log_->debug("BTN", "Repeat release commits device menu: %s",
                    committed ? "selection changed" : "no change");
-        // closing the device menu always moves playback to the selected device
+        // resumes the selected device
         sink_->ensureSelectedDevicePlaying();
         return;
       }
@@ -517,7 +495,7 @@ void ButtonService::tapPlay(uint32_t now) {
     }
     optimistic = playing;
   } else {
-    // fall back to the sink when no handler is set
+    // falls back to the sink
     const bool fresh =
         optimistic_valid_until_ != 0 &&
         static_cast<int32_t>(now - optimistic_valid_until_) < 0;
@@ -531,7 +509,7 @@ void ButtonService::tapPlay(uint32_t now) {
   display_->setPlaybackState(optimistic_playing_ ? "playing" : "paused");
   
   
-  // show expected state until real feedback arrives
+  // shows the expected state
   led_->onOptimisticPlay(optimistic_playing_,
                          config_->config().play_mode);
   if (!accepted) {
@@ -543,7 +521,6 @@ void ButtonService::tapPlay(uint32_t now) {
              detail.length() > 0 ? detail.c_str() : "");
 }
 
-// real state replaces the optimistic display
 void ButtonService::noteRealPlayback(bool playing) {
   if (optimistic_valid_until_ == 0) {
     return;
@@ -564,7 +541,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
     return;
   }
   switch (button) {
-    // forward changes track when no menu is open
     case ButtonId::Forward: {
       if (menuOpen()) {
         in.suppressed++;
@@ -582,8 +558,7 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       return;
     }
 
-    // back restarts the track on a single click. The second click of a double
-    // tap cancels the restart and goes to the previous track instead.
+    // restarts or goes back
     case ButtonId::Backward: {
       if (menuOpen()) {
         in.suppressed++;
@@ -603,7 +578,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
                    ok ? "" : " refused");
         return;
       }
-      // wait out the double-tap window before restarting
       back_restart_pending_ = true;
       back_restart_ms_ = now;
       log_->debug("BTN", "Back tap armed: restart in %lu ms",
@@ -611,7 +585,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       return;
     }
 
-    // random tap toggles the play mode
     case ButtonId::Random: {
       if (menuOpen()) {
         in.suppressed++;
@@ -630,7 +603,6 @@ void ButtonService::fireTap(ButtonId button, uint32_t now) {
       return;
     }
 
-    // repeat tap cycles off, all and one
     case ButtonId::Repeat: {
       in.taps++;
       recordEvent(in, "tap", now);
@@ -678,7 +650,6 @@ void ButtonService::startVolumeRamp(int direction, uint32_t now) {
              static_cast<double>(config_->config().storedVolumeLevel()));
 }
 
-// step volume while the ramp is active
 void ButtonService::tickVolumeRamp(uint32_t now) {
   if (!volume_ramp_active_) {
     return;
@@ -690,7 +661,7 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
     return;
   }
   if (!sink_->hasTarget()) {
-    // persist the reached value and latch it for the next target
+    // stores the volume level
     config_->setStoredVolume(config_->config().storedVolumeLevel());
     sink_->volumeStep(0.0f);
     volume_ramp_active_ = false;
@@ -703,7 +674,7 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
   }
   
   
-  // resync when the loop fell far behind
+  // resyncs the ramp clock
   volume_next_ms_ += kRampMs;
   if (static_cast<int32_t>(now - volume_next_ms_) >=
       static_cast<int32_t>(kRampMs)) {
@@ -727,7 +698,6 @@ void ButtonService::tickVolumeRamp(uint32_t now) {
              ok ? "sent" : "refused");
 }
 
-// queue a synthetic edge at a given time
 void ButtonService::scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms) {
   for (int i = 0; i < kMaxEdges; ++i) {
     if (!edges_[i].active) {
@@ -740,14 +710,13 @@ void ButtonService::scheduleEdge(ButtonId button, bool pressed, uint32_t at_ms) 
   }
   
   
-  // overwrite the first slot when the queue is full
+  // overwrites the first edge
   edges_[0].active = true;
   edges_[0].button = button;
   edges_[0].pressed = false;
   edges_[0].at_ms = at_ms;
 }
 
-// drop queued edges for a button
 void ButtonService::clearEdges(ButtonId button) {
   for (int i = 0; i < kMaxEdges; ++i) {
     if (edges_[i].active && edges_[i].button == button) {
@@ -756,10 +725,8 @@ void ButtonService::clearEdges(ButtonId button) {
   }
 }
 
-// apply due edges in time order
 void ButtonService::processEdges(uint32_t now) {
-  
-  // apply edges in the order they were scheduled
+
   for (int guard = 0; guard < kMaxEdges; ++guard) {
     int best = -1;
     for (int i = 0; i < kMaxEdges; ++i) {
@@ -798,7 +765,6 @@ bool ButtonService::inject(const String& button, const String& event,
   action.trim();
   action.toLowerCase();
 
-  // keep requested repeat and gap values sane
   if (repeat < 1) {
     repeat = 1;
   }
@@ -814,7 +780,6 @@ bool ButtonService::inject(const String& button, const String& event,
 
   const uint32_t now = millis();
   clearEdges(id);
-  // tap and press schedule press and release pairs
   if (action == "tap" || action == "press") {
     uint32_t ms = 120;
     if (action == "press") {
@@ -829,13 +794,13 @@ bool ButtonService::inject(const String& button, const String& event,
     }
     
     
-    // safety release in case no later event arrives
+    // schedules a safety release
     scheduleEdge(id, false, now + kInjectSafetyMs);
     message = String(action == "tap" ? "tap" : "press") + " x" + String(repeat) +
               (repeat > 1 ? String(" gap ") + String(gap_ms) + " ms" : String()) +
               (action == "press" ? String(" press ") + String(ms) + " ms"
                                  : String(" 120 ms press"));
-  // hold stays down until released or the safety cap
+  // schedules the hold release
   } else if (action == "hold" || action == "down") {
     scheduleEdge(id, true, now);
     if (has_press_ms && press_ms > 0) {
@@ -846,7 +811,6 @@ bool ButtonService::inject(const String& button, const String& event,
       scheduleEdge(id, false, now + kInjectSafetyMs);
       message = "hold scheduled until a release event (30 s safety cap)";
     }
-  // release schedules a single up edge
   } else if (action == "release" || action == "up") {
     scheduleEdge(id, false, now);
     message = "release scheduled";
@@ -861,7 +825,6 @@ bool ButtonService::inject(const String& button, const String& event,
   return true;
 }
 
-// build the shared button json body
 void ButtonService::appendButtonJson(String& body, bool full) {
   body += "\"now_ms\":";
   body += static_cast<unsigned long>(millis());
@@ -901,7 +864,6 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   body += static_cast<unsigned long>(injected_edges_);
   body += ",\"buttons\":{";
 
-  // per-button counters and state
   for (int i = 0; i < kButtonCount; ++i) {
     const ButtonId id = static_cast<ButtonId>(i);
     const Input& in = inputs_[i];
@@ -938,7 +900,6 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   }
   body += '}';
 
-  // include scheduled edges in the full output
   if (full) {
     body += ",\"scheduled\":[";
     bool first = true;
@@ -963,7 +924,6 @@ void ButtonService::appendButtonJson(String& body, bool full) {
   }
 }
 
-// full snapshot for the debug endpoint
 String ButtonService::debugJson() {
   String body;
   body.reserve(2200);
@@ -973,7 +933,6 @@ String ButtonService::debugJson() {
   return body;
 }
 
-// compact snapshot for the status endpoint
 String ButtonService::statusJson() {
   String body;
   body.reserve(1100);

@@ -6,12 +6,12 @@ class LogService;
 
 
 
-// derives the product names from the mac address
+// derives names from the mac
 class Identity {
  public:
   void begin(LogService& log);
 
-  // identity strings used by network, mqtt and ota
+  // identity strings
   const char* suffixUpper() const { return suffixUpper_; }
   const char* suffixLower() const { return suffixLower_; }
   const char* deviceName() const { return name_; }
@@ -23,7 +23,7 @@ class Identity {
   const char* macString() const { return mac_; }
 
  private:
-  // fixed buffers filled in begin()
+  // identity buffers
   char mac_[18] = "00:00:00:00:00:00";
   char suffixUpper_[7] = "000000";
   char suffixLower_[7] = "000000";

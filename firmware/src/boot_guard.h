@@ -4,9 +4,7 @@
 
 class LogService;
 
-// Persisted reset reason and crash window. Three abnormal resets inside a
-// five-boot window force the next boot into safe mode, which brings up Wi-Fi
-// and the web UI only instead of bootlooping through the full service stack.
+// tracks resets and safe mode
 namespace BootGuard {
 
 struct Status {
@@ -23,10 +21,9 @@ void begin(LogService& log);
 bool safeMode();
 const Status& status();
 const char* resetReasonName(uint32_t reason);
-// called after the image has proved healthy; clears the crash window
+// clears the crash window
 void markHealthy();
-// a supervisor-initiated reboot is not an abnormal reset reason, so record it
-// explicitly and make the next boot safe mode
+// requests safe mode
 void requestSafeMode(const char* reason);
 
 }  // namespace BootGuard

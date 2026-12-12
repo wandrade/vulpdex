@@ -11,10 +11,6 @@
 class LogService;
 class NotificationService;
 
-
-
-
-// supplies the player's device list to the registry
 class DeviceSourceProvider {
  public:
   virtual ~DeviceSourceProvider() {}
@@ -42,17 +38,15 @@ class TestDeviceSourceProvider : public DeviceSourceProvider {
   std::vector<String> sources_;
 };
 
-// one user slot with spotify account and display label
 struct UserRecord {
-  // 18 characters plus the terminator
+  // account string
   char account[19] = "";
   char label[24] = "";
   bool used() const { return account[0] != '\0' || label[0] != '\0'; }
 };
 
-// one device slot with source, alias and last seen day
 struct DeviceRecord {
-  // Spotify device names are short; 64 chars leaves ample room for matching
+  // device source name
   char source[64] = "";
   char alias[24] = "";
   uint16_t last_seen_day = 0;
@@ -60,7 +54,6 @@ struct DeviceRecord {
   const char* displayName() const { return alias[0] != '\0' ? alias : source; }
 };
 
-// outcome of one applied or rejected registry field
 struct RegistryFieldResult {
   int index = 0;  
   String field;
@@ -70,7 +63,7 @@ struct RegistryFieldResult {
 
 
 
-// owns the user and device slots, nvs storage and refresh policy
+// user and device registry
 class Registries {
  public:
   static constexpr int kUserCount = 5;
@@ -78,7 +71,7 @@ class Registries {
   static constexpr uint32_t kRetentionDays = 14;
   static constexpr uint32_t kRefreshMs = 30000;
 
-  // wire up services and load both tables from nvs
+  // loads both tables
   void begin(LogService& log, NotificationService& notifications,
              SelectionStore& selections);
   void loop();
@@ -87,126 +80,86 @@ class Registries {
 
   bool anyPlayerAvailable() const;
 
-  
-  // apply a partial user table from json
   bool putUsers(const JsonValue* usersObject,
                 std::vector<RegistryFieldResult>& applied,
                 std::vector<RegistryFieldResult>& rejected, String& error);
-  // clear one user slot
   bool removeUser(int user, bool& ok, String& message);
-  
-  
-  
-  // fill the lowest free user slot
+
   bool appendUser(const String& account, const String& label, int& slot,
                   String& message);
-  
-  
-  // find a user slot by normalized account
+
+  // finds user by account
   int userIndexForAccount(const String& account) const;  
-  
-  
-  // find a user slot by exact spotify account
+
+  // finds user by exact account
   int userIndexForSpotifyAccount(const String& id) const;
-  // find a user slot by normalized label
+  // finds user by label
   int userIndexForLabel(const String& label) const;
-  
-  // overwrite a user slot with spotify identity
+
   bool setSpotifyUserIdentity(int user, const String& account,
                               const String& label, String& error);
-  
-  
-  // store, read and clear per-user spotify tokens
+
   bool setUserRefreshToken(int user, const String& token);
   String userRefreshToken(int user);
   void clearUserRefreshToken(int user);
-  
-  
-  // count slots sharing a normalized account
+
+  // counts users per account
   int accountUserCount(const String& account) const;
-  // update a label when spotify reports a new one
   bool refreshUserLabel(int user, const String& label, bool& changed);
-  // report whether a user slot is filled
   bool userUsed(int user) const;
-  // count filled user slots
   int userCount() const;
-  
-  // expose user slots as records or json
+
   UserRecord userAt(int index) const;
   String usersTableJson() const;
   String usersSummaryJson() const;
-  
-  
-  // overwrite the whole user table from an import
+
   bool replaceUsers(const std::vector<UserRecord>& records);
-  
-  
-  // point the selection at a valid user slot
+
   void healUserSelection(const char* reason);
-  // point the selection at a valid device slot or clear it
   void healDeviceSelection(const char* reason);
 
-  
-  // apply a partial device table from json
   bool putDevices(const JsonValue* devicesObject,
                   std::vector<RegistryFieldResult>& applied,
                   std::vector<RegistryFieldResult>& rejected, String& error);
-  // clear one device slot
   bool removeDevice(int device, bool& ok, String& message);
-  // report whether a device slot is filled
   bool deviceUsed(int device) const;
-  // count filled device slots
   int deviceCount() const;
-  
-  // expose device slots as records or json
+
   DeviceRecord deviceAt(int index) const;
   String devicesTableJson() const;
   String devicesSummaryJson() const;
-  
-  
-  // counter for table changes
+
   uint32_t revision() const { return revision_; }
-  
-  
-  // overwrite the whole device table from an import
+
   bool replaceDevices(const std::vector<DeviceRecord>& records);
 
-  
-  // merge the player's device list into the table
   bool refreshDevices(bool force, int& added, std::vector<String>& unmapped,
                       String& status);
-  
-  
+
   bool pruneDevices(bool force, int& pruned, String& status);
 
-  
-  // backdate a device for retention testing
+  // ages a device
   bool ageDevice(int device, uint32_t days, String& message);
 
-  // fault test: commit a user/device journal for slots 1-2
+  // injects a test journal
   bool debugInjectTornJournal(bool users, bool complete);
   void debugClearJournal(bool users);
-  // fault test: replace one user/device blob with invalid bytes
+  // corrupts a test record
   bool debugCorruptRecord(bool users, int index);
-  
-  
-  // prune trigger flag and attempt counter
+
   void setForcePruneHour(bool enabled) { force_prune_hour_ = enabled; }
   uint32_t pruneAttempts() const { return prune_attempts_; }
 
-  // shared helpers for names and utc days
   static String normalizeDeviceName(const String& input);
   static uint32_t todayUtcDay();
   static bool timeValid();
 
  private:
-  // load slots from nvs
   void loadUsers();
   void loadDevices();
-  // write one slot to nvs
   bool saveUser(int index);
   bool saveDevice(int index);
-  // atomic journal for multi-slot writes
+  // commits records atomically
   bool persistUsers(const int* indices, int count);
   bool persistDevices(const int* indices, int count);
   bool recoverUserJournal();
@@ -217,10 +170,8 @@ class Registries {
   void clearDeviceJournal();
   void wipeUserTokens();
   bool buildUnion(std::vector<String>& raw, std::vector<String>& norms) const;
-  // find the first empty slot
   int lowestFreeUser() const;
   int lowestFreeDevice() const;
-  // report whether a normalized source has a slot
   bool normalizedRegistered(const String& norm) const;
 
   LogService* log_ = nullptr;
@@ -228,7 +179,6 @@ class Registries {
   SelectionStore* selections_ = nullptr;
   DeviceSourceProvider* provider_ = nullptr;
 
-  // nvs namespaces and handles
   Preferences user_prefs_;
   Preferences device_prefs_;
   Preferences token_prefs_;
@@ -236,11 +186,9 @@ class Registries {
   bool device_nvs_ = false;
   bool token_nvs_ = false;
 
-  // fixed slot tables
   UserRecord users_[kUserCount];
   DeviceRecord devices_[kDeviceCount];
 
-  // refresh and prune bookkeeping
   uint32_t last_refresh_ms_ = 0;
   bool refresh_attempted_ = false;
   uint32_t last_prune_day_ = 0;

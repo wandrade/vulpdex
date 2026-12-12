@@ -9,7 +9,7 @@ class LogService;
 
 
 
-// selected user and device numbers
+// selection store
 class SelectionStore {
  public:
   void begin(LogService& log);
@@ -19,8 +19,7 @@ class SelectionStore {
 
   
   
-  // set a selection, repairing short numbers to two digits. writer names the
-  // caller (menu, tag, settings, self-heal, ...) so every write is traceable.
+  // sets a selection
   bool setUser(const String& value, bool* repaired = nullptr,
                const char* writer = "app");
   bool setDevice(const String& value, bool* repaired = nullptr,
@@ -34,11 +33,10 @@ class SelectionStore {
 
   
   
-  // revision counter for mqtt publishes
+  // revision counter
   uint32_t revision() const { return revision_; }
 
  private:
-  // storage and lock-protected state
   bool save(const char* key, const String& value);
   LogService* log_ = nullptr;
   Preferences prefs_;

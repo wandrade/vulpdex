@@ -9,7 +9,7 @@
 namespace {
 
 constexpr const char* kNamespace = "boot";
-// three abnormal resets inside this many boots enters safe mode
+// abnormal reset limit
 constexpr uint32_t kAbnormalLimit = 3;
 constexpr uint32_t kWindowBoots = 5;
 
@@ -87,12 +87,9 @@ void begin(LogService& log) {
   g_status.window_start_boot = prefs.getULong("win_start", 0);
   const bool safe_flag = prefs.getBool("safe_mode", false);
 
-  // safe_mode in NVS means "make the next boot safe". It is consumed here so
-  // a safe-mode boot returns to normal on the following reset unless a new
-  // abnormal reset re-arms it.
+  // reads the safe-mode flag
   bool next_safe_mode = false;
   if (safe_flag) {
-    // safe mode lasts exactly one boot unless the device crashes again
     g_status.safe_mode = true;
     g_status.abnormal_count = 0;
     next_safe_mode = false;
@@ -119,12 +116,12 @@ void begin(LogService& log) {
                 static_cast<unsigned long>(kWindowBoots));
     }
   } else {
-    // a clean reset ends the crash window
+    // ends the crash window
     g_status.abnormal_count = 0;
     g_status.window_start_boot = g_status.boot_count;
   }
 
-  // persist the next decision before any risky service starts
+  // persists the counters
   size_t written = 0;
   written += prefs.putULong("boot_count", g_status.boot_count);
   written += prefs.putULong("crash_count", g_status.crash_count);

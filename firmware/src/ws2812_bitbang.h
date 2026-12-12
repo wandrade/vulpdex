@@ -3,13 +3,7 @@
 #include <Arduino.h>
 #include <string.h>
 
-// WS2812B transmitter that owns the wire for the whole frame.
-//
-// Adafruit_NeoPixel's RMT backend buffers one 48-symbol block and relies on an
-// interrupt to refill it during the frame. A flash write or a long critical
-// section delays that refill, the RMT output stops mid-frame and the strip
-// latches partial data. This driver shifts every bit from IRAM with maskable
-// interrupts off, so the frame cannot be cut.
+// WS2812B bit-bang driver
 class Ws2812Strip {
  public:
   static constexpr uint16_t kMaxPixels = 64;
@@ -25,13 +19,13 @@ class Ws2812Strip {
   void begin() {
     pinMode(pin_, OUTPUT);
     digitalWrite(pin_, LOW);
-    // start the machine cycle counter used for bit timing
+    // starts the cycle counter
     const uint32_t one = 1;
     asm volatile("csrw 0x7e0, %0" ::"r"(one));
     asm volatile("csrw 0x7e1, %0" ::"r"(one));
   }
 
-  // the animation scales each pixel itself, the library brightness stays out
+  // brightness is applied per pixel
   void setBrightness(uint8_t) {}
 
   void clear() { memset(pixels_, 0, sizeof(pixels_)); }
@@ -40,7 +34,7 @@ class Ws2812Strip {
     if (index >= kMaxPixels) {
       return;
     }
-    // WS2812 expects green, red, blue on the wire
+    // writes green, red, blue order
     pixels_[index * 3 + 0] = g;
     pixels_[index * 3 + 1] = r;
     pixels_[index * 3 + 2] = b;
@@ -73,9 +67,7 @@ class Ws2812Strip {
   }
 
  private:
-  // 160 MHz: one cycle is 6.25 ns. WS2812B wants 400/850 ns for a zero and
-  // 800/450 ns for a one. Each constant is short of the target by the measured
-  // entry and exit cost of the wait loop.
+  // bit timing constants
   static constexpr uint32_t kZeroHigh = 56;
   static constexpr uint32_t kZeroLow = 128;
   static constexpr uint32_t kOneHigh = 120;

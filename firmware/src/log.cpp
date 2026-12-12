@@ -7,14 +7,11 @@
 
 #include "state_lock.h"
 
-// global logger
 LogService Log;
 
 namespace {
 
-// same floors and hysteresis as the heap monitor in memory_guard.cpp. The
-// TLS path is protected by releasing the api keep-alive before the accounts
-// handshake (the measured failure was largest=19,444 with that session live).
+// heap thresholds
 constexpr uint32_t kLowFreeBytes = 32768;
 constexpr uint32_t kLowLargestBytes = 16384;
 constexpr uint32_t kRecoverFreeBytes = 40960;
@@ -26,18 +23,18 @@ constexpr uint32_t kSampleMs = 250;
 
 void LogService::begin(unsigned long baud) {
   (void)baud;
-  // no serial output: the host reads the in-memory log over HTTP instead
+  // starts the logger
   begun_ = true;
   ensureBuffers();
 
-  // restore the persisted stream mask; default to errors only
+  // restores the stream mask
   prefs_ok_ = prefs_.begin("log", false);
   if (prefs_ok_) {
     mask_ = prefs_.getUChar("mask", mask_) & 0x0F;
   }
 }
 
-// one static arena backs the live buffer, both caches and the rate history
+// allocates the static arena
 bool LogService::ensureBuffers() {
   if (arena_ != nullptr) {
     return true;
@@ -62,8 +59,7 @@ bool LogService::ensureBuffers() {
   return true;
 }
 
-// the arena is static, so there is no heap to give back and no reason to
-// shrink the window: keep it full so a poller can capture every line
+// keeps the window full
 void LogService::releaseMemory() {
   StateGuard guard(__FILE__, __LINE__);
   limit_ = kLiveSize;
@@ -96,7 +92,7 @@ void LogService::setMask(uint8_t mask) {
   }
 }
 
-// one-letter level used in every log line
+// maps the level letter
 char LogService::levelChar(LogLevel level) {
   switch (level) {
     case LogLevel::Debug:
@@ -111,8 +107,7 @@ char LogService::levelChar(LogLevel level) {
   return 'I';
 }
 
-// report whether throttling is active, with hysteresis on the real heap and
-// a debug override for deterministic policy tests
+// reports low-memory state
 bool LogService::lowMemoryMode() const {
   if (forced_low_) {
     low_state_ = true;
@@ -142,7 +137,7 @@ void LogService::setLowMemoryOverride(bool on) {
     low_state_ = true;
     return;
   }
-  // release the override against the real enter floor
+  // resets against the real heap
   const uint32_t free_now = static_cast<uint32_t>(ESP.getFreeHeap());
   const uint32_t largest_now = static_cast<uint32_t>(
       heap_caps_get_largest_free_block(MALLOC_CAP_8BIT));
@@ -153,19 +148,19 @@ void LogService::setLowMemoryOverride(bool on) {
   low_state_ = free_now < kLowFreeBytes || largest_now < kLowLargestBytes;
 }
 
-// format one line and decide whether to cache, stream and mirror it
+// formats and routes one line
 void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
                        va_list ap) {
   StateGuard guard(__FILE__, __LINE__);
   char msg[160];
   vsnprintf(msg, sizeof(msg), fmt, ap);
 
-  // low-memory policy is silent; DEBUG/INFO are dropped at the source
+  // applies low-memory policy
   const bool low_now = lowMemoryMode();
   if (low_now && (level == LogLevel::Debug || level == LogLevel::Info)) {
     return;
   }
-  // shrink the live window first under pressure; the 10+10 cache is untouched
+  // shrinks the live window
   if (arena_ != nullptr) {
     limit_ = low_now ? kLiveLowSize : kLiveSize;
     if (len_ > limit_) {
@@ -183,7 +178,7 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
       }
     }
 
-    // remove repeated identical lines; the first line of any repeat is shown
+    // drops repeated lines
     const uint32_t now = millis();
     for (uint8_t i = 0; i < kRateSlots; ++i) {
       const RateEntry& entry = rate_[i];
@@ -224,7 +219,7 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   line[used++] = '\n';
   line[used] = '\0';
 
-  // WARN/ERROR are cached even when the selected level hides them
+  // caches warn and error
   if (arena_ != nullptr) {
     if (level == LogLevel::Warn) {
       appendCache(warn_cache_, warn_count_, warn_next_, seq, line, used);
@@ -233,7 +228,7 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
     }
   }
 
-  // stream and mirror only the message types selected by the mask
+  // streams selected levels
   if ((mask_ & typeBit(level)) == 0) {
     return;
   }
@@ -242,7 +237,6 @@ void LogService::vlogf(LogLevel level, const char* tag, const char* fmt,
   }
 }
 
-// level-specific wrappers
 void LogService::logf(LogLevel level, const char* tag, const char* fmt, ...) {
   va_list ap;
   va_start(ap, fmt);
@@ -278,7 +272,7 @@ void LogService::error(const char* tag, const char* fmt, ...) {
   va_end(ap);
 }
 
-// append to the live buffer, dropping whole lines when it is full
+// appends to the live buffer
 void LogService::appendLive(const char* line, size_t len) {
   if (live_ == nullptr) {
     return;
@@ -291,7 +285,7 @@ void LogService::appendLive(const char* line, size_t len) {
     live_[(start_ + len_) % kLiveSize] = line[i];
     ++len_;
   }
-  // advance to the next line boundary so a partial line is never parsed
+  // trims to a line boundary
   if (len_ == limit_) {
     while (len_ > 0 && live_[start_] != '\n') {
       start_ = (start_ + 1) % kLiveSize;
@@ -304,7 +298,7 @@ void LogService::appendLive(const char* line, size_t len) {
   }
 }
 
-// store one WARN or ERROR line, absent its newline
+// stores one cached line
 void LogService::appendCache(CachedLine* cache, uint8_t& count,
                              uint8_t& next, uint32_t seq, const char* line,
                              size_t len) {
@@ -327,7 +321,6 @@ void LogService::appendCache(CachedLine* cache, uint8_t& count,
   next = static_cast<uint8_t>((next + 1) % kCacheCount);
 }
 
-// escape a line for json output
 void LogService::appendJsonEscaped(String& out, const char* s, size_t len) {
   for (size_t i = 0; i < len; ++i) {
     unsigned char c = static_cast<unsigned char>(s[i]);
@@ -360,11 +353,10 @@ void LogService::appendJsonEscaped(String& out, const char* s, size_t len) {
   }
 }
 
-// build the log json with a sequence filter
 String LogService::json(uint32_t since) const {
   StateGuard guard(__FILE__, __LINE__);
   String out;
-  // under pressure the log arena is released; report an empty, valid payload
+  // returns an empty payload
   if (arena_ == nullptr) {
     out.reserve(128);
     out += "{\"lines\":[],\"next\":";
@@ -377,8 +369,7 @@ String LogService::json(uint32_t since) const {
     return out;
   }
 
-  // since == 0 seeds both caches; the page applies the per-type toggles so a
-  // cached warning can appear immediately when Warning is switched on
+  // seeds both caches
   if (since == 0) {
     out.reserve(2 * kCacheCount * kCacheLine + 160);
     out += "{\"lines\":[";
@@ -390,7 +381,7 @@ String LogService::json(uint32_t since) const {
     for (uint8_t i = 0; i < error_count_; ++i) {
       entries[count++] = &error_cache_[i];
     }
-    // order the seeded lines by sequence so the page shows them in time order
+    // sorts seeded lines
     for (size_t i = 1; i < count; ++i) {
       const CachedLine* key = entries[i];
       size_t j = i;
@@ -426,7 +417,7 @@ String LogService::json(uint32_t since) const {
     return out;
   }
 
-  // live window: find the oldest sequence so a gap can be reported
+  // finds the oldest sequence
   uint32_t oldest = 0;
   bool have_oldest = false;
   {

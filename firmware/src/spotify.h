@@ -16,7 +16,6 @@
 class LogService;
 
 
-// a spotify connect device from the web api
 struct SpotifyDeviceInfo {
   String id;
   String name;
@@ -28,7 +27,6 @@ struct SpotifyDeviceInfo {
 
 
 
-// current playback state for the active device
 struct SpotifyPlayerState {
   bool valid = false;
   bool playing = false;
@@ -44,7 +42,6 @@ struct SpotifyPlayerState {
   String repeat;  
 };
 
-// work items handled by the spotify worker
 enum class SpotifyOp : uint8_t {
   None = 0,
   FetchDevices,
@@ -64,27 +61,26 @@ enum class SpotifyOp : uint8_t {
   Authorize,
 };
 
-// outcome of a completed spotify operation
 struct SpotifyResult {
   SpotifyOp op = SpotifyOp::None;
   bool ok = false;
-  // true when the last request in this operation reached the server
+  // true when the server answered
   bool transport = false;
-  // true when this operation actually attempted a network request
+  // true when a request was attempted
   bool attempted = false;
   int status = 0;
   int retry_after = 0;
-  // wall time spent in the worker for this operation
+  // worker time for the operation
   uint32_t duration_ms = 0;
-  // temporary timing: queue wait and the moment the worker finished
+  // queue wait and finish time
   uint32_t queue_ms = 0;
   uint32_t ready_ms = 0;
-  // generation of the authorize request this result belongs to
+  // authorize request generation
   uint32_t seq = 0;
   String error;
   std::vector<SpotifyDeviceInfo> devices;
   SpotifyPlayerState player;
-  // context uri a FetchPlaylistName result belongs to
+  // playlist context uri
   String context_uri;
   String account;
   String display_name;
@@ -104,19 +100,18 @@ struct SpotifyResult {
 
 
 
-// background client that serializes spotify api calls
+// serializes spotify api calls
 class SpotifyClient {
  public:
   void begin(LogService& log);
 
-  // the owner loop can hand the MQTT bridge's publish buffer back to the
-  // system while a Spotify TLS handshake is tight on contiguous memory
+  // releases memory before a handshake
   using MemoryReleaseHook = bool (*)(uint32_t wait_ms, void* ctx);
   void setMemoryReleaseHook(MemoryReleaseHook hook, void* ctx) {
     memory_release_hook_ = hook;
     memory_release_ctx_ = ctx;
   }
-  // a rate-limited TLS allocation recovery restart requested by the worker
+  // takes the restart request
   bool takeRestartRequest();
 
   bool configured() const { return configured_; }
@@ -124,13 +119,13 @@ class SpotifyClient {
   bool appCredentialsSet() const;
   bool busy() const;
   bool hasToken() const;
-  // true when any refresh token (user or app) can start a session
+  // checks for a session token
   bool hasSessionToken() const;
   bool authRejected() const;
   bool authPending() const;
-  // true when the last request reached the server over TLS
+  // checks transport health
   bool transportHealthy() const;
-  // set by the owner loop once NTP has produced a wall clock
+  // sets the clock state
   void setTimeSynced(bool synced);
   bool timeSynced() const;
   String lastError() const;
@@ -138,42 +133,36 @@ class SpotifyClient {
 
   uint32_t workerStackFree() const;
   uint32_t workerStackSize() const { return 12672; }
-  // debug: whether a TLS session is currently held on the heap
+  // checks the api tls state
   bool apiTlsConnected() { return api_client_.connected() != 0; }
   bool accountsTlsConnected() { return accounts_client_.connected() != 0; }
-  // last worker operation duration and cancelled periodic polls
   uint32_t lastOpMs() const { return last_op_ms_; }
   uint32_t pollsCancelled() const { return polls_cancelled_; }
-  // supervisor hooks: true when a job has exceeded its bounded run time
+  // checks for a stalled job
   bool workerStalled(uint32_t now_ms) const;
   bool workerRecover(const char* reason);
-  // ask the worker (never the caller) to release TLS clients, HTTP buffers
-  // and DNS caches under memory pressure
+  // requests a cache drop
   void requestDropCaches();
   bool cachesDropped() const { return caches_dropped_; }
-  // ask the worker to drop a queued periodic poll for a user command
+  // cancels a queued poll
   void cancelPendingPoll() { cancel_poll_ = true; }
 
   bool loadCredentials();
   
   
-  // persist app credentials and a refresh token
   bool saveCredentials(const String& client_id, const String& client_secret,
                        const String& refresh_token, String& error);
 
   
-  // build json for the config and state endpoints
   String configJson() const;
   String stateJson() const;
 
   
   
-  // queue read and test operations
   bool startFetchDevices();
   bool startFetchPlayer();
   bool startFetchPlaylistName(const String& context_uri);
   bool startTest();
-  // queue player commands
   bool startTransfer(const String& device_id, bool play);
   bool startPlayContext(const String& device_id, const String& context_uri);
   bool startPlayContextAt(const String& device_id, const String& context_uri,
@@ -190,15 +179,12 @@ class SpotifyClient {
 
 
 
-  // queue an authorization code exchange
   bool startAuthorize(const String& code, const String& verifier,
                       const String& redirect_uri);
-  // collect a finished result without blocking
   bool takeAuthorizationResult(SpotifyResult& out, uint32_t timeout_ms);
   bool takeResult(SpotifyResult& out);
 
-  // build json for the config and state endpoints  
-  // login callback redirect
+  // login redirect uri
   static constexpr const char* kRedirectUri =
       "https://wandrade.github.io/jukify/spotify-callback.html";
   bool beginAuthorization(const String& device_url, String& url, String& error);
@@ -208,32 +194,27 @@ class SpotifyClient {
   void clearAuthorization();
   
   
-  // switch the refresh token used for sessions
+  // sets the active token
   void setActiveRefreshToken(const String& token, const String& label);
 
   
-  // debug helpers for auth and network failures
   void debugExpireToken();
   void debugForceRateLimit(int seconds);
-  // synthetic server error for the 5xx fault test (one request)
+  // forces a server error
   void debugForceServerError(int code);
-  // fault test: hold the next job past the supervisor stall bound
+  // forces a worker stall
   void debugForceWorkerStall(uint32_t ms);
   bool debugSetHostIp(const String& host, const String& ip);
   void resetAuthFailure();
 
  private:
-  // refresh, retry and dns cache intervals
   static constexpr uint32_t kEarlyRefreshMs = 60000;
   static constexpr uint32_t kAuthRetryMs = 60000;
   static constexpr uint32_t kNetworkRetryMs = 30000;
   static constexpr uint32_t kHostCacheMs = 600000;
-  // release the api keep-alive only after a long idle gap: keeping one session
-  // across the playing poll interval avoids repeated TLS handshakes that
-  // fragment the largest free block. A token refresh releases it explicitly.
+  // api idle close interval
   static constexpr uint32_t kApiIdleCloseMs = 10000;
 
-  // raw http result
   struct Result {
     bool transport = false;
     bool attempted = false;
@@ -243,7 +224,6 @@ class SpotifyClient {
     String error;
   };
 
-  // queued operation with its arguments
   struct Job {
     SpotifyOp op = SpotifyOp::None;
     String a;
@@ -254,12 +234,10 @@ class SpotifyClient {
     uint32_t seq = 0;
     uint32_t queued_ms = 0;
 
-    // jobs are allocated with malloc plus placement construction; the
-    // matching delete frees with free()
+    // frees job storage
     static void operator delete(void* ptr) noexcept { free(ptr); }
   };
 
-  // status snapshot published to the ui
   struct Snapshot {
     bool configured = false;
     String client_mask;
@@ -285,54 +263,46 @@ class SpotifyClient {
     bool scopes_known = false;
   };
 
-  // cached dns entry for a spotify host
   struct HostCache {
     bool valid = false;
     IPAddress ip;
     uint32_t resolved_ms = 0;
   };
 
-  // single state lock helpers (recursive)
+  // recursive state lock helpers
   void lockState() const;
   void unlockState() const;
 
-  // worker task and job execution
   static void workerThunk(void* arg);
   void applyCachesDrop();
-  // release both TLS clients and HTTP header buffers so the accounts
-  // handshake gets a contiguous allocation
+  // releases both transports
   void releaseTransports(const char* reason);
   void workerLoop();
   void executeJob(const Job& job, SpotifyResult& result);
   void publishSnapshot();
   Snapshot snapshotCopy() const;
-  // queue a job for the worker
   bool enqueue(SpotifyOp op, const String& a = String(),
                const String& b = String(), int number = 0, bool flag = false,
                uint32_t seq = 0, const String& c = String());
 
-  // tls and http plumbing
   Result doRequest(const String& host, WiFiClientSecure& client,
                    const char* method, const String& path,
                    const String& body, const char* content_type,
                    const char* bearer, const char* basic, bool retry_401);
   bool connectHost(WiFiClientSecure& client, const String& host, HostCache& cache,
                    String& error);
-  // token lifecycle
   bool refreshToken(String& error);
   bool parseTokenResponse(const String& body, String& error);
   bool ensureToken(String& error);
   void invalidateToken(const char* reason);
-  // record granted scopes without ever substituting the requested set
+  // stores granted scopes
   void applyGrantedScopes(const String* granted);
-  // authenticated api request
   Result request(const char* method, const String& path,
                  const String& body = String(),
                  const char* content_type = "application/json");
   bool commandOk(const Result& result, String& error);
   void setError(const String& error);
 
-  // operation implementations
   bool test(String& error, String& account, String& scopes);
   bool authorize(const String& code, const String& verifier,
                  const String& redirect_uri, SpotifyResult& out);
@@ -341,7 +311,7 @@ class SpotifyClient {
   bool fetchPlaylistName(const String& context_uri, String& name,
                          String& error);
   void releaseMqttForHandshake(uint32_t wait_ms);
-  // rate-limited free/largest evidence for allocation-sensitive paths
+  // logs heap evidence
   void logHeapEvidence(const char* label);
   void scheduleTlsRestart(const char* reason);
   bool connectWithRecovery(WiFiClientSecure& client, const String& host,
@@ -358,47 +328,41 @@ class SpotifyClient {
   bool setShuffle(const String& device_id, bool on, String& error);
   bool setRepeat(const String& device_id, const String& state, String& error);
 
-  // encoding and formatting helpers
   static String urlEncode(const String& value);
   static String base64Encode(const String& value);
   static String jsonQuote(const String& value);
   static void appendEscaped(String& out, const String& value);
   static String maskId(const String& value);
 
-  // service state
   LogService* log_ = nullptr;
   bool begun_ = false;
   volatile bool configured_ = false;
   bool insecure_warned_ = false;
 
-  // nvs storage for credentials
   Preferences prefs_;
   bool nvs_open_ = false;
-  // TLS allocation recovery and MQTT buffer release
   MemoryReleaseHook memory_release_hook_ = nullptr;
   void* memory_release_ctx_ = nullptr;
   volatile bool restart_requested_ = false;
   bool tls_restart_scheduled_ = false;
 
-  // stored credentials and active token (guarded by state_mutex_)
+  // credentials and tokens
   String client_id_;
   String client_secret_;
   String refresh_token_;
   String active_refresh_token_;
   String access_token_;
   String scopes_;
-  // scopes_ is only meaningful when the server actually reported a grant
+  // true when scopes were reported
   bool scopes_known_ = false;
   String account_;
   String last_error_;
-  // token lifetime and retry state
   uint32_t expires_at_ms_ = 0;
   uint32_t token_retry_at_ms_ = 0;
   bool auth_failed_ = false;
   bool auth_rejected_ = false;
   bool auth_pending_ = false;
   uint32_t auth_generation_ = 0;
-  // request and failure counters
   uint32_t token_refreshes_ = 0;
   uint32_t requests_ = 0;
   uint32_t failures_ = 0;
@@ -420,11 +384,10 @@ class SpotifyClient {
   volatile bool drop_caches_requested_ = false;
   volatile bool caches_dropped_ = false;
   volatile uint32_t debug_stall_job_ms_ = 0;
-  // supervisor heartbeat: a job that runs past the bound is treated as stalled
+  // job heartbeat
   volatile uint32_t job_started_ms_ = 0;
   volatile bool job_active_ = false;
 
-  // tls clients and host caches
   WiFiClientSecure api_client_;
   WiFiClientSecure accounts_client_;
 
@@ -435,13 +398,12 @@ class SpotifyClient {
   HostCache accounts_cache_;
 
 
-  // worker queue and shared result state
   QueueHandle_t queue_ = nullptr;
   SemaphoreHandle_t state_mutex_ = nullptr;
   SemaphoreHandle_t auth_sem_ = nullptr;
   TaskHandle_t worker_ = nullptr;
   volatile bool busy_ = false;
-  // periodic polls can be dropped when a user command is waiting
+  // cancels a queued poll
   volatile bool cancel_poll_ = false;
   volatile uint32_t last_op_ms_ = 0;
   volatile uint32_t polls_cancelled_ = 0;

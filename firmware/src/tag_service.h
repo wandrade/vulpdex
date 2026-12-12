@@ -14,12 +14,10 @@ class SlotStore;
 
 class TagService {
  public:
-  // wire up the services
   void begin(LogService& log, ReaderService& reader, SlotStore& slots,
              NotificationService& notifications);
 
   
-  // attach the led feedback
   void setLedService(LedService* led) { led_ = led; }
 
   void loop();
@@ -27,7 +25,6 @@ class TagService {
   
   void onSighted(const String& uid);
 
-  // activity counters
   uint32_t adds() const { return adds_; }
   uint32_t rejects() const { return rejects_; }
   uint32_t verifiesFailed() const { return verify_failed_; }
@@ -36,7 +33,7 @@ class TagService {
   bool pendingVerify() const;
 
  private:
-  // a write waiting for readback
+  // pending write
   struct Pending {
     bool active = false;
     String uid;
@@ -44,14 +41,12 @@ class TagService {
     uint32_t due = 0;
   };
 
-  // service references
   LogService* log_ = nullptr;
   ReaderService* reader_ = nullptr;
   SlotStore* slots_ = nullptr;
   NotificationService* notifications_ = nullptr;
   LedService* led_ = nullptr;
 
-  // tag state and counters
   bool startup_done_ = false;
   String last_started_tag_;
   Pending pending_[2];

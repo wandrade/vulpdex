@@ -21,12 +21,10 @@
 
 namespace {
 
-// panel size and animation timing
 constexpr uint8_t kDisplayAddress = 0x3C;
 constexpr int kWidth = 128;
 constexpr int kHeight = 64;
 constexpr uint32_t kRefreshMs = 250;
-// on-demand renders coalesce to about one frame per 35 ms
 constexpr uint32_t kCoalesceMs = 35;
 constexpr int kDividerY = 41;
 constexpr int kIconY = 44;
@@ -34,12 +32,6 @@ constexpr int kCartridgeX = 6;
 constexpr uint32_t kSlideMs = 300;
 constexpr int kSlidePx = 20;
 
-
-
-
-
-
-// font handles for the different rows
 const uint8_t* const kFont10 = u8g2_font_6x10_tf;
 const uint8_t* const kFont9 = u8g2_font_5x8_tf;
 const uint8_t* const kFont8 = u8g2_font_5x8_tf;
@@ -50,14 +42,12 @@ const uint8_t* const kFont15B = u8g2_font_9x15B_tf;
 
 U8G2_SSD1306_128X64_NONAME_F_HW_I2C g_display(U8G2_R0, U8X8_PIN_NONE);
 
-// read one bit from a packed icon
 bool mdiPixel(const uint8_t* icon, int x, int y) {
   const uint8_t value =
       pgm_read_byte(icon + y * kMdiIconStride + (x >> 3));
   return (value & (0x80 >> (x & 7))) != 0;
 }
 
-// draw a full size icon
 void drawMdiIconAt(int x, int y, const uint8_t* icon) {
   for (uint8_t row = 0; row < kMdiIconHeight; ++row) {
     for (uint8_t col = 0; col < kMdiIconWidth; ++col) {
@@ -68,12 +58,10 @@ void drawMdiIconAt(int x, int y, const uint8_t* icon) {
   }
 }
 
-// check whether a deadline is still pending
 bool deadlineActive(uint32_t now, uint32_t until) {
   return until != 0 && static_cast<int32_t>(now - until) < 0;
 }
 
-// find the next utf8 glyph boundary
 size_t utf8Next(const String& text, size_t index) {
   if (index >= text.length()) {
     return text.length();
@@ -92,7 +80,6 @@ String twoDigit(int value) {
   return String(buffer);
 }
 
-// append a json-escaped string
 void appendEscaped(String& out, const String& value) {
   for (size_t i = 0; i < value.length(); ++i) {
     char c = value[i];
@@ -119,7 +106,7 @@ void appendEscaped(String& out, const String& value) {
   }
 }
 
-// state names used by logs and the mirror
+// state names
 const char* kStateNames[] = {
     "provisioning", "connecting", "user_menu",   "device_menu",
     "rejection",    "warning",    "brightness",  "volume",
@@ -129,7 +116,6 @@ const char* kStateNames[] = {
 
 }  
 
-// look up the name for a state
 const char* DisplayService::stateName(State state) {
   const int index = static_cast<int>(state);
   if (index < 0 || index >= kStateCount) {
@@ -138,7 +124,6 @@ const char* DisplayService::stateName(State state) {
   return kStateNames[index];
 }
 
-// parse a state name
 bool DisplayService::stateFromName(const String& name, State& out) {
   for (int i = 0; i < kStateCount; ++i) {
     if (name == kStateNames[i]) {
@@ -149,7 +134,6 @@ bool DisplayService::stateFromName(const String& name, State& out) {
   return false;
 }
 
-// connect the services and start the panel
 void DisplayService::begin(LogService& log, const Identity& identity,
                            ConfigStore& config, NetworkService& network,
                            SlotStore& slots, Registries& registries,
@@ -170,16 +154,13 @@ void DisplayService::begin(LogService& log, const Identity& identity,
   log.info("DISP", "I2C SDA=GPIO4 SCL=GPIO5 400 kHz, SSD1306 0x%02X",
            kDisplayAddress);
 
-  // open the i2c bus
   if (!Wire.begin(4, 5, 400000)) {
     log.error("DISP", "Wire.begin(4,5,400000) failed");
   }
   Wire.setClock(400000);
 
-  // probe the bus for the panel
   scanBus();
 
-  // bring up the display when found
   if (i2c_found_) {
     g_display.setI2CAddress(kDisplayAddress << 1);
     g_display.setBusClock(400000);
@@ -200,14 +181,11 @@ void DisplayService::begin(LogService& log, const Identity& identity,
               kDisplayAddress);
   }
 
-  // start the refresh clock
   last_refresh_ms_ = millis();
 }
 
-// scan the i2c bus
 void DisplayService::scanBus() {
   String found;
-  // probe each address
   for (uint8_t address = 1; address < 127; ++address) {
     Wire.beginTransmission(address);
     if (Wire.endTransmission() == 0) {
@@ -229,10 +207,9 @@ void DisplayService::scanBus() {
   }
 }
 
-// periodic display update
 void DisplayService::loop() {
   const uint32_t now = millis();
-  // never allocate a frame when the heap is critical; keep the last frame
+  // checks heap headroom
   if (ESP.getFreeHeap() < 8192 || ESP.getMaxAllocHeap() < 2048) {
     return;
   }
@@ -240,7 +217,7 @@ void DisplayService::loop() {
   uint32_t publish_ms = 0;
   bool requested = false;
   {
-    // decide under the lock, but do not draw here
+    // decides under the lock
     StateGuard guard(__FILE__, __LINE__);
     updateSplashTrigger();
     requested =
@@ -250,7 +227,7 @@ void DisplayService::loop() {
     if (!requested && !periodic && !changed) {
       return;
     }
-    // coalesce on-demand requests to about one frame per 35 ms
+    // limits on-demand frame rate
     if (!periodic && (now - last_refresh_ms_) < kCoalesceMs) {
       refresh_requested_.store(true, std::memory_order_relaxed);
       return;
@@ -262,24 +239,24 @@ void DisplayService::loop() {
       last_ondemand_ms_ = now;
     }
     last_refresh_ms_ = now;
-    // snapshot everything the frame needs while the lock is held
+    // captures frame inputs
     captureInputs(now);
     rev_at_capture = inputs_.reader_revision;
     publish_ms = inputs_.reader_change_ms;
   }
-  // draw from the snapshot outside the state lock
+  // draws from the snapshot
   render(now);
   ++renders_;
-  // publish the mirror fields and framebuffer under a short lock
+  // publishes the frame
   {
     StateGuard guard(__FILE__, __LINE__);
     publishFrame();
   }
-  // flush the completed buffer outside the lock
+  // flushes the buffer
   if (ready_) {
     g_display.sendBuffer();
   }
-  // temporary timing: how long a requested change took to reach the panel
+  // logs frame latency
   if (requested && refresh_request_ms_.load(std::memory_order_relaxed) != 0) {
     const uint32_t frame_ms =
         millis() - refresh_request_ms_.load(std::memory_order_relaxed);
@@ -287,7 +264,7 @@ void DisplayService::loop() {
     log_->info("DISP", "frame %lu ms",
                static_cast<unsigned long>(frame_ms));
   }
-  // record how long the tag change took to become visible
+  // records tag latency
   if (rev_at_capture != measured_rev_) {
     const uint32_t age = millis() - publish_ms;
     StateGuard guard(__FILE__, __LINE__);
@@ -299,7 +276,7 @@ void DisplayService::loop() {
   }
 }
 
-// detect a revision or link change that needs an immediate frame
+// checks for immediate changes
 bool DisplayService::pollChanges(uint32_t now) {
   (void)now;
   if (reader_->revision() != last_seen_reader_rev_) {
@@ -320,7 +297,7 @@ bool DisplayService::pollChanges(uint32_t now) {
   return linkSignatureChanged();
 }
 
-// compare the link flags without consuming the change
+// compares link flags
 bool DisplayService::linkSignatureChanged() {
   const bool sig[4] = {network_->connected(), network_->everConnected(),
                        network_->portalOpen(), linkDown()};
@@ -332,7 +309,7 @@ bool DisplayService::linkSignatureChanged() {
   return false;
 }
 
-// snapshot cross-task inputs while the state lock is held
+// captures cross-task inputs
 void DisplayService::captureInputs(uint32_t now) {
   (void)now;
   RenderInputs& in = inputs_;
@@ -413,14 +390,19 @@ void DisplayService::captureInputs(uint32_t now) {
 
   const DeviceConfig cfg = config_->config();
   in.led_brightness = cfg.led_brightness;
-  in.stored_volume = cfg.storedVolumeLevel();
+  in.stored_volume = cfg.stored_volume;
+  if (in.stored_volume < 1) {
+    in.stored_volume = 1;
+  } else if (in.stored_volume > 100) {
+    in.stored_volume = 100;
+  }
   in.show_cartridge_line = cfg.show_cartridge_line;
   in.repeat = cfg.repeat;
 
   in.reader_revision = reader_->revision();
   in.reader_change_ms = reader_->lastChangeMs();
 
-  // mark every observed change as consumed by this frame
+  // marks changes consumed
   last_seen_reader_rev_ = reader_->revision();
   last_seen_slots_rev_ = slots_->revision();
   last_seen_selections_rev_ = selections_->revision();
@@ -432,7 +414,6 @@ void DisplayService::captureInputs(uint32_t now) {
   last_link_sig_[3] = in.link_down;
 }
 
-// publish render outputs and the framebuffer for the mirror
 void DisplayService::publishFrame() {
   MirrorFrame& out = mirror_;
   out.state = state_;
@@ -493,7 +474,6 @@ void DisplayService::publishFrame() {
   }
 }
 
-// show the splash once the network is ready
 void DisplayService::updateSplashTrigger() {
   if (splash_shown_) {
     return;
@@ -501,7 +481,6 @@ void DisplayService::updateSplashTrigger() {
   if (!network_->connected() || !network_->timeSynced()) {
     return;
   }
-  // hold the splash for a few seconds
   splash_shown_ = true;
   splash_until_ = millis() + 4000;
   requestRefresh();
@@ -510,11 +489,10 @@ void DisplayService::updateSplashTrigger() {
              static_cast<unsigned long>(millis()));
 }
 
-// choose which screen has priority from the captured inputs
+// resolves the active screen
 DisplayService::State DisplayService::resolveState(const RenderInputs& in,
                                                    const char** reason) const {
   const uint32_t now = millis();
-  // collect the active states
   bool active[kStateCount] = {false};
 
   active[static_cast<int>(State::Provisioning)] = in.network_portal_open;
@@ -523,12 +501,11 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   active[static_cast<int>(State::UserMenu)] = in.menu_open && !in.menu_device;
   active[static_cast<int>(State::DeviceMenu)] = in.menu_open && in.menu_device;
 
-  // merge real and debug rejection deadlines
+  // merges rejection deadlines
   uint32_t reject_until = in.reject_until;
   if (static_cast<int32_t>(in.debug_reject_until - reject_until) > 0) {
     reject_until = in.debug_reject_until;
   }
-  // service and timer driven states
   active[static_cast<int>(State::Rejection)] = deadlineActive(now, reject_until);
   active[static_cast<int>(State::Warning)] = deadlineActive(now, in.warning_until);
   active[static_cast<int>(State::Brightness)] =
@@ -541,15 +518,14 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   active[static_cast<int>(State::Status)] = true;
   active[static_cast<int>(State::Lockout)] = in.lockout_kind != 0;
 
-  // debug overrides force states on
+  // applies debug states
   for (int i = 0; i < kStateCount; ++i) {
     if (deadlineActive(now, in.debug_state_until[i])) {
       active[i] = true;
     }
   }
 
-  // the lockout screen outranks menus, warnings and every timed overlay, but
-  // never hides provisioning or the initial connection screen
+  // lockout takes priority
   if (active[static_cast<int>(State::Lockout)] &&
       !active[static_cast<int>(State::Provisioning)] &&
       !active[static_cast<int>(State::Connecting)]) {
@@ -559,7 +535,7 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
     return State::Lockout;
   }
 
-  // a manual Random+Repeat splash outranks menus and other timed screens
+  // manual splash takes priority
   if (deadlineActive(now, in.manual_splash_until)) {
     if (reason != nullptr) {
       *reason = "splash";
@@ -568,7 +544,6 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
   }
 
   for (int i = 0; i < kStateCount; ++i) {
-    // return the first active state
     if (active[i]) {
       if (reason != nullptr) {
         *reason = kStateNames[i];
@@ -584,16 +559,13 @@ DisplayService::State DisplayService::resolveState(const RenderInputs& in,
 
 bool DisplayService::linkDown() const {
   StateGuard guard(__FILE__, __LINE__);
-  // wifi dropped after a connection
   if (!network_->connected() && network_->everConnected()) {
     return true;
   }
-  // debug override
   if (debug_link_down_) {
     return true;
   }
-  // a Spotify outage never maps to the link-down screen; the status screen
-  // stays visible and the Wi-Fi/link state is the only spinner trigger
+  // excludes spotify outages
   return false;
 }
 
@@ -604,7 +576,6 @@ void DisplayService::setDebugLinkDown(bool down) {
   log_->debug("DISP", "debug link-down %s", down ? "on" : "off");
 }
 
-// track spotify reachability with a timer
 void DisplayService::setSpotifyUnreachable(bool unreachable,
                                            bool token_present) {
   StateGuard guard(__FILE__, __LINE__);
@@ -621,28 +592,25 @@ void DisplayService::setSpotifyUnreachable(bool unreachable,
              unreachable ? "yes" : "no", token_present ? "yes" : "no");
 }
 
-// fake an older spotify outage
 void DisplayService::backdateSpotifyUnreachable(uint32_t seconds) {
   StateGuard guard(__FILE__, __LINE__);
   if (!spotify_unreachable_) {
     return;
   }
-  // push the start past the link down threshold
+  // backdates the outage start
   spotify_unreachable_since_ = millis() - (60000UL + seconds * 1000UL);
   requestRefresh();
   log_->debug("DISP", "debug spotify unreachable backdated %lu s",
              static_cast<unsigned long>(seconds));
 }
 
-// force timed debug states
 void DisplayService::debugActivate(State state, uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
   const int index = static_cast<int>(state);
-  // ignore unknown states
   if (index < 0 || index >= kStateCount) {
     return;
   }
-  // keep debug states from expiring at once
+  // sets a debug duration
   if (duration_ms == 0) {
     duration_ms = 1;
   }
@@ -652,7 +620,6 @@ void DisplayService::debugActivate(State state, uint32_t duration_ms) {
              static_cast<unsigned long>(duration_ms));
 }
 
-// clear every debug state
 void DisplayService::debugClearStates() {
   StateGuard guard(__FILE__, __LINE__);
   for (int i = 0; i < kStateCount; ++i) {
@@ -719,14 +686,13 @@ void DisplayService::debugSetTrayVisible(bool visible) {
   log_->debug("DISP", "debug tray %s", visible ? "on" : "off");
 }
 
-// store the random pick for the status line
 void DisplayService::setRandomPick(const String& text) {
   StateGuard guard(__FILE__, __LINE__);
   random_pick_ = text;
   requestRefresh();
 }
 
-// status line setters shared with playback and the tag tasks
+// status line setters
 void DisplayService::setNowPlaying(const String& text) {
   StateGuard guard(__FILE__, __LINE__);
   now_playing_ = text;
@@ -742,7 +708,7 @@ void DisplayService::setCommandStatus(const String& text) {
   requestRefresh();
 }
 
-// full-screen reader lockout; both text parts are fixed for this entry
+// sets the lockout screen
 void DisplayService::setLockout(uint8_t kind, const String& line1,
                                 const String& line2) {
   StateGuard guard(__FILE__, __LINE__);
@@ -809,7 +775,7 @@ void DisplayService::setActivePlaybackDevice(const String& name, bool differs) {
   requestRefresh();
 }
 
-// menu getters read by the button and debug paths
+// menu getters
 bool DisplayService::menuOpen() const {
   StateGuard guard(__FILE__, __LINE__);
   return menu_open_;
@@ -822,19 +788,17 @@ bool DisplayService::menuIsDevice() const {
 
 void DisplayService::showWarning(int code, bool force) {
   StateGuard guard(__FILE__, __LINE__);
-  // ignore unknown warning codes
   if (code < 0 || code > 1) {
     return;
   }
   const uint32_t now = millis();
-  // rate limit repeats unless forced
+  // rate limits warnings
   if (!force && warning_seen_[code] &&
       now - warning_last_ms_[code] < 30000UL) {
     log_->debug("DISP", "warning %d suppressed (%lu ms since last)", code,
                static_cast<unsigned long>(now - warning_last_ms_[code]));
     return;
   }
-  // arm the warning timer
   warning_code_ = static_cast<uint8_t>(code);
   warning_until_ = now + 4000;
   warning_seen_[code] = true;
@@ -862,7 +826,6 @@ void DisplayService::showBrightness(uint32_t duration_ms) {
   requestRefresh();
 }
 
-// show the LED on/off confirmation for a short time
 void DisplayService::showLedState(bool on, uint8_t brightness,
                                   uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
@@ -876,19 +839,17 @@ void DisplayService::showLedState(bool on, uint8_t brightness,
               static_cast<unsigned long>(duration_ms));
 }
 
-// track manual volume ramping
 void DisplayService::setVolumeRampActive(bool active) {
   StateGuard guard(__FILE__, __LINE__);
   volume_ramp_ = active;
   requestRefresh();
 }
 
-// show the splash, optionally above the normal screens while a button is held
+// shows the splash
 void DisplayService::showSplash(uint32_t duration_ms) {
   StateGuard guard(__FILE__, __LINE__);
   splash_until_ = millis() + duration_ms;
-  // a manual splash (Play hold) outranks menus; the boot splash does not set
-  // this field and keeps the normal priority
+  // marks a manual splash
   manual_splash_until_ = splash_until_;
   requestRefresh();
 }
@@ -917,7 +878,7 @@ bool DisplayService::openMenu(bool device) {
   if (number > 0) {
     selected = number - 1;
   }
-  // find the first populated entry and whether the saved selection is usable
+  // finds the first populated entry
   bool selected_populated = false;
   for (int i = 0; i < count; ++i) {
     const bool used = device ? registries_->deviceAt(i).used()
@@ -939,8 +900,7 @@ bool DisplayService::openMenu(bool device) {
     return false;
   }
 
-  // center the saved selection when it is populated, otherwise center the first
-  // populated entry; a menu opened without moving stays clean
+  // centers the selection
   menu_index_ = selected_populated ? selected : first;
   menu_start_ = menu_index_;
   menu_dirty_ = false;
@@ -951,7 +911,7 @@ bool DisplayService::openMenu(bool device) {
   return true;
 }
 
-// move one populated entry, without wrapping at either end
+// scrolls the menu
 bool DisplayService::scrollMenu(int direction) {
   StateGuard guard(__FILE__, __LINE__);
   if (!menu_open_ || direction == 0) {
@@ -965,7 +925,7 @@ bool DisplayService::scrollMenu(int direction) {
                         : registries_->userAt(index).used();
   };
 
-  // no current selection: pick the first populated entry in this direction
+  // picks first entry in direction
   if (menu_index_ < 0) {
     const int start = step > 0 ? 0 : count - 1;
     for (int i = start; i >= 0 && i < count; i += step) {
@@ -981,7 +941,7 @@ bool DisplayService::scrollMenu(int direction) {
     return false;
   }
 
-  // step to the next populated entry only; do not wrap
+  // finds the next populated entry
   for (int i = menu_index_ + step; i >= 0 && i < count; i += step) {
     if (!used(i)) {
       continue;
@@ -1000,7 +960,7 @@ bool DisplayService::commitMenu() {
   if (!menu_open_) {
     return false;
   }
-  // close the menu before committing
+  // closes the menu
   const bool device = menu_device_;
   const int index = menu_index_;
   const bool dirty = menu_dirty_;
@@ -1008,12 +968,10 @@ bool DisplayService::commitMenu() {
   menu_dirty_ = false;
   requestRefresh();
   const int count = device ? Registries::kDeviceCount : Registries::kUserCount;
-  // ignore unchanged or invalid selections
   if (!dirty || index < 0 || index >= count) {
     log_->debug("MENU", "%s no commit", device ? "device" : "user");
     return false;
   }
-  // skip empty entries
   const bool used = device ? registries_->deviceAt(index).used()
                            : registries_->userAt(index).used();
   if (!used) {
@@ -1030,7 +988,6 @@ bool DisplayService::commitMenu() {
   return true;
 }
 
-// close the menu without committing
 void DisplayService::closeMenu() {
   StateGuard guard(__FILE__, __LINE__);
   if (menu_open_) {
@@ -1041,7 +998,7 @@ void DisplayService::closeMenu() {
   requestRefresh();
 }
 
-// build the visible menu rows: the selected entry always sits in row 2
+// builds the menu rows
 void DisplayService::buildMenuModel() {
   menu_model_ = MenuModel();
   menu_model_.open = menu_open_;
@@ -1050,7 +1007,7 @@ void DisplayService::buildMenuModel() {
   menu_model_.selected = 0;
   menu_model_.start = menu_start_ >= 0 ? menu_start_ + 1 : 0;
 
-  // fixed row geometry: contrasting fonts and non-overlapping tops
+  // row geometry
   const int row_y[5] = {1, 10, 24, 41, 56};
   const int row_font_px[5] = {7, 13, 15, 13, 7};
   const uint8_t* row_fonts[5] = {kFont7, kFont13, kFont15B, kFont13, kFont7};
@@ -1084,7 +1041,6 @@ void DisplayService::buildMenuModel() {
     return;
   }
 
-  // locate the selected entry in the populated list
   int position = -1;
   for (size_t k = 0; k < populated.size(); ++k) {
     if (populated[k] == menu_index_) {
@@ -1092,15 +1048,13 @@ void DisplayService::buildMenuModel() {
       break;
     }
   }
-  // the open path always selects a populated entry; fall back to the first
-  // entry for display if the state was changed externally
+  // falls back to first entry
   if (position < 0) {
     position = 0;
   }
   menu_model_.selected = populated[position] + 1;
 
-  // row 2 is the fixed center; rows above and below follow the list order and
-  // stay blank past either end
+  // maps entries to rows
   int row_index[5] = {-1, -1, -1, -1, -1};
   row_index[2] = populated[position];
   if (position >= 1) {
@@ -1116,7 +1070,7 @@ void DisplayService::buildMenuModel() {
     row_index[4] = populated[position + 2];
   }
 
-  // fill only the populated rows; empty rows stay completely blank
+  // draws populated rows
   for (int row = 0; row < 5; ++row) {
     const int index = row_index[row];
     if (index < 0) {
@@ -1133,8 +1087,7 @@ void DisplayService::buildMenuModel() {
       const UserRecord& user = registries_->userAt(index);
       out.name = user.label[0] != '\0' ? user.label : user.account;
     }
-    // measure the selector with this row's font so larger digits never clip
-    // or collide with the badge or name
+    // measures the selector
     const int selector_end =
         10 + textWidth(row_fonts[row], twoDigit(out.index));
     out.badge_x = selector_end + 2;
@@ -1143,11 +1096,6 @@ void DisplayService::buildMenuModel() {
   }
 }
 
-
-
-
-
-// measure text in a font
 int DisplayService::textWidth(const uint8_t* font, const String& text) {
   g_display.setFont(font);
   return static_cast<int>(g_display.getUTF8Width(text.c_str()));
@@ -1178,7 +1126,6 @@ String DisplayService::fitText(const String& text, const uint8_t* font,
   return String();
 }
 
-// draw text from its top edge
 void DisplayService::textTop(int x, int top, const uint8_t* font,
                              const String& text) {
   if (text.length() == 0 || x >= kWidth) {
@@ -1201,7 +1148,6 @@ void DisplayService::textTop(int x, int top, const uint8_t* font,
                      text);
 }
 
-// draw centered text
 void DisplayService::textTopCenter(int top, const uint8_t* font,
                                    const String& text) {
   const int width = textWidth(font, text);
@@ -1212,14 +1158,12 @@ void DisplayService::textTopCenter(int top, const uint8_t* font,
   textTop(x, top, font, text);
 }
 
-// draw right aligned text
 void DisplayService::textTopRight(int right, int top, const uint8_t* font,
                                   const String& text) {
   const int width = textWidth(font, text);
   textTop(right - width, top, font, text);
 }
 
-// drop the last utf8 character
 void DisplayService::popUtf8(String& text) {
   if (text.length() == 0) {
     return;
@@ -1231,14 +1175,12 @@ void DisplayService::popUtf8(String& text) {
   text.remove(i);
 }
 
-// measure the offline zz marker
 int DisplayService::zzWidth(int level) {
   const uint8_t* z_font = level == 0 ? kFont10 : kFont9;
   const uint8_t* zz_font = level == 0 ? kFont9 : kFont8;
   return textWidth(z_font, "Z") + 1 + textWidth(zz_font, "z") + 3;
 }
 
-// draw the offline zz marker
 void DisplayService::drawZz(int x, int top, int level) {
   const uint8_t* z_font = level == 0 ? kFont10 : kFont9;
   const uint8_t* zz_font = level == 0 ? kFont9 : kFont8;
@@ -1247,18 +1189,13 @@ void DisplayService::drawZz(int x, int top, int level) {
   drawScrolledString(top + 1, zz_font, "z", x + z_width + 1);
 }
 
-
-
-
-
-// draw text that scrolls horizontally
 void DisplayService::drawScrolledString(int top, const uint8_t* font,
                                         const String& text, int x) {
   if (text.length() == 0 || x >= kWidth) {
     return;
   }
   g_display.setFont(font);
-  // skip glyphs that scrolled off the left edge
+  // skips off-screen glyphs
   size_t index = 0;
   int pen = 0;
   while (index < text.length()) {
@@ -1271,12 +1208,10 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
     pen += width;
     index = next;
   }
-  // nothing left to draw
   if (index >= text.length()) {
     return;
   }
 
-  // draw the visible remainder in one pass
   int draw_x = x + pen;
   g_display.setFont(font);
   const int baseline = top + static_cast<int>(g_display.getAscent());
@@ -1287,7 +1222,7 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
     return;
   }
 
-  // handle a glyph split across the left edge
+  // draws a split glyph
   const size_t next = utf8Next(text, index);
   const String glyph = text.substring(index, next);
   const int glyph_width = textWidth(font, glyph);
@@ -1295,7 +1230,7 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
   const int glyph_height =
       static_cast<int>(g_display.getAscent()) -
       static_cast<int>(g_display.getDescent());
-  // bail out on glyphs too large to shift
+  // rejects oversized glyphs
   if (glyph_width <= 0 || glyph_width > 32 || glyph_height <= 0 ||
       glyph_height > 32) {
     if (draw_x + glyph_width > 0) {
@@ -1308,12 +1243,11 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
 
   
   
-  // capture and redraw the partial glyph
+  // redraws the partial glyph
   g_display.setFont(font);
   g_display.drawUTF8(0, static_cast<u8g2_uint_t>(baseline), glyph.c_str());
   uint8_t bits[32][32];
   uint8_t* buffer = g_display.getBufferPtr();
-  // copy the glyph pixels into a scratch buffer
   for (int row = 0; row < glyph_height; ++row) {
     for (int col = 0; col < glyph_width; ++col) {
       const int py = glyph_top + row;
@@ -1343,7 +1277,6 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
       }
     }
   }
-  // draw the glyph at its shifted position
   for (int row = 0; row < glyph_height; ++row) {
     for (int col = 0; col < glyph_width; ++col) {
       if (!bits[row][col]) {
@@ -1358,7 +1291,6 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
       buffer[index_byte] |= static_cast<uint8_t>(1U << (py & 7));
     }
   }
-  // draw the rest of the string
   if (next < text.length()) {
     g_display.drawUTF8(
         static_cast<u8g2_uint_t>(draw_x + glyph_width),
@@ -1366,13 +1298,7 @@ void DisplayService::drawScrolledString(int top, const uint8_t* font,
   }
 }
 
-
-
-
-
-// render one frame
 void DisplayService::render(uint32_t now) {
-  // resolve which screen to show from the captured snapshot
   const char* reason = "status";
   const State next = resolveState(inputs_, &reason);
   if (next != state_) {
@@ -1381,7 +1307,6 @@ void DisplayService::render(uint32_t now) {
   }
   state_reason_ = reason;
 
-  // reset the mirror text state
   l1_text_ = "";
   l1_mode_ = "";
   l1_width_ = 0;
@@ -1446,12 +1371,11 @@ void DisplayService::render(uint32_t now) {
       break;
   }
 
-  // finish the frame; loop() flushes it outside the state lock
+  // finishes the frame
   g_display.setMaxClipWindow();
   g_display.setDrawColor(1);
 }
 
-// wifi setup credentials for the user
 void DisplayService::renderProvisioning() {
   const String device = identity_->apSsid();
   textTop(0, 0, kFont10, "Wi-Fi setup");
@@ -1463,7 +1387,6 @@ void DisplayService::renderProvisioning() {
   textTop(0, 56, kFont8, "192.168.4.1");
 }
 
-// connecting progress and ssid
 void DisplayService::renderConnecting() {
   textTop(0, 0, kFont10, "Connecting...");
   g_display.drawLine(0, 13, 127, 13);
@@ -1476,15 +1399,14 @@ void DisplayService::renderConnecting() {
   textTop(0, 42, kFont8, "Please wait");
 }
 
-// scrolled menu of entries with the selected row fixed in the center
+// draws the menu
 void DisplayService::renderMenu() {
   const MenuModel& model = inputs_.menu;
-  // contrasting fonts: small outside, medium next to center, bold center
+  // selects row fonts
   const uint8_t* row_fonts[5] = {kFont7, kFont13, kFont15B, kFont13, kFont7};
   const bool has_selection = model.selected > 0;
   for (int row = 0; row < 5; ++row) {
     const MenuRow& item = model.rows[row];
-    // blank slots draw nothing at all
     if (item.blank) {
       continue;
     }
@@ -1496,14 +1418,12 @@ void DisplayService::renderMenu() {
     if (item.name.length() > 0) {
       textTop(item.name_x, item.y, font, item.name);
     }
-    // mark the selected row in the fixed center slot
     if (row == 2 && has_selection) {
       g_display.drawDisc(4, item.y + 7, 2);
     }
   }
 }
 
-// rejected tag and the reason
 void DisplayService::renderRejection() {
   String tag = inputs_.reject_tag;
   if (static_cast<int32_t>(inputs_.debug_reject_until - inputs_.reject_until) >
@@ -1514,7 +1434,6 @@ void DisplayService::renderRejection() {
   textTopCenter(38, kFont8, tag);
 }
 
-// framed warning message
 void DisplayService::renderWarning() {
   g_display.drawFrame(0, 0, 128, 64);
   const char* message =
@@ -1522,10 +1441,8 @@ void DisplayService::renderWarning() {
   textTopCenter(26, kFont10, message);
 }
 
-// brightness bar with percent
 void DisplayService::renderBrightness() {
   const String title = String(identity_->deviceName()) + ".local";
-  // host name header
   textTopCenter(0, kFont10, title);
   g_display.drawLine(0, 13, 127, 13);
   textTopCenter(18, kFont10, "Brightness");
@@ -1541,44 +1458,28 @@ void DisplayService::renderBrightness() {
   if (fill > 0) {
     g_display.drawBox(10, 36, fill, 10);
   }
-  // percent label
   char percent[8];
   snprintf(percent, sizeof(percent), "%d%%",
            static_cast<int>(inputs_.led_brightness + 0.5f));
   textTopCenter(51, kFont10, percent);
 }
 
-// volume bar with percent
 void DisplayService::renderVolume() {
   const String title = String(identity_->deviceName()) + ".local";
   textTopCenter(0, kFont10, title);
   g_display.drawLine(0, 13, 127, 13);
   textTopCenter(18, kFont10, "Volume");
   g_display.drawFrame(8, 34, 112, 14);
-  // sanitize the stored level
-  float level = inputs_.stored_volume;
-  if (isnan(level)) {
-    level = 0.5f;
-  }
-  if (level < 0.0f) {
-    level = 0.0f;
-  }
-  if (level > 1.0f) {
-    level = 1.0f;
-  }
-  // size the bar fill
-  const int fill = static_cast<int>(level * 108.0f + 0.5f);
+  const int percent_value = inputs_.stored_volume;
+  const int fill = percent_value * 108 / 100;
   if (fill > 0) {
     g_display.drawBox(10, 36, fill, 10);
   }
-  // percent label
   char percent[8];
-  snprintf(percent, sizeof(percent), "%d%%",
-           static_cast<int>(level * 100.0f + 0.5f));
+  snprintf(percent, sizeof(percent), "%d%%", percent_value);
   textTopCenter(51, kFont10, percent);
 }
 
-// LED on/off confirmation with the configured brightness
 void DisplayService::renderLedState() {
   const String title = String(identity_->deviceName()) + ".local";
   textTopCenter(0, kFont10, title);
@@ -1594,32 +1495,31 @@ void DisplayService::renderLedState() {
   textTopCenter(40, kFont10, state);
 }
 
-// host, ip and version at boot
 void DisplayService::renderSplash() {
   const String host = String(identity_->deviceName()) + ".local";
   const String url = String("http://") + inputs_.ip + "/";
-  // keep the three lines centred and never clip the url
+  // fits the url font
   const uint8_t* url_font = textWidth(kFont10, url) > kWidth ? kFont8 : kFont10;
   textTopCenter(18, kFont10, host);
   textTopCenter(34, url_font, url);
   textTopCenter(50, kFont8, String("v") + JUKIFY_VERSION);
 }
 
-// animated connection lost notice: spinner only, no logo or caption
+// draws the link-down spinner
 void DisplayService::renderLinkDown() {
   const int cx = 64;
   const int cy = 32;
   const int radius = 16;
   constexpr int kPositions = 16;
-  // 16 positions at 62.5 ms each keeps one revolution at about one second
+  // computes spinner phase
   const int phase =
       static_cast<int>((millis() * kPositions / 1000UL) % kPositions);
   for (int k = 0; k < kPositions; ++k) {
     const int index = (phase - k + kPositions) % kPositions;
-    // longer trail scaled for 16 steps: one head, three shoulders, tail
+  // scales the spinner trail
     const int dot = (k == 0) ? 3 : (k <= 3 ? 2 : 1);
     const float angle =
-        static_cast<float>(index) * 0.3926991f;  // 2*pi/16
+        static_cast<float>(index) * 0.3926991f;  // one sixteenth turn
     const int x = cx + static_cast<int>(lroundf(radius * cosf(angle)));
     const int y = cy + static_cast<int>(lroundf(radius * sinf(angle)));
     g_display.drawDisc(x, y, dot);
@@ -1645,7 +1545,6 @@ bool DisplayService::activeCartridge(String& tag, int& slot, String& playlist,
   if (!present) {
     return false;
   }
-  // look up the slot for this tag
   int index = -1;
   if (slots_->findByUid(tag, index)) {
     slot = index + 1;
@@ -1664,7 +1563,6 @@ String DisplayService::selectedUserLabel(bool& valid) const {
   if (number < 1) {
     return "";
   }
-  // ignore empty user entries
   const UserRecord& user = registries_->userAt(number - 1);
   if (!user.used()) {
     return "";
@@ -1684,7 +1582,6 @@ String DisplayService::selectedDeviceLabel(bool& valid, bool& offline) const {
   if (number < 1) {
     return "";
   }
-  // ignore empty device entries
   const DeviceRecord& device = registries_->deviceAt(number - 1);
   if (!device.used()) {
     return "";
@@ -1701,20 +1598,17 @@ bool DisplayService::selectedDeviceOffline() const {
   return valid && offline;
 }
 
-// draw the status screen
-// full-screen reader lockout: category illustration on the top half and one
-// fixed message on the bottom half
+// draws the lockout screen
 void DisplayService::renderLockout(uint32_t now) {
   const uint8_t kind = inputs_.lockout_kind;
-  // small shake bounded to one pixel and a shorter top illustration so the
-  // two text lines keep the full lower half at the normal font size
+  // computes the shake
   const int step = static_cast<int>((now / 90UL) % 4UL);
   const int shake = step == 1 ? 1 : 0;
   const int dx = ((now / 360UL) % 2UL) == 0 ? shake : -shake;
 
   g_display.setClipWindow(0, 0, 127, 29);
   if (kind == 1) {
-    // two CDs colliding: outer disc plus the center hole
+    // draws two colliding cds
     const int cy = 16;
     const int radius = 11;
     const int left_cx = 52 + dx;
@@ -1723,7 +1617,7 @@ void DisplayService::renderLockout(uint32_t now) {
     g_display.drawCircle(right_cx, cy, radius);
     g_display.drawCircle(left_cx, cy, 3);
     g_display.drawCircle(right_cx, cy, 3);
-    // small shine marks keep the shapes reading as discs, not boxes
+    // draws disc shine marks
     g_display.drawLine(left_cx - 5, cy - 4, left_cx - 2, cy - 7);
     g_display.drawLine(right_cx + 5, cy - 4, right_cx + 2, cy - 7);
     if ((now / 120UL) % 2UL == 0) {
@@ -1731,18 +1625,16 @@ void DisplayService::renderLockout(uint32_t now) {
       g_display.drawLine(66, 12, 62, 19);
     }
   } else if (kind == 2) {
-    // two DJs tugging one tag
+    // draws two djs and a tag
     const int tag_x = 59 + dx;
     g_display.drawFrame(tag_x, 7, 10, 11);
     g_display.drawBox(tag_x + 2, 10, 6, 1);
-    // left DJ
     g_display.drawDisc(28 - dx, 9, 3);
     g_display.drawLine(28 - dx, 12, 28 - dx, 24);
     g_display.drawLine(28 - dx, 15, tag_x, 11);
     g_display.drawLine(28 - dx, 18, tag_x + 2, 15);
     g_display.drawLine(28 - dx, 24, 25 - dx, 28);
     g_display.drawLine(28 - dx, 24, 31 - dx, 28);
-    // right DJ
     g_display.drawDisc(100 + dx, 9, 3);
     g_display.drawLine(100 + dx, 12, 100 + dx, 24);
     g_display.drawLine(100 + dx, 15, tag_x + 10, 11);
@@ -1750,12 +1642,9 @@ void DisplayService::renderLockout(uint32_t now) {
     g_display.drawLine(100 + dx, 24, 97 + dx, 28);
     g_display.drawLine(100 + dx, 24, 103 + dx, 28);
   } else {
-    // two volume-high style speakers facing each other: cabinet, horn and
-    // sound-wave arcs. Each emits a music note that travels to the center,
-    // collides and sparks, then repeats.
+    // draws speakers and sparks
     const uint32_t cycle = now % 1200UL;
     const bool spark = cycle >= 900UL;
-    // left speaker, facing right
     g_display.drawBox(7 - dx, 13, 4, 6);
     g_display.drawLine(11 - dx, 13, 17 - dx, 10);
     g_display.drawLine(17 - dx, 10, 17 - dx, 22);
@@ -1767,7 +1656,6 @@ void DisplayService::renderLockout(uint32_t now) {
     g_display.drawLine(22 - dx, 10, 24 - dx, 13);
     g_display.drawLine(24 - dx, 13, 24 - dx, 19);
     g_display.drawLine(24 - dx, 19, 22 - dx, 22);
-    // right speaker, facing left
     g_display.drawBox(117 + dx, 13, 4, 6);
     g_display.drawLine(117 + dx, 13, 111 + dx, 10);
     g_display.drawLine(111 + dx, 10, 111 + dx, 22);
@@ -1788,7 +1676,6 @@ void DisplayService::renderLockout(uint32_t now) {
       g_display.drawDisc(right_note_x, 18, 2);
       g_display.drawLine(right_note_x + 2, 18, right_note_x + 2, 12);
     } else {
-      // the two notes meet at the center and spark
       g_display.drawLine(59, 11, 69, 21);
       g_display.drawLine(69, 11, 59, 21);
       g_display.drawDisc(64, 16, 2);
@@ -1796,8 +1683,7 @@ void DisplayService::renderLockout(uint32_t now) {
   }
   g_display.setMaxClipWindow();
 
-  // bottom half: explicit pair. Line one always fits and never marquees.
-  // Line two carries the remedy and may marquee when it is still too wide.
+  // draws the lockout lines
   const String& line1 = inputs_.lockout_line1;
   const String& line2 = inputs_.lockout_line2;
   l2_text_ = line1.length() > 0 ? line1 + " " + line2 : line2;
@@ -1830,7 +1716,7 @@ void DisplayService::renderLockout(uint32_t now) {
 
 void DisplayService::renderStatus(uint32_t now) {
   CrashBreadcrumb::Guard crumb("display_status", "main");
-  // use the captured cartridge and selection snapshot
+  // uses the captured snapshot
   const String& tag = inputs_.cart_tag;
   const int slot = inputs_.cart_slot;
   const String& playlist = inputs_.cart_playlist;
@@ -1846,7 +1732,6 @@ void DisplayService::renderStatus(uint32_t now) {
   const String& user_label = inputs_.user_label;
   const String& device_label = inputs_.device_label;
 
-  // default line one
   const String name =
       present ? (raw_name.length() == 0 ? String("Unconfigured") : raw_name)
               : String("Insert cartridge");
@@ -1854,7 +1739,6 @@ void DisplayService::renderStatus(uint32_t now) {
   String line1 = name;
   bool scrollable = false;
   bool line1_offline = false;
-  // rewrite line one for the active playlist
   if (present && playlist.startsWith("user:") && user_valid &&
       user_label.length() > 0) {
     line1 = "User: " + user_label;
@@ -1882,10 +1766,9 @@ void DisplayService::renderStatus(uint32_t now) {
   l1_scrollable_ = inputs_.show_cartridge_line ? scrollable : false;
   l1_offline_ = inputs_.show_cartridge_line ? line1_offline : false;
 
-  // draw line one, or leave it black when the setting is off
   if (inputs_.show_cartridge_line) {
   g_display.setClipWindow(0, 0, 127, 12);
-  // offline devices get a marker and marquee
+  // draws offline marker
   if (line1_offline) {
     const int prefix_width = textWidth(kFont10, "Device: ");
     const int marker_width = zzWidth(0);
@@ -1905,7 +1788,6 @@ void DisplayService::renderStatus(uint32_t now) {
     drawZz(x + prefix_width, 0, 0);
     drawScrolledString(0, kFont10, device_label, x + prefix_width + marker_width);
   } else {
-    // fit or marquee plain line one
     const int width = textWidth(kFont10, line1);
     l1_width_ = width;
     if (width > 128 && scrollable) {
@@ -1938,9 +1820,7 @@ void DisplayService::renderStatus(uint32_t now) {
   g_display.setMaxClipWindow();
   }
 
-  // in the two-device state the song occupies only the upper half of the band
-  // only when the playing device differs from the selected target does line
-  // two split into a left song half and a right playing-device half
+  // splits line two
   const bool two_device = inputs_.active_device_differs &&
                           inputs_.active_device_name.length() > 0;
   l2_split_active_ = false;
@@ -1950,7 +1830,7 @@ void DisplayService::renderStatus(uint32_t now) {
   l2_split_name_ = "";
   l2_split_name_clipped_ = false;
 
-  // a play/stop command shows its status instead of the song while executing
+  // shows the command status
   const String status_line = inputs_.command_status;
   if (status_line.length() > 0) {
     l2_text_ = status_line;
@@ -1977,14 +1857,12 @@ void DisplayService::renderStatus(uint32_t now) {
     const int song_limit = two_device ? 64 : 128;
     const int width = textWidth(kFont10, song);
     g_display.setClipWindow(0, 13, two_device ? 63 : 127, 38);
-    // center short titles within the available half
     if (width <= song_limit) {
       l2_mode_ = "fit";
       l2_x_ = (song_limit - width) / 2;
       l2_offset_ = 0;
       textTop(l2_x_, 13, kFont10, song);
     } else {
-      // marquee long titles, confined to the available half
       const uint32_t span = static_cast<uint32_t>(song_limit) +
                             static_cast<uint32_t>(width);
       const uint32_t offset = (now / 50UL) % span;
@@ -1996,9 +1874,7 @@ void DisplayService::renderStatus(uint32_t now) {
     }
     g_display.setMaxClipWindow();
     if (two_device) {
-      // right half follows the line-three selected-device label: kFont10,
-      // right aligned when the icon+gap+name block fits, otherwise the icon
-      // stays at the left of the half and the name is clipped on the right
+      // aligns the device label
       l2_split_active_ = true;
       l2_split_clip_ = 64;
       constexpr int kIconWidth = 6;
@@ -2025,11 +1901,9 @@ void DisplayService::renderStatus(uint32_t now) {
     }
   }
 
-  // line three stays the normal user / selected-device line
   l3_user_ = user_label;
   l3_device_ = device_label;
   g_display.setClipWindow(0, 26, 56, 38);
-  // user label on the left
   if (user_label.length() > 0) {
     l3_user_x_ = 0;
     l3_user_clipped_ = textWidth(kFont10, user_label) > 56;
@@ -2038,7 +1912,6 @@ void DisplayService::renderStatus(uint32_t now) {
   g_display.setMaxClipWindow();
 
   g_display.setClipWindow(72, 26, 127, 38);
-  // device label on the right
   if (device_label.length() > 0) {
     const int device_width = textWidth(kFont10, device_label);
     l3_device_offline_ = device_offline;
@@ -2074,7 +1947,6 @@ void DisplayService::renderStatus(uint32_t now) {
   }
   g_display.setMaxClipWindow();
 
-  // divider above the icon bar
   g_display.drawLine(0, kDividerY, 127, kDividerY);
 
   int kind = 0;
@@ -2099,7 +1971,6 @@ void DisplayService::renderStatus(uint32_t now) {
   renderIcons(now, present, kind);
 }
 
-// draw the cartridge and mode icons
 void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
                                  int cartridge_kind) {
   bool present = cartridge_present;
@@ -2121,7 +1992,7 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
   float t = 1.0f;
   int oy = 0;
   bool draw = false;
-  // manual slide override for debugging
+  // applies the slide override
   if (inputs_.cart_slide_override != -999) {
     oy = inputs_.cart_slide_override;
     t = (static_cast<float>(oy) + 20.0f) / 20.0f;
@@ -2134,7 +2005,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     draw = present || oy > -kSlidePx;
     icon_dir_ = present ? 1 : -1;
   } else if (cart_anim_dir_ != 0) {
-    // animate insertion and removal
     const int direction = cart_anim_dir_;
     const uint32_t elapsed = now - cart_anim_start_ms_;
     t = elapsed >= kSlideMs ? 1.0f
@@ -2154,7 +2024,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     }
     icon_dir_ = direction;
   } else if (present) {
-    // steady state
     draw = true;
     oy = 0;
   } else {
@@ -2162,7 +2031,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     oy = -kSlidePx;
   }
 
-  // clamp the icon state for the mirror
   const bool visible = draw && oy > -kSlidePx;
   icon_visible_ = visible;
   icon_oy_ = oy;
@@ -2172,12 +2040,8 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
 
   const int px = kCartridgeX;
   const int py = kIconY;
-  // clip to the cartridge area
   g_display.setClipWindow(px, py, px + 19, py + 19);
 
-  
-  
-  // draw the tray
   tray_drawn_ = inputs_.tray_enabled;
   if (inputs_.tray_enabled) {
     g_display.drawLine(px + 4, py + 6, px + 4, py + 15);
@@ -2191,7 +2055,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     g_display.drawBox(px + 8, py + 10, 4, 1);
   }
 
-  // draw the cartridge body
   if (visible) {
     const int bx = px;
     const int by = py + oy;
@@ -2214,7 +2077,6 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     g_display.drawDisc(cx, cy, 6);
     g_display.setDrawColor(1);
 
-    // cartridge kind glyph
     if (cartridge_kind == 0) {
       g_display.drawCircle(cx, cy, 4);
       g_display.drawDisc(cx, cy, 1);
@@ -2240,8 +2102,7 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
   }
   g_display.setMaxClipWindow();
 
-  // transport icon: only play or pause, reflecting the requested state until
-  // the player confirms
+  // draws the transport icon
   const bool starting =
       inputs_.command_status.startsWith("Stopping") ? false
       : inputs_.command_status.startsWith("Starting")
@@ -2255,22 +2116,16 @@ void DisplayService::renderIcons(uint32_t now, bool cartridge_present,
     drawTransport(38, kIconY, "paused");
   }
 
-  // shuffle mode icon: 0 off, 1 shuffle
+  // draws the shuffle icon
   const int shuffle_mode = inputs_.shuffle_state;
   icon_shuffle_ = shuffle_mode;
   drawShuffle(70, kIconY, shuffle_mode);
 
-  // repeat mode icon
   const int repeat = inputs_.repeat;
   icon_repeat_ = repeat;
   drawRepeat(102, kIconY, repeat);
 }
 
-
-
-
-
-// fill a triangle span by span
 void DisplayService::fillTriangle(int x0, int y0, int x1, int y1, int x2,
                                   int y2) {
   if (y0 > y1) {
@@ -2297,12 +2152,10 @@ void DisplayService::fillTriangle(int x0, int y0, int x1, int y1, int x2,
     y0 = y1;
     y1 = t;
   }
-  // bail out on flat triangles
   const int total = y2 - y0;
   if (total <= 0) {
     return;
   }
-  // scan each row between the edges
   for (int y = y0; y <= y2; ++y) {
     int xa = x0 + (x2 - x0) * (y - y0) / total;
     int xb = 0;
@@ -2320,7 +2173,6 @@ void DisplayService::fillTriangle(int x0, int y0, int x1, int y1, int x2,
   }
 }
 
-// draw the transport icon
 void DisplayService::drawTransport(int x, int y, const String& state) {
   const uint8_t* icon = kMdiStop;
   if (state == "playing") {
@@ -2331,7 +2183,6 @@ void DisplayService::drawTransport(int x, int y, const String& state) {
   drawMdiIconAt(x, y, icon);
 }
 
-// draw the shuffle mode icon
 void DisplayService::drawShuffle(int x, int y, int mode) {
   
   
@@ -2342,7 +2193,6 @@ void DisplayService::drawShuffle(int x, int y, int mode) {
   drawMdiIconAt(x, y, icon);
 }
 
-// draw the repeat mode icon
 void DisplayService::drawRepeat(int x, int y, int mode) {
   
   const uint8_t* icon = kMdiRepeatOff;
@@ -2354,15 +2204,11 @@ void DisplayService::drawRepeat(int x, int y, int mode) {
   drawMdiIconAt(x, y, icon);
 }
 
-// build the display mirror as json
 String DisplayService::mirrorJson(bool include_framebuffer) {
-  // inputs are read under the state lock; frame outputs come from the last
-  // published snapshot so a render cannot tear the mirror
+  // reads the mirror state
   StateGuard guard(__FILE__, __LINE__);
-  // reserve room for the framebuffer
   String out;
   out.reserve(include_framebuffer ? 5200 : 3000);
-  // report the current state
   out += "{\"state\":\"";
   out += stateName(mirror_.state);
   out += "\",\"reason\":\"";
@@ -2373,7 +2219,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += ready_ ? "true" : "false";
   out += ",\"address\":";
   out += String(address_);
-  // reader lockout kind and the fixed message chosen for this entry
   out += ",\"lockout\":{\"kind\":";
   out += String(mirror_.lockout_kind);
   out += ",\"kind_name\":\"";
@@ -2398,7 +2243,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   combined += mirror_.lockout_line2;
   appendEscaped(out, combined);
   out += "\"}";
-  // active tag and playlist
   out += ",\"tag\":{\"active\":\"";
   appendEscaped(out, mirror_.active_tag);
   out += "\",\"slot\":";
@@ -2411,7 +2255,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   appendEscaped(out, tag_override_);
   out += "\"}";
 
-  // first status line
   out += ",\"line1\":{\"text\":\"";
   appendEscaped(out, mirror_.l1_text);
   out += "\",\"mode\":\"";
@@ -2426,7 +2269,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += mirror_.l1_offline ? "true" : "false";
   out += '}';
 
-  // second status line
   out += ",\"line2\":{\"text\":\"";
   appendEscaped(out, mirror_.l2_text);
   out += "\",\"mode\":\"";
@@ -2451,7 +2293,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += '}';
   out += '}';
 
-  // third status line
   out += ",\"line3\":{\"user\":{\"text\":\"";
   appendEscaped(out, mirror_.l3_user);
   out += "\",\"x\":";
@@ -2470,7 +2311,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += mirror_.l3_device_offline ? "true" : "false";
   out += "}}";
 
-  // menu model
   const MenuModel& menu = mirror_.menu;
   out += ",\"menu\":{\"open\":";
   out += menu.open ? "true" : "false";
@@ -2512,7 +2352,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   }
   out += "]}";
 
-  // icon state
   out += ",\"icons\":{\"cartridge_present\":";
   out += mirror_.icon_present ? "true" : "false";
   out += ",\"visible\":";
@@ -2537,7 +2376,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += tray_enabled_ ? "true" : "false";
   out += "}";
 
-  // playback
   out += ",\"playback\":{\"state\":\"";
   appendEscaped(out, mirror_.playback_state);
   out += "\",\"now_playing\":\"";
@@ -2550,7 +2388,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(mirror_.playback_duration_ms);
   out += "}";
 
-  // rejection and warning screens
   uint32_t reject_until = tag_service_->rejectUntil();
   if (static_cast<int32_t>(debug_reject_until_ - reject_until) > 0) {
     reject_until = debug_reject_until_;
@@ -2571,7 +2408,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += "\",\"until_ms\":";
   out += String(warning_until_);
   out += ",\"text_y\":26,\"border\":[0,0,128,64]}";
-  // brightness and volume screens
   out += ",\"brightness\":{\"active\":";
   out += deadlineActive(millis(), brightness_until_) ? "true" : "false";
   out += ",\"value\":";
@@ -2605,7 +2441,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
     out += ",\"bar\":[8,34,112,14],\"title_y\":0,\"label_y\":18,"
            "\"percent_y\":51";
   }
-  // led on/off confirmation
   out += "},\"led_state\":{\"active\":";
   out += deadlineActive(millis(), led_state_until_) ? "true" : "false";
   out += ",\"on\":";
@@ -2615,7 +2450,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += ",\"until_ms\":";
   out += String(led_state_until_);
   out += ",\"title_y\":0,\"label_y\":18,\"state_y\":40}";
-  // splash screen
   out += ",\"splash\":{\"shown\":";
   out += splash_shown_ ? "true" : "false";
   out += ",\"active\":";
@@ -2629,7 +2463,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += "\",\"version\":\"";
   appendEscaped(out, String("v") + JUKIFY_VERSION);
   out += "\",\"line_ys\":[20,38,52]}";
-  // link down screen
   out += ",\"link_down\":{\"active\":";
   out += linkDown() ? "true" : "false";
   out += ",\"reason\":\"";
@@ -2647,7 +2480,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
          "\"spinner_positions\":16,\"spinner_phase\":";
   out += String(static_cast<int>((millis() * 16UL / 1000UL) % 16UL));
   out += ",\"spinner_step_ms\":62.5,\"spinner_text\":false}";
-  // setup screens
   out += ",\"provisioning\":{\"title\":\"Wi-Fi setup\",\"ssid\":\"";
   appendEscaped(out, identity_->apSsid());
   out += "\",\"device\":\"";
@@ -2659,7 +2491,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   appendEscaped(out, network_->ssid());
   out += "\",\"wait\":\"Please wait\",\"line_ys\":[0,13,16,25,42]}}";
 
-  // connectivity health
   out += ",\"health\":{\"wifi_connected\":";
   out += network_->connected() ? "true" : "false";
   out += ",\"wifi_ever_connected\":";
@@ -2675,7 +2506,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
                                      : 0);
   out += '}';
 
-  // active debug overrides
   out += ",\"debug\":{\"states\":[";
   bool first_state = true;
   const uint32_t now = millis();
@@ -2701,11 +2531,9 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(cart_kind_override_);
   out += "}";
 
-  // layout geometry
   out += ",\"geometry\":{\"width\":128,\"height\":64,\"line1_y\":0,"
          "\"line2_y\":13,\"line3_y\":26,\"divider_y\":41,\"icon_y\":44,"
          "\"menu_rows\":[3,12,23,38,49],\"refresh_ms\":250}";
-  // render counters
   out += ",\"render\":{\"renders\":";
   out += String(mirror_.renders);
   out += ",\"last_ms\":";
@@ -2718,7 +2546,6 @@ String DisplayService::mirrorJson(bool include_framebuffer) {
   out += String(mirror_.ondemand_interval_ms);
   out += '}';
 
-  // optional framebuffer dump
   if (include_framebuffer) {
     out += ",\"framebuffer\":{\"format\":\"u8g2_page_lsb\",\"width\":128,"
            "\"height\":64,\"bytes\":1024,\"hex\":\"";
