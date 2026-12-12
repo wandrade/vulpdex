@@ -187,7 +187,6 @@ void MqttBridge::taskLoop() {
       if (release_sem_ != nullptr) {
         xSemaphoreGive(release_sem_);
       }
-      // skips reallocation
     }
 
     const uint32_t revision = config_->revision();

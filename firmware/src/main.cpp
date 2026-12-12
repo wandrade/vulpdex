@@ -533,7 +533,7 @@ String suppliedPin() {
 
 
 
-// shared helpers defined lower in the file
+// helper prototypes
 void appendSettingsFields(String& body);
 void appendSelectionsFields(String& body);
 bool readJsonObject(JsonDoc& doc, String& error);
@@ -3876,7 +3876,7 @@ void handleConfigImport() {
 }
 
 bool otaAuthorized(String& message, int& code, bool& must_change) {
-  // ota shares the web pin gate
+  // checks the ota pin
   must_change = false;
   if (!config.webPinEnabled()) {
     return true;
@@ -5697,7 +5697,6 @@ void setup() {
   server.on("/api/debug/network/link", HTTP_POST, handleDebugNetworkLink);
   
   
-  // peripheral debug routes
   server.on("/api/debug/display", HTTP_GET, handleDebugDisplayGet);
   server.on("/api/debug/display", HTTP_POST, handleDebugDisplayPost);
   
@@ -5712,7 +5711,7 @@ void setup() {
   server.on("/api/debug/wdt/stall", HTTP_POST, handleDebugWdtStall);
   server.onNotFound(handleNotFound);
   
-  // headers the pin gate and gzip need
+  // collects required headers
   const char* header_keys[] = {"X-Jukify-Pin", "X-Jukeslot-Pin",
                                "Content-Type", "Accept-Encoding"};
   server.collectHeaders(header_keys, 4);
@@ -5734,7 +5733,7 @@ void setup() {
 void loop() {
   const uint32_t loop_started = millis();
   esp_task_wdt_reset();
-  // fault test: hold the main loop past the watchdog budget without a reset
+  // runs the stall test
   if (debug_main_stall_until_ms != 0 &&
       static_cast<int32_t>(millis() - debug_main_stall_until_ms) < 0) {
     while (static_cast<int32_t>(millis() - debug_main_stall_until_ms) < 0) {
@@ -5744,7 +5743,7 @@ void loop() {
   }
   const bool safe_mode = BootGuard::safeMode();
 
-  // queued provisioning AP changes run only here, never on the web task
+  // applies pending portal changes
   if (portal_close_pending) {
     portal_close_pending = false;
     network.closePortal();
@@ -5759,7 +5758,7 @@ void loop() {
 
   network.loop();
 
-  // a web request is waiting for this scan to finish
+  // runs the pending scan
   if (net_scan_pending) {
     net_scan_pending = false;
     std::vector<NetworkService::ScanEntry> entries;
@@ -5775,7 +5774,7 @@ void loop() {
   }
 
   if (!safe_mode) {
-    // gate spotify on a wall clock and apply finished logins
+    // applies spotify logins
     spotify.setTimeSynced(network.timeSynced());
     processSpotifyAuthorization();
 
@@ -5794,7 +5793,7 @@ void loop() {
 
     mqtt.loop();
 
-    // service liveness recovery and the OTA rollback gate
+    // runs the services
     supervisorLoop();
     maybeMarkImageValid();
   }
@@ -5830,8 +5829,7 @@ void loop() {
     }
   }
 
-  // a controlled restart requested by the Spotify worker after a TLS
-  // allocation failure that survived the release-and-retry recovery
+  // handles a restart request
   if (spotify.takeRestartRequest()) {
     Log.error("SPOT", "rebooting to clear TLS allocation fragmentation");
     restart_pending = true;
@@ -5846,10 +5844,10 @@ void loop() {
 
   
   
-  // service the heap floor every second
+  // services the heap floor
   MemoryGuard::loop();
 
-  // warn once per task when its stack high-water passes the worst-case budget
+  // checks stack headroom
   {
     static uint32_t last_stack_check = 0;
     static bool warned_reader = false, warned_web = false, warned_led = false,
@@ -5889,7 +5887,7 @@ void loop() {
     }
   }
 
-  // record the loop duration for the watchdog budget
+  // records the loop duration
   const uint32_t loop_elapsed = millis() - loop_started;
   main_loop_last_ms = loop_elapsed;
   if (loop_elapsed > main_loop_max_ms) {

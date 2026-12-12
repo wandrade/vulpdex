@@ -120,7 +120,7 @@ class NetworkService {
   void applyAddressing();
   void handleConnected();
   void handleDisconnected();
-  // checks ap grace
+  // checks portal close
   bool portalMayClose() const;
   void maybeStartNtp();
   void startNtp();

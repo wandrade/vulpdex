@@ -305,7 +305,7 @@ void ConfigStore::loadExisting() {
   if (config_.repeat > 2) {
     config_.repeat = 0;
   }
-  // maps legacy smart mode
+  // maps old play modes
   if (config_.play_mode > 2) {
     config_.play_mode = 0;
   } else if (config_.play_mode == 2) {
