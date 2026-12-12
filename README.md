@@ -18,22 +18,33 @@ strip, buttons and configuration. Home Assistant is optional through MQTT.
 
 ## Hardware connections
 
-| Signal | GPIO |
-|---|---|
-| OLED SDA / SCL, I2C 400 kHz, address 0x3C | 4 / 5 |
-| PN532 SCK / MOSI / MISO / CS, SPI 1 MHz, mode 0 | 6 / 7 / 20 / 10 |
-| Play/Stop button | 0 |
-| Backward button | 1 |
-| Forward button | 2 (strapping) |
-| Random button | 3 |
-| Repeat button | 8 (strapping, may drive an onboard RGB LED) |
-| LED strip DIN, configurable 1-64 pixels (default 26), WS2812, GRB | 21 |
-| USB serial/JTAG | 18 / 19 |
+| ESP32-C3 pin | Function | Device | Device pin | Notes |
+|---|---|---|---|---|
+| 3V3 | power | OLED SSD1306 | VCC | |
+| GND | ground | OLED, PN532, strip supply, buttons | GND | common ground |
+| GPIO4 | I2C SDA | OLED SSD1306 | SDA | 400 kHz, address 0x3C |
+| GPIO5 | I2C SCL | OLED SSD1306 | SCL | 400 kHz |
+| 5V | power | PN532 | VCC | DIP switch 1 off, switch 2 on for SPI |
+| 3V3 | reset | PN532 | RST | tie high |
+| — | not connected | PN532 | IRQ | |
+| GPIO6 | SPI clock | PN532 | SCK | mode 0, 1 MHz |
+| GPIO7 | SPI MOSI | PN532 | MOSI / SDI | |
+| GPIO20 | SPI MISO | PN532 | MISO / SDO | |
+| GPIO10 | SPI chip select | PN532 | SS / CS | driven high when idle |
+| GPIO0 | button | Play/Stop switch | leg 1 | leg 2 to GND, active low |
+| GPIO1 | button | Backward switch | leg 1 | leg 2 to GND, active low |
+| GPIO2 | button | Forward switch | leg 1 | leg 2 to GND, strapping |
+| GPIO3 | button | Random switch | leg 1 | leg 2 to GND, active low |
+| GPIO8 | button | Repeat switch | leg 1 | leg 2 to GND, strapping |
+| GPIO9 | LED data | WS2812 strip | DIN | direct connection, no level shifter, GRB |
+| 5V | LED power | WS2812 strip | 5V | separate 5 V supply, common ground |
+| — | not connected | WS2812 strip | DOUT | last pixel only |
+| GPIO18 | USB D- | USB-C connector | D- | internal USB serial/JTAG |
+| GPIO19 | USB D+ | USB-C connector | D+ | internal USB serial/JTAG |
 
-GPIO9 BOOT is unused. Five buttons, active low, internal pull-ups. Do not hold
-Forward or Repeat during power-up. The PN532 runs from 5 V with DIP switch 1 off
-and switch 2 on for SPI. The strip has its own 5 V supply and a ground common
-with the board.
+Five buttons are active low with the internal pull-ups. Do not hold Forward or
+Repeat during power-up. GPIO9 is the BOOT strapping pin, so the strip data line
+must not have a pull-down. GPIO21 is U0TXD and must not drive the strip.
 
 Wiring details, diagrams and the level shifter for the strip are in
 [`hardware/wiring/README.md`](hardware/wiring/README.md). The bill of materials

@@ -414,6 +414,7 @@ void DisplayService::captureInputs(uint32_t now) {
   const DeviceConfig cfg = config_->config();
   in.led_brightness = cfg.led_brightness;
   in.stored_volume = cfg.storedVolumeLevel();
+  in.show_cartridge_line = cfg.show_cartridge_line;
   in.repeat = cfg.repeat;
 
   in.reader_revision = reader_->revision();
@@ -1877,11 +1878,12 @@ void DisplayService::renderStatus(uint32_t now) {
     scrollable = true;
   }
 
-  l1_text_ = line1;
-  l1_scrollable_ = scrollable;
-  l1_offline_ = line1_offline;
+  l1_text_ = inputs_.show_cartridge_line ? line1 : "";
+  l1_scrollable_ = inputs_.show_cartridge_line ? scrollable : false;
+  l1_offline_ = inputs_.show_cartridge_line ? line1_offline : false;
 
-  // draw line one
+  // draw line one, or leave it black when the setting is off
+  if (inputs_.show_cartridge_line) {
   g_display.setClipWindow(0, 0, 127, 12);
   // offline devices get a marker and marquee
   if (line1_offline) {
@@ -1934,8 +1936,8 @@ void DisplayService::renderStatus(uint32_t now) {
     }
   }
   g_display.setMaxClipWindow();
+  }
 
-  
   // in the two-device state the song occupies only the upper half of the band
   // only when the playing device differs from the selected target does line
   // two split into a left song half and a right playing-device half

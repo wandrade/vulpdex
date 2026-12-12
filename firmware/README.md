@@ -14,28 +14,8 @@ MQTT topic prefix. The full MAC address is unchanged.
 
 ## Hardware and pin map
 
-| Signal | GPIO |
-|---|---|
-| OLED SDA / SCL, I2C 400 kHz, SSD1306 address 0x3C | 4 / 5 |
-| PN532 SCK / MOSI / MISO / CS, SPI 1 MHz, mode 0 | 6 / 7 / 20 / 10 |
-| Play/Stop button | 0 |
-| Backward button | 1 |
-| Forward button | 2 (strapping) |
-| Random button | 3 |
-| Repeat button | 8 (strapping, may drive an onboard RGB LED) |
-| LED strip DIN, configurable 1-64 WS2812 pixels (default 26), GRB order | 21 |
-| USB serial/JTAG | 18 / 19 |
-
-All five buttons are active low with the internal pull-up. Do not hold Forward
-or Repeat during power-up. GPIO9 is the BOOT strapping pin and is unused. The
-PN532 runs from 5 V with DIP switch 1 off and switch 2 on for SPI. The LED
-strip has its own 5 V supply and a ground common with the board. A 74AHCT125
-or equivalent level shifter converts the 3.3 V data line to the strip's 5 V
-logic.
-
-Wiring details and diagrams are in
-[`../hardware/wiring/README.md`](../hardware/wiring/README.md). The bill of
-materials is in [`../hardware/bom/README.md`](../hardware/bom/README.md).
+The full pin-by-pin wiring table lives in one place, the root
+[`README.md`](../README.md#hardware-connections).
 
 ## Build
 

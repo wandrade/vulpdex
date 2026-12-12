@@ -230,6 +230,7 @@ class DisplayService {
     uint32_t spotify_unreachable_since = 0;
     uint8_t led_brightness = 20;
     float stored_volume = 0.5f;
+    bool show_cartridge_line = true;
     uint8_t repeat = 0;
     uint32_t reader_revision = 0;
     uint32_t reader_change_ms = 0;

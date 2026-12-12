@@ -243,17 +243,6 @@ a{color:var(--gold)}
 <!-- now playing and tag status -->
 <div class="card"><h2>Now playing and tags</h2><div id="status-reader" class="kv"><span class="muted">loading...</span></div>
 <p id="boot-tag-hint" class="msg err hidden"></p></div>
-<!-- everyday playback settings -->
-<div class="card"><h2>Everyday</h2>
-<div class="grid">
-<!-- brightness mode and volume -->
-<label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
-<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option></select></label>
-<label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
-</div>
-<div class="row"><button id="settings-save" class="primary" disabled>Save playback settings</button></div>
-<p id="settings-msg" class="msg"></p>
-</div>
 <!-- advanced status -->
 <div class="card"><h2>Advanced</h2>
 <label class="grow" style="flex-direction:row;align-items:center;gap:8px"><input id="adv-toggle" type="checkbox"> Advanced status</label>
@@ -478,6 +467,22 @@ a{color:var(--gold)}
 
 <!-- config pane -->
 <div class="settings-pane" id="settings-pane-config">
+<!-- playback settings -->
+<div class="card"><h2>Playback</h2>
+<div class="grid">
+<label>LED brightness <span id="led-out" class="muted"></span><input id="set-led" type="range" min="0" max="100" step="1"></label>
+<label>Play mode<select id="set-mode"><option value="0">Normal</option><option value="1">Random</option></select></label>
+<label>Stored volume <span id="vol-out" class="muted"></span><input id="set-volume" type="range" min="0" max="1" step="0.01"></label>
+</div>
+<div class="row"><button id="settings-save" class="primary" disabled>Save playback settings</button></div>
+<p id="settings-msg" class="msg"></p>
+</div>
+<!-- display settings -->
+<div class="card"><h2>Display</h2>
+<label style="flex-direction:row;align-items:center;gap:8px"><input id="set-line1" type="checkbox"> Show cartridge line</label>
+<p class="hint">Hides the cartridge name row on the status screen.</p>
+<p id="line1-msg" class="msg"></p>
+</div>
 <!-- export configuration -->
 <div class="card"><h2>Export</h2>
 <p class="muted">Cartridges, users, devices and settings.</p>
@@ -1434,6 +1439,9 @@ async function loadSettings() {
       settingsServer.volume = Number($('set-volume').value);
       $('set-volume').classList.remove('dirty');
     }
+    if (s.show_cartridge_line != null) {
+      $('set-line1').checked = !!s.show_cartridge_line;
+    }
     webPinEnabled = !!s.web_pin_enabled;
     $('set-pin-enabled').checked = webPinEnabled;
     $('set-pin-change').disabled = !webPinEnabled;
@@ -1466,7 +1474,7 @@ function markSettingDirty(key) {
   updateSettingsSaveState();
 }
 // save playback settings
-async function saveEverydaySettings() {
+async function savePlaybackSettings() {
   const next = {
     led: Number($('set-led').value),
     mode: String($('set-mode').value),
@@ -2467,6 +2475,13 @@ $('device-refresh').addEventListener('click', refreshDevices);
 $('set-led').addEventListener('input', () => { updateSettingLabels(); markSettingDirty('led'); });
 $('set-volume').addEventListener('input', () => { updateSettingLabels(); markSettingDirty('volume'); });
 $('set-mode').addEventListener('change', () => markSettingDirty('mode'));
+$('set-line1').addEventListener('change', async () => {
+  try {
+    const j = await api('/api/settings', {method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({settings: {show_cartridge_line: $('set-line1').checked}})});
+    const on = !!(j.settings && j.settings.show_cartridge_line);
+    setMsg('line1-msg', 'Cartridge line ' + (on ? 'shown' : 'hidden'), false);
+  } catch (e) { setMsg('line1-msg', e.message, true); }
+});
 // warn on unsaved changes
 window.addEventListener('beforeunload', e => {
   if (hasUnsavedChanges()) {
@@ -2481,7 +2496,7 @@ $('adv-toggle').addEventListener('change', () => {
   $('advanced-status').classList.toggle('hidden', !on);
 });
 // settings save
-$('settings-save').addEventListener('click', saveEverydaySettings);
+$('settings-save').addEventListener('click', savePlaybackSettings);
 // led tab controls apply live; the slider updates while the mouse is down
 $('led-count').addEventListener('input', () => { renderLedPreview(); queueLedApply(false); });
 $('led-count').addEventListener('change', () => queueLedApply(true));

@@ -284,6 +284,7 @@ void ConfigStore::loadExisting() {
   config_.web_pin_enabled = prefs_.getBool("web_pin_enabled", false);
   config_.led_count = prefs_.getUChar("led_count", LedConfig::kDefaultCount);
   config_.led_progress_bar = prefs_.getBool("led_progress_bar", true);
+  config_.show_cartridge_line = prefs_.getBool("show_cart_line", true);
   for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
     for (uint8_t slot = 0; slot < 2; ++slot) {
       config_.led_palette[anim][slot] =
@@ -354,6 +355,7 @@ bool ConfigStore::writeDefaults() {
   ok = prefs_.putBool("web_pin_enabled", config_.web_pin_enabled) && ok;
   ok = prefs_.putUChar("led_count", config_.led_count) && ok;
   ok = prefs_.putBool("led_progress_bar", config_.led_progress_bar) && ok;
+  ok = prefs_.putBool("show_cart_line", config_.show_cartridge_line) && ok;
   for (uint8_t anim = 0; anim < LedConfig::kAnimationCount; ++anim) {
     for (uint8_t slot = 0; slot < 2; ++slot) {
       ok = prefs_.putULong(kPaletteKeys[anim][slot],
@@ -439,6 +441,14 @@ bool ConfigStore::setLedProgressBar(bool value) {
   ++revision_;
   return ready_ && NvsGuard::allowWrite(log_, kNamespace, "led_progress_bar") &&
          prefs_.putBool("led_progress_bar", value);
+}
+
+bool ConfigStore::setShowCartridgeLine(bool value) {
+  StateGuard guard(__FILE__, __LINE__);
+  config_.show_cartridge_line = value;
+  ++revision_;
+  return ready_ && NvsGuard::allowWrite(log_, kNamespace, "show_cart_line") &&
+         prefs_.putBool("show_cart_line", value);
 }
 
 bool ConfigStore::setLedPalette(

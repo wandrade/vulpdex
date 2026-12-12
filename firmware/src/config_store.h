@@ -69,6 +69,8 @@ struct DeviceConfig {
   bool web_pin_enabled = false;
   uint8_t led_count = LedConfig::kDefaultCount;
   bool led_progress_bar = true;
+  // draw the cartridge line on the status screen
+  bool show_cartridge_line = true;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {
       {0xFF0000u, 0xE16D0Eu},
       {0x8000FFu, 0x2C14E1u},
@@ -100,6 +102,7 @@ class ConfigStore {
   bool setLedIdleBrightness(uint8_t value);
   bool setLedCount(uint8_t value);
   bool setLedProgressBar(bool value);
+  bool setShowCartridgeLine(bool value);
   bool setLedPalette(
       const uint32_t palette[LedConfig::kAnimationCount][2]);
   bool setStoredVolume(float value);

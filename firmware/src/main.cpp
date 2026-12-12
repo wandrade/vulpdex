@@ -2707,6 +2707,8 @@ void appendSettingsFields(String& body) {
   body += static_cast<unsigned>(cfg.led_count);
   body += ",\"led_progress_bar\":";
   body += boolJson(cfg.led_progress_bar);
+  body += ",\"show_cartridge_line\":";
+  body += boolJson(cfg.show_cartridge_line);
   body += ",\"stored_volume\":";
   body += String(cfg.storedVolumeLevel(), 2);
   body += ",\"shuffle\":";
@@ -2752,6 +2754,8 @@ struct SettingsValues {
   long led_count = 0;
   bool has_led_progress_bar = false;
   bool led_progress_bar = false;
+  bool has_show_cartridge_line = false;
+  bool show_cartridge_line = true;
   bool has_led_palette = false;
   uint32_t led_palette[LedConfig::kAnimationCount][2] = {};
   bool has_stored_volume = false;
@@ -2956,6 +2960,17 @@ bool parseSettingsValues(const JsonValue* node, SettingsValues& values,
     values.led_progress_bar = led_progress_bar->boolean;
   }
 
+  const JsonValue* show_cartridge_line = node->get("show_cartridge_line");
+  if (show_cartridge_line != nullptr) {
+    if (show_cartridge_line->type != JsonValue::kBool) {
+      field = "show_cartridge_line";
+      reason = "must be true or false";
+      return false;
+    }
+    values.has_show_cartridge_line = true;
+    values.show_cartridge_line = show_cartridge_line->boolean;
+  }
+
   const JsonValue* palette = node->get("led_palette");
   if (palette != nullptr) {
     if (!palette->isObject()) {
@@ -3072,6 +3087,9 @@ bool applySettingsValues(const SettingsValues& values) {
   }
   if (values.has_led_progress_bar) {
     ok = config.setLedProgressBar(values.led_progress_bar) && ok;
+  }
+  if (values.has_show_cartridge_line) {
+    ok = config.setShowCartridgeLine(values.show_cartridge_line) && ok;
   }
   if (values.has_led_palette) {
     ok = config.setLedPalette(values.led_palette) && ok;
@@ -3222,6 +3240,14 @@ void handleSettingsPut() {
     first = false;
     body += "\"led_progress_bar\":";
     body += boolJson(config.config().led_progress_bar);
+  }
+  if (values.has_show_cartridge_line) {
+    if (!first) {
+      body += ',';
+    }
+    first = false;
+    body += "\"show_cartridge_line\":";
+    body += boolJson(config.config().show_cartridge_line);
   }
   if (values.has_led_palette) {
     if (!first) {
